@@ -246,12 +246,18 @@ echo "start: acp-kit=$ACP_KIT acp-image=${ACP_IMAGE:-<stock claude template>} mc
 
 # Run orch as a child (not exec) so the EXIT trap can stop the private agent.
 # Forward INT/TERM to it for a clean shutdown and preserve its exit status.
+# --api=loopback serves the API and the web GUI on 127.0.0.1:7078 (open it with
+# `orch gui`). Any other arguments go to orch after the defaults, and the last
+# value of a flag wins, so `./start.sh --api=off` or `--api-listen 127.0.0.1:0`
+# overrides it.
 "$HERE/orch" \
   --root ~/orch \
   --audit-log ~/orch/audit.log \
   --acp-kit "$ACP_KIT" \
   --acp-image "$ACP_IMAGE" \
-  --acp-wrapper "$HERE/acp-wrapper" <&0 &
+  --acp-wrapper "$HERE/acp-wrapper" \
+  --api=loopback \
+  "$@" <&0 &
 ORCH_PID=$!
 trap 'kill -TERM "$ORCH_PID" 2>/dev/null || true' INT TERM
 rc=0
