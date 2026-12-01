@@ -127,6 +127,11 @@ type ProjectSnapshot struct {
 	// MaxParallelTasks is the effective per-project task limit
 	// (project.MaxParallel): 1 unless max_parallel_tasks raises it.
 	MaxParallelTasks int `json:"max_parallel_tasks"`
+	// Parallelism explains, for display, how many tasks may run at once and
+	// why it may be fewer (taskgraph.ParallelismNote), e.g.
+	// "max_parallel_tasks=1 (default): tasks run one at a time". Omitted when
+	// project.yaml does not load. It changes nothing about scheduling.
+	Parallelism string `json:"parallelism,omitempty"`
 	// CommitQueue lists the tasks waiting to be integrated onto the shared
 	// branch, head first (taskgraph.Queued): derived from the task files, so
 	// an offline snapshot has it too. The head is the one integrating when
@@ -189,6 +194,11 @@ type TaskSnapshot struct {
 	// Exclusive is true for a task with no hints at all, which never runs
 	// beside another task (task.Exclusive).
 	Exclusive bool `json:"exclusive"`
+	// ExclusiveReason says why scheduling runs the task alone
+	// (taskgraph.ExclusiveReason): "no touches or areas hints", or
+	// "invalid hint: ..." for a hint scheduling ignores (Exclusive is false
+	// for that one, as it reports the file). Omitted otherwise.
+	ExclusiveReason string `json:"exclusive_reason,omitempty"`
 	// Worktree, TaskBranch and Base locate a task's own worktree, branch and
 	// the shared tips it was cut from or last rebased onto. Omitted for a
 	// task on the legacy path (and after its worktree is cleaned up).
@@ -492,6 +502,7 @@ func loadProjectSnapshot(path, tasksDir string) ProjectSnapshot {
 	// dispatch but wrong for a status report. Mirrors the TUI's tasksFor. A
 	// pending seed not yet named by planning appears under its filename stem.
 	tasks := loadTasksLenient(tasksDir)
+	snap.Parallelism = taskgraph.ParallelismNote(p.MaxParallelTasks, tasks)
 	queuePos := map[string]int{}
 	for i, t := range taskgraph.Queued(tasks) {
 		snap.CommitQueue = append(snap.CommitQueue, t.Name)
@@ -501,22 +512,23 @@ func loadProjectSnapshot(path, tasksDir string) ProjectSnapshot {
 		snap.TaskCounts[string(t.Status)]++
 		snap.TaskTotal++
 		ts := TaskSnapshot{
-			Name:          t.Name,
-			Status:        string(t.Status),
-			Attempts:      t.Attempts,
-			FailureReason: t.FailureReason,
-			BlockedReason: t.BlockedReason,
-			DependsOn:     append([]string{}, t.DependsOn...),
-			Areas:         append([]string(nil), t.Areas...),
-			Exclusive:     t.Exclusive(),
-			Worktree:      t.Worktree,
-			TaskBranch:    t.TaskBranch,
-			Base:          repoCommits(t.Base),
-			SucceededAt:   utcTime(t.SucceededAt),
-			CompletedAt:   utcTime(t.CompletedAt),
-			QueuePosition: queuePos[t.Name],
-			WaitingOn:     taskgraph.WaitingOnIntegration(t, tasks),
-			path:          t.Path,
+			Name:            t.Name,
+			Status:          string(t.Status),
+			Attempts:        t.Attempts,
+			FailureReason:   t.FailureReason,
+			BlockedReason:   t.BlockedReason,
+			DependsOn:       append([]string{}, t.DependsOn...),
+			Areas:           append([]string(nil), t.Areas...),
+			Exclusive:       t.Exclusive(),
+			ExclusiveReason: taskgraph.ExclusiveReason(t),
+			Worktree:        t.Worktree,
+			TaskBranch:      t.TaskBranch,
+			Base:            repoCommits(t.Base),
+			SucceededAt:     utcTime(t.SucceededAt),
+			CompletedAt:     utcTime(t.CompletedAt),
+			QueuePosition:   queuePos[t.Name],
+			WaitingOn:       taskgraph.WaitingOnIntegration(t, tasks),
+			path:            t.Path,
 		}
 		if t.Touches != nil {
 			touches := append([]string{}, (*t.Touches)...)

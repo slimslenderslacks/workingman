@@ -131,6 +131,9 @@ test("node labels: conflict re-run and deferred", () => {
   assert.ok(n.classes.includes("rerun") && n.classes.includes("deferred"));
   assert.equal(n.detail, "conflict in internal/api/relay.go (attempt 2/4)");
   assert.match(n.title, /^deferred: overlaps/);
+  relay.exclusive = true;
+  relay.exclusive_reason = "no touches or areas hints";
+  assert.match(pv.nodeFacts("session-relay", ctxOf(f).ctx).title, / · exclusive: no touches or areas hints$/);
 });
 
 test("lane: queue head first, landed newest first, base, failures", () => {

@@ -14,6 +14,7 @@
   "cron_active": false,
   "pull_requests": [],
   "max_parallel_tasks": 2,
+  "parallelism": "max_parallel_tasks=2: 1 pending task is exclusive and runs alone",
   "commit_queue": [
     "head",
     "next"
@@ -111,7 +112,8 @@
       "status": "ready",
       "attempts": 0,
       "depends_on": [],
-      "exclusive": true
+      "exclusive": true,
+      "exclusive_reason": "no touches or areas hints"
     },
     {
       "name": "next",

@@ -183,6 +183,8 @@ func TestSnapshotTextPipeline(t *testing.T) {
 	for _, want := range []string{
 		"tasks: 3 ready, 1 integrating (head), 1 queued, 1 committed",
 		"max_parallel_tasks: 2",
+		"parallelism: max_parallel_tasks=2: 1 pending task is exclusive and runs alone",
+		"exclusive=no touches or areas hints",
 		"queue: head (integrating), next",
 		"verify checks: 2 run, 1 failed, 1 skipped",
 		"queue=#1",

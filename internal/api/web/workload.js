@@ -341,7 +341,7 @@
                 ["depends_on", null],
                 ["touches", t.touches === null || t.touches === undefined ? "— (not declared)" : t.touches.length ? t.touches.join(", ") : "[] (writes nothing shared)"],
                 ["areas", t.areas && t.areas.length ? t.areas.join(", ") : "—"],
-                ["exclusive", t.exclusive ? "yes: runs alone" : "no"],
+                ["exclusive", t.exclusive_reason ? "yes: runs alone (" + t.exclusive_reason + ")" : t.exclusive ? "yes: runs alone" : "no"],
                 ["source", sourceText(t)],
                 ["base", (t.base || []).map((b) => b.repo + " " + String(b.hash).slice(0, 7)).join(", ") || "— (not cut yet)"],
                 ["worktree", t.worktree || "—"],

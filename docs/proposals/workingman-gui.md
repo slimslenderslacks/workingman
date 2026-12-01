@@ -311,6 +311,7 @@ object without `tasks[]`. The detail form adds `repos`, `new_repos`, the full
   },
   "cron": "", "cron_active": false, "cron_until": null, "cron_max_runs": 0, "cron_runs": 0,
   "max_parallel_tasks": 1,
+  "parallelism": "max_parallel_tasks=1 (default): tasks run one at a time",
   "verify": "",
   "pull_requests": [],
   "task_counts": {"ready": 2, "running": 1, "success": 0, "failed": 0, "blocked": 0, "committed": 1},
@@ -362,7 +363,7 @@ Notes:
 #### A.1.2 Task
 
 Derived from `tasks/<name>.yaml` (`Task`, `task/task.go:170-321`) merged with
-the snapshot's `TaskSnapshot` (derived fields `exclusive`, `queue_position`,
+the snapshot's `TaskSnapshot` (derived fields `exclusive`, `exclusive_reason`, `queue_position`,
 `waiting_on`). This resource is the main reason the API exists alongside the
 snapshot file: it carries the **workload** fields that a sandbox card needs
 and the snapshot omits (survey §6.2, §17.4).
@@ -382,6 +383,7 @@ and the snapshot omits (survey §6.2, §17.4).
   "touches": null,
   "areas": [],
   "exclusive": true,
+  "exclusive_reason": "no touches or areas hints",
   "capabilities": {
     "model": "default",
     "resolved_model": "claude-opus-5-5",
@@ -642,7 +644,7 @@ event-stream position the list is consistent with, so a client can do
 | `/api/v1/projects/{id}` | `include=fingerprint` | project detail (§A.1.1) |
 | `/api/v1/projects/{id}/tasks` | `status=…` | tasks (§A.1.2), ordered by name |
 | `/api/v1/projects/{id}/tasks/{name}` | | one task |
-| `/api/v1/projects/{id}/graph` | | `{nodes:[{name,status,exclusive,queue_position}], edges:[{from,to}], ready:[…], runnable:[…], deferred:{overlap:[…],cap,power}, commit_queue:[…], errors:[…]}`. The output of `taskgraph.Load` / `Ready()` / `Runnable()` / `Queued()` (survey §4.4, §5), so the GUI draws the same graph the scheduler uses, and does not re-derive it. `errors` carries `taskgraph_error` / repair warnings. |
+| `/api/v1/projects/{id}/graph` | | `{nodes:[{name,status,exclusive,exclusive_reason,queue_position}], edges:[{from,to}], ready:[…], runnable:[…], deferred:{overlap:[…],cap,power}, commit_queue:[…], errors:[…]}`. The output of `taskgraph.Load` / `Ready()` / `Runnable()` / `Queued()` (survey §4.4, §5), so the GUI draws the same graph the scheduler uses, and does not re-derive it. `errors` carries `taskgraph_error` / repair warnings. |
 | `/api/v1/projects/{id}/intake` | `state=pending\|processed\|all` | intake requests |
 | `/api/v1/projects/{id}/intake/{name}` | | one request with `body` |
 | `/api/v1/projects/{id}/pulls` | | PRs (§A.1.6) |

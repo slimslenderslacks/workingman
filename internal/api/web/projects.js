@@ -220,6 +220,7 @@
         ["branch", h("code", {}, p.branch || "—")],
         repos ? ["repos", repos] : null,
         ["max_parallel_tasks", String(p.max_parallel_tasks || 1)],
+        p.parallelism ? ["parallelism", p.parallelism] : null,
         p.verify ? ["verify", h("code", {}, p.verify)] : null,
         (p.pull_requests || []).length || (p.flags && p.flags.review) ? ["", wm.link("/projects/" + enc(p.id) + "/pulls", pullsLabel(p))] : null,
         ["", wm.link("/timeline?project=" + enc(p.id), "timeline ▸")],
@@ -417,7 +418,7 @@
         pv.attemptText(t, state.graph && state.graph.max_attempts),
         t.depends_on.length ? "depends_on " + t.depends_on.join(", ") : "no dependencies",
         t.touches && t.touches.length ? "touches " + t.touches.join(", ") : t.areas.length ? "areas " + t.areas.join(", ") : null,
-        "exclusive: " + (t.exclusive ? "yes" : "no"),
+        "exclusive: " + (t.exclusive_reason ? "yes (" + t.exclusive_reason + ")" : t.exclusive ? "yes" : "no"),
       ].filter(Boolean);
       let output = t.task_branch || "";
       if (t.status === "committed") output += " → landed " + ((t.output.commits || []).map((x) => x.hash.slice(0, 7)).join(", ") || "(no commit)");

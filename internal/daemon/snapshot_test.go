@@ -150,6 +150,12 @@ func TestOfflineSnapshotContent(t *testing.T) {
 	if a.Live != nil {
 		t.Error("offline project has live block")
 	}
+	if !a.Tasks[1].Exclusive || a.Tasks[1].ExclusiveReason != "no touches or areas hints" {
+		t.Errorf("ship exclusive = %v reason %q", a.Tasks[1].Exclusive, a.Tasks[1].ExclusiveReason)
+	}
+	if a.Parallelism != "max_parallel_tasks=1 (default): tasks run one at a time" {
+		t.Errorf("alpha parallelism = %q", a.Parallelism)
+	}
 
 	b := findProject(t, s, "bravo")
 	if b.Status != "blocked" || !strings.Contains(b.BlockedReason, "needs human") || b.TaskTotal != 0 || len(b.Tasks) != 0 {
@@ -157,7 +163,7 @@ func TestOfflineSnapshotContent(t *testing.T) {
 	}
 
 	br := findProject(t, s, "broken")
-	if br.LoadError == "" {
+	if br.LoadError == "" || br.Parallelism != "" {
 		t.Errorf("broken project should report load_error: %+v", br)
 	}
 

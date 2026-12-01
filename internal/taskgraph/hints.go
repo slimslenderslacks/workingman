@@ -279,3 +279,65 @@ func PathCovered(glob, p string) bool {
 	}
 	return len(gs) == len(ps) || namesDir(gs[len(gs)-1])
 }
+
+// Reasons ExclusiveReason gives for a task that runs alone.
+const (
+	ExclusiveNoHints     = "no touches or areas hints"
+	ExclusiveInvalidHint = "invalid hint: "
+)
+
+// ExclusiveReason says why scheduling treats t as exclusive (H1): it declares
+// no touches or areas hints at all (ExclusiveNoHints), or one of its hints is
+// invalid ("invalid hint: <why>"). Empty when t may run beside another task.
+// It is for display (the snapshot's exclusive_reason) and changes nothing
+// about scheduling.
+func ExclusiveReason(t *task.Task) string {
+	if t.Exclusive() {
+		return ExclusiveNoHints
+	}
+	if why := badHint(t); why != "" {
+		return ExclusiveInvalidHint + why
+	}
+	return ""
+}
+
+// ParallelismNote explains, for display, how many of a project's tasks may run
+// at once and why it may be fewer: configured is the raw max_parallel_tasks
+// (below 1 means the default, 1). Above 1 it counts the unfinished tasks
+// ExclusiveReason holds to running alone, so a reader can see why tasks with
+// no dependencies between them still run one at a time. It changes nothing
+// about scheduling.
+func ParallelismNote(configured int, tasks []*task.Task) string {
+	pending, exclusive := 0, 0
+	for _, t := range tasks {
+		if t.Status == task.StatusCommitted {
+			continue
+		}
+		pending++
+		if ExclusiveReason(t) != "" {
+			exclusive++
+		}
+	}
+	return ParallelismNoteCounts(configured, pending, exclusive)
+}
+
+// ParallelismNoteCounts is ParallelismNote over counts already taken: pending
+// unfinished tasks, exclusive of them held to running alone.
+func ParallelismNoteCounts(configured, pending, exclusive int) string {
+	if configured < 1 {
+		return "max_parallel_tasks=1 (default): tasks run one at a time"
+	}
+	if configured == 1 {
+		return "max_parallel_tasks=1: tasks run one at a time"
+	}
+	note := fmt.Sprintf("max_parallel_tasks=%d", configured)
+	switch {
+	case pending > 1 && exclusive == pending:
+		note += ": every pending task is exclusive (no usable touches/areas hints), so they run one at a time"
+	case exclusive == 1:
+		note += ": 1 pending task is exclusive and runs alone"
+	case exclusive > 1:
+		note += fmt.Sprintf(": %d pending tasks are exclusive and run alone", exclusive)
+	}
+	return note
+}

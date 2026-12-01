@@ -222,7 +222,7 @@
       cls.push("deferred");
       title = deferred.cap ? "deferred: waiting for a global task slot" : "deferred: waiting for AC power";
     }
-    if (t.exclusive) title = (title ? title + " · " : "") + "exclusive";
+    if (t.exclusive || t.exclusive_reason) title = (title ? title + " · " : "") + "exclusive" + (t.exclusive_reason ? ": " + t.exclusive_reason : "");
     return { line, detail, title, classes: cls };
   }
 

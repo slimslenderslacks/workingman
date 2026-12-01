@@ -121,6 +121,9 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 		if pr.MaxParallelTasks > 1 {
 			p("    max_parallel_tasks: %d\n", pr.MaxParallelTasks)
 		}
+		if pr.Parallelism != "" && pr.TaskTotal > pr.TaskCounts["committed"] {
+			p("    parallelism: %s\n", pr.Parallelism)
+		}
 		if len(pr.CommitQueue) > 0 {
 			p("    queue: %s\n", queueLine(pr))
 		}
@@ -148,6 +151,9 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 				}
 				if t.BlockedReason != "" {
 					extra += " blocked=" + oneLine(t.BlockedReason)
+				}
+				if t.ExclusiveReason != "" && t.Status != "committed" {
+					extra += " exclusive=" + oneLine(t.ExclusiveReason)
 				}
 				if t.Worktree != "" && t.Status != "committed" {
 					extra += " worktree=" + t.Worktree

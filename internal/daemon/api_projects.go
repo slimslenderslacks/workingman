@@ -101,6 +101,7 @@ type ProjectSummary struct {
 	CronMaxRuns int               `json:"cron_max_runs,omitempty"`
 	CronRuns    int               `json:"cron_runs,omitempty"`
 	MaxParallel int               `json:"max_parallel_tasks"`
+	Parallelism string            `json:"parallelism,omitempty"`
 	Verify      string            `json:"verify,omitempty"`
 	PullReqs    []APIPullRequest  `json:"pull_requests"`
 	TaskCounts  map[string]int    `json:"task_counts"`
@@ -220,6 +221,7 @@ func (m *apiModel) summary(p *ProjectSnapshot) ProjectSummary {
 		Cron:        p.Cron,
 		CronActive:  p.CronActive,
 		MaxParallel: p.MaxParallelTasks,
+		Parallelism: p.Parallelism,
 		PullReqs:    []APIPullRequest{},
 		TaskCounts:  p.TaskCounts,
 		TaskTotal:   p.TaskTotal,
@@ -414,31 +416,34 @@ type TaskOutput struct {
 // TaskResource is a task (§A.1.2): the task file merged with the snapshot's
 // derived fields.
 type TaskResource struct {
-	Project       string           `json:"project"`
-	Name          string           `json:"name"`
-	Seed          bool             `json:"seed,omitempty"`
-	Path          string           `json:"path"`
-	ETag          string           `json:"etag,omitempty"`
-	Status        string           `json:"status"`
-	Attempts      int              `json:"attempts"`
-	FailureReason string           `json:"failure_reason"`
-	BlockedReason string           `json:"blocked_reason"`
-	Description   string           `json:"description"`
-	DependsOn     []string         `json:"depends_on"`
-	Touches       *[]string        `json:"touches"`
-	Areas         []string         `json:"areas"`
-	Exclusive     bool             `json:"exclusive"`
-	Capabilities  TaskCapabilities `json:"capabilities"`
-	Source        *APITaskSource   `json:"source"`
-	Worktree      string           `json:"worktree,omitempty"`
-	TaskBranch    string           `json:"task_branch,omitempty"`
-	Base          []RepoCommit     `json:"base"`
-	SucceededAt   *time.Time       `json:"succeeded_at"`
-	CompletedAt   *time.Time       `json:"completed_at"`
-	QueuePosition int              `json:"queue_position"`
-	WaitingOn     []string         `json:"waiting_on"`
-	Integration   *APIIntegration  `json:"integration"`
-	Output        TaskOutput       `json:"output"`
+	Project       string    `json:"project"`
+	Name          string    `json:"name"`
+	Seed          bool      `json:"seed,omitempty"`
+	Path          string    `json:"path"`
+	ETag          string    `json:"etag,omitempty"`
+	Status        string    `json:"status"`
+	Attempts      int       `json:"attempts"`
+	FailureReason string    `json:"failure_reason"`
+	BlockedReason string    `json:"blocked_reason"`
+	Description   string    `json:"description"`
+	DependsOn     []string  `json:"depends_on"`
+	Touches       *[]string `json:"touches"`
+	Areas         []string  `json:"areas"`
+	Exclusive     bool      `json:"exclusive"`
+	// ExclusiveReason is the snapshot's exclusive_reason: why scheduling
+	// runs the task alone, "" when it need not.
+	ExclusiveReason string           `json:"exclusive_reason,omitempty"`
+	Capabilities    TaskCapabilities `json:"capabilities"`
+	Source          *APITaskSource   `json:"source"`
+	Worktree        string           `json:"worktree,omitempty"`
+	TaskBranch      string           `json:"task_branch,omitempty"`
+	Base            []RepoCommit     `json:"base"`
+	SucceededAt     *time.Time       `json:"succeeded_at"`
+	CompletedAt     *time.Time       `json:"completed_at"`
+	QueuePosition   int              `json:"queue_position"`
+	WaitingOn       []string         `json:"waiting_on"`
+	Integration     *APIIntegration  `json:"integration"`
+	Output          TaskOutput       `json:"output"`
 	// Session is the id of a live session working on the task, and Sandbox
 	// its sandbox, or the name a task sandbox would get (so a retained one
 	// can be found).
@@ -453,25 +458,26 @@ type TaskResource struct {
 // task builds one task resource from its snapshot entry and its file.
 func (m *apiModel) task(p *ProjectSnapshot, ts TaskSnapshot) TaskResource {
 	r := TaskResource{
-		Project:       m.id(*p),
-		Name:          ts.Name,
-		Path:          ts.path,
-		Status:        ts.Status,
-		Attempts:      ts.Attempts,
-		FailureReason: ts.FailureReason,
-		BlockedReason: ts.BlockedReason,
-		DependsOn:     cloneOrEmpty(ts.DependsOn),
-		Areas:         cloneOrEmpty(ts.Areas),
-		Exclusive:     ts.Exclusive,
-		Worktree:      ts.Worktree,
-		TaskBranch:    ts.TaskBranch,
-		Base:          append([]RepoCommit{}, ts.Base...),
-		SucceededAt:   utcTime(ts.SucceededAt),
-		CompletedAt:   utcTime(ts.CompletedAt),
-		QueuePosition: ts.QueuePosition,
-		WaitingOn:     cloneOrEmpty(ts.WaitingOn),
-		Capabilities:  TaskCapabilities{Model: task.ModelDefault, Harness: task.HarnessDefault, StaticMCPs: []string{}, Policies: []APIPolicyRule{}},
-		Output:        TaskOutput{Commits: []RepoCommit{}, CreatedFiles: []string{}, TouchesActual: []string{}},
+		Project:         m.id(*p),
+		Name:            ts.Name,
+		Path:            ts.path,
+		Status:          ts.Status,
+		Attempts:        ts.Attempts,
+		FailureReason:   ts.FailureReason,
+		BlockedReason:   ts.BlockedReason,
+		DependsOn:       cloneOrEmpty(ts.DependsOn),
+		Areas:           cloneOrEmpty(ts.Areas),
+		Exclusive:       ts.Exclusive,
+		ExclusiveReason: ts.ExclusiveReason,
+		Worktree:        ts.Worktree,
+		TaskBranch:      ts.TaskBranch,
+		Base:            append([]RepoCommit{}, ts.Base...),
+		SucceededAt:     utcTime(ts.SucceededAt),
+		CompletedAt:     utcTime(ts.CompletedAt),
+		QueuePosition:   ts.QueuePosition,
+		WaitingOn:       cloneOrEmpty(ts.WaitingOn),
+		Capabilities:    TaskCapabilities{Model: task.ModelDefault, Harness: task.HarnessDefault, StaticMCPs: []string{}, Policies: []APIPolicyRule{}},
+		Output:          TaskOutput{Commits: []RepoCommit{}, CreatedFiles: []string{}, TouchesActual: []string{}},
 	}
 	if ts.Touches != nil {
 		t := append([]string{}, (*ts.Touches)...)
@@ -584,10 +590,12 @@ func (s apiSource) Task(_ context.Context, id, name string) (any, error) {
 
 // GraphNode is one task in a project graph.
 type GraphNode struct {
-	Name          string `json:"name"`
-	Status        string `json:"status"`
-	Exclusive     bool   `json:"exclusive"`
-	QueuePosition int    `json:"queue_position,omitempty"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	Exclusive bool   `json:"exclusive"`
+	// ExclusiveReason is the task's exclusive_reason (TaskResource).
+	ExclusiveReason string `json:"exclusive_reason,omitempty"`
+	QueuePosition   int    `json:"queue_position,omitempty"`
 }
 
 // GraphEdge is a dependency: To depends on From.
@@ -631,7 +639,7 @@ func (s apiSource) Graph(_ context.Context, id string) (any, error) {
 		g.Deferred = p.Live.Deferred
 	}
 	for _, t := range p.Tasks {
-		g.Nodes = append(g.Nodes, GraphNode{Name: t.Name, Status: t.Status, Exclusive: t.Exclusive, QueuePosition: t.QueuePosition})
+		g.Nodes = append(g.Nodes, GraphNode{Name: t.Name, Status: t.Status, Exclusive: t.Exclusive, ExclusiveReason: t.ExclusiveReason, QueuePosition: t.QueuePosition})
 		for _, dep := range t.DependsOn {
 			g.Edges = append(g.Edges, GraphEdge{From: dep, To: t.Name})
 		}

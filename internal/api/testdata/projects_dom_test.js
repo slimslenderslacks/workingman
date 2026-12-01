@@ -30,10 +30,11 @@ const tasks = [
   t("api-read-endpoints", "success", { depends_on: ["control-package"], queue_position: 1, succeeded_at: "2026-11-25T09:20:00Z" }),
   t("auth-token", "failed", { attempts: 1, failure_reason: "go test failed" }),
   t("session-relay", "running", { depends_on: ["control-package"], session: "task-session-relay" }),
-  t("browser-login", "ready", { depends_on: ["auth-token"] }),
+  t("browser-login", "ready", { depends_on: ["auth-token"], exclusive: true, exclusive_reason: "no touches or areas hints" }),
 ];
 const project = {
   id: "p_0.gui-api", work_stream: "gui-api", status: "working", branch: "gui-api", max_parallel_tasks: 2, verify: "go build ./...",
+  parallelism: "max_parallel_tasks=2: 1 pending task is exclusive and runs alone",
   repos: [{ org: "slimslenderslacks", name: "workingman" }],
   flags: { watching_pr: false }, commit_queue: ["api-read-endpoints"],
   task_counts: { committed: 1, success: 1, running: 1, ready: 1, failed: 1, blocked: 0 }, task_total: 5,
@@ -87,6 +88,7 @@ const send = (ev) => page.es.source.send(ev);
   // Header and the disabled actions with their TUI commands.
   assert.match(text, /gui-api/);
   assert.match(text, /max_parallel_tasks 2/);
+  assert.match(text, /parallelism max_parallel_tasks=2: 1 pending task is exclusive and runs alone/);
   const buttons = writeButtons(main);
   assert.ok(buttons.length >= 8, "buttons: " + buttons.length);
   for (const b of buttons) {

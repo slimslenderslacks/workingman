@@ -100,6 +100,10 @@ type ProjectView struct {
 	// MaxParallel is the project's effective task limit
 	// (project.Project.MaxParallel): 1 unless max_parallel_tasks raises it.
 	MaxParallel int
+	// Parallelism is taskgraph.ParallelismNote for the project: how many
+	// tasks may run at once and why it may be fewer, for the detail pane's
+	// hint when ready tasks wait. Empty when project.yaml does not load.
+	Parallelism string
 	// CommitQueue names the tasks waiting to be integrated onto the shared
 	// branch, head first (taskgraph.Queued); each one's TaskView.QueuePos is
 	// its place here.
@@ -172,6 +176,10 @@ type TaskView struct {
 	// Exclusive is task.Task.Exclusive: the task declares no independence
 	// hints, so it never runs beside another task.
 	Exclusive bool
+	// ExclusiveReason is taskgraph.ExclusiveReason: why scheduling runs the
+	// task alone ("no touches or areas hints", or an invalid hint), "" when
+	// it need not.
+	ExclusiveReason string
 }
 
 // TaskIntegration is the part of a task's `integration:` block the Tasks pane
@@ -345,8 +353,24 @@ func loadProjectView(path string) (ProjectView, bool) {
 		Hidden:        pr.Hide,
 		BlockedReason: pr.BlockedReason,
 		MaxParallel:   pr.MaxParallel(),
+		Parallelism:   parallelismNote(pr.MaxParallelTasks, tasks),
 		CommitQueue:   queue,
 	}, true
+}
+
+// parallelismNote is taskgraph.ParallelismNote over the task views.
+func parallelismNote(configured int, tasks []TaskView) string {
+	pending, exclusive := 0, 0
+	for _, t := range tasks {
+		if t.Status == task.StatusCommitted {
+			continue
+		}
+		pending++
+		if t.ExclusiveReason != "" {
+			exclusive++
+		}
+	}
+	return taskgraph.ParallelismNoteCounts(configured, pending, exclusive)
 }
 
 // tasksFor reads a project's tasks/ directory and returns the per-status
@@ -402,20 +426,21 @@ func tasksFor(tasksDir string) (map[task.Status]int, []TaskView, []string) {
 			createdAt = birthTime(info)
 		}
 		tasks = append(tasks, TaskView{
-			Name:        name,
-			Model:       t.DisplayModel(),
-			Harness:     t.DisplayHarness(),
-			StaticMCPs:  append([]string(nil), t.StaticMCPs...),
-			Policies:    append([]policy.Rule(nil), t.Policies...),
-			Status:      t.Status,
-			Path:        t.Path,
-			CompletedAt: completedAt,
-			DependsOn:   append([]string(nil), t.DependsOn...),
-			Commits:     append([]task.Commit(nil), t.Commits...),
-			CreatedAt:   createdAt,
-			Attempts:    t.Attempts,
-			Worktree:    t.Worktree,
-			Exclusive:   t.Exclusive(),
+			Name:            name,
+			Model:           t.DisplayModel(),
+			Harness:         t.DisplayHarness(),
+			StaticMCPs:      append([]string(nil), t.StaticMCPs...),
+			Policies:        append([]policy.Rule(nil), t.Policies...),
+			Status:          t.Status,
+			Path:            t.Path,
+			CompletedAt:     completedAt,
+			DependsOn:       append([]string(nil), t.DependsOn...),
+			Commits:         append([]task.Commit(nil), t.Commits...),
+			CreatedAt:       createdAt,
+			Attempts:        t.Attempts,
+			Worktree:        t.Worktree,
+			Exclusive:       t.Exclusive(),
+			ExclusiveReason: taskgraph.ExclusiveReason(t),
 		})
 		v := &tasks[len(tasks)-1]
 		if t.SucceededAt != nil {
@@ -628,7 +653,7 @@ func projectViewEqual(a, b ProjectView) bool {
 		a.Archive != b.Archive || a.CronActive != b.CronActive ||
 		a.Cron != b.Cron || a.WatchingPR != b.WatchingPR ||
 		a.Hidden != b.Hidden || a.BlockedReason != b.BlockedReason ||
-		a.MaxParallel != b.MaxParallel || !slices.Equal(a.CommitQueue, b.CommitQueue) ||
+		a.MaxParallel != b.MaxParallel || a.Parallelism != b.Parallelism || !slices.Equal(a.CommitQueue, b.CommitQueue) ||
 		!a.LastUpdate.Equal(b.LastUpdate) {
 		return false
 	}
@@ -683,6 +708,7 @@ func taskViewEqual(a, b TaskView) bool {
 	if a.Name != b.Name || a.Model != b.Model || a.Harness != b.Harness || a.Status != b.Status || a.Path != b.Path ||
 		!a.CompletedAt.Equal(b.CompletedAt) || a.Attempts != b.Attempts || !a.SucceededAt.Equal(b.SucceededAt) ||
 		a.Worktree != b.Worktree || a.QueuePos != b.QueuePos || a.Exclusive != b.Exclusive ||
+		a.ExclusiveReason != b.ExclusiveReason ||
 		!slices.Equal(a.WaitingOn, b.WaitingOn) || !a.Integration.equal(b.Integration) {
 		return false
 	}

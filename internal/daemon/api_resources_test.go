@@ -25,6 +25,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/scheduler"
 	"github.com/slimslenderslacks/work/internal/session"
 	"github.com/slimslenderslacks/work/internal/task"
+	"github.com/slimslenderslacks/work/internal/taskgraph"
 )
 
 // apiFixture is a daemon over writeFixtureRoot plus what the resource
@@ -338,6 +339,9 @@ func TestAPITasks(t *testing.T) {
 	}
 	if b.Session != "task-alpha-build" || b.Sandbox != "alpha-build" || b.CommitSandbox != "alpha-build-commit" {
 		t.Errorf("back-links = %q %q %q", b.Session, b.Sandbox, b.CommitSandbox)
+	}
+	if b.ExclusiveReason != "" || l.Items[1].ExclusiveReason != taskgraph.ExclusiveNoHints {
+		t.Errorf("exclusive_reason = %q, %q", b.ExclusiveReason, l.Items[1].ExclusiveReason)
 	}
 	if s := l.Items[1]; s.Name != "ship" || !s.Exclusive || s.Sandbox != "alpha-ship" || s.Session != "" || s.Capabilities.StaticMCPs == nil {
 		t.Errorf("ship = %+v", s)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/task"
+	"github.com/slimslenderslacks/work/internal/taskgraph"
 )
 
 // writePipelineTasks saves a project's tasks at each stage of the integration
@@ -260,5 +261,53 @@ func TestSessionCommandOpensTaskSession(t *testing.T) {
 	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if msg, ok := cmd().(interactiveLaunchedMsg); !ok || msg.kind != "session" || len(fake.sessionCalls) != 1 {
 		t.Errorf("legacy task: launched = %+v, session calls = %v", msg, fake.sessionCalls)
+	}
+}
+
+// tasksFor fills ExclusiveReason and loadProjectView the parallelism note;
+// the detail pane says why ready tasks wait when only scheduling holds them.
+func TestExclusiveReasonAndWaitHint(t *testing.T) {
+	dir := t.TempDir()
+	_, views, _ := tasksFor(writePipelineTasks(t, dir))
+	got := viewsByName(views)
+	if r := got["legacy"].ExclusiveReason; r != taskgraph.ExclusiveNoHints {
+		t.Errorf("legacy ExclusiveReason = %q", r)
+	}
+	if r := got["head"].ExclusiveReason; r != "" {
+		t.Errorf("hinted task ExclusiveReason = %q", r)
+	}
+
+	serial := []TaskView{
+		{Name: "a", Status: task.StatusRunning, ExclusiveReason: taskgraph.ExclusiveNoHints},
+		{Name: "b", Status: task.StatusReady, ExclusiveReason: taskgraph.ExclusiveNoHints},
+		{Name: "c", Status: task.StatusReady, ExclusiveReason: taskgraph.ExclusiveNoHints},
+		{Name: "d", Status: task.StatusReady, DependsOn: []string{"a"}},
+	}
+	v := ProjectView{Tasks: serial, MaxParallel: 1, Parallelism: parallelismNote(0, serial)}
+	if h := renderProjectDetailWaitHint(v, 200); !strings.Contains(h, "2 ready, waiting: max_parallel_tasks=1 (default): tasks run one at a time") {
+		t.Errorf("serial wait hint = %q", h)
+	}
+	v.MaxParallel, v.Parallelism = 3, parallelismNote(3, serial)
+	if h := renderProjectDetailWaitHint(v, 200); !strings.Contains(h, "2 ready, waiting: exclusive tasks (no touches or areas hints) run alone") {
+		t.Errorf("exclusive wait hint = %q", h)
+	}
+	if h := renderProjectDetailWaitHint(ProjectView{Tasks: serial[1:3], MaxParallel: 1}, 200); h != "" {
+		t.Errorf("nothing in flight, yet a wait hint: %q", h)
+	}
+
+	bad := TaskView{Name: "bad", Status: task.StatusReady, ExclusiveReason: taskgraph.ExclusiveInvalidHint + `areas tag "X" is not kebab-case`}
+	if h := taskRowHint(bad, ""); h != `exclusive: invalid hint: areas tag "X" is not kebab-case` {
+		t.Errorf("invalid hint row = %q", h)
+	}
+	if h := taskRowHint(serial[1], ""); h != "" {
+		t.Errorf("no-hints row hint = %q", h)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "project.yaml"), []byte("description: x\nstatus: working\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pv, _ := loadProjectView(filepath.Join(dir, "project.yaml"))
+	if pv.Parallelism != "max_parallel_tasks=1 (default): tasks run one at a time" {
+		t.Errorf("project view parallelism = %q", pv.Parallelism)
 	}
 }

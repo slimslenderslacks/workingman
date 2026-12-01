@@ -1779,6 +1779,7 @@ shape: `sessions[].key` gains new markers. That is covered below.
 |---|---|
 | `touches`, `areas` | as on disk. `touches` is omitted when absent and `[]` when empty, keeping the H1 distinction. |
 | `exclusive` | `t.Exclusive()`; lets a reader see why tasks didn't run together |
+| `exclusive_reason` | `taskgraph.ExclusiveReason(t)`: `no touches or areas hints`, or `invalid hint: …`; omitted when not exclusive. The project's `parallelism` note (`taskgraph.ParallelismNote`) says the same at project level, e.g. `max_parallel_tasks=1 (default)` |
 | `worktree`, `task_branch` | when set |
 | `base` | `[{repo, hash}]` when set |
 | `succeeded_at`, `completed_at` | RFC3339. `completed_at` is already on disk but missing from the snapshot today. |
