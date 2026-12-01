@@ -3,6 +3,7 @@ package project
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -516,6 +517,28 @@ func Load(path string) (*Project, error) {
 	return Parse(path, data)
 }
 
+// LoadStamped is Load that also returns the FileInfo of the version it read,
+// taken from the open file, so it describes those bytes even if the file is
+// replaced meanwhile. The FileInfo is set whenever the file could be opened,
+// a parse error included.
+func LoadStamped(path string) (*Project, fs.FileInfo, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, fi, err
+	}
+	p, err := Parse(path, data)
+	return p, fi, err
+}
+
 // Parse is Load for a file already read: it parses data as the project file
 // at path (path only labels a parse error).
 func Parse(path string, data []byte) (*Project, error) {
@@ -594,14 +617,49 @@ func UpdateIf(path string, by Writer, check func(data []byte) error, fn func(*Pr
 	return saveLocked(path, p, by)
 }
 
+// Rewrite is Update for a writer that must know which version of the file it
+// replaces, and that picks the Writer from it. Under the write lock it reads
+// path and calls fn with the project and the FileInfo of the version read
+// (see LoadStamped). With a non-nil fallback, a file that can't be read or
+// parsed gives fn a copy of fallback and a nil FileInfo instead of an error.
+// fn changes the project and returns the Writer to save it as, or "" to save
+// nothing. Rewrite returns the FileInfo of the version it saved, nil when it
+// saved nothing.
+func Rewrite(path string, fallback *Project, fn func(p *Project, read fs.FileInfo) Writer) (fs.FileInfo, error) {
+	defer pathlock.Lock(path)()
+	p, read, err := LoadStamped(path)
+	if err != nil {
+		if fallback == nil {
+			return nil, err
+		}
+		cp := *fallback
+		p, read = &cp, nil
+	}
+	by := fn(p, read)
+	if by == "" {
+		return nil, nil
+	}
+	if !by.Valid() {
+		return nil, fmt.Errorf("invalid writer %q", by)
+	}
+	return saveStamped(path, p, by)
+}
+
 // saveLocked is SaveAs for a caller that already holds the write lock for
 // path and has validated by.
 func saveLocked(path string, p *Project, by Writer) error {
+	_, err := saveStamped(path, p, by)
+	return err
+}
+
+// saveStamped is saveLocked that also returns the FileInfo of the file it
+// wrote.
+func saveStamped(path string, p *Project, by Writer) (fs.FileInfo, error) {
 	out := *p
 	out.UpdatedBy = by
 	data, err := yaml.Marshal(&out)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	return writeFileAtomic(path, data, 0o644)
 }
@@ -610,11 +668,13 @@ func saveLocked(path string, p *Project, by Writer) error {
 // directory plus a rename. os.WriteFile truncates the target before writing, so
 // a daemon watching the file with fsnotify can observe it empty — and an empty
 // project file is "unpopulated", which dispatches a project agent. With a
-// rename, readers only ever see the old or the complete new content.
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+// rename, readers only ever see the old or the complete new content. It
+// returns the FileInfo of the file written, taken just before the rename,
+// which changes neither its inode, size nor mtime.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) (fs.FileInfo, error) {
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	tmpName := tmp.Name()
 	_, err = tmp.Write(data)
@@ -624,13 +684,18 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err == nil {
 		err = os.Chmod(tmpName, perm)
 	}
+	var fi fs.FileInfo
+	if err == nil {
+		fi, err = os.Stat(tmpName)
+	}
 	if err == nil {
 		err = os.Rename(tmpName, path)
 	}
 	if err != nil {
 		_ = os.Remove(tmpName)
+		return nil, err
 	}
-	return err
+	return fi, nil
 }
 
 // MigrateLegacy renames every LegacyFileName under root to FileName in the

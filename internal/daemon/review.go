@@ -78,10 +78,12 @@ func (d *Daemon) transitionProjectComplete(projectPath string, p *project.Projec
 // poll interval. Unlike transitionProjectIdle it deliberately leaves the
 // #review poll armed rather than unregistering it.
 func (d *Daemon) transitionProjectIdleWatching(projectPath string, p *project.Project) {
-	updated := *p
-	updated.Status = project.StatusIdle
-	if err := project.Save(projectPath, &updated); err != nil {
+	updated, err := d.setStatus(projectPath, p, project.StatusIdle, nil)
+	if err != nil {
 		d.audit.Log("project_save_error", "path", projectPath, "err", err.Error())
+		return
+	}
+	if updated == nil {
 		return
 	}
 	d.audit.Log("project_idle_watching", "path", projectPath, "review", fmt.Sprintf("%t", updated.Review))
@@ -213,12 +215,17 @@ func (d *Daemon) onReviewPoll(projectPath string) {
 // makes the dispatch a dedup no-op (dispatchReviewAgent checks projectBusy), which
 // is the right outcome — the kick is already being served.
 func (d *Daemon) forceReviewNow(projectPath string, p *project.Project) {
-	cleared := *p
-	cleared.ReviewNow = false
-	if err := project.Save(projectPath, &cleared); err != nil {
+	cleared, err := d.updateProject(projectPath, p, func(cur *project.Project) bool {
+		if !cur.ReviewNow {
+			return false
+		}
+		cur.ReviewNow = false
+		return true
+	})
+	if err != nil {
 		d.audit.Log("project_save_error", "path", projectPath, "err", err.Error())
-	} else {
-		p = &cleared
+	} else if cleared != nil {
+		p = cleared
 	}
 	d.resetReviewBackoff(projectPath)
 	d.rescheduleReviewPoll(projectPath, reviewPollSpecs[0])
@@ -681,14 +688,14 @@ func (d *Daemon) reposWithCommits(projectPath string, p *project.Project) ([]str
 // retrigger) and stops the PR poll. Like transitionProjectIdle it keeps a live
 // recurring cron registration but otherwise drops the project's schedules.
 func (d *Daemon) transitionProjectMerged(projectPath string, p *project.Project) {
-	updated := *p
-	updated.Status = project.StatusMerged
-	if err := project.Save(projectPath, &updated); err != nil {
+	if saved, err := d.setStatus(projectPath, p, project.StatusMerged, nil); err != nil {
 		d.audit.Log("project_save_error", "path", projectPath, "err", err.Error())
+		return
+	} else if saved == nil {
 		return
 	}
 	if d.scheduler != nil {
-		if updated.Cron == "" || updated.CronExpired() {
+		if p.Cron == "" || p.CronExpired() {
 			d.scheduler.Unregister(projectPath)
 		}
 		d.scheduler.Unregister(reviewPollKey(projectPath))

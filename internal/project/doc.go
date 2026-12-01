@@ -31,8 +31,10 @@
 //
 //   - [Project] — the parsed project.yaml: description, repos, branch, status,
 //     cron settings, request flags (Cleanup, Replan, ReviewNow) and the PRs
-//     being watched. [Load] reads one; [Save] and [SaveAs] write one;
-//     [Update] and [UpdateIf] do a locked read-modify-write.
+//     being watched. [Load] reads one ([LoadStamped] also says which
+//     version); [Save] and [SaveAs] write one; [Update], [UpdateIf] and
+//     [Rewrite] do a locked read-modify-write, [Rewrite] for a writer that
+//     must know which version it replaces.
 //   - [Status] — the project lifecycle (ready, working, blocked, idle,
 //     stopped, merged). The state machine is in state-machine.md.
 //   - [Writer] — who last wrote the file (agent or daemon); the daemon's

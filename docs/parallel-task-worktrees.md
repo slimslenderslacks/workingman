@@ -93,6 +93,14 @@ different, the code wins and the difference is noted. References are
   `updated_by` is `daemon`, which breaks write→event loops.
   `revisitProject` re-reads the file and skips that filter. Session-end
   callbacks, cron and the startup scan use it.
+- `internal/daemon/project_watch.go` covers the `project.yaml` events
+  fsnotify loses (on macOS, for good, once the file is replaced by a rename at
+  the wrong moment, issue #38): a poll delivers a version no event was queued
+  for, and the end of each task and commit session dispatches an agent write
+  that landed during it and is still unread. The daemon's own `project.yaml`
+  writes go through `updateProject`, which applies the change to the file as
+  it is on disk and keeps `updated_by: agent` on an agent write it has not
+  read yet, so the write is neither lost nor hidden from dispatch.
 - `internal/daemon/watcher.go:startupScan` walks every `project.yaml` with a
   fan-out of `startupScanConcurrency = 8` projects. For each one it calls
   `releaseOrphanedTasks` (§6) and then `revisitProject`.

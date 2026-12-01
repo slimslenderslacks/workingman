@@ -26,7 +26,9 @@
 // once (one by default), and integrates them one at a time through its
 // commit queue (docs/parallel-task-worktrees.md). The daemon writes project.yaml and task files
 // itself (status transitions) and ignores the fsnotify events its own writes
-// cause.
+// cause. It also polls each project.yaml, since fsnotify can lose its events
+// (on macOS, for good, once the file is replaced by a rename at the wrong
+// moment).
 //
 // Run as a launchd service (see `orch service install`) the daemon lives in the
 // background and gates itself on AC power; see the README.
@@ -41,6 +43,11 @@
 //     callback.
 //   - watcher.go: recursive watch setup, routing by file name, and the
 //     startup scan that re-evaluates every project.yaml already on disk.
+//   - project_watch.go: what the daemon knows of each project.yaml's
+//     versions, the poll that delivers the events fsnotify loses (or reads
+//     around one stuck in its chain), and updateProject, the daemon's
+//     read-modify-write that neither overwrites nor hides an agent's write it
+//     has not read yet.
 //   - dispatch.go: handleProject and dispatchProject, the per-status router
 //     (unpopulated → project agent, ready → planning, working → a scheduling
 //     pass, cleanup → archive), plus the planning, project and task agents,

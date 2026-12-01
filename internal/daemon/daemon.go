@@ -124,6 +124,23 @@ type Daemon struct {
 	dispatchMu     sync.Mutex
 	dispatchChains map[string]chan struct{}
 
+	// projectFilesMu guards what the daemon knows of each project.yaml, keyed
+	// by path, as the version stamps of project_watch.go: projectRead is the
+	// version it last read to dispatch or wrote as itself, projectQueued the
+	// one the file was at when its last event was queued, and projectStalled
+	// the version whose queued event the poll last dispatched around. The
+	// poll runs every projectPollEvery and gives a queued event
+	// projectStallAfter to be handled (<= 0: defaultProjectPollInterval,
+	// defaultProjectStallAfter). dropEvent, when set, discards the fsnotify
+	// events it returns true for, as if fsnotify had lost them (test hook).
+	projectFilesMu    sync.Mutex
+	projectRead       map[string]os.FileInfo
+	projectQueued     map[string]queuedVersion
+	projectStalled    map[string]os.FileInfo
+	projectPollEvery  time.Duration
+	projectStallAfter time.Duration
+	dropEvent         func(fsnotify.Event) bool
+
 	// handlers counts the asynchronous handlers still running (event
 	// dispatches, session-end callbacks), so shutdown can wait them out: one
 	// that outlived Run would keep writing to disk (a project save, an
@@ -179,11 +196,6 @@ type Daemon struct {
 	commitBusy   map[string]int
 	commitTask   map[string]string
 	verifyChecks map[string]*VerifyChecks
-
-	// blockMu serializes transitionProjectBlocked's read-modify-write of
-	// project.yaml, so two siblings blocking at once append their reasons
-	// rather than overwrite one another (X3).
-	blockMu sync.Mutex
 
 	// schedLocks holds one mutex per project (schedMu), held by schedule for
 	// its decide-and-reserve step so two passes running on different
@@ -393,6 +405,9 @@ func New(roots []string, a *audit.Logger, opts ...Option) (*Daemon, error) {
 		reviewFinger:       map[string]reviewBaseline{},
 		reviewBackoff:      map[string]int{},
 		dispatchChains:     map[string]chan struct{}{},
+		projectRead:        map[string]os.FileInfo{},
+		projectQueued:      map[string]queuedVersion{},
+		projectStalled:     map[string]os.FileInfo{},
 		commitBusy:         map[string]int{},
 		commitTask:         map[string]string{},
 		schedLocks:         map[string]*sync.Mutex{},
@@ -501,6 +516,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.startupScan()
 	d.launchSleepyHead()
 	go d.reapLoop(ctx)
+	go d.projectPollLoop(ctx)
 	// After the scan, so the first request sees the projects; the API never
 	// holds up the daemon. The event stream's first state is taken before
 	// the listener opens, so the first client gets a full replay.
@@ -521,6 +537,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		case ev, ok := <-d.watcher.Events:
 			if !ok {
 				return nil
+			}
+			if d.dropEvent != nil && d.dropEvent(ev) {
+				continue
 			}
 			// Ordering guarantee: events are dispatched concurrently across
 			// directories, but two events for the same directory (e.g. two
@@ -546,8 +565,15 @@ func (d *Daemon) Run(ctx context.Context) error {
 // previously-chained event for that same key to finish before it runs. Events
 // under different directories share no chain and so proceed in parallel.
 func (d *Daemon) dispatchEvent(ev fsnotify.Event) {
-	key := filepath.Dir(ev.Name)
+	if filepath.Base(ev.Name) == project.FileName && (ev.Op.Has(fsnotify.Write) || ev.Op.Has(fsnotify.Create)) {
+		d.noteProjectQueued(ev.Name)
+	}
+	d.chain(filepath.Dir(ev.Name), func() { d.handle(ev) })
+}
 
+// chain runs fn on a goroutine of its own, as a handler (beginHandler), once
+// everything chained before it under key has finished (see dispatchEvent).
+func (d *Daemon) chain(key string, fn func()) {
 	d.dispatchMu.Lock()
 	prev := d.dispatchChains[key]
 	done := make(chan struct{})
@@ -560,7 +586,7 @@ func (d *Daemon) dispatchEvent(ev fsnotify.Event) {
 			<-prev
 		}
 		if d.beginHandler() {
-			d.handle(ev)
+			fn()
 			d.handlers.Done()
 		}
 		// Drop the chain entry if nothing newer has queued behind us, so a

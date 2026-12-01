@@ -502,6 +502,7 @@ func (d *Daemon) startCommitAgent(projectPath string, p *project.Project, t *tas
 		d.afterCommitSession(projectPath, plan.TaskPath, p, startFailure, il, release)
 		release()
 		d.resumeDrainedCleanup(projectPath)
+		d.revisitIfUnread(projectPath)
 	})
 	if err != nil || !tracked {
 		release() // no session, so no afterCommitSession either
@@ -534,15 +535,15 @@ func (d *Daemon) startCommitAgent(projectPath string, p *project.Project, t *tas
 // finished one-shot — no cron, or a cron that has expired — still gets dropped
 // here.
 func (d *Daemon) transitionProjectIdle(projectPath string, p *project.Project) {
-	updated := *p
-	updated.Status = project.StatusIdle
-	if err := project.Save(projectPath, &updated); err != nil {
+	if saved, err := d.setStatus(projectPath, p, project.StatusIdle, nil); err != nil {
 		d.audit.Log("project_save_error", "path", projectPath, "err", err.Error())
+		return
+	} else if saved == nil {
 		return
 	}
 	if d.scheduler != nil {
-		if recurring := updated.Cron != "" && !updated.CronExpired(); recurring {
-			d.audit.Log("cron_kept_on_idle", "path", projectPath, "spec", updated.Cron)
+		if recurring := p.Cron != "" && !p.CronExpired(); recurring {
+			d.audit.Log("cron_kept_on_idle", "path", projectPath, "spec", p.Cron)
 		} else {
 			d.scheduler.Unregister(projectPath)
 		}
@@ -570,35 +571,37 @@ func (d *Daemon) transitionProjectIdle(projectPath string, p *project.Project) {
 // session's launch-time one, and writing it back would undo whatever changed
 // since (a `cleanup: true` request, a human's edit).
 func (d *Daemon) transitionProjectBlocked(projectPath string, p *project.Project, reason string) {
-	d.blockMu.Lock()
-	base := p
-	if cur, err := project.Load(projectPath); err == nil {
-		base = cur
+	var updated project.Project
+	already, appended := false, false
+	_, err := d.updateProject(projectPath, p, func(cur *project.Project) bool {
+		defer func() { updated = *cur }()
 		if cur.Status == project.StatusBlocked && cur.BlockedReason != "" {
-			updated := *cur
-			if cur.BlockedReason != reason && !strings.Contains(cur.BlockedReason, "; also: "+reason) {
-				updated.BlockedReason = cur.BlockedReason + "; also: " + reason
-				if err := project.Save(projectPath, &updated); err != nil {
-					d.audit.Log("project_save_error", "path", projectPath, "err", err.Error())
-				}
-				d.audit.Log("project_block_additional", "path", projectPath, "reason", reason)
+			already = true
+			if cur.BlockedReason == reason || strings.Contains(cur.BlockedReason, "; also: "+reason) {
+				return false
 			}
-			d.blockMu.Unlock()
-			// A wolf already running keeps its session (launchWolfAgent
-			// dedups); one is started only if none is.
-			d.launchWolfAgent(projectPath, &updated, updated.BlockedReason)
-			return
+			cur.BlockedReason += "; also: " + reason
+			appended = true
+			return true
 		}
-	}
-	updated := *base
-	updated.Status = project.StatusBlocked
-	updated.BlockedReason = reason
-	if err := project.Save(projectPath, &updated); err != nil {
+		cur.Status = project.StatusBlocked
+		cur.BlockedReason = reason
+		return true
+	})
+	if err != nil {
 		d.audit.Log("project_save_error", "path", projectPath, "err", err.Error())
 		// Even if we couldn't persist the block status, still launch wolf —
 		// the in-memory state is enough to drive the agent.
 	}
-	d.blockMu.Unlock()
+	if already {
+		if appended {
+			d.audit.Log("project_block_additional", "path", projectPath, "reason", reason)
+		}
+		// A wolf already running keeps its session (launchWolfAgent
+		// dedups); one is started only if none is.
+		d.launchWolfAgent(projectPath, &updated, updated.BlockedReason)
+		return
+	}
 	d.audit.Log("project_blocked", "path", projectPath, "reason", reason)
 	// A blocked project needs a human via the wolf, not a background PR poll —
 	// stop polling until the block is resolved (the resolving agent's status
@@ -842,9 +845,13 @@ func (d *Daemon) afterArchiveSession(projectPath string, waitErr error) {
 		d.audit.Log("archive_incomplete", "path", projectPath, "reason", reason)
 	}
 	if p.Cleanup {
-		cleared := *p
-		cleared.Cleanup = false
-		if err := project.Save(projectPath, &cleared); err != nil {
+		if _, err := d.updateProject(projectPath, p, func(cur *project.Project) bool {
+			if !cur.Cleanup {
+				return false
+			}
+			cur.Cleanup = false
+			return true
+		}); err != nil {
 			d.audit.Log("project_save_error", "path", projectPath, "err", err.Error())
 			return
 		}

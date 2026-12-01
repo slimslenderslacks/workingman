@@ -1,0 +1,363 @@
+package daemon
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
+	"github.com/slimslenderslacks/work/internal/agent"
+	"github.com/slimslenderslacks/work/internal/audit"
+	"github.com/slimslenderslacks/work/internal/control"
+	"github.com/slimslenderslacks/work/internal/project"
+	"github.com/slimslenderslacks/work/internal/task"
+)
+
+// The tests in this file reproduce issue #38: a `:wolf` written to
+// project.yaml while a commit agent was integrating a task was never acted
+// on, and from then on no write to that project.yaml was, while its task
+// files still were. On macOS kqueue loses a file's events once the file is
+// replaced by a rename at the wrong moment; dropEvent stands in for that.
+
+// withDroppedProjectEvents makes the daemon discard every fsnotify event for
+// a project.yaml while *drop is set, as kqueue does once it has lost the file.
+func withDroppedProjectEvents(drop *atomic.Bool) Option {
+	return func(d *Daemon) {
+		d.dropEvent = func(ev fsnotify.Event) bool {
+			return drop.Load() && filepath.Base(ev.Name) == project.FileName
+		}
+	}
+}
+
+// withProjectPoll sets the project.yaml poll's interval and stall bound.
+func withProjectPoll(every, stallAfter time.Duration) Option {
+	return func(d *Daemon) {
+		d.projectPollEvery = every
+		d.projectStallAfter = stallAfter
+	}
+}
+
+// writeProjectAtomic replaces project.yaml the way the workingman agent and
+// editors do: the whole file to a temp file beside it, then mv over it.
+func writeProjectAtomic(t *testing.T, path string, edit func(*project.Project)) {
+	t.Helper()
+	p, err := project.Load(path)
+	if err != nil {
+		t.Fatalf("load %s: %v", path, err)
+	}
+	edit(p)
+	tmp := filepath.Join(t.TempDir(), "project.yaml.tmp")
+	if err := project.SaveAs(tmp, p, project.WriterAgent); err != nil {
+		t.Fatalf("write temp: %v", err)
+	}
+	data, err := os.ReadFile(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged := path + ".tmp"
+	if err := os.WriteFile(staged, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(staged, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// linesAfter returns the audit lines logged after the first line containing
+// marker ("" when marker never appears).
+func linesAfter(snap, marker string) string {
+	i := strings.Index(snap, marker)
+	if i < 0 {
+		return ""
+	}
+	return snap[i:]
+}
+
+// TestWolfSummonedDuringIntegrationIsDispatchedWhenItEnds: `:wolf` lands while
+// a commit agent integrates a task and its event is lost. The end of the
+// commit session finds the unread agent write and dispatches it: the wolf
+// starts once the integration has succeeded, with no poll involved.
+func TestWolfSummonedDuringIntegrationIsDispatchedWhenItEnds(t *testing.T) {
+	e := newWtEnv(t)
+	var drop atomic.Bool
+	// The poll is out of the picture: only the session end can recover.
+	e.opts = []Option{withDroppedProjectEvents(&drop), withProjectPoll(time.Hour, time.Hour)}
+	for _, n := range []string{"w1", "w2"} {
+		mustSaveTask(t, e.taskPath(n), &task.Task{Name: n, Status: task.StatusReady})
+	}
+	gate := filepath.Join(t.TempDir(), "gate")
+	e.byTask = func(kind agent.Kind, name string) string {
+		if kind == agent.TaskAgent {
+			return fmt.Sprintf("echo %s > gateway/%s.txt\n", name, name) + setStatus(e.taskPath(name), "success")
+		}
+		wait := ""
+		if name == "w1" {
+			wait = fmt.Sprintf("while [ ! -f %q ]; do sleep 0.05; done\n", gate)
+		}
+		return wait + e.commitWorktreeScript(name)
+	}
+	e.script(agent.WolfAgent, "sleep 60\n")
+	e.start()
+	pp := e.saveProject()
+	e.wait("integration_started")
+
+	drop.Store(true)
+	if _, err := control.SummonWolf(pp); err != nil {
+		t.Fatalf("SummonWolf: %v", err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if strings.Contains(e.buf.String(), "wolf_dispatch") {
+		t.Fatalf("wolf dispatched although its event was dropped:\n%s", e.buf.String())
+	}
+	if err := os.WriteFile(gate, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap := e.wait("wolf_dispatch")
+
+	after := linesAfter(snap, "integration_succeeded")
+	for _, want := range []string{"project_event_recovered", "status=blocked writer=agent", "wolf_dispatch", control.SummonReason} {
+		if !strings.Contains(after, want) {
+			t.Errorf("after integration_succeeded the audit lacks %q:\n%s", want, snap)
+		}
+	}
+	p, err := project.Load(pp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Status != project.StatusBlocked || p.BlockedReason != control.SummonReason {
+		t.Errorf("project = %s %q, want the :wolf block kept", p.Status, p.BlockedReason)
+	}
+	if strings.Contains(snap, "task_running task=w2") {
+		t.Errorf("w2 started on a blocked project:\n%s", snap)
+	}
+}
+
+// TestProjectWritesAfterIntegrationAreSeenWhenEventsAreLost is the rest of
+// issue #38: after the integration, every write to project.yaml (tmp + mv,
+// updated_by: agent) lost its event. The poll delivers each one: the
+// project_updated writer=agent, then a scheduling pass that starts the tasks
+// the new max_parallel_tasks allows.
+func TestProjectWritesAfterIntegrationAreSeenWhenEventsAreLost(t *testing.T) {
+	e := newWtEnv(t)
+	var drop atomic.Bool
+	e.opts = []Option{withDroppedProjectEvents(&drop), withProjectPoll(100*time.Millisecond, time.Hour)}
+	for _, n := range []string{"w1", "w2", "w3"} {
+		// Disjoint hints, so the tasks may run side by side.
+		touches := []string{"gateway/" + n + ".txt"}
+		mustSaveTask(t, e.taskPath(n), &task.Task{Name: n, Status: task.StatusReady, Touches: &touches})
+	}
+	gate := filepath.Join(t.TempDir(), "gate")
+	release := filepath.Join(t.TempDir(), "release")
+	e.byTask = func(kind agent.Kind, name string) string {
+		if kind == agent.TaskAgent {
+			hold := ""
+			if name != "w1" {
+				// Held until the test has seen both running at once.
+				hold = fmt.Sprintf("while [ ! -f %q ]; do sleep 0.05; done\n", release)
+			}
+			return hold + fmt.Sprintf("echo %s > gateway/%s.txt\n", name, name) + setStatus(e.taskPath(name), "success")
+		}
+		wait := ""
+		if name == "w1" {
+			wait = fmt.Sprintf("while [ ! -f %q ]; do sleep 0.05; done\n", gate)
+		}
+		// w2 and w3 run side by side, so the second to land must rebase.
+		return wait + e.integrateScript(name, integrateOpts{})
+	}
+	e.script(agent.WolfAgent, "sleep 60\n")
+	e.start()
+	pp := e.saveProject()
+	e.wait("integration_started")
+
+	drop.Store(true)
+	if _, err := control.SummonWolf(pp); err != nil {
+		t.Fatalf("SummonWolf: %v", err)
+	}
+	if err := os.WriteFile(gate, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.wait("wolf_dispatch")
+	e.wait("integration_succeeded")
+
+	// The workingman agent unblocks the project and raises its limit.
+	mark := len(e.buf.String())
+	writeProjectAtomic(t, pp, func(p *project.Project) {
+		p.Status = project.StatusWorking
+		p.BlockedReason = ""
+		p.MaxParallelTasks = 10
+	})
+	// Both start, and run side by side (each holds until release): the new
+	// limit was read.
+	if ok, snap := waitForCount(t, e.buf, "session_started kind=task", 3, 15*time.Second); !ok {
+		t.Fatalf("w2 and w3 never both started after the unblock:\n%s", snap)
+	}
+	snap := e.buf.String()[mark:]
+	for _, want := range []string{"project_event_missed", "status=working writer=agent", "task_running task=w2", "task_running task=w3"} {
+		if !strings.Contains(snap, want) {
+			t.Errorf("after the unblock the audit lacks %q:\n%s", want, snap)
+		}
+	}
+
+	// A further write, events still lost, is seen too.
+	mark = len(e.buf.String())
+	writeProjectAtomic(t, pp, func(p *project.Project) { p.Description = "edited again" })
+	if ok, _ := waitForCount(t, e.buf, "project_event_missed", 2, 5*time.Second); !ok || !strings.Contains(e.buf.String()[mark:], "status=working writer=agent") {
+		t.Errorf("the second write was not dispatched:\n%s", e.buf.String()[mark:])
+	}
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.wait("project_idle")
+}
+
+// projectWatchDaemon is a daemon that observes only (no runner, no Run) for
+// the unit tests of the project.yaml bookkeeping.
+func projectWatchDaemon(t *testing.T) (*Daemon, *safeBuf, string) {
+	t.Helper()
+	root := t.TempDir()
+	buf := &safeBuf{}
+	d, err := newDaemon(t, []string{root}, audit.New(buf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.ctx = t.Context()
+	return d, buf, filepath.Join(root, project.FileName)
+}
+
+// TestDaemonTransitionDoesNotClobberUnreadAgentWrite: the daemon moves a
+// project on from the copy it read (working → idle, as the end of an
+// integration does), but an agent has blocked it since, unseen. The
+// transition must leave the block alone.
+func TestDaemonTransitionDoesNotClobberUnreadAgentWrite(t *testing.T) {
+	d, buf, pp := projectWatchDaemon(t)
+	stale := &project.Project{Description: "d", Branch: "b", Status: project.StatusWorking}
+	if err := project.SaveAs(pp, stale, project.WriterAgent); err != nil {
+		t.Fatal(err)
+	}
+	d.revisitProject(pp)
+	if _, err := control.SummonWolf(pp); err != nil {
+		t.Fatal(err)
+	}
+
+	d.transitionProjectIdle(pp, stale)
+
+	p, err := project.Load(pp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Status != project.StatusBlocked || p.BlockedReason != control.SummonReason || p.UpdatedBy != project.WriterAgent {
+		t.Errorf("project = %s %q by %s, want the agent's block untouched", p.Status, p.BlockedReason, p.UpdatedBy)
+	}
+	if !strings.Contains(buf.String(), "project_transition_skipped") {
+		t.Errorf("no project_transition_skipped:\n%s", buf.String())
+	}
+}
+
+// TestDaemonWriteKeepsUnreadAgentWriteVisible: a daemon bookkeeping write
+// (here the cron run count) that lands on an agent's write the daemon has not
+// read applies its change on top of it and keeps updated_by: agent, so the
+// agent's change still dispatches. Once the daemon has read the file, its
+// writes are its own again.
+func TestDaemonWriteKeepsUnreadAgentWriteVisible(t *testing.T) {
+	d, buf, pp := projectWatchDaemon(t)
+	if err := project.SaveAs(pp, &project.Project{Description: "d", Branch: "b", Status: project.StatusWorking}, project.WriterAgent); err != nil {
+		t.Fatal(err)
+	}
+	d.revisitProject(pp)
+	writeProjectAtomic(t, pp, func(p *project.Project) {
+		p.Status = project.StatusBlocked
+		p.BlockedReason = "human"
+	})
+
+	counted := d.countCronRun(pp)
+	p, err := project.Load(pp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.CronRuns != 1 || counted.CronRuns != 1 {
+		t.Errorf("cron_runs = %d (returned %d), want 1", p.CronRuns, counted.CronRuns)
+	}
+	if p.Status != project.StatusBlocked || p.BlockedReason != "human" || p.UpdatedBy != project.WriterAgent {
+		t.Errorf("project = %s %q by %s, want the unread block kept and marked agent", p.Status, p.BlockedReason, p.UpdatedBy)
+	}
+	if !strings.Contains(buf.String(), "project_write_kept_agent") {
+		t.Errorf("no project_write_kept_agent:\n%s", buf.String())
+	}
+
+	d.revisitProject(pp)
+	d.countCronRun(pp)
+	if p, _ := project.Load(pp); p.CronRuns != 2 || p.UpdatedBy != project.WriterDaemon {
+		t.Errorf("after a read: cron_runs %d by %s, want 2 by daemon", p.CronRuns, p.UpdatedBy)
+	}
+}
+
+// TestPollRedeliversLostProjectEvent: a write whose event never came is
+// dispatched by the poll, once; the daemon's own writes and versions it has
+// read are not.
+func TestPollRedeliversLostProjectEvent(t *testing.T) {
+	d, buf, pp := projectWatchDaemon(t)
+	if err := project.SaveAs(pp, &project.Project{Description: "d", Branch: "b", Status: project.StatusIdle}, project.WriterAgent); err != nil {
+		t.Fatal(err)
+	}
+	d.revisitProject(pp)
+	if _, err := d.updateProject(pp, nil, func(cur *project.Project) bool { cur.CronRuns++; return true }); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+	d.pollProjectFiles()
+	time.Sleep(100 * time.Millisecond)
+	if strings.Contains(buf.String(), "project_event_missed") {
+		t.Fatalf("the daemon's own write was redelivered:\n%s", buf.String())
+	}
+
+	writeProjectAtomic(t, pp, func(p *project.Project) { p.Description = "edited" })
+	settle()
+	d.pollProjectFiles()
+	if ok, snap := waitFor(t, buf, "status=idle writer=agent"); !ok {
+		t.Fatalf("the lost write was not dispatched:\n%s", snap)
+	}
+	d.pollProjectFiles()
+	time.Sleep(100 * time.Millisecond)
+	if n := strings.Count(buf.String(), "project_event_missed"); n != 1 {
+		t.Errorf("project_event_missed %d times, want once:\n%s", n, buf.String())
+	}
+}
+
+// TestPollReadsAroundStalledProjectEvent: a project.yaml event stuck behind a
+// handler of its directory's chain that never returns is read around it once
+// it has waited projectStallAfter.
+func TestPollReadsAroundStalledProjectEvent(t *testing.T) {
+	d, buf, pp := projectWatchDaemon(t)
+	d.projectStallAfter = 50 * time.Millisecond
+	if err := project.SaveAs(pp, &project.Project{Description: "d", Branch: "b", Status: project.StatusIdle}, project.WriterAgent); err != nil {
+		t.Fatal(err)
+	}
+	d.revisitProject(pp)
+
+	stuck := make(chan struct{})
+	t.Cleanup(func() { close(stuck) })
+	d.chain(filepath.Dir(pp), func() { <-stuck })
+	writeProjectAtomic(t, pp, func(p *project.Project) {
+		p.Status = project.StatusBlocked
+		p.BlockedReason = "human"
+	})
+	d.dispatchEvent(fsnotify.Event{Name: pp, Op: fsnotify.Create})
+	settle()
+	time.Sleep(100 * time.Millisecond)
+	d.pollProjectFiles()
+	if ok, snap := waitFor(t, buf, "status=blocked writer=agent"); !ok {
+		t.Fatalf("the stalled write was not dispatched:\n%s", snap)
+	}
+	if !strings.Contains(buf.String(), "project_event_stalled") {
+		t.Errorf("no project_event_stalled:\n%s", buf.String())
+	}
+}
+
+// settle waits out projectPollGrace, so the poll treats the latest change as
+// old enough to be owed an event. (Backdating the mtime instead would change
+// the very stamp under test.)
+func settle() { time.Sleep(projectPollGrace + 100*time.Millisecond) }
