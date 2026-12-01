@@ -121,9 +121,11 @@ func within(p, root string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
-// markSnapshotDirty asks the snapshot loop for a prompt (debounced) refresh.
-// Cheap and non-blocking; a no-op when publishing is disabled.
+// markSnapshotDirty asks the snapshot loop for a prompt (debounced) refresh,
+// and the API's event publisher for a pass. Cheap and non-blocking; a no-op
+// when neither is running.
 func (d *Daemon) markSnapshotDirty() {
+	d.events.poke()
 	if d.snapshot.path == "" {
 		return
 	}
@@ -284,7 +286,12 @@ func (d *Daemon) Snapshot() *Snapshot { return d.buildSnapshot(true) }
 // in-memory session tracking and counters; with live=false it falls back to
 // disk-discovered ACP sessions and omits the live blocks.
 func (d *Daemon) buildSnapshot(live bool) *Snapshot {
-	n := d.snapshot.auditEvents
+	return d.buildSnapshotN(live, d.snapshot.auditEvents)
+}
+
+// buildSnapshotN is buildSnapshot with n trailing audit events (n <= 0: the
+// default), for the API's ?audit_events=.
+func (d *Daemon) buildSnapshotN(live bool, n int) *Snapshot {
 	if n <= 0 {
 		n = defaultAuditEvents
 	}

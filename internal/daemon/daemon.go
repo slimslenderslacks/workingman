@@ -10,12 +10,14 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/slimslenderslacks/work/internal/agent"
+	"github.com/slimslenderslacks/work/internal/api"
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
 	"github.com/slimslenderslacks/work/internal/notify"
 	"github.com/slimslenderslacks/work/internal/power"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/runner"
+	"github.com/slimslenderslacks/work/internal/sbx"
 	"github.com/slimslenderslacks/work/internal/scheduler"
 	"github.com/slimslenderslacks/work/internal/worktree"
 )
@@ -72,6 +74,16 @@ type Daemon struct {
 	// which must not relaunch planning in a loop. Kept after the run ends; the
 	// next launch overwrites it.
 	planningOffered map[string][]string // keyed by project file path
+	// planningBefore (also guarded by planningMu) is the task names a project
+	// had when its in-flight planning run began, and planningPlanned what the
+	// runs that processed each intake request left behind: request name (as
+	// task.IntakeRefFor gives it) -> the task names that appeared during that
+	// run. It is the API's inferred intake -> tasks mapping, the fallback for
+	// tasks the planner did not tag with an intake source (R.4 Q12). In
+	// memory only: a restart forgets it, and a reused request name overwrites
+	// it. See endPlanning and inferredIntake.
+	planningBefore  map[string][]string            // keyed by project file path
+	planningPlanned map[string]map[string][]string // keyed by project file path
 
 	// cleanupMu guards cleanupInFlight, the set of projects whose archive
 	// (cleanup) agent has been dispatched and whose `cleanup: true` request
@@ -111,6 +123,23 @@ type Daemon struct {
 	// no dependency and so run fully concurrently.
 	dispatchMu     sync.Mutex
 	dispatchChains map[string]chan struct{}
+
+	// projectFilesMu guards what the daemon knows of each project.yaml, keyed
+	// by path, as the version stamps of project_watch.go: projectRead is the
+	// version it last read to dispatch or wrote as itself, projectQueued the
+	// one the file was at when its last event was queued, and projectStalled
+	// the version whose queued event the poll last dispatched around. The
+	// poll runs every projectPollEvery and gives a queued event
+	// projectStallAfter to be handled (<= 0: defaultProjectPollInterval,
+	// defaultProjectStallAfter). dropEvent, when set, discards the fsnotify
+	// events it returns true for, as if fsnotify had lost them (test hook).
+	projectFilesMu    sync.Mutex
+	projectRead       map[string]os.FileInfo
+	projectQueued     map[string]queuedVersion
+	projectStalled    map[string]os.FileInfo
+	projectPollEvery  time.Duration
+	projectStallAfter time.Duration
+	dropEvent         func(fsnotify.Event) bool
 
 	// handlers counts the asynchronous handlers still running (event
 	// dispatches, session-end callbacks), so shutdown can wait them out: one
@@ -168,11 +197,6 @@ type Daemon struct {
 	commitTask   map[string]string
 	verifyChecks map[string]*VerifyChecks
 
-	// blockMu serializes transitionProjectBlocked's read-modify-write of
-	// project.yaml, so two siblings blocking at once append their reasons
-	// rather than overwrite one another (X3).
-	blockMu sync.Mutex
-
 	// schedLocks holds one mutex per project (schedMu), held by schedule for
 	// its decide-and-reserve step so two passes running on different
 	// session-end goroutines cannot both admit a task into the same free slot
@@ -204,6 +228,18 @@ type Daemon struct {
 	// snapshot is the state-snapshot publisher (see snapshot_live.go); inert
 	// unless WithStateFile configured a path.
 	snapshot snapshotState
+	// api is the optional HTTP API (WithAPI); nil when it is off. apiFiles
+	// caches the files it reads beside the snapshot model, and sbxList is its
+	// cached `sbx ls`, made on first use (sbxOnce) unless a test set it.
+	api      *api.Server
+	apiFiles *apiFiles
+	// events is the API's event-stream publisher; nil when the API is off.
+	events  *eventPublisher
+	sbxOnce sync.Once
+	sbxList *sbx.ListCache
+	// relayAttach joins a session for the API's session relay
+	// (api_relay.go); nil means acpchat.Attach. Tests replace it.
+	relayAttach relayAttachFunc
 
 	// workingman is the workingman-agent supervision state; nil unless
 	// WithWorkingmanAgent. See workingman_agent.go.
@@ -212,6 +248,14 @@ type Daemon struct {
 	// stepUp is the Step-Up agent supervision state; nil unless
 	// WithStepUpAgent. See step_up.go.
 	stepUp *stepUpAgent
+
+	// primeAttach joins a session to give it its opening prompt (nil means
+	// acpchat.Attach), primePoll is how often the primer re-reads a starting
+	// session and primeDiscover how long it waits for a TUI to create the ACP
+	// session (<= 0 means the defaults). Test seams; see priming.go.
+	primeAttach   primeAttachFunc
+	primePoll     time.Duration
+	primeDiscover time.Duration
 
 	// reviewGW is the daemon's own github-only MCP gateway for the PR
 	// fingerprint check; nil unless WithReviewGateway. See review_gateway.go.
@@ -353,12 +397,17 @@ func New(roots []string, a *audit.Logger, opts ...Option) (*Daemon, error) {
 		projectFailures:    map[string]int{},
 		planningBusy:       map[string]bool{},
 		planningOffered:    map[string][]string{},
+		planningBefore:     map[string][]string{},
+		planningPlanned:    map[string]map[string][]string{},
 		cleanupInFlight:    map[string]bool{},
 		reviewFixCycles:    map[string]int{},
 		reviewErrors:       map[string]int{},
 		reviewFinger:       map[string]reviewBaseline{},
 		reviewBackoff:      map[string]int{},
 		dispatchChains:     map[string]chan struct{}{},
+		projectRead:        map[string]os.FileInfo{},
+		projectQueued:      map[string]queuedVersion{},
+		projectStalled:     map[string]os.FileInfo{},
 		commitBusy:         map[string]int{},
 		commitTask:         map[string]string{},
 		schedLocks:         map[string]*sync.Mutex{},
@@ -376,6 +425,7 @@ func New(roots []string, a *audit.Logger, opts ...Option) (*Daemon, error) {
 	d.snapshot.startedAt = time.Now()
 	d.snapshot.pid = os.Getpid()
 	d.snapshot.collector = newSnapshotCollector()
+	d.apiFiles = newAPIFiles()
 	d.snapshot.kick = make(chan struct{}, 1)
 	for _, opt := range opts {
 		opt(d)
@@ -404,8 +454,11 @@ func New(roots []string, a *audit.Logger, opts ...Option) (*Daemon, error) {
 			w.Close()
 			return nil, fmt.Errorf("daemon: %w", err)
 		}
+	}
+	if d.snapshot.path != "" || d.events != nil {
 		// Any audit line is a hint that state moved (session start/stop,
-		// project/task transitions, failures); the loop debounces the burst.
+		// project/task transitions, failures); the snapshot loop and the
+		// event publisher debounce the burst.
 		a.OnLog(d.markSnapshotDirty)
 	}
 	return d, nil
@@ -463,6 +516,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.startupScan()
 	d.launchSleepyHead()
 	go d.reapLoop(ctx)
+	go d.projectPollLoop(ctx)
+	// After the scan, so the first request sees the projects; the API never
+	// holds up the daemon. The event stream's first state is taken before
+	// the listener opens, so the first client gets a full replay.
+	d.startEvents(ctx)
+	d.startAPI()
 	if d.snapshot.path != "" {
 		// Publish immediately so a reader never sees a stale file from a
 		// previous run once we're up, then keep it fresh.
@@ -478,6 +537,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		case ev, ok := <-d.watcher.Events:
 			if !ok {
 				return nil
+			}
+			if d.dropEvent != nil && d.dropEvent(ev) {
+				continue
 			}
 			// Ordering guarantee: events are dispatched concurrently across
 			// directories, but two events for the same directory (e.g. two
@@ -503,8 +565,15 @@ func (d *Daemon) Run(ctx context.Context) error {
 // previously-chained event for that same key to finish before it runs. Events
 // under different directories share no chain and so proceed in parallel.
 func (d *Daemon) dispatchEvent(ev fsnotify.Event) {
-	key := filepath.Dir(ev.Name)
+	if filepath.Base(ev.Name) == project.FileName && (ev.Op.Has(fsnotify.Write) || ev.Op.Has(fsnotify.Create)) {
+		d.noteProjectQueued(ev.Name)
+	}
+	d.chain(filepath.Dir(ev.Name), func() { d.handle(ev) })
+}
 
+// chain runs fn on a goroutine of its own, as a handler (beginHandler), once
+// everything chained before it under key has finished (see dispatchEvent).
+func (d *Daemon) chain(key string, fn func()) {
 	d.dispatchMu.Lock()
 	prev := d.dispatchChains[key]
 	done := make(chan struct{})
@@ -517,7 +586,7 @@ func (d *Daemon) dispatchEvent(ev fsnotify.Event) {
 			<-prev
 		}
 		if d.beginHandler() {
-			d.handle(ev)
+			fn()
 			d.handlers.Done()
 		}
 		// Drop the chain entry if nothing newer has queued behind us, so a
@@ -540,6 +609,7 @@ func (d *Daemon) dispatchEvent(ev fsnotify.Event) {
 // dropped from local tracking, exactly like a deliberate detach.
 func (d *Daemon) shutdown() {
 	defer d.writeFinalSnapshot()
+	d.stopAPI()
 	d.watcher.Close()
 	// d.ctx is done, so a launch a handler still attempts fails fast.
 	d.endHandlers()
@@ -626,6 +696,8 @@ func (d *Daemon) trackConfiguredSession(key string, sess agent.Session, kind age
 	}
 	d.sessionsMu.Unlock()
 	d.markSnapshotDirty()
+	// Nobody else may be watching (--headless): give it its opening prompt.
+	d.primeSession(key, sess, kind)
 
 	// Detachable (ACP-backed) sessions must not be waited on under d.ctx:
 	// processSession.Wait itself closes the session (SIGTERM) the moment its

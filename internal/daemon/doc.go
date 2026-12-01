@@ -26,7 +26,9 @@
 // once (one by default), and integrates them one at a time through its
 // commit queue (docs/parallel-task-worktrees.md). The daemon writes project.yaml and task files
 // itself (status transitions) and ignores the fsnotify events its own writes
-// cause.
+// cause. It also polls each project.yaml, since fsnotify can lose its events
+// (on macOS, for good, once the file is replaced by a rename at the wrong
+// moment).
 //
 // Run as a launchd service (see `orch service install`) the daemon lives in the
 // background and gates itself on AC power; see the README.
@@ -41,6 +43,11 @@
 //     callback.
 //   - watcher.go: recursive watch setup, routing by file name, and the
 //     startup scan that re-evaluates every project.yaml already on disk.
+//   - project_watch.go: what the daemon knows of each project.yaml's
+//     versions, the poll that delivers the events fsnotify loses (or reads
+//     around one stuck in its chain), and updateProject, the daemon's
+//     read-modify-write that neither overwrites nor hides an agent's write it
+//     has not read yet.
 //   - dispatch.go: handleProject and dispatchProject, the per-status router
 //     (unpopulated → project agent, ready → planning, working → a scheduling
 //     pass, cleanup → archive), plus the planning, project and task agents,
@@ -124,6 +131,38 @@
 //     and the offline builder; snapshot_live.go publishes it to --state-file;
 //     snapshot_text.go renders it and reads it back. See
 //     docs/state-snapshot.md.
+//   - api.go: the optional read-only HTTP API ([WithAPI]). Run starts the
+//     internal/api listener after the startup scan and shutdown closes it; a
+//     bind failure is logged as api_listen_error and the daemon runs on. The
+//     API's reads come from the snapshot builder.
+//   - api_projects.go, api_sessions.go, api_audit.go: the API's resources
+//     (docs/proposals/workingman-gui.md §A.1): projects, tasks, the task
+//     graph, intake and PRs; sessions with their sandbox and gateway,
+//     transcripts, prompt files, sandboxes and the daemon-owned agents; the
+//     audit ring by seq and the operator's post-office messages. Each is the
+//     snapshot model plus the file fields the snapshot leaves out, read
+//     through api_files.go's caches (keyed on mtime and size), and the
+//     sandboxes come from a cached `sbx ls` (sbx.ListCache).
+//   - api_relay.go: the session relay's daemon side (§A.5.2): api.Relays
+//     over the tracked ACP sessions. It resolves a session to its record,
+//     reads its stream.log (redacted like the transcript) and joins it with
+//     acpchat, adopting the ACP session and never creating one or sending
+//     the opening prompt. Browsers may prompt persistent kinds other than
+//     Step-Up only.
+//   - api_tasks.go: the API's task writes (§A.4.4) and host tabs
+//     (§A.4.6). Retry (option R1: the task back to ready, then a
+//     project.yaml nudge, or an unblock when the project's blocked_reason
+//     names that task alone), save-sandbox and the task edit go through
+//     internal/control with If-Match checked on the task file under its
+//     lock; open-session and open-shell call the Open* functions behind the
+//     TUI's :session, :orch and :workspace.
+//   - api_events.go: the event stream's publisher (§A.3.2). It hooks
+//     markSnapshotDirty (and a 2 s tick), rebuilds the resource model,
+//     diffs it per resource against the previous pass and publishes
+//     project.*, task.*, queue.updated, session.*, intake.*, pr.updated and
+//     message.* events, plus one audit event per new audit line, on the
+//     internal/api Hub. State always comes from the diff, so writes made
+//     outside the daemon produce events too.
 //
 // # Key types
 //

@@ -80,6 +80,9 @@ func renderProjectDetailBody(v ProjectView, width int) string {
 	if line := renderProjectDetailParallel(v, width); line != "" {
 		sections = append(sections, []string{line})
 	}
+	if line := renderProjectDetailWaitHint(v, width); line != "" {
+		sections = append(sections, []string{line})
+	}
 	sections = append(sections, renderProjectDetailTasks(v, width))
 
 	var lines []string
@@ -217,6 +220,51 @@ func renderProjectDetailParallel(v ProjectView, width int) string {
 		line += " (" + strings.Join(parts, " · ") + ")"
 	}
 	return dimStyle.Render(truncate(line, width))
+}
+
+// renderProjectDetailWaitHint explains why ready tasks are not starting when
+// the only thing holding them back is scheduling, not their dependencies:
+// "2 ready, waiting: max_parallel_tasks=1 (default): tasks run one at a
+// time", or, under a higher limit with slots to spare, that exclusive tasks
+// (no touches or areas hints) run alone. Empty when no ready task with its
+// dependencies landed is waiting behind a task in flight. Display only; it
+// mirrors the snapshot's parallelism and exclusive_reason.
+func renderProjectDetailWaitHint(v ProjectView, width int) string {
+	statusByName := make(map[string]task.Status, len(v.Tasks))
+	for _, t := range v.Tasks {
+		statusByName[t.Name] = t.Status
+	}
+	ready, inflight, exclusive := 0, 0, false
+	for _, t := range v.Tasks {
+		switch t.Status {
+		case task.StatusRunning, task.StatusSuccess:
+			inflight++
+			exclusive = exclusive || t.ExclusiveReason != ""
+		case task.StatusReady:
+			if pendingDeps(t, statusByName) == 0 {
+				ready++
+				exclusive = exclusive || t.ExclusiveReason != ""
+			}
+		}
+	}
+	if ready == 0 || inflight == 0 {
+		return ""
+	}
+	limit := v.MaxParallel
+	if limit < 1 {
+		limit = 1
+	}
+	why := v.Parallelism
+	if inflight < limit {
+		if !exclusive {
+			return "" // overlapping hints: the graph shows no single reason
+		}
+		why = "exclusive tasks (no touches or areas hints) run alone"
+	}
+	if why == "" {
+		return ""
+	}
+	return dimStyle.Render(truncate(fmt.Sprintf("%d ready, waiting: %s", ready, why), width))
 }
 
 // renderProjectDetailTasks renders the task graph: one line per task with a

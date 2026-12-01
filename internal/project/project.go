@@ -3,12 +3,14 @@ package project
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/slimslenderslacks/work/internal/pathlock"
 	"gopkg.in/yaml.v3"
 )
 
@@ -140,9 +142,11 @@ type Project struct {
 	// between the daemon's Load and Save is lost, and symmetrically an agent
 	// saving a copy it read before the increment rolls this counter backwards.
 	// The daemon narrows the window by re-reading immediately before the counter
-	// save (see the daemon's countCronRun), but does not close it — doing that
-	// needs either field-level merging or a lock in the project writer, which is
-	// a broader change than the counter warrants. A lost increment costs at most
+	// save (see the daemon's countCronRun), but does not close it. The
+	// in-process write lock taken by Save and Update (internal/pathlock) only
+	// orders writers inside the orch process; agents in sandboxes don't take it,
+	// so closing the window for them needs field-level merging, a broader change
+	// than the counter warrants. A lost increment costs at most
 	// one extra cycle; the schedule still ends, via this counter or CronUntil.
 	CronRuns int `yaml:"cron_runs,omitempty"`
 	// BlockedReason is set by the daemon when transitioning a project to
@@ -510,6 +514,34 @@ func Load(path string) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	return Parse(path, data)
+}
+
+// LoadStamped is Load that also returns the FileInfo of the version it read,
+// taken from the open file, so it describes those bytes even if the file is
+// replaced meanwhile. The FileInfo is set whenever the file could be opened,
+// a parse error included.
+func LoadStamped(path string) (*Project, fs.FileInfo, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, fi, err
+	}
+	p, err := Parse(path, data)
+	return p, fi, err
+}
+
+// Parse is Load for a file already read: it parses data as the project file
+// at path (path only labels a parse error).
+func Parse(path string, data []byte) (*Project, error) {
 	if len(data) == 0 {
 		return &Project{}, nil
 	}
@@ -530,15 +562,104 @@ func Save(path string, p *Project) error {
 // SaveAs atomically writes p to path with UpdatedBy set to by. Use
 // WriterAgent for a write the daemon must notice (for example a TUI request
 // flag); Save is SaveAs with WriterDaemon.
+//
+// The write holds the in-process write lock for path (see
+// internal/pathlock), so it never interleaves with another Save, SaveAs or
+// Update of the same file in this process. The lock covers only the write; a
+// caller that loads, mutates and saves should use Update so the whole
+// read-modify-write runs under it.
 func SaveAs(path string, p *Project, by Writer) error {
 	if !by.Valid() {
 		return fmt.Errorf("invalid writer %q", by)
 	}
+	defer pathlock.Lock(path)()
+	return saveLocked(path, p, by)
+}
+
+// Update loads the project at path, applies fn and, when fn reports that it
+// changed something, saves the result with UpdatedBy set to by. The load, fn
+// and the save all run under the in-process write lock for path, so two
+// in-process writers (the daemon, the TUI, later the API) updating the same
+// file can't lose each other's change. Writers outside the process (agents,
+// editors) don't take the lock and can still race it. fn must not save or
+// update the same path itself: the lock is not reentrant.
+func Update(path string, by Writer, fn func(*Project) bool) error {
+	return UpdateIf(path, by, nil, fn)
+}
+
+// UpdateIf is Update with a check: under the write lock, check runs on the
+// file's bytes before they are parsed, and an error from it is returned
+// without fn running or anything being written. The API's If-Match is such a
+// check (docs/proposals/workingman-gui.md §A.4.1): it compares the bytes'
+// hash with the etag the client last saw, so a write that landed since is a
+// refusal, not a lost update. A nil check is Update.
+func UpdateIf(path string, by Writer, check func(data []byte) error, fn func(*Project) bool) error {
+	if !by.Valid() {
+		return fmt.Errorf("invalid writer %q", by)
+	}
+	defer pathlock.Lock(path)()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if check != nil {
+		if err := check(data); err != nil {
+			return err
+		}
+	}
+	p, err := Parse(path, data)
+	if err != nil {
+		return err
+	}
+	if !fn(p) {
+		return nil
+	}
+	return saveLocked(path, p, by)
+}
+
+// Rewrite is Update for a writer that must know which version of the file it
+// replaces, and that picks the Writer from it. Under the write lock it reads
+// path and calls fn with the project and the FileInfo of the version read
+// (see LoadStamped). With a non-nil fallback, a file that can't be read or
+// parsed gives fn a copy of fallback and a nil FileInfo instead of an error.
+// fn changes the project and returns the Writer to save it as, or "" to save
+// nothing. Rewrite returns the FileInfo of the version it saved, nil when it
+// saved nothing.
+func Rewrite(path string, fallback *Project, fn func(p *Project, read fs.FileInfo) Writer) (fs.FileInfo, error) {
+	defer pathlock.Lock(path)()
+	p, read, err := LoadStamped(path)
+	if err != nil {
+		if fallback == nil {
+			return nil, err
+		}
+		cp := *fallback
+		p, read = &cp, nil
+	}
+	by := fn(p, read)
+	if by == "" {
+		return nil, nil
+	}
+	if !by.Valid() {
+		return nil, fmt.Errorf("invalid writer %q", by)
+	}
+	return saveStamped(path, p, by)
+}
+
+// saveLocked is SaveAs for a caller that already holds the write lock for
+// path and has validated by.
+func saveLocked(path string, p *Project, by Writer) error {
+	_, err := saveStamped(path, p, by)
+	return err
+}
+
+// saveStamped is saveLocked that also returns the FileInfo of the file it
+// wrote.
+func saveStamped(path string, p *Project, by Writer) (fs.FileInfo, error) {
 	out := *p
 	out.UpdatedBy = by
 	data, err := yaml.Marshal(&out)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	return writeFileAtomic(path, data, 0o644)
 }
@@ -547,11 +668,13 @@ func SaveAs(path string, p *Project, by Writer) error {
 // directory plus a rename. os.WriteFile truncates the target before writing, so
 // a daemon watching the file with fsnotify can observe it empty — and an empty
 // project file is "unpopulated", which dispatches a project agent. With a
-// rename, readers only ever see the old or the complete new content.
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+// rename, readers only ever see the old or the complete new content. It
+// returns the FileInfo of the file written, taken just before the rename,
+// which changes neither its inode, size nor mtime.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) (fs.FileInfo, error) {
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	tmpName := tmp.Name()
 	_, err = tmp.Write(data)
@@ -561,13 +684,18 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err == nil {
 		err = os.Chmod(tmpName, perm)
 	}
+	var fi fs.FileInfo
+	if err == nil {
+		fi, err = os.Stat(tmpName)
+	}
 	if err == nil {
 		err = os.Rename(tmpName, path)
 	}
 	if err != nil {
 		_ = os.Remove(tmpName)
+		return nil, err
 	}
-	return err
+	return fi, nil
 }
 
 // MigrateLegacy renames every LegacyFileName under root to FileName in the

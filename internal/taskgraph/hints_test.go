@@ -233,3 +233,45 @@ func TestUncovered(t *testing.T) {
 		t.Errorf("touches []: Uncovered = %v", got)
 	}
 }
+
+func TestExclusiveReason(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		t    *task.Task
+		want string
+	}{
+		{"no hints", &task.Task{}, ExclusiveNoHints},
+		{"touches", &task.Task{Touches: touches("wm/a/**")}, ""},
+		{"touches nothing", &task.Task{Touches: touches()}, ""},
+		{"areas", &task.Task{Areas: []string{"go-deps"}}, ""},
+		{"bad glob", &task.Task{Touches: touches("/abs")}, `invalid hint: touches glob "/abs" is absolute`},
+		{"bad tag", &task.Task{Areas: []string{"Go_Deps"}}, `invalid hint: areas tag "Go_Deps" is not kebab-case`},
+	} {
+		if got := ExclusiveReason(tc.t); got != tc.want {
+			t.Errorf("%s: ExclusiveReason = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestParallelismNote(t *testing.T) {
+	bare := func(s task.Status) *task.Task { return &task.Task{Status: s} }
+	hinted := &task.Task{Status: task.StatusReady, Touches: touches("wm/a/**")}
+	for _, tc := range []struct {
+		name       string
+		configured int
+		tasks      []*task.Task
+		want       string
+	}{
+		{"default", 0, []*task.Task{bare(task.StatusReady)}, "max_parallel_tasks=1 (default): tasks run one at a time"},
+		{"explicit 1", 1, nil, "max_parallel_tasks=1: tasks run one at a time"},
+		{"all exclusive", 3, []*task.Task{bare(task.StatusReady), bare(task.StatusRunning), bare(task.StatusCommitted)},
+			"max_parallel_tasks=3: every pending task is exclusive (no usable touches/areas hints), so they run one at a time"},
+		{"one exclusive", 2, []*task.Task{bare(task.StatusReady), hinted}, "max_parallel_tasks=2: 1 pending task is exclusive and runs alone"},
+		{"two exclusive", 2, []*task.Task{bare(task.StatusReady), bare(task.StatusFailed), hinted}, "max_parallel_tasks=2: 2 pending tasks are exclusive and run alone"},
+		{"none exclusive", 2, []*task.Task{hinted, bare(task.StatusCommitted)}, "max_parallel_tasks=2"},
+	} {
+		if got := ParallelismNote(tc.configured, tc.tasks); got != tc.want {
+			t.Errorf("%s: ParallelismNote = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

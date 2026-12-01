@@ -14,10 +14,12 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/postoffice"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/session"
 	"github.com/slimslenderslacks/work/internal/task"
+	"github.com/slimslenderslacks/work/internal/taskgraph"
 	"github.com/slimslenderslacks/work/internal/workspace"
 )
 
@@ -129,7 +131,7 @@ type model struct {
 	// `:archive`. Defaulted to the real wsp manager by newModel; tests swap in
 	// a fake. A nil remover means "no workspace manager wired in" and archive
 	// skips the removal.
-	wspRemover workspaceRemover
+	wspRemover control.WorkspaceRemover
 
 	// acp holds the ACP-session tab view: one tab per live non-interactive ACP
 	// session, fed by acpCh. showACP toggles the full-window tab view on top of
@@ -2639,7 +2641,9 @@ func renderTaskRow(t TaskView, c taskColumns, state taskRowState, pending int, i
 //   - "waiting on X (integrating)" for a task whose dependencies finished but
 //     have not landed yet, so it cannot start;
 //   - "conflict in a.go, b.go (attempt 2/3)" for a task re-running, or
-//     blocked, after its integration failed.
+//     blocked, after its integration failed;
+//   - "exclusive: invalid hint: ..." for a ready task whose touches or areas
+//     scheduling ignores, so it runs alone.
 //
 // Empty for every other task.
 func taskRowHint(t TaskView, integrating string) string {
@@ -2659,6 +2663,8 @@ func taskRowHint(t TaskView, integrating string) string {
 			}
 		}
 		return "waiting on " + strings.Join(names, ", ")
+	case t.Status == task.StatusReady && strings.HasPrefix(t.ExclusiveReason, taskgraph.ExclusiveInvalidHint):
+		return "exclusive: " + t.ExclusiveReason
 	}
 	return ""
 }

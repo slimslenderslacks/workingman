@@ -93,6 +93,14 @@ different, the code wins and the difference is noted. References are
   `updated_by` is `daemon`, which breaks write→event loops.
   `revisitProject` re-reads the file and skips that filter. Session-end
   callbacks, cron and the startup scan use it.
+- `internal/daemon/project_watch.go` covers the `project.yaml` events
+  fsnotify loses (on macOS, for good, once the file is replaced by a rename at
+  the wrong moment, issue #38): a poll delivers a version no event was queued
+  for, and the end of each task and commit session dispatches an agent write
+  that landed during it and is still unread. The daemon's own `project.yaml`
+  writes go through `updateProject`, which applies the change to the file as
+  it is on disk and keeps `updated_by: agent` on an agent write it has not
+  read yet, so the write is neither lost nor hidden from dispatch.
 - `internal/daemon/watcher.go:startupScan` walks every `project.yaml` with a
   fan-out of `startupScanConcurrency = 8` projects. For each one it calls
   `releaseOrphanedTasks` (§6) and then `revisitProject`.
@@ -1771,6 +1779,7 @@ shape: `sessions[].key` gains new markers. That is covered below.
 |---|---|
 | `touches`, `areas` | as on disk. `touches` is omitted when absent and `[]` when empty, keeping the H1 distinction. |
 | `exclusive` | `t.Exclusive()`; lets a reader see why tasks didn't run together |
+| `exclusive_reason` | `taskgraph.ExclusiveReason(t)`: `no touches or areas hints`, or `invalid hint: …`; omitted when not exclusive. The project's `parallelism` note (`taskgraph.ParallelismNote`) says the same at project level, e.g. `max_parallel_tasks=1 (default)` |
 | `worktree`, `task_branch` | when set |
 | `base` | `[{repo, hash}]` when set |
 | `succeeded_at`, `completed_at` | RFC3339. `completed_at` is already on disk but missing from the snapshot today. |

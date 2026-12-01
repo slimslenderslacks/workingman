@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/slimslenderslacks/work/internal/pathlock"
 	"github.com/slimslenderslacks/work/internal/policy"
 	"github.com/slimslenderslacks/work/internal/sbx"
 	"gopkg.in/yaml.v3"
@@ -265,8 +266,9 @@ type Task struct {
 	// task. It lets a later review poll correlate a live PR signal with a task it
 	// already created — so an unresolved thread that already has an in-flight task
 	// isn't duplicated, and a committed task's thread can be resolved once its fix
-	// has landed. Nil for ordinary planning-created tasks, which carry no external
-	// source. See Source for the field meanings.
+	// has landed. The planning agent sets an intake source (SourceKindIntake) on
+	// the tasks it creates for an intake request; other planned tasks carry none.
+	// See Source for the field meanings.
 	Source *Source `yaml:"source,omitempty"`
 
 	// Touches lists the globs (first segment the repo's workspace dir name)
@@ -357,11 +359,68 @@ type Integration struct {
 // depending on a batch of commit-only fix tasks, whose sole job is to publish
 // those accumulated commits to one repo's PR branch — Repo names that repo. See
 // IsPushTask.
+//
+// Kind may also be "intake" (SourceKindIntake): a back-reference the planning
+// agent records on each task it creates for an intake request, with Ref the
+// request's name (see IntakeRefFor). Repo and PR are unused for it, and it is
+// not a PR signal: see IsPR.
 type Source struct {
 	Kind string `yaml:"kind"`
 	Ref  string `yaml:"ref"`
 	Repo string `yaml:"repo,omitempty"`
 	PR   int    `yaml:"pr"`
+}
+
+// intakeSource is how an intake Source is written: the same keys without the
+// PR fields, so a planner-created task doesn't carry a meaningless `pr: 0`.
+// PR sources keep Source's own layout, `pr: 0` included (a push task has no PR
+// yet), so their files are byte-for-byte what they always were.
+type intakeSource struct {
+	Kind string `yaml:"kind"`
+	Ref  string `yaml:"ref"`
+	Repo string `yaml:"repo,omitempty"`
+	PR   int    `yaml:"pr,omitempty"`
+}
+
+// MarshalYAML writes an intake source without `pr: 0` and every other source
+// unchanged.
+func (s Source) MarshalYAML() (any, error) {
+	if s.Kind == SourceKindIntake {
+		return intakeSource(s), nil
+	}
+	type plain Source
+	return plain(s), nil
+}
+
+// UnmarshalYAML decodes a source leniently. The block is written by agents, a
+// planner may get it wrong, and nothing depends on it being present, so a
+// malformed one (a scalar, a list, a field of the wrong type) must not stop the
+// whole task file from loading: the fields that decode are kept, the rest are
+// left zero, and Parse drops a source that ends up empty.
+func (s *Source) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.MappingNode {
+		return nil
+	}
+	type plain Source
+	var p plain
+	if err := n.Decode(&p); err == nil {
+		*s = Source(p)
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := n.Content[i].Value, n.Content[i+1]
+		switch k {
+		case "kind":
+			_ = v.Decode(&s.Kind)
+		case "ref":
+			_ = v.Decode(&s.Ref)
+		case "repo":
+			_ = v.Decode(&s.Repo)
+		case "pr":
+			_ = v.Decode(&s.PR)
+		}
+	}
+	return nil
 }
 
 // DisplayModel is the model to show for the task: the concrete model it ran
@@ -403,6 +462,37 @@ func (t *Task) IsPushTask() bool {
 	return t.Source != nil && t.Source.Kind == SourceKindPush
 }
 
+// SourceKindIntake is the Source.Kind the planning agent records on a task it
+// created for an intake request: `source: {kind: intake, ref: <name>}`, with
+// <name> as IntakeRefFor gives it. Best-effort: the planner may leave it out,
+// and nothing in the daemon depends on it.
+const SourceKindIntake = "intake"
+
+// IsPR reports whether the source is a PR signal the review agent created the
+// task for (pr-comment, pr-check or pr-push), as opposed to an intake
+// back-reference or a kind this version doesn't know.
+func (s *Source) IsPR() bool {
+	return s != nil && strings.HasPrefix(s.Kind, "pr-")
+}
+
+// IntakeRef is the name of the intake request this task was planned from, or
+// "" when it records none.
+func (t *Task) IntakeRef() string {
+	if t.Source == nil || t.Source.Kind != SourceKindIntake {
+		return ""
+	}
+	return t.Source.Ref
+}
+
+// IntakeRefFor is the Source.Ref for the intake file at path: its base name
+// without the extension ("intake/foo.md" and "intake/foo.processed" are both
+// "foo"). It is the name the API lists the request under, and it survives the
+// planner's .md → .processed rename.
+func IntakeRefFor(path string) string {
+	base := filepath.Base(path)
+	return strings.TrimSuffix(base, filepath.Ext(base))
+}
+
 // Exclusive reports whether the task declares no independence hints at all —
 // neither touches nor areas — and so overlaps every other task (H1). An
 // explicit `touches: []` is not exclusive: it means "touches nothing". This is
@@ -426,11 +516,20 @@ func Load(path string) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
+	return Parse(path, data)
+}
+
+// Parse is Load for a file already read: it parses data as the task file at
+// path, records path in Task.Path and backfills an empty Model.
+func Parse(path string, data []byte) (*Task, error) {
 	var t Task
 	if err := yaml.Unmarshal(data, &t); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	t.Path = path
+	if t.Source != nil && *t.Source == (Source{}) {
+		t.Source = nil // a malformed source block (see Source.UnmarshalYAML)
+	}
 	if t.Model == "" {
 		t.Model = ModelDefault
 	}
@@ -441,15 +540,39 @@ func Load(path string) (*Task, error) {
 // changed something, saves the result back. It is how processes other than the
 // task's agent (the acp-wrapper recording the resolved model and harness)
 // annotate a task file without clobbering fields they don't own.
+//
+// The load, fn and the save all run under the in-process write lock for path
+// (see internal/pathlock), so two writers in the same process updating one
+// task file can't lose each other's change. fn must not save or update the
+// same path itself: the lock is not reentrant.
 func Update(path string, fn func(*Task) bool) error {
-	t, err := Load(path)
+	return UpdateIf(path, nil, fn)
+}
+
+// UpdateIf is Update with a check: under the write lock, check runs on the
+// file's bytes before they are parsed, and an error from it is returned
+// without fn running or anything being written. The API's If-Match on a task
+// is such a check (docs/proposals/workingman-gui.md §A.4.1). A nil check is
+// Update.
+func UpdateIf(path string, check func(data []byte) error, fn func(*Task) bool) error {
+	defer pathlock.Lock(path)()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if check != nil {
+		if err := check(data); err != nil {
+			return err
+		}
+	}
+	t, err := Parse(path, data)
 	if err != nil {
 		return err
 	}
 	if !fn(t) {
 		return nil
 	}
-	return Save(path, t)
+	return saveLocked(path, t)
 }
 
 // Save writes t to path as YAML. It is the single choke point every Go writer
@@ -464,7 +587,18 @@ func Update(path string, fn func(*Task) bool) error {
 // bug, and this error surfaces it (daemon: audit task_save_error; TUI: returned
 // to the caller) instead of corrupting the file. An empty Name is allowed — it
 // is the "human-added seed" signal the planning agent fills in later.
+//
+// The write holds the in-process write lock for path, so it never interleaves
+// with another Save or Update of the same file in this process. A caller that
+// loads, mutates and saves should use Update so the whole read-modify-write
+// runs under the lock.
 func Save(path string, t *Task) error {
+	defer pathlock.Lock(path)()
+	return saveLocked(path, t)
+}
+
+// saveLocked is Save for a caller that already holds the write lock for path.
+func saveLocked(path string, t *Task) error {
 	if len(t.Name) > MaxNameLen {
 		return fmt.Errorf("task name %q is %d chars, exceeds MaxNameLen %d", t.Name, len(t.Name), MaxNameLen)
 	}

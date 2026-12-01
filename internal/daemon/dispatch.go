@@ -56,7 +56,7 @@ func (d *Daemon) handle(ev fsnotify.Event) {
 //   - status: idle     → pending tasks if any, else (re-)arm the PR watch if
 //     the project is still watching one (Project.WatchingPR)
 func (d *Daemon) handleProject(path string) {
-	p, err := project.Load(path)
+	p, err := d.loadProject(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return
@@ -76,7 +76,7 @@ func (d *Daemon) handleProject(path string) {
 // the file's last writer was the daemon — typically the case right after
 // our own created_at stamp save lands on disk.
 func (d *Daemon) revisitProject(path string) {
-	p, err := project.Load(path)
+	p, err := d.loadProject(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return
@@ -172,21 +172,30 @@ func (d *Daemon) dispatchProject(path string, p *project.Project) {
 	// fsnotify event from re-entering dispatch via handleProject — but
 	// cron callbacks reach this function directly and re-read the file,
 	// so they still re-evaluate as expected.
+	// Who wrote the version being dispatched, for project_updated: the stamp
+	// below is the daemon's own write on top of it.
+	writer := p.UpdatedBy
 	if p.CreatedAt == nil {
 		now := time.Now()
-		stamped := *p
-		stamped.CreatedAt = &now
-		if err := project.Save(path, &stamped); err != nil {
+		stamped, err := d.updateProject(path, p, func(cur *project.Project) bool {
+			if cur.CreatedAt != nil {
+				return false
+			}
+			cur.CreatedAt = &now
+			return true
+		})
+		switch {
+		case err != nil:
 			d.audit.Log("project_save_error", "path", path, "err", err.Error())
-		} else {
+		case stamped != nil:
 			d.audit.Log("project_created_stamped", "path", path, "at", now.UTC().Format(time.RFC3339))
-			p = &stamped
+			p = stamped
 		}
 	}
 	d.audit.Log("project_updated",
 		"path", path,
 		"status", string(p.Status),
-		"writer", string(p.UpdatedBy),
+		"writer", string(writer),
 	)
 	// A cron schedule with no stop condition blocks the project (and launches
 	// the wolf) from in here; there is nothing left for the status routing below
@@ -224,15 +233,13 @@ func (d *Daemon) dispatchProject(path string, p *project.Project) {
 	// then, rather than this write racing the planner's own project.yaml write.
 	if (p.Status == project.StatusIdle || p.Status == project.StatusMerged) && !d.planningInFlight(path) && (d.hasPendingSeed(path) || hasPendingIntake(path)) {
 		d.audit.Log("seed_replan", "path", path, "from", string(p.Status))
-		updated := *p
-		updated.Status = project.StatusReady
-		if err := project.Save(path, &updated); err != nil {
+		if updated, err := d.setStatus(path, p, project.StatusReady, nil); err != nil {
 			// Couldn't persist the flip: leave the project as-is and fall through to
 			// its normal routing. The seed remains on disk, so the next observation
 			// (or a daemon restart) retries this re-arm rather than losing the work.
 			d.audit.Log("project_save_error", "path", path, "err", err.Error())
-		} else {
-			p = &updated
+		} else if updated != nil {
+			p = updated
 		}
 	}
 	switch p.Status {
@@ -478,7 +485,7 @@ func (d *Daemon) afterPlanningSession(projectPath string, waitErr error) {
 	// a follow-up planning run and the deferred completion/taskgraph checks
 	// (see planningInFlight) need to see the slot free.
 	leftover := d.endPlanning(projectPath)
-	p, err := project.Load(projectPath)
+	p, err := d.loadProject(projectPath)
 	if err != nil {
 		// File gone or unreadable: nothing to relaunch or block. Clear any
 		// failure record so a future recreation starts fresh.
@@ -556,7 +563,7 @@ func (d *Daemon) afterPlanningSession(projectPath string, waitErr error) {
 //   - still unpopulated, clean exit → ran but produced nothing; retry up to
 //     maxProjectRetries with backoff, then block (→wolf).
 func (d *Daemon) afterProjectSession(projectPath string, waitErr error) {
-	p, err := project.Load(projectPath)
+	p, err := d.loadProject(projectPath)
 	if err != nil {
 		d.resetProjectFailures(projectPath)
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -669,6 +676,7 @@ func (d *Daemon) planningBlocker(projectPath string, replan bool) (string, bool)
 // lifetime, so a dispatch landing while the worktree is still being provisioned
 // is deduped too.
 func (d *Daemon) beginPlanning(projectPath string, offered []string) bool {
+	before := planningTaskNames(projectPath)
 	d.planningMu.Lock()
 	defer d.planningMu.Unlock()
 	if d.planningBusy[projectPath] {
@@ -676,7 +684,18 @@ func (d *Daemon) beginPlanning(projectPath string, offered []string) bool {
 	}
 	d.planningBusy[projectPath] = true
 	d.planningOffered[projectPath] = offered
+	d.planningBefore[projectPath] = before
 	return true
+}
+
+// planningTaskNames is the names of the tasks in projectPath's tasks/ dir, for
+// the intake inference (planningBefore).
+func planningTaskNames(projectPath string) []string {
+	var names []string
+	for _, t := range loadTasksLenient(filepath.Join(filepath.Dir(projectPath), "tasks")) {
+		names = append(names, t.Name)
+	}
+	return names
 }
 
 // endPlanning releases projectPath's planning slot and returns the intake files
@@ -684,16 +703,39 @@ func (d *Daemon) beginPlanning(projectPath string, offered []string) bool {
 // stay recorded as offered so unofferedIntake keeps ignoring them; everything
 // the run did process is dropped, so a later file reusing the name counts as
 // new.
+//
+// It also records, for the API, which tasks the run left behind for each
+// request it processed (planningPlanned): the fallback intake -> tasks mapping
+// for tasks the planner did not tag (see inferredIntake).
 func (d *Daemon) endPlanning(projectPath string) []string {
 	pending := pendingIntakeFiles(filepath.Dir(projectPath))
+	after := planningTaskNames(projectPath)
 	d.planningMu.Lock()
 	defer d.planningMu.Unlock()
 	delete(d.planningBusy, projectPath)
+	before := d.planningBefore[projectPath]
+	delete(d.planningBefore, projectPath)
 	var leftover []string
 	for _, f := range d.planningOffered[projectPath] {
 		if slices.Contains(pending, f) {
 			leftover = append(leftover, f)
+			continue
 		}
+		// Processed means renamed to .processed: a withdrawn request (or
+		// one a human deleted) produced nothing.
+		if _, err := os.Stat(strings.TrimSuffix(f, filepath.Ext(f)) + ".processed"); err != nil {
+			continue
+		}
+		var added []string
+		for _, n := range after {
+			if !slices.Contains(before, n) {
+				added = append(added, n)
+			}
+		}
+		if d.planningPlanned[projectPath] == nil {
+			d.planningPlanned[projectPath] = map[string][]string{}
+		}
+		d.planningPlanned[projectPath][task.IntakeRefFor(f)] = added
 	}
 	if len(leftover) == 0 {
 		delete(d.planningOffered, projectPath)
@@ -701,6 +743,20 @@ func (d *Daemon) endPlanning(projectPath string) []string {
 		d.planningOffered[projectPath] = leftover
 	}
 	return leftover
+}
+
+// inferredIntake is the intake -> tasks mapping the planning runs that
+// processed projectPath's requests left behind (planningPlanned): request
+// name -> the tasks that appeared during that run. A run that processed
+// several requests gives each of them all its new tasks. It is a copy.
+func (d *Daemon) inferredIntake(projectPath string) map[string][]string {
+	d.planningMu.Lock()
+	defer d.planningMu.Unlock()
+	out := map[string][]string{}
+	for ref, names := range d.planningPlanned[projectPath] {
+		out[ref] = slices.Clone(names)
+	}
+	return out
 }
 
 // planningInFlight reports whether a planner is dispatched for projectPath.
@@ -1000,14 +1056,16 @@ func (d *Daemon) countCronRun(projectPath string) *project.Project {
 		}
 		return &project.Project{}
 	}
-	counted := *p
-	counted.CronRuns++
-	if err := project.Save(projectPath, &counted); err != nil {
+	counted, err := d.updateProject(projectPath, nil, func(cur *project.Project) bool {
+		cur.CronRuns++
+		return true
+	})
+	if err != nil {
 		d.audit.Log("project_save_error", "path", projectPath, "err", err.Error())
 		return p
 	}
 	d.audit.Log("cron_run_counted", "path", projectPath, "runs", fmt.Sprintf("%d", counted.CronRuns))
-	return &counted
+	return counted
 }
 
 // requestCronReplan flips an idle cron project back to `status: ready` with
@@ -1057,15 +1115,18 @@ func (d *Daemon) requestCronReplan(projectPath string, p *project.Project) strin
 		d.audit.Log("cron_replan_skipped", "path", projectPath, "reason", skip)
 		return skip
 	}
-	updated := *p
-	updated.Status = project.StatusReady
-	updated.Replan = true
-	if err := project.Save(projectPath, &updated); err != nil {
+	updated, err := d.setStatus(projectPath, p, project.StatusReady, func(cur *project.Project) {
+		cur.Replan = true
+	})
+	if err != nil {
 		// The request didn't persist, so this firing degrades to the plain
 		// re-evaluation it used to be rather than being lost outright — and,
 		// having started no cycle, it isn't charged either.
 		d.audit.Log("project_save_error", "path", projectPath, "err", err.Error())
 		return "re-plan request could not be saved"
+	}
+	if updated == nil {
+		return "status changed under the firing"
 	}
 	d.audit.Log("cron_replan_requested", "path", projectPath, "from", string(p.Status))
 	return ""
@@ -1080,14 +1141,25 @@ func (d *Daemon) clearReplan(projectPath string, p *project.Project) *project.Pr
 	if !p.Replan {
 		return p
 	}
-	updated := *p
-	updated.Replan = false
-	if err := project.Save(projectPath, &updated); err != nil {
+	updated, err := d.updateProject(projectPath, p, func(cur *project.Project) bool {
+		if !cur.Replan {
+			return false
+		}
+		cur.Replan = false
+		return true
+	})
+	if err != nil {
 		d.audit.Log("project_save_error", "path", projectPath, "err", err.Error())
 		return p
 	}
+	if updated == nil {
+		// Already cleared on disk.
+		cleared := *p
+		cleared.Replan = false
+		return &cleared
+	}
 	d.audit.Log("replan_cleared", "path", projectPath)
-	return &updated
+	return updated
 }
 
 // toWorkspaceRepos converts the project's repo schema into workspace.Repo
@@ -1270,6 +1342,7 @@ func (d *Daemon) launchTaskAgent(projectPath string, p *project.Project, t *task
 	tracked, err := d.startSessionTracked(key, plan, func(error) {
 		d.afterTaskSession(projectPath, plan.TaskPath, p)
 		d.resumeDrainedCleanup(projectPath)
+		d.revisitIfUnread(projectPath)
 	})
 	// No agent of ours is working the task (the launch failed, or a racing
 	// session claimed its slot): undo the running write and the token.

@@ -10,6 +10,14 @@ On a laptop whose VPN inspects TLS, also see [Custom CA (VPN / TLS inspection)](
 
 ## start.sh
 
+start.sh runs the daemon with its TUI and `--api=loopback`, so the web GUI is
+served on `127.0.0.1:7078`; open it with `orch gui`. Its arguments are passed to orch
+after the defaults, and the last value of a flag wins: `./start.sh --api=off`
+turns the API off, and `./start.sh --api-listen 127.0.0.1:0` picks a free port
+(recorded in `~/.workingman/api.json`, where `orch gui` finds it). Repeatable
+flags such as `--root` add to the defaults rather than replace them.
+`--check-agent` must come first and does not start orch.
+
 | Variable | Description / default |
 | --- | --- |
 | CHECK_AGENT | disable the ssh agent probe check |

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>workingman</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+<script src="/graph.js" defer></script>
+<script src="/taskactions.js" defer></script>
+<script src="/projects.js" defer></script>
+<script src="/workload.js" defer></script>
+<script src="/sandboxes.js" defer></script>
+<script src="/agents.js" defer></script>
+<script src="/transcript.js" defer></script>
+<script src="/watch.js" defer></script>
+<script src="/secondary.js" defer></script>
+<script src="/timeline.js" defer></script>
+<script src="/pulls.js" defer></script>
+<script src="/intake.js" defer></script>
+<script src="/inbox.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/">workingman</a>
+  <nav id="nav" aria-label="Main">
+    <a href="/projects" data-route="projects">Projects</a>
+    <a href="/sandboxes" data-route="sandboxes">Sandboxes</a>
+    <a href="/agents" data-route="agents">Agents</a>
+    <a href="/inbox" data-route="inbox">Inbox <span id="inbox-badge" class="badge" hidden></span></a>
+    <a href="/timeline" data-route="timeline">Timeline</a>
+  </nav>
+  <span id="status-pill" class="pill pill-off" title="daemon and event stream">connecting…</span>
+</header>
+<main id="main" tabindex="-1">
+  <noscript><p class="notice">The workingman GUI needs JavaScript.</p></noscript>
+</main>
+<footer class="footer">project and task actions, intake, new projects, inbox answers and session watch and prompt work from here · archive and in-sandbox shells are done from the TUI</footer>
+</body>
+</html>

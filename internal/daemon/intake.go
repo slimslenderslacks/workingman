@@ -88,9 +88,11 @@ func (d *Daemon) handleIntakeFile(path string) {
 	// daemon's normal status:ready -> planning routing, and clearing
 	// blocked_reason means a queued intake request also un-sticks a project a
 	// human previously had to intervene on.
-	p.Status = project.StatusReady
-	p.BlockedReason = ""
-	if err := project.SaveAs(projectPath, p, project.WriterAgent); err != nil {
+	if err := project.Update(projectPath, project.WriterAgent, func(cur *project.Project) bool {
+		cur.Status = project.StatusReady
+		cur.BlockedReason = ""
+		return true
+	}); err != nil {
 		d.audit.Log("project_save_error", "path", projectPath, "err", err.Error())
 		return
 	}
