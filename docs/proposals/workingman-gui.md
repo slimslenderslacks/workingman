@@ -951,7 +951,7 @@ HTTP/1.1 412 Precondition Failed
 **`archive` is the exception.** Today it is not a file write that the daemon
 reacts to: the TUI process itself removes task worktrees and `wm/` refs and the
 workspace `.orch`, runs `wsp rm --force`, and moves the directory to
-`<root>.backup/<name>` (survey §3, §17.2). The API calls the same
+`<root>.backup/<name>-<YYYYMMDD-HHMMSS>` (survey §3, §17.2). The API calls the same
 `archiveProject` function (moved into the shared control package), runs it
 synchronously, and returns `200` with the backup path. It requires
 `{"confirm": "<work_stream>"}` in the body, the GUI's equivalent of the y/n

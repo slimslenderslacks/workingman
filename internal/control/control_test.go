@@ -340,13 +340,13 @@ func TestArchiveMovesProjectAndRemovesWorkspace(t *testing.T) {
 	}
 	wsp := &fakeWsp{root: stub}
 
-	if err := Archive(root, path, wsp); err != nil {
+	if _, err := Archive(root, path, wsp); err != nil {
 		t.Fatalf("Archive: %v", err)
 	}
 	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
 		t.Errorf("project dir still in root (err=%v)", err)
 	}
-	if _, err := os.Stat(filepath.Join(root+".backup", "widget", "project.yaml")); err != nil {
+	if _, err := os.Stat(filepath.Join(archivedDir(t, root, "widget"), "project.yaml")); err != nil {
 		t.Errorf("archived project.yaml missing: %v", err)
 	}
 	if len(wsp.removed) != 1 || wsp.removed[0] != "widget-br" || !wsp.forced[0] {
@@ -360,10 +360,10 @@ func TestArchiveMovesProjectAndRemovesWorkspace(t *testing.T) {
 func TestArchiveWithoutWorkspaceManager(t *testing.T) {
 	root := t.TempDir()
 	path := writeYAML(t, root, "widget", "description: d\nbranch: b\nstatus: idle\narchive: true\n")
-	if err := Archive(root, path, nil); err != nil {
+	if _, err := Archive(root, path, nil); err != nil {
 		t.Fatalf("Archive: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root+".backup", "widget")); err != nil {
+	if _, err := os.Stat(filepath.Join(archivedDir(t, root, "widget"))); err != nil {
 		t.Errorf("archived dir missing: %v", err)
 	}
 }
@@ -372,20 +372,20 @@ func TestArchiveRefusals(t *testing.T) {
 	root := t.TempDir()
 	archivable := "description: d\nbranch: b\nstatus: idle\narchive: true\n"
 
-	if err := Archive("", "/x/project.yaml", nil); err == nil || err.Error() != "no orch root configured" {
+	if _, err := Archive("", "/x/project.yaml", nil); err == nil || err.Error() != "no orch root configured" {
 		t.Errorf("no root: err = %v", err)
 	}
-	if err := Archive(root, "", nil); err == nil || err.Error() != "no project selected" {
+	if _, err := Archive(root, "", nil); err == nil || err.Error() != "no project selected" {
 		t.Errorf("no project: err = %v", err)
 	}
 
 	uncleaned := writeYAML(t, root, "raw", "description: d\nstatus: idle\n")
-	if err := Archive(root, uncleaned, nil); err == nil || !strings.Contains(err.Error(), "run :cleanup first") {
+	if _, err := Archive(root, uncleaned, nil); err == nil || !strings.Contains(err.Error(), "run :cleanup first") {
 		t.Errorf("uncleaned: err = %v", err)
 	}
 
 	outside := writeYAML(t, t.TempDir(), "elsewhere", archivable)
-	if err := Archive(root, outside, nil); err == nil || !strings.Contains(err.Error(), "is not a project under") {
+	if _, err := Archive(root, outside, nil); err == nil || !strings.Contains(err.Error(), "is not a project under") {
 		t.Errorf("outside root: err = %v", err)
 	}
 
@@ -393,19 +393,31 @@ func TestArchiveRefusals(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root+".backup", "dup"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := Archive(root, dup, nil); err == nil || !strings.Contains(err.Error(), "already archived at") {
-		t.Errorf("existing backup: err = %v", err)
+	dupDest, err := Archive(root, dup, nil)
+	if err != nil || filepath.Base(dupDest) == "dup" {
+		t.Errorf("existing backup: dest=%s err=%v, want a suffixed archive", dupDest, err)
 	}
 
 	failing := writeYAML(t, root, "failing", archivable)
 	wsp := &fakeWsp{err: errors.New("wsp wedged")}
-	err := Archive(root, failing, wsp)
+	_, err = Archive(root, failing, wsp)
 	if err == nil || !strings.Contains(err.Error(), "workspace b not removed (wsp wedged); failing left in place") {
 		t.Errorf("wsp failure: err = %v", err)
 	}
-	for _, p := range []string{uncleaned, outside, dup, failing} {
+	for _, p := range []string{uncleaned, outside, failing} {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("%s should be left in place after a refusal: %v", p, err)
 		}
 	}
+}
+
+// archivedDir returns the single timestamp-suffixed archive of name under
+// root's backup root, failing the test if there is not exactly one.
+func archivedDir(t *testing.T, root, name string) string {
+	t.Helper()
+	m, err := filepath.Glob(filepath.Join(BackupRoot(root), name+"-*"))
+	if err != nil || len(m) != 1 {
+		t.Fatalf("archives of %s = %v (err=%v), want exactly one", name, m, err)
+	}
+	return m[0]
 }

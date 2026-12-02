@@ -17,10 +17,11 @@ func (m model) handleConfirmArchiveKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "y", "Y":
 		name := projectDisplayName(m.archiveTarget)
-		if err := archiveProject(m.projectRoot, m.archiveTarget, m.wspRemover); err != nil {
+		dest, err := archiveProject(m.projectRoot, m.archiveTarget, m.wspRemover)
+		if err != nil {
 			m.statusMsg = "archive: " + err.Error()
 		} else {
-			m.statusMsg = "archived " + name + " to " + control.BackupRoot(m.projectRoot)
+			m.statusMsg = "archived " + name + " to " + dest
 		}
 		m.mode = modeNormal
 		m.archiveTarget = ""
@@ -40,7 +41,11 @@ func (m model) handleConfirmArchiveKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m model) renderConfirmArchiveModal() string {
 	name := projectDisplayName(m.archiveTarget)
 	src := filepath.Dir(m.archiveTarget)
-	dest := filepath.Join(control.BackupRoot(m.projectRoot), name)
+	// A preview only: the real destination is what control.Archive returns.
+	dest, err := control.ArchiveDest(m.projectRoot, name)
+	if err != nil {
+		dest = filepath.Join(control.BackupRoot(m.projectRoot), name+"-<timestamp>")
+	}
 
 	var b strings.Builder
 	b.WriteString(paneTitleStyle.Render("Archive work stream"))

@@ -952,8 +952,9 @@ cleaned up — run :cleanup first", and nothing moves. When the guard passes and
 you confirm, the archive:
 
 1. removes the project's **wsp workspace** (`wsp rm <branch>`), then
-2. moves the project directory to the sibling backup root, keeping its name
-   (`~/orch/my-feature` → `~/orch.backup/my-feature`).
+2. moves the project directory to the sibling backup root, appending a UTC timestamp
+   to its name (`~/orch/my-feature` → `~/orch.backup/my-feature-20261202-190330`);
+   re-archiving a name never overwrites an earlier archive.
 
 The workspace goes first on purpose: if `wsp rm` fails, the archive aborts with
 the project still in place and the failure on the status line. The daemon drops

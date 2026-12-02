@@ -22,6 +22,8 @@ func requestReview(projectPath string) (name string, kicked bool, err error) {
 	return control.Review(projectPath)
 }
 
-func archiveProject(root, projectPath string, wsp control.WorkspaceRemover) error {
+// archiveProject archives the project and returns the final (timestamp-suffixed)
+// destination directory.
+func archiveProject(root, projectPath string, wsp control.WorkspaceRemover) (string, error) {
 	return control.Archive(root, projectPath, wsp)
 }

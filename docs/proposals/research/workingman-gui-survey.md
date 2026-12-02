@@ -158,7 +158,7 @@ so restarting `orch` detaches rather than kills them (`daemon.go:541-569, 585-59
 | Daemon block | daemon | `transitionProjectBlocked` (`dispatch_lifecycle.go:572-635`): `status: blocked` + reason (appends `; also: …` if already blocked) | notifies (osascript/channels), unregisters `#review`, launches the wolf |
 | Review | TUI `:review` (`tui/review.go:37-60`), only on `idle` | `review: true` (not watching) or `review_now: true` (watching), as agent | `ensureReviewPoll` (`review.go:104`) / `forceReviewNow` (`review.go:215`, clears the flag as daemon) → review agent (§14) |
 | Cleanup | TUI `:cleanup` (`tui/cleanup.go:38-55`); refused if `archive: true` | `cleanup: true`, as agent | archive agent once nothing is in flight (`launchArchiveAgent`, `dispatch_lifecycle.go:744`); `afterArchiveSession` (`:824-868`) clears `cleanup` as daemon either way; logs `archive_incomplete` if the agent did not set `archive: true` |
-| Archive | TUI `:archive` (`tui/archive.go:37-157`), needs `archive: true` + y/n | none in the roots: the TUI itself removes task worktrees and `wm/` refs, the workspace `.orch`, runs `wsp rm --force`, then renames `<root>/<name>` → `<root>.backup/<name>` | none; the project leaves the watched tree. **Runs inline in the TUI, not in the daemon.** |
+| Archive | TUI `:archive` (`tui/archive.go:37-157`), needs `archive: true` + y/n | none in the roots: the TUI itself removes task worktrees and `wm/` refs, the workspace `.orch`, runs `wsp rm --force`, then renames `<root>/<name>` → `<root>.backup/<name>-<YYYYMMDD-HHMMSS>` | none; the project leaves the watched tree. **Runs inline in the TUI, not in the daemon.** |
 | Hide / show | TUI `:hide` / `:show` (`tui/hide.go:21-59`) | `hide: true/false`, **as daemon** on purpose | none (display filter only) |
 | Retry a task | daemon, automatic | `resetForRetry` (`dispatch_lifecycle.go:110-151`): `attempts+1`, `status: ready`, `failure_reason: ""` | rescheduled. At `attempts >= 3` (`task.MaxAttempts`, `task.go:34`) the sandbox is kept and the project blocks. **There is no human "retry task" command.** Hand-editing a task to `ready` does nothing until the next project dispatch (a `project.yaml` write as agent, a session end, cron, restart). In practice the wolf does this. |
 | Cron | `project.yaml` `cron` + `cron_until` and/or `cron_max_runs` | — | `registerCronIfAny` (`dispatch.go:850-888`); on fire `onCronFired` (`:919-946`) → `runCron` → `requestCronReplan` (`:1044-1072`): `idle`/`ready` → `status: ready, replan: true` (`cron_replan_requested`); `working`/`blocked` → re-evaluate only (`cron_replan_skipped`). |
@@ -192,7 +192,7 @@ name (`dispatch.go:94-95`).
 |---|---|
 | Shared wsp workspace | `~/dev/workspaces/<branch>/` (`workspace/wsp.go:52-100`) |
 | Task worktrees | `<shared>/.worktrees/<task>/<repo>` (`worktree/worktree.go:19-39`) |
-| Archived streams | `<root>.backup/<name>` |
+| Archived streams | `<root>.backup/<name>-<YYYYMMDD-HHMMSS>` |
 | Sessions | `~/.workingman/sessions/<id>/` (`session/session.go:170-176`) |
 | Snapshot / cron state | `~/.workingman/state/{snapshot.json,cron_state.json}` |
 | Audit log | `--audit-log`, default `logs/audit.log` relative to cwd (`cmd/orch/main.go:118`); `orch service install` uses `~/.workingman/logs/audit.log` (`cmd/orch/service.go:90,110`) |

@@ -352,7 +352,7 @@ func TestCleanupToArchiveEndToEnd(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h.root, h.name)); !os.IsNotExist(err) {
 		t.Errorf("project dir still under the orch root (err=%v)", err)
 	}
-	if _, err := os.Stat(filepath.Join(h.root+".backup", h.name, "project.yaml")); err != nil {
+	if _, err := os.Stat(filepath.Join(archivedDir(t, h.root, h.name), "project.yaml")); err != nil {
 		t.Errorf("archived project missing from the backup root: %v", err)
 	}
 	if _, err := os.Stat(h.wspDir); !os.IsNotExist(err) {

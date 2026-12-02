@@ -59,7 +59,7 @@
 //     :hide/:show and :archive, with their preconditions and refusal text.
 //   - archive.go — the :archive confirm modal; the teardown itself (task
 //     worktrees and wm/ refs, then the wsp workspace, then the move to the
-//     sibling <root>.backup directory) is control.Archive.
+//     sibling <root>.backup directory as <name>-<YYYYMMDD-HHMMSS>) is control.Archive.
 //   - interactive.go — :session, :orch and :workspace through [InteractiveLauncher];
 //     from the Tasks pane, :session and :workspace open the selected task's worktree.
 //   - tab_attach.go — attaching to non-ACP sessions through [TabFocuser].
