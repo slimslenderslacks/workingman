@@ -41,6 +41,15 @@ func BackupRoot(root string) string {
 // make the suffix deterministic.
 var now = time.Now
 
+// SetClock replaces the clock archives are stamped with and returns a function
+// that restores the previous one. It exists so tests (here and in the TUI) can
+// make the suffix deterministic.
+func SetClock(clock func() time.Time) (restore func()) {
+	prev := now
+	now = clock
+	return func() { now = prev }
+}
+
 // archiveTimeLayout is the UTC timestamp appended to an archived directory
 // name: sortable and filesystem-safe (e.g. 20261202-190330).
 const archiveTimeLayout = "20060102-150405"

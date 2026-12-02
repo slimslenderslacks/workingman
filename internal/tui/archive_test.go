@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/project"
 )
 
@@ -546,4 +548,60 @@ func archivedDir(t *testing.T, root, name string) string {
 		t.Fatalf("archives of %s = %v (err=%v), want exactly one", name, m, err)
 	}
 	return m[0]
+}
+
+// The status line names the real, timestamp-suffixed destination.
+func TestArchiveConfirmStatusUsesSuffixedName(t *testing.T) {
+	t.Cleanup(control.SetClock(func() time.Time {
+		return time.Date(2026, 12, 2, 11, 3, 30, 0, time.FixedZone("PST", -8*3600))
+	}))
+	root := t.TempDir()
+	m := newModel(nil, make(<-chan []SessionView), &fakeAttacher{})
+	m.projectRoot = root
+	m.wspRemover = &fakeWspRemover{}
+	m.projSel = writeProject(t, root, "temp", "temp-branch", true)
+	m = focusProjectsPane(t, m)
+
+	m, _ = runProjectCommand(t, m, "archive")
+	if view := m.renderConfirmArchiveModal(); !strings.Contains(view, "temp-20261202-190330") {
+		t.Errorf("confirm modal does not preview the suffixed name:\n%s", view)
+	}
+	step, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	m = step.(model)
+
+	want := "archived temp to " + filepath.Join(root+".backup", "temp-20261202-190330")
+	if m.statusMsg != want {
+		t.Errorf("statusMsg = %q, want %q", m.statusMsg, want)
+	}
+}
+
+// Archiving the same name twice succeeds and keeps both archives apart.
+func TestArchiveProjectSameNameTwice(t *testing.T) {
+	clock := time.Date(2026, 12, 2, 19, 3, 30, 0, time.UTC)
+	t.Cleanup(control.SetClock(func() time.Time { return clock }))
+	root := t.TempDir()
+
+	p1 := writeProject(t, root, "again", "again", true)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(p1), "marker"), []byte("first"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first, err := archiveProject(root, p1, &fakeWspRemover{})
+	if err != nil {
+		t.Fatalf("first archive: %v", err)
+	}
+	// Same second: collision suffix keeps them distinct.
+	p2 := writeProject(t, root, "again", "again", true)
+	second, err := archiveProject(root, p2, &fakeWspRemover{})
+	if err != nil {
+		t.Fatalf("second archive: %v", err)
+	}
+	if first == second {
+		t.Fatalf("both archives landed in %s", first)
+	}
+	if filepath.Base(first) != "again-20261202-190330" || filepath.Base(second) != "again-20261202-190330-2" {
+		t.Errorf("archives = %s, %s", filepath.Base(first), filepath.Base(second))
+	}
+	if b, err := os.ReadFile(filepath.Join(first, "marker")); err != nil || string(b) != "first" {
+		t.Errorf("first archive contents disturbed: %q, %v", b, err)
+	}
 }

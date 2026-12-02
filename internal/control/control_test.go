@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/slimslenderslacks/work/internal/project"
 )
@@ -420,4 +421,80 @@ func archivedDir(t *testing.T, root, name string) string {
 		t.Fatalf("archives of %s = %v (err=%v), want exactly one", name, m, err)
 	}
 	return m[0]
+}
+
+func fixedClock(t *testing.T, at time.Time) {
+	t.Helper()
+	t.Cleanup(SetClock(func() time.Time { return at }))
+}
+
+func TestArchiveDirNameIsUTCTimestamp(t *testing.T) {
+	// 11:03:30 in UTC-8 is 19:03:30 UTC.
+	fixedClock(t, time.Date(2026, 12, 2, 11, 3, 30, 0, time.FixedZone("PST", -8*3600)))
+	if got := ArchiveDirName("temp"); got != "temp-20261202-190330" {
+		t.Errorf("ArchiveDirName = %q, want temp-20261202-190330", got)
+	}
+	root := t.TempDir()
+	dest, err := ArchiveDest(root, "temp")
+	if err != nil || dest != filepath.Join(root+".backup", "temp-20261202-190330") {
+		t.Errorf("ArchiveDest = %q, %v", dest, err)
+	}
+}
+
+func TestArchiveSameNameTwiceKeepsBoth(t *testing.T) {
+	root := t.TempDir()
+	yaml := "description: d\nbranch: b\nstatus: idle\narchive: true\n"
+	clock := time.Date(2026, 12, 2, 19, 3, 30, 0, time.UTC)
+	t.Cleanup(SetClock(func() time.Time { return clock }))
+
+	path := writeYAML(t, root, "temp", yaml)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "first.txt"), []byte("one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first, err := Archive(root, path, nil)
+	if err != nil {
+		t.Fatalf("first Archive: %v", err)
+	}
+
+	// A later archive of the same name gets a different timestamp.
+	clock = clock.Add(time.Minute)
+	path = writeYAML(t, root, "temp", yaml)
+	second, err := Archive(root, path, nil)
+	if err != nil {
+		t.Fatalf("second Archive: %v", err)
+	}
+	if first == second {
+		t.Fatalf("both archives landed in %s", first)
+	}
+	if filepath.Base(first) != "temp-20261202-190330" || filepath.Base(second) != "temp-20261202-190430" {
+		t.Errorf("archives = %s, %s", filepath.Base(first), filepath.Base(second))
+	}
+	if b, err := os.ReadFile(filepath.Join(first, "first.txt")); err != nil || string(b) != "one" {
+		t.Errorf("first archive contents disturbed: %q, %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(second, "first.txt")); !os.IsNotExist(err) {
+		t.Errorf("second archive merged with the first (err=%v)", err)
+	}
+}
+
+func TestArchiveSameSecondCollisionGetsUniqueSuffix(t *testing.T) {
+	root := t.TempDir()
+	yaml := "description: d\nbranch: b\nstatus: idle\narchive: true\n"
+	fixedClock(t, time.Date(2026, 12, 2, 19, 3, 30, 0, time.UTC))
+
+	var dests []string
+	for i := 0; i < 3; i++ {
+		path := writeYAML(t, root, "temp", yaml)
+		dest, err := Archive(root, path, nil)
+		if err != nil {
+			t.Fatalf("Archive #%d: %v", i+1, err)
+		}
+		dests = append(dests, filepath.Base(dest))
+	}
+	want := []string{"temp-20261202-190330", "temp-20261202-190330-2", "temp-20261202-190330-3"}
+	for i := range want {
+		if dests[i] != want[i] {
+			t.Errorf("archive %d = %s, want %s", i+1, dests[i], want[i])
+		}
+	}
 }
