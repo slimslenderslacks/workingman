@@ -23,6 +23,30 @@ func TestRenderProject(t *testing.T) {
 	}
 }
 
+// TestRenderProjectMaxParallel: the project agent must set max_parallel_tasks
+// from a requested concurrency level (including values above 10) and leave it
+// unset when the request is silent.
+func TestRenderProjectMaxParallel(t *testing.T) {
+	out, err := Render(agent.ProjectAgent, Data{
+		ProjectPath: "/ws/project.yaml",
+		Workspace:   "/ws",
+	})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	for _, want := range []string{
+		"max_parallel_tasks",
+		"max_parallel_tasks: 10",
+		"max_parallel_tasks: 15",
+		"values above 10 are fine",
+		"OMIT the field entirely",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("project prompt missing %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestRenderTask(t *testing.T) {
 	out, err := Render(agent.TaskAgent, Data{
 		Workspace: "/ws",

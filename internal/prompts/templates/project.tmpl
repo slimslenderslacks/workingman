@@ -68,6 +68,18 @@ interactively. Fill in these fields:
   Omit it (default false) for ordinary work — completion then goes straight to
   `idle` with nothing watched, with no automatic probing for a PR; a human
   starts the loop later via `:review`. Never set it on a repo-less project.
+- max_parallel_tasks: optional integer, how many tasks may run at the same time
+  for this project. Set it whenever the description asks for a concurrency
+  level, using the number the user gave: "max concurrency should be 10" →
+  `max_parallel_tasks: 10`, "run 15 tasks in parallel" →
+  `max_parallel_tasks: 15`. Do NOT just copy the sentence into `description` —
+  the daemon only reads this field. There is no upper limit on the field itself,
+  so values above 10 are fine; write the number the user asked for. (An
+  operator may start the daemon with `--max-parallel-tasks`, a cap across all
+  projects; there is none by default, and it is not yours to guess at.) When
+  the description says nothing about concurrency, OMIT the field entirely so
+  the default of 1 (one task at a time) still applies — never write `0` or `1`
+  as a placeholder.
 
 Sensible defaults exist for everything except which repositories the work
 touches. If the description gives you enough to identify at least one
