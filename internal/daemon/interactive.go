@@ -392,6 +392,7 @@ func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxR
 		GitEmail:        gitEmail,
 		SigningKey:      gitsign.Resolve().Key(),
 		Banner:          conciergeBanner(req),
+		ExitNotice:      conciergeExitNotice(sanitizeSandboxName(name)),
 		Harness:         req.Harness,
 		Model:           req.Model,
 		StaticMCPs:      req.StaticMCPs,
@@ -515,4 +516,11 @@ func conciergeBanner(req ConciergeSandboxRequest) string {
 		"  static MCPs: " + mcps + "   dynamic MCPs: " + dynamic,
 		"  mounts: " + strings.Join(req.Workspaces, ", "),
 	}, "\n")
+}
+
+// conciergeExitNotice is what an `ix-` tab prints when its session ends:
+// closing the tab does not remove the sandbox.
+func conciergeExitNotice(sandbox string) string {
+	return "Sandbox " + sandbox + " still exists and was not removed.\n" +
+		"Remove it manually when you are done with it:  sbx rm " + sandbox
 }

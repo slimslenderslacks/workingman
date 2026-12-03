@@ -1059,6 +1059,11 @@ type InteractiveSpec struct {
 	// makes commits SSH-sign — mirroring the ACP commit agent so a `:session`
 	// user's commits are signed too. Ignored for a host command.
 	SigningKey string
+	// ExitNotice, when set, is printed in the tab after the command ends, and
+	// the tab waits for Enter so the terminal doesn't close over it. It is for
+	// sandboxes that outlive their tab (the concierge's), telling the user
+	// what is left behind. Plain information, not an error.
+	ExitNotice string
 	// Banner, when set, is printed in the tab before the command starts:
 	// the warnings a human working in the session needs
 	// (docs/parallel-task-worktrees.md X3). Empty runs the command as is.
@@ -1165,7 +1170,9 @@ func (r *Runner) LaunchInteractive(ctx context.Context, spec InteractiveSpec) (s
 		}
 		command = append([]string{sbxBin}, runArgs...)
 	}
-	if spec.Banner != "" {
+	if spec.SandboxName != "" || spec.ExitNotice != "" {
+		command = withCleanExit(spec.Banner, spec.ExitNotice, command)
+	} else if spec.Banner != "" {
 		command = withBanner(spec.Banner, command)
 	}
 
@@ -2059,6 +2066,19 @@ func setupInFlight(in []prompts.InFlightTask) []setup.InFlightTask {
 // command in its place.
 func withBanner(banner string, command []string) []string {
 	return append([]string{"sh", "-c", `printf '%s\n\n' "$0"; exec "$@"`, banner}, command...)
+}
+
+// cleanExitScript runs the command ($@ after banner and notice) as a child, not
+// exec'd, so the tab can exit 0 whatever the command returned: leaving a
+// sandbox shell or agent is normal, and a non-zero status makes Ghostty and
+// the TUI report a failure. $0 is the banner, $1 the exit notice.
+const cleanExitScript = `if [ -n "$0" ]; then printf '%s\n\n' "$0"; fi; n=$1; shift; "$@"; ` +
+	`if [ -n "$n" ]; then printf '\n%s\n\nPress Enter to close this tab.\n' "$n"; read _; fi; exit 0`
+
+// withCleanExit wraps command so the tab prints banner (if any), runs the
+// command, prints notice (if any), and always exits 0.
+func withCleanExit(banner, notice string, command []string) []string {
+	return append([]string{"sh", "-c", cleanExitScript, banner, notice}, command...)
 }
 
 // setupUnintegrated converts the archive agent's unintegrated-work list into

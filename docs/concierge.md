@@ -24,6 +24,7 @@ names below were checked against the tree at the time of writing.
 | Discovery | the daemon writes `choices.json` into a read-only mount; `mcp-find` covers the live MCP catalog |
 | Launch request | the agent writes `requests/<id>.yaml` into a request directory; a daemon executor validates it and calls `LaunchInteractive` (the Step-Up pattern) |
 | Result | `results/<id>.yaml`, first `pending`, then `opened` / `already_open` / `rejected` / `failed` |
+| Sandbox lifetime | Ending the session or closing the tab does not remove the sandbox. When the session ends the tab exits 0 and prints that `ix-<name>` still exists and must be removed with `sbx rm ix-<name>`. |
 | Spawned sandbox | `sbx` sandbox `ix-<name>`, tab `ix-<name>`, per-sandbox MCP gateway, claude conversation id derived from the name |
 
 ## 2. Background: what exists today
