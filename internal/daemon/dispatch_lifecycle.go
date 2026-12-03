@@ -848,7 +848,10 @@ func (d *Daemon) afterArchiveSession(projectPath string, waitErr error) {
 		}
 		return
 	}
-	if !p.Archive {
+	// The cleanup succeeded only if the agent set `archive: true` AND its
+	// session ended cleanly. Anything else is recorded, not archived.
+	succeeded := p.Archive && waitErr == nil
+	if !succeeded {
 		reason := "session ended without the agent setting archive: true"
 		if waitErr != nil {
 			reason = fmt.Sprintf("archive session exited with error: %v", waitErr)
@@ -871,7 +874,54 @@ func (d *Daemon) afterArchiveSession(projectPath string, waitErr error) {
 			"archive", fmt.Sprintf("%t", p.Archive),
 		)
 	}
+	// Archive only after the request flag is cleared: the flag is the crash
+	// guard, and once the directory has moved there is nothing left to write.
+	// The cleanup reservation (endCleanup, deferred above) is still held, so
+	// the watcher events the move produces can't launch another agent.
+	if succeeded {
+		if dest, err := d.archiveProject(projectPath); err != nil {
+			d.audit.Log("archive_failed", "path", projectPath, "error", err.Error())
+			d.notifyArchiveFailure(projectPath, err)
+			// The project stays in place; fall through and resume routing.
+		} else {
+			d.audit.Log("archived", "path", projectPath, "dest", dest)
+			// The project directory is gone: nothing to revisit.
+			return
+		}
+	}
 	d.revisitProject(projectPath)
+}
+
+// archiveProject moves the cleaned-up project out of its orch root into
+// <root>.backup/ and removes its wsp workspace (control.Archive). The root is
+// the project directory's parent, matching how control.Archive validates it.
+func (d *Daemon) archiveProject(projectPath string) (string, error) {
+	var wsp control.WorkspaceRemover
+	if d.runner != nil && d.runner.Workspaces != nil {
+		wsp = d.runner.Workspaces
+	}
+	// The project must be a direct child of a watched root; never infer the
+	// root from the path alone, or a project sitting at a root's top level
+	// would have the root itself moved.
+	root := filepath.Dir(filepath.Dir(projectPath))
+	watched := false
+	for _, r := range d.roots {
+		if filepath.Clean(r) == filepath.Clean(root) {
+			watched = true
+			break
+		}
+	}
+	if !watched {
+		return "", fmt.Errorf("%s is not a project directly under a watched root", projectPath)
+	}
+	return control.Archive(root, projectPath, wsp)
+}
+
+// notifyArchiveFailure is the single seam called when archiving a cleaned-up
+// project fails. It currently only logs; a later change hooks post-office
+// notifications in here.
+func (d *Daemon) notifyArchiveFailure(projectPath string, err error) {
+	d.audit.Log("archive_failure_notify", "path", projectPath, "error", err.Error())
 }
 
 // beginCleanup reserves the archive slot for projectPath, returning false if a
