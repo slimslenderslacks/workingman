@@ -11,6 +11,10 @@ macOS notification and a wolf-agent session to drop into.
 > around the code; [docs/package-docs.md](docs/package-docs.md) explains the
 > `doc.go` convention that feeds it.
 
+> **Concierge:** [docs/concierge.md](docs/concierge.md) is the design and a short
+> demo walkthrough of the sandbox-concierge helper agent (`orch concierge` /
+> TUI `:concierge`), which builds interactive sandboxes in new terminal tabs.
+
 > **Proposals:** [docs/proposals/workingman-gui.md](docs/proposals/workingman-gui.md)
 > is a draft design for a local web GUI next to the TUI, driven by a daemon
 > API, with files remaining the source of truth. It is not implemented. Its
