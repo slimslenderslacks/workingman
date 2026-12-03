@@ -147,7 +147,7 @@ func renderProjectDetailBadges(v ProjectView, width int) []string {
 		lines = append(lines, dimStyle.Render(truncate("⊘ hidden from the gallery — :show to restore", width)))
 	}
 	if v.Archive {
-		lines = append(lines, dimStyle.Render(truncate("✓ cleaned up — ready for :archive", width)))
+		lines = append(lines, dimStyle.Render(truncate("✓ cleaned up — ready to archive", width)))
 	}
 	if v.CronActive {
 		lines = append(lines, dimStyle.Render(truncate("cron: "+v.Cron, width)))

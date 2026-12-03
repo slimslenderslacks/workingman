@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/audit"
+	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/gitsign"
 	"github.com/slimslenderslacks/work/internal/policy"
 	"github.com/slimslenderslacks/work/internal/project"
@@ -86,12 +89,19 @@ func (l *recordingLauncher) closeAll() {
 // runner provisions and the .orch/context.yaml written into it).
 func archiveTestDaemon(t *testing.T) (*Daemon, *recordingLauncher, *safeBuf, string) {
 	t.Helper()
+	stubRoot := t.TempDir()
+	return archiveTestDaemonWith(t, workspace.NewStub(stubRoot), stubRoot)
+}
+
+// archiveTestDaemonWith is archiveTestDaemon with a caller-supplied workspace
+// manager, for tests that need its Remove to fail.
+func archiveTestDaemonWith(t *testing.T, wm workspace.Manager, stubRoot string) (*Daemon, *recordingLauncher, *safeBuf, string) {
+	t.Helper()
 	buf := &safeBuf{}
 	a := audit.New(buf)
-	stubRoot := t.TempDir()
 	lch := &recordingLauncher{}
 	d, err := newDaemon(t, []string{t.TempDir()}, a, WithRunner(&runner.Runner{
-		Workspaces: workspace.NewStub(stubRoot),
+		Workspaces: wm,
 		Launcher:   lch,
 		Audit:      a,
 		Command:    func(agent.Kind, string) []string { return []string{"true"} },
@@ -236,8 +246,10 @@ func TestCleanupFlagDispatchesArchiveAgent(t *testing.T) {
 // the request flag is cleared exactly once, as the daemon, the agent's
 // `archive: true` is left alone, and normal status routing picks up again.
 func TestArchiveSessionEndClearsFlagAndResumesRouting(t *testing.T) {
-	d, lch, buf, _ := archiveTestDaemon(t)
-	dir := t.TempDir()
+	// The archive itself fails here, so the project stays and routing resumes.
+	stubRoot := t.TempDir()
+	d, lch, buf, _ := archiveTestDaemonWith(t, failingRemove{workspace.NewStub(stubRoot)}, stubRoot)
+	dir := projectDirIn(t, d, "proj")
 	p := cleanupTestProject()
 	projectPath := seedCleanupProject(t, dir, p)
 
@@ -472,6 +484,14 @@ func TestCleanupDispatchesArchiveAgentUnderACP(t *testing.T) {
 		t.Fatalf("acp launches = %+v, want exactly one archive launch.\naudit:\n%s", specs, buf.String())
 	}
 	cmd := specs[0].Command
+	// <root>.backup/ is created and mounted read-write (plain path, no :ro).
+	backup := control.BackupRoot(dir)
+	if fi, err := os.Stat(backup); err != nil || !fi.IsDir() {
+		t.Errorf("backup dir %q not created: %v", backup, err)
+	}
+	if !slices.Contains(cmd, backup) {
+		t.Errorf("archive argv missing the backup mount %q: %v", backup, cmd)
+	}
 	want := policy.Rule{Action: policy.ActionAllow, Kind: policy.KindNetwork, Resource: gitsign.PushHost}.Encode()
 	if !argvHas(cmd, "--policy", want) {
 		t.Errorf("archive argv missing --policy %q: %v", want, cmd)
@@ -586,5 +606,127 @@ func TestCleanupDrainsThenArchives(t *testing.T) {
 	}
 	if n := e.lch.count(agent.TaskAgent); n != 2 {
 		t.Errorf("task agents started = %d, want 2", n)
+	}
+}
+
+// failingRemove is a workspace manager whose Remove always fails, so the
+// archive aborts with the project left in place.
+type failingRemove struct{ *workspace.StubManager }
+
+func (failingRemove) Remove(context.Context, string, bool) error {
+	return errors.New("wsp rm exploded")
+}
+
+// projectDirIn makes <root>/<name> under the daemon's watched root and returns
+// it, so control.Archive's "direct child of the root" check holds.
+func projectDirIn(t *testing.T, d *Daemon, name string) string {
+	t.Helper()
+	dir := filepath.Join(d.roots[0], name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// runCleanup dispatches a cleanup request for a project in the daemon's root,
+// has the agent optionally report archive: true, and ends its session with
+// waitErr-free exit.
+func runCleanup(t *testing.T, d *Daemon, lch *recordingLauncher, buf *safeBuf, agentSucceeds bool) (dir, projectPath string) {
+	t.Helper()
+	dir = projectDirIn(t, d, "proj")
+	p := cleanupTestProject()
+	projectPath = seedCleanupProject(t, dir, p)
+	d.dispatchProject(projectPath, p)
+	if got := lch.countKind(agent.ArchiveAgent); got != 1 {
+		t.Fatalf("archive launches = %d, want 1.\naudit:\n%s", got, buf.String())
+	}
+	if agentSucceeds {
+		done := *p
+		done.Archive = true
+		if err := project.SaveAs(projectPath, &done, project.WriterAgent); err != nil {
+			t.Fatalf("agent SaveAs: %v", err)
+		}
+	}
+	lch.closeKind(t, agent.ArchiveAgent)
+	return dir, projectPath
+}
+
+func TestSuccessfulCleanupArchivesProject(t *testing.T) {
+	stubRoot := t.TempDir()
+	wm := workspace.NewStub(stubRoot)
+	d, lch, buf, _ := archiveTestDaemonWith(t, wm, stubRoot)
+	restore := control.SetClock(func() time.Time { return time.Date(2026, 12, 2, 19, 3, 30, 0, time.UTC) })
+	defer restore()
+
+	dir, _ := runCleanup(t, d, lch, buf, true)
+
+	if ok, snap := waitFor(t, buf, "archived"); !ok {
+		t.Fatalf("no archived event.\naudit:\n%s", snap)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("project dir still in the root after archive: %v", err)
+	}
+	dest := filepath.Join(control.BackupRoot(d.roots[0]), "proj-20261202-190330")
+	if _, err := os.Stat(filepath.Join(dest, project.FileName)); err != nil {
+		t.Errorf("archived project missing at %s: %v", dest, err)
+	}
+	if _, err := os.Stat(filepath.Join(stubRoot, "feat/cleanup")); !os.IsNotExist(err) {
+		t.Errorf("wsp workspace not removed: %v", err)
+	}
+	if strings.Contains(buf.String(), "archive_failed") || strings.Contains(buf.String(), "archive_incomplete") {
+		t.Errorf("unexpected failure events:\n%s", buf.String())
+	}
+	// Nothing relaunches after the directory is gone.
+	time.Sleep(100 * time.Millisecond)
+	if got := lch.countKind(agent.ArchiveAgent) + lch.countKind(agent.TaskAgent); got != 1 {
+		t.Errorf("launches after archive = %d, want only the original cleanup", got)
+	}
+	if d.cleanupReserved(filepath.Join(dir, project.FileName)) {
+		t.Errorf("cleanup reservation leaked")
+	}
+}
+
+func TestFailedCleanupDoesNotArchive(t *testing.T) {
+	d, lch, buf, _ := archiveTestDaemon(t)
+	dir, projectPath := runCleanup(t, d, lch, buf, false)
+
+	if ok, snap := waitFor(t, buf, "archive_incomplete"); !ok {
+		t.Fatalf("no archive_incomplete.\naudit:\n%s", snap)
+	}
+	if _, err := os.Stat(projectPath); err != nil {
+		t.Errorf("project moved despite a failed cleanup: %v", err)
+	}
+	if _, err := os.Stat(control.BackupRoot(d.roots[0])); err == nil {
+		entries, _ := os.ReadDir(control.BackupRoot(d.roots[0]))
+		if len(entries) != 0 {
+			t.Errorf("backup root not empty: %v", entries)
+		}
+	}
+	if strings.Contains(buf.String(), "archived") {
+		t.Errorf("archived logged for a failed cleanup:\n%s", buf.String())
+	}
+	_ = dir
+}
+
+func TestArchiveFailureKeepsProject(t *testing.T) {
+	stubRoot := t.TempDir()
+	d, lch, buf, _ := archiveTestDaemonWith(t, failingRemove{workspace.NewStub(stubRoot)}, stubRoot)
+	_, projectPath := runCleanup(t, d, lch, buf, true)
+
+	if ok, snap := waitFor(t, buf, "archive_failed"); !ok {
+		t.Fatalf("no archive_failed.\naudit:\n%s", snap)
+	}
+	if !strings.Contains(buf.String(), "archive_failure_notify") {
+		t.Errorf("failure seam not invoked:\n%s", buf.String())
+	}
+	p, err := project.Load(projectPath)
+	if err != nil {
+		t.Fatalf("project gone after a failed archive: %v", err)
+	}
+	if p.Cleanup {
+		t.Errorf("cleanup flag left set")
+	}
+	if strings.Contains(buf.String(), "archived") {
+		t.Errorf("archived logged despite failure:\n%s", buf.String())
 	}
 }

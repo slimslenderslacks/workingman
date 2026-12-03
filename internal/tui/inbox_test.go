@@ -157,7 +157,6 @@ func TestInboxBadge(t *testing.T) {
 func TestInboxBadgeShownInEveryMode(t *testing.T) {
 	store := newFakeInbox(newInboxMsg(t, postoffice.Draft{Kind: postoffice.KindRequest, Body: "Which bucket?"}))
 	m := inboxModel(t, store)
-	m.projectRoot = t.TempDir()
 
 	if f := ansi.Strip(m.renderFooter()); !strings.HasPrefix(f, "✉ 1 ?") {
 		t.Errorf("footer should start with the badge; got %q", f)
@@ -179,11 +178,6 @@ func TestInboxBadgeShownInEveryMode(t *testing.T) {
 	if !strings.Contains(ansi.Strip(m.View()), "✉ 1 ?") {
 		t.Error("command picker modal should show the badge")
 	}
-	m.mode = modeConfirmArchive
-	m.archiveTarget = m.projectRoot + "/p/project.yaml"
-	if !strings.Contains(ansi.Strip(m.View()), "✉ 1 ?") {
-		t.Error("archive confirm modal should show the badge")
-	}
 }
 
 func TestInboxHotkeyFromEveryNonTypingMode(t *testing.T) {
@@ -197,7 +191,6 @@ func TestInboxHotkeyFromEveryNonTypingMode(t *testing.T) {
 		{"acp view", func(m model) model { m.acpCh = make(chan acpTabEvent); m.showACP = true; return m },
 			func(m model) bool { return m.mode == modeNormal && m.showACP }},
 		{"command picker", func(m model) model { m.mode = modeCommandPicker; return m }, func(m model) bool { return m.mode == modeCommandPicker }},
-		{"archive confirm", func(m model) model { m.mode = modeConfirmArchive; return m }, func(m model) bool { return m.mode == modeConfirmArchive }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := tc.setup(inboxModel(t, store))

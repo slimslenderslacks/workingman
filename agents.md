@@ -890,8 +890,8 @@ sessions, `last-planned.yaml`, `.orch/`, `*.processed` or the wolf-owned
 `blocked-session.yaml`, and never mark a task `success`/`committed`. It spells
 out each TUI command's equivalent edit (stop/start via `stopped_from`, wolf,
 review/`review_now`, cleanup, hide) plus retry/unblock recipes, and says
-`:archive` (host-side: moves the directory, removes the wsp workspace) is for
-the human.
+archiving (host-side: moves the directory, removes the wsp workspace) is not
+its job: the daemon does it itself after a successful cleanup.
 
 **Supervision (`internal/daemon/workingman_agent.go`).**
 `daemon.WithWorkingmanAgent(WorkingmanAgentConfig{...})` enables it; `Run`

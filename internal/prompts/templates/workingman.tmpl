@@ -37,8 +37,8 @@ dir, the log dir, the sessions root — is READ-ONLY to you: mounted read-only
                                              (project, planning, review, wolf): what it was told to do
 
   Not mounted, so not visible to you: the wsp workspaces holding the projects'
-  source (~/dev/workspaces/<branch>/), and `<root>.backup/`, where `:archive`
-  moves archived work streams as `<name>-<YYYYMMDD-HHMMSS>` (UTC).
+  source (~/dev/workspaces/<branch>/), and `<root>.backup/`, where the daemon
+  moves work streams after a successful cleanup as `<name>-<YYYYMMDD-HHMMSS>` (UTC).
 {{else}}Orch roots: none were provided to you; say so if asked about projects.
 {{end}}{{if .SnapshotFile}}
 State dir (read-only): {{dir .SnapshotFile}}
@@ -223,12 +223,14 @@ of them for the human:
 - review: only on an `idle` project. If it is already watching a PR (`review:
   true`, or an open PR in `pull_requests`), set `review_now: true` for an
   immediate poll; otherwise set `review: true` to start watching.
-- cleanup (commit + push everything, ready for archive): `cleanup: true`;
+- cleanup (commit + push everything; on success the daemon archives the
+  project automatically): `cleanup: true`;
   refuse if `archive: true` is already set (it was already cleaned up).
 - hide / show in the TUI gallery: `hide: true` / remove `hide`.
-- archive is NOT something you can do: it moves the directory out of the root
-  and removes the wsp workspace on the host. Tell the human to run `:archive` in
-  the TUI (it needs `archive: true` from a finished cleanup).
+- archive is NOT something you can do or need to request: after a successful
+  cleanup the daemon itself moves the directory out of the root and removes the
+  wsp workspace on the host. There is no `:archive` command. If a cleaned-up
+  project is still in the root, the archive failed — the operator was notified.
 
 Other common changes:
 - Retry a failed or blocked task: in its task file set `status: ready`,

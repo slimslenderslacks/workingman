@@ -7,7 +7,7 @@ We're going to create an agent orchestrator in golang. The daemon is configured 
 * a cron schedule for when the project should wake up
 * an `updated_by` field (`agent` or `daemon`) used so the daemon can ignore fsnotify events caused by its own writes
 * a `cleanup` flag — the *request* for an archive agent run, set by the TUI's `:cleanup` and cleared by the daemon when that run ends
-* an `archive` flag — the archive agent's *result*, set only when the cleanup succeeded; it gates the `:archive` command and turns the project's card blue in the TUI
+* an `archive` flag — the archive agent's *result*, set only when the cleanup succeeded; it gates the daemon's automatic archive and turns the project's card blue in the TUI while it waits (or if the archive failed)
 
 Neither `cleanup` nor `archive` is a status: the status enum is fixed (ready, working, blocked, done) and a project keeps whatever status it had while it is being cleaned up.
 
@@ -65,7 +65,9 @@ Because it is the agent that publishes a finished work stream, the daemon grants
 
 # archiving a project
 
-`:archive` in the TUI retires a project, and it refuses to run on a project that has not been cleaned up: without `archive: true` it warns "has not been cleaned up — run :cleanup first" and touches nothing. When the guard passes and the user confirms, the archive deletes the `.orch` directory at the root of the project's wsp workspace, removes the workspace itself, and then moves the project directory to the sibling backup root (`<root>/<name>` → `<root>.backup/<name>-<YYYYMMDD-HHMMSS>`, UTC; a same-second collision gets `-2`, `-3`, … so an earlier archive is never overwritten). `.orch` — the orchestrator's own control directory, resolved from the same project `branch` the workspace removal keys off — goes first so wsp neither trips over it nor leaves it behind; a workspace with no branch, no resolvable path, or no `.orch` skips that step cleanly. Both removals precede the move so that a failure in either aborts the archive with the project still in place, rather than leaving a half-archived project whose workspace still exists. The daemon needs no notification: the project has left the watched root, so the next scan drops it.
+There is no `:archive` command: archiving follows a successful cleanup automatically. Once the cleanup agent has set `archive: true` and its session has ended cleanly — and the daemon has cleared the `cleanup` request — the daemon archives the project. A cleanup that failed or ended incomplete is never archived. The archive deletes the project's task worktrees and the `.orch` directory at the root of its wsp workspace, removes the workspace itself, and then moves the project directory to the sibling backup root (`<root>/<name>` → `<root>.backup/<name>-<YYYYMMDD-HHMMSS>`, UTC; a same-second collision gets `-2`, `-3`, … so an earlier archive is never overwritten). `.orch` — the orchestrator's own control directory, resolved from the same project `branch` the workspace removal keys off — goes first so wsp neither trips over it nor leaves it behind; a workspace with no branch, no resolvable path, or no `.orch` skips that step cleanly. Both removals precede the move so that a failure in either aborts the archive with the project still in place, rather than leaving a half-archived project whose workspace still exists. The cleanup agent's sandbox mounts `<root>.backup/` read-write alongside the workspace and orch dir (the daemon creates it first). The project has left the watched root afterwards, so the next scan drops it.
+
+Anything that goes wrong is reported to the human operator as a post-office notification, once per project and reason: a cleanup agent that cannot launch or ends incomplete, an archive that fails (the project is left in place), and a project becoming blocked.
 
 # daemon
 
@@ -83,9 +85,9 @@ Whenever we run an agent, we must create a workspace for the agent to run in. Do
 
 # TUI
 
-The TUI's work-stream (project) commands live behind `:` on the work streams pane. Two of them drive the retirement flow: `:cleanup` writes the `cleanup: true` request — as `updated_by: agent`, because the daemon drops events carrying its own `daemon` marker and would never see a request it wrote itself — and `:archive` runs the guarded archive described above behind a yes/no confirmation. `:cleanup` refuses a project that already has `archive: true`: it is cleaned up, and the next step is `:archive`.
+The TUI's work-stream (project) commands live behind `:` on the work streams pane. One of them drives the retirement flow: `:cleanup` writes the `cleanup: true` request — as `updated_by: agent`, because the daemon drops events carrying its own `daemon` marker and would never see a request it wrote itself, and the daemon takes it from there — commit, push, then the archive described above. `:cleanup` refuses a project that already has `archive: true`: it is already cleaned up.
 
-The gallery renders a project with `archive: true` inside a blue border, so a work stream that is cleaned up and waiting to be archived is visible at a glance. Selection takes precedence over the blue: selection is transient state that has to stay visible wherever the cursor lands, while the archive flag is durable and becomes legible again as soon as the cursor moves on.
+The gallery renders a project with `archive: true` inside a blue border, so a work stream that is cleaned up but still in place (the archive is about to run, or failed) is visible at a glance. Selection takes precedence over the blue: selection is transient state that has to stay visible wherever the cursor lands, while the archive flag is durable and becomes legible again as soon as the cursor moves on.
 
 
 

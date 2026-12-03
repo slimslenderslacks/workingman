@@ -341,6 +341,12 @@ func (d *Daemon) schedulePass(projectPath string, p *project.Project, o passOpts
 		launch(func() { d.launchTaskAgent(projectPath, l.p, t) })
 	}
 	wg.Wait()
+	// The launches run outside the lock: a `:stop` that landed after decidePass
+	// read the project has already run enforceStopped, which could not see the
+	// sessions started since. enforceStopped is idempotent, so run it again.
+	if d.isStopped(projectPath) {
+		d.enforceStopped(projectPath)
+	}
 	return true
 }
 

@@ -580,7 +580,7 @@ func (sw *sweep) branches(repo, prefix string, tasks map[string]*task.Task) {
 		}
 		t := tasks[name]
 		if t == nil || t.Status != task.StatusCommitted || sw.busy(t) {
-			continue // re-attached on the task's next dispatch (W4), or :archive's
+			continue // re-attached on the task's next dispatch (W4), or the archive's
 		}
 		if t.TaskBranch != "" && t.TaskBranch != branch {
 			continue // not the branch the task file records

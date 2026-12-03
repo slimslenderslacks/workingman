@@ -695,7 +695,7 @@ func CheckGitVersion(version string) error {
 }
 
 // RefNamespace is the namespace, besides the task branches under
-// refs/heads/<BranchPrefix>, that :archive clears for a project (X6). Nothing
+// refs/heads/<BranchPrefix>, that the archive clears for a project (X6). Nothing
 // writes refs there today; deleting them anyway keeps a future use from
 // outliving the project.
 const RefNamespace = "refs/wm/"
@@ -726,7 +726,7 @@ func (m Manager) ProjectRefs(ctx context.Context, dir, projectBranch string) ([]
 }
 
 // RemoveProject deletes everything the project's task worktrees left in the
-// shared workspace, for :archive (X6): per repo, every registered worktree
+// shared workspace, for the archive (X6): per repo, every registered worktree
 // under .worktrees/ (.stale/ included) with `git worktree remove --force`,
 // then `git worktree prune`, then the project's task refs (ProjectRefs); and
 // finally the .worktrees/ directory itself. It deletes work that is not on
@@ -789,7 +789,7 @@ func (m Manager) removeProjectRepo(ctx context.Context, repoDir, projectBranch, 
 }
 
 // GitRepos lists the repo dirs at the root of the shared workspace: its
-// direct children holding a .git (DirName and dot-dirs excluded). :archive
+// direct children holding a .git (DirName and dot-dirs excluded). The archive
 // uses it, having no project-to-dir-name mapping of its own, and it also
 // catches a repo dropped from project.yaml after it was cloned.
 func GitRepos(shared string) ([]string, error) {

@@ -25,7 +25,8 @@ the project is archived, so that work will be lost. Do not try to integrate,
 merge, cherry-pick or push any of it — that is not your job, and it bypasses
 the commit queue. Just list every one of them in your final message as work not
 carried into the branch, with its task, status, branch and worktree, so a human
-can decide whether to rescue it before running `:archive`. (They are also in
+can decide whether to rescue it; the daemon archives the project right
+after a successful cleanup. (They are also in
 `.orch/context.yaml` under `unintegrated_tasks`.)
 {{range .UnintegratedTasks}}
   - {{.Name}} ({{.Status}}){{if .Branch}} branch {{.Branch}}{{end}}{{if .Worktree}} worktree {{.Worktree}}{{end}}{{if .Why}}: {{.Why}}{{end}}

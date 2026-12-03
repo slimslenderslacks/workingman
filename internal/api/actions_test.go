@@ -77,7 +77,7 @@ func TestProjectActionRefusals(t *testing.T) {
 			t.Errorf("%s: the action ran", name)
 		}
 	}
-	if rec := bearerWrite(t, h, tok, "POST", Prefix+"/projects/p_0.demo/actions/archive", `{}`, match); !strings.Contains(rec.Body.String(), ":archive in the TUI") {
+	if rec := bearerWrite(t, h, tok, "POST", Prefix+"/projects/p_0.demo/actions/archive", `{}`, match); !strings.Contains(rec.Body.String(), "after a successful cleanup") {
 		t.Errorf("archive refusal: %s", rec.Body)
 	}
 	// Without If-Match the flag actions run: they take it when sent.

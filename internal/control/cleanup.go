@@ -18,8 +18,8 @@ import (
 //
 // A project already carrying `archive: true` has been cleaned up, so the
 // request is refused rather than issued: re-running the agent on it would at
-// best find nothing to commit, and the user's next step is `:archive`, not
-// another cleanup. Re-requesting a cleanup that is already in flight is
+// best find nothing to commit, and the daemon archives the project
+// itself after a successful cleanup. Re-requesting a cleanup that is already in flight is
 // harmless — the flag is simply still set, and the daemon dedups the dispatch.
 //
 // opts may add a [Check], and [ReportNoop]: a request already in flight is
@@ -33,7 +33,7 @@ func Cleanup(projectPath string, opts ...Option) (string, error) {
 	var refusal error
 	err := o.update(projectPath, project.WriterAgent, func(p *project.Project) bool {
 		if p.Archive {
-			refusal = refuse(ErrState, "%s is already cleaned up — run :archive", name)
+			refusal = refuse(ErrState, "%s is already cleaned up", name)
 			return false
 		}
 		if p.Cleanup && o.noopNow() {

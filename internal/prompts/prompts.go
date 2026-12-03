@@ -36,8 +36,8 @@ type Data struct {
 	// UnintegratedTasks, for the ArchiveAgent, lists the task worktrees and
 	// branches still holding work that is not on Branch when it launched
 	// (docs/parallel-task-worktrees.md X6): failed, blocked or stuck-success
-	// tasks, and worktrees whose task file is gone. `:archive` deletes them,
-	// so the agent reports them as work not carried into the branch.
+	// tasks, and worktrees whose task file is gone. the archive that follows a
+	// successful cleanup deletes them, so the agent reports them as work not carried into the branch.
 	UnintegratedTasks []UnintegratedTask
 
 	// BlockedSessionPath is the absolute path to the project's durable

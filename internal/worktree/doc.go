@@ -2,7 +2,7 @@
 // project's task agents work in, each on its own task branch cut from the
 // project's shared branch.
 //
-// Role: shared (daemon, and the TUI's :archive through internal/control)
+// Role: shared (daemon, including its post-cleanup archive through internal/control)
 //
 // A task worktree is a directory, <shared>/.worktrees/<task>/, holding one
 // `git worktree` per project repo ([Root], [Path]). Every repo's worktree is
@@ -25,7 +25,7 @@
 // and [Manager.DeleteBranch] are what the daemon's worktree sweep (W7) is
 // built from, and [Manager.GitVersion] / [CheckGitVersion] its startup
 // preflight against [MinGitVersion] (R8). [Manager.RemoveProject] (with
-// [Manager.ProjectRefs] and [GitRepos]) is the TUI's :archive teardown: every
+// [Manager.ProjectRefs] and [GitRepos]) is the archive teardown: every
 // task worktree and the project's refs/heads/wm/<pb>/* and refs/wm/<pb>/*
 // (X6).
 //

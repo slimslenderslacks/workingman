@@ -306,8 +306,8 @@ called by `internal/daemon/dispatch.go:startSessionTracked`.
   `internal/daemon/repo_sync.go:syncPlannedRepos` at planning launch.
 - `internal/workspace/stub.go:StubManager` is the test/dev implementation. It
   just does `mkdir <root>/<branch>`.
-- **Removal.** The daemon never removes a workspace. The only caller of
-  `Remove` is the TUI's `:archive` (`internal/tui/archive.go`). It first
+- **Removal.** The daemon removes a workspace only when archiving a successfully cleaned-up project. The only caller of
+  `Remove` is the daemon's post-cleanup archive (`control.Archive`, via `archiveProject`). It first
   deletes `<workspace>/.orch` (`removeWorkspaceOrch`), then calls `wsp rm
   --force <branch>`, after the archive agent has set `archive: true`.
 - The daemon never runs `git worktree` itself, and there is no per-task
@@ -386,7 +386,7 @@ checkout shared.
   (`workspace.Repo.DirName`), and each repo's main working tree is checked out
   on the **shared branch**, `project.branch`. Nothing in this design changes
   how it is created, mounted for planning and the wolf, or removed by
-  `:archive`.
+  the daemon's post-cleanup archive.
 - **Task worktree.** A per-task directory holding one `git worktree` per
   project repo. Each is checked out on that task's **task branch**.
 - **Shared tip.** `git -C <shared>/<repo> rev-parse refs/heads/<project-branch>`
@@ -423,8 +423,8 @@ Why this layout:
   root of the working dir. Giving each task agent its own root fixes the
   `.orch/` overwrite hazard that §4 notes would appear as soon as two agents
   share the workspace root.
-- **Inside the shared workspace, not next to it.** `wsp rm --force` on
-  `:archive` deletes `.worktrees/` along with the repos whose `.git` holds the
+- **Inside the shared workspace, not next to it.** `wsp rm --force` in
+  the post-cleanup archive deletes `.worktrees/` along with the repos whose `.git` holds the
   worktree metadata. Nothing is left behind outside the directory wsp
   manages, and no new root needs configuring. The workspace root already holds
   orch-owned content (`.orch/`, which `removeWorkspaceOrch` handles), so
@@ -626,8 +626,8 @@ fatal to the pipeline.
 | **Re-run after an integration conflict** (I4) | Same as a retry: keep the worktree and branch. The commit agent's `rebase --abort` left the branch at its pre-rebase tip, with every change committed (I3 step 0). The re-run's prompt tells the agent to rebase its branch onto the current shared tip itself and resolve the conflicts it names (I4). | conflict path in `afterCommitSession` |
 | **Terminal failure / blocked** (retries exhausted, agent wrote `blocked`, integration blocked) | **Keep** the worktree and branch, mirroring `retainSandbox`, so the wolf (and a human) can inspect them. The task file records `worktree: <path>`. When the wolf (or `:start` after a manual fix) resets the task to `ready`, the next dispatch reuses the same worktree, with whatever the wolf did to it (W4, X4). A wolf that wants a clean start resets the worktree before handing back. | `retainSandbox` call sites |
 | **Stop** (`enforceStopped`) | Keep everything. A stopped task is released back to `ready` (`releaseRunningTask`), and `:start` re-dispatches it into the same worktree, so it picks up where it was interrupted. A task stopped at `success` keeps its worktree, because that branch is exactly what the commit queue will integrate on `:start`. | — |
-| **Archive** (`cleanup: true` → archive agent → `archive: true` → TUI `:archive`) | Before the archive agent launches, the daemon removes worktrees whose tasks are `committed` and runs `git worktree prune`. Any task worktree still holding **unintegrated** commits (a task at `success`/`failed`/`blocked`) is listed in the archive agent's context, so its report names the work that would be lost. `wsp rm --force` then deletes whatever is left with the workspace. | `launchArchiveAgent`; `internal/tui/archive.go` deletes the project's `wm/` refs before `wsp rm` (X6) |
-| **Project file deleted / project gone** | Nothing new. The workspace was never removed by the daemon, and it still is not. | — |
+| **Archive** (`cleanup: true` → archive agent → `archive: true` → daemon archive) | Before the archive agent launches, the daemon removes worktrees whose tasks are `committed` and runs `git worktree prune`. Any task worktree still holding **unintegrated** commits (a task at `success`/`failed`/`blocked`) is listed in the archive agent's context, so its report names the work that would be lost. `wsp rm --force` then deletes whatever is left with the workspace. | `launchArchiveAgent`; `archiveProject` (`internal/control/archive.go`) deletes the project's `wm/` refs before `wsp rm` (X6) |
+| **Project file deleted / project gone** | Nothing new. The daemon removes a workspace only through the post-cleanup archive, never because a project file vanished. | — |
 
 Because a worktree lives from a task's first dispatch until it is
 `committed`, there is no per-attempt state to save. No `refs/wm/…/attempt-*`
@@ -650,7 +650,7 @@ shared workspace, the sweep works through three steps:
    - **Task file missing:** the planner deleted or renamed the task. Remove
      it only if it holds nothing beyond its base (clean tree, branch equal to
      `base`). Otherwise keep it, log `task_worktree_orphaned`, and leave it
-     for `:archive`, whose context lists it as unintegrated work (X6).
+     for the archive agent, whose context lists it as unintegrated work (X6).
    - **`committed`:** cleanup after a successful integration was interrupted
      (crash or restart). Remove.
    - **`ready`, `running`, `success`, `failed` or `blocked`:** keep. Every
@@ -659,7 +659,7 @@ shared workspace, the sweep works through three steps:
      after the wolf has looked at it.
 
    `.worktrees/.stale/` (W4) is never swept automatically. It holds
-   directories the daemon did not recognize, and only `:archive` or a human
+   directories the daemon did not recognize, and only the post-cleanup archive or a human
    removes it.
 3. For each `refs/heads/wm/<pb>/*` branch with no worktree, apply the same
    decision on the task's status. A `committed` task's branch is deleted
@@ -2186,8 +2186,8 @@ The rule becomes **drain, then archive**:
    a line: report those as work not carried into the branch. Its existing
    "final commit if needed" step should now find the shared tree clean. A
    dirty shared tree means a rule was broken, and the report should say so.
-5. **`:archive`** (`tui/archive.go:archiveProject`), after `archive: true`:
-   - The TUI runs the same worktree removal, then deletes the project's
+5. **The daemon's archive** (`control.Archive`, run by `archiveProject` after a successful cleanup, i.e. `archive: true`):
+   - The daemon runs the same worktree removal, then deletes the project's
      **refs**: `refs/heads/wm/<pb>/*` and `refs/wm/<pb>/*` in each repo. Only
      then do `removeWorkspaceOrch` and `wsp rm --force` run.
    - Deleting the refs explicitly matters if a repo directory is ever a
@@ -2508,7 +2508,7 @@ worktree checkout. `limit × projects` of those can run at once.
   retained worktrees of failed and blocked tasks. Git objects are shared
   through the common dir, so the cost is working-tree size, not history. The
   sweep (W7) frees committed and orphaned worktrees. **Open:** a cap or a TTL
-  on retained worktrees, which today live until the wolf or `:archive` deals
+  on retained worktrees, which today live until the wolf or the post-cleanup archive deals
   with them.
 - **Model spend.** Conflict re-runs spend a whole task run. In the worst case
   a task runs `maxTaskAttempts = 3` times plus `maxIntegrationAttempts = 2`
@@ -3380,11 +3380,11 @@ Clean up what crashes, deleted tasks and long-lived projects leave behind.
   - Startup git-version preflight (R8).
 - **Tests:** the sweep's decision table (one test per W7 case, including
   "task file deleted" keeping a worktree that holds unintegrated work); a
-  restart with a half-created worktree completed on dispatch; `tui/archive_test.go` checking refs are gone after
-  `:archive`.
+  restart with a half-created worktree completed on dispatch; tests checking refs are gone after the
+  post-cleanup archive.
 - **Rollback:** revert. Without the sweep, worktrees of committed tasks
   are still removed by phase 1's inline cleanup. Only crash leftovers
-  accumulate, until `:archive` removes the whole workspace.
+  accumulate, until the post-cleanup archive removes the whole workspace.
 
 #### Phase 6 as built: worktree GC, startup order and git preflight
 
@@ -3481,7 +3481,7 @@ forced or suggested these differences:
   `.worktrees/<task>/` root and every `wm/<pb>/<task>` branch left after the
   sweep is judged with `sweep.unintegrated`. Where a root is on disk the strict
   form is used whatever the task's status, so uncommitted edits and stray
-  files count as well as unmerged commits: `:archive` deletes them all. A
+  files count as well as unmerged commits: the archive deletes them all. A
   clean worktree whose branch is still at its base (a `ready` task that
   never ran) is not listed. Each `.worktrees/.stale/<dir>` is listed as
   `stale`, and a worktree or branch whose task file is gone as `orphaned`.
@@ -3493,9 +3493,9 @@ forced or suggested these differences:
   lists the unintegrated work under "WORK NOT CARRIED INTO THE BRANCH" with
   an instruction to report it, not rescue it, and says a dirty shared repo
   means a rule was broken and must be reported. The list does not by itself
-  stop the agent setting `archive: true`. The human reads the report and
-  decides before running `:archive`.
-- **`:archive` uses `worktree.Manager.RemoveProject`.** `archiveProject` calls
+  stop the agent setting `archive: true`. The daemon archives right after a
+  successful cleanup, so the report is the human's record of what was deleted.
+- **The archive uses `worktree.Manager.RemoveProject`.** `control.Archive` calls
   `removeTaskWorktrees` before `removeWorkspaceOrch` and `wsp rm`. Per repo,
   it force-removes every worktree registered under `.worktrees/` (`.stale/`
   included), prunes, and then deletes `refs/heads/wm/<pb>/*` and

@@ -904,23 +904,23 @@ it with `j`/`k` (or the arrow keys) and press `enter`.
 
 ## Cleanup and archiving
 
-A finished project is retired in two steps — a **cleanup** that leaves every
-repo clean, committing and pushing only what needs it, then an **archive**
-that moves the project out of
-the watched root. Both are driven from the TUI's `:` command menu on the work
-streams pane, and both are recorded on `project.yaml` by two independent
+A finished project is retired in one step, driven from the TUI's `:` command
+menu on the work streams pane: **`:cleanup`**. The cleanup leaves every repo
+clean, committing and pushing only what needs it, and **on success the daemon
+archives the project itself** — there is no separate `:archive` command. The
+request and the result are recorded on `project.yaml` by two independent
 boolean flags (neither one is a `status:`, so a project keeps whatever status
 it already had):
 
 | Field      | Meaning                                             | Written by |
 |------------|-----------------------------------------------------|------------|
 | `cleanup:` | *request*: "run the archive agent on this project"  | the TUI's `:cleanup` (as `updated_by: agent`, so the daemon sees the event); cleared by the daemon when the agent's session ends |
-| `archive:` | *result*: the cleanup succeeded, safe to archive     | the archive agent, on success only |
+| `archive:` | *result*: the cleanup succeeded, the daemon may archive | the cleanup agent, on success only |
 
-### `:cleanup` — the archive agent
+### `:cleanup` — the cleanup agent
 
 `:cleanup` sets `cleanup: true` and returns immediately; the daemon notices the
-flag ahead of its normal status routing and launches the **archive agent** in
+flag ahead of its normal status routing and launches the **cleanup agent** (internally the "archive agent") in
 the project's wsp workspace. It runs autonomously, as a one-shot ACP session in
 its own `<work-stream>-archive` sandbox — nothing to attach to; watch it in the
 TUI's tab view like any other ACP agent. In every repo of the workspace it:
@@ -956,35 +956,51 @@ to declare the rule itself), and the acp-wrapper runs the same push preflight it
 runs for the commit agent — a forwarded SSH agent holding no usable key fails
 the launch loudly rather than mid-push. See `./check-signing.sh`.
 
-The daemon clears `cleanup:` when the session ends either way (an unfinished run
-is logged as `archive_incomplete`), so a cleanup is never retried behind your
-back — re-run `:cleanup` yourself. Exactly one archive agent runs per request,
-and a second `:cleanup` while one is in flight is a no-op. A project that is
-already cleaned up (`archive: true`) is refused outright — its next step is
-`:archive`, not another cleanup.
+The daemon clears `cleanup:` when the session ends either way, so a cleanup is
+never retried behind your back — re-run `:cleanup` yourself. Exactly one
+cleanup agent runs per request, and a second `:cleanup` while one is in flight
+is a no-op. A project that is already cleaned up (`archive: true`) is refused
+outright.
 
-### `:archive`
+### Automatic archive
 
-`:archive` only archives a project whose `project.yaml` carries
-`archive: true`. Anything else is refused on the status line with "has not been
-cleaned up — run :cleanup first", and nothing moves. When the guard passes and
-you confirm, the archive:
+Archiving happens only after a **successful** cleanup: the agent set
+`archive: true` *and* its session ended without error. Then, with the request
+flag already cleared, the daemon archives the project:
 
-1. removes the project's **wsp workspace** (`wsp rm <branch>`), then
-2. moves the project directory to the sibling backup root, appending a UTC timestamp
-   to its name (`~/orch/my-feature` → `~/orch.backup/my-feature-20261202-190330`);
-   re-archiving a name never overwrites an earlier archive.
+1. removes the project's task worktrees, `.orch` directory and **wsp workspace**
+   (`wsp rm <branch>`), then
+2. moves the project directory to the sibling backup root, appending a UTC
+   timestamp to its name (`~/orch/my-feature` →
+   `~/orch.backup/my-feature-20261202-190330`); re-archiving a name never
+   overwrites an earlier archive.
 
 The workspace goes first on purpose: if `wsp rm` fails, the archive aborts with
-the project still in place and the failure on the status line. The daemon drops
-the project on its next scan — the move is the only cleanup needed.
+the project still in place. The daemon drops the project on its next scan — the
+move is the only cleanup needed. If the cleanup fails or is incomplete
+(`archive_incomplete`), nothing is archived and the project stays where it is.
+
+The cleanup agent's sandbox mounts the backup root (`<root>.backup/`)
+read-write, next to the workspace and the orch dir; the daemon creates it
+first if it doesn't exist.
+
+### Failure notifications
+
+Problems are reported to the human operator as post-office notifications, each
+at most once per project and reason per daemon run: a cleanup agent that
+failed to launch (`cleanup_launch_failed`), one that ended incomplete
+(`cleanup_incomplete`), an archive that failed after a good cleanup
+(`archive_failed` — the project is left in place), and a project becoming
+`blocked`. Check the inbox (or the audit log) rather than the session tab to
+learn that a cleanup needs you.
 
 In the TUI's work-stream gallery, a project with `archive: true` is drawn with a
-**blue border** — it's cleaned up and waiting for `:archive`. Selection still
+**blue border** while it sits between a successful cleanup and the daemon's
+archive, or if the archive failed and it was left in place. Selection still
 wins over the blue, so the cursor never disappears onto a blue card. See
 [Gallery border colours](#gallery-border-colours) for the full precedence.
 
-Doing it by hand instead:
+To archive by hand instead (say, after a failed archive):
 
 ```sh
 rm ~/orch/my-feature/project.yaml
@@ -999,13 +1015,12 @@ of the pane tells you what state its project is in:
 
 | Border | Meaning |
 |--------|---------|
-| **blue** | `archive: true` — cleaned up, waiting for `:archive` |
+| **blue** | `archive: true` — cleaned up; normally archived at once, so a lingering blue card means the archive failed |
 | **green** | a live `cron:` schedule — the stop condition hasn't tripped, so the project still wakes itself up |
 | grey | nothing special |
 
 A project's own border shows one of those at a time, and they win in that order:
-**blue archive > green cron > grey**. Blue beats green because the blue border is
-what tells you `:archive` will be accepted, and a cleaned-up project is
+**blue archive > green cron > grey**. Blue beats green because a cleaned-up project is
 effectively finished even if a schedule is still registered against it — so a
 project that is both loses its green border until it's archived.
 
