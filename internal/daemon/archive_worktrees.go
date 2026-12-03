@@ -31,7 +31,7 @@ const (
 //  2. Returns everything left that holds work not on the shared branch —
 //     each task worktree or task branch that is unintegrated or dirty, and
 //     each .worktrees/.stale/ directory — for the archive agent's context.
-//     `:archive` deletes all of it with the workspace, so the agent's report
+//     the archive deletes all of it with the workspace, so the agent's report
 //     has to name it.
 //
 // Without git-backed workspaces, or for a workspace that was never

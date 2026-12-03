@@ -671,7 +671,7 @@ default is fail-closed.
   `project.yaml` / `tasks/*.yaml` and creates `project.md` / `intake/*.md`, but
   only on request and after confirming the change with the human — the prompt is
   the guard there. Anyone who can message it can therefore change project
-  state (but nothing on the host: no push, no wsp, no `:archive`), so keep the
+  state (but nothing on the host: no push, no wsp, no cleanup or archive), so keep the
   channel allowlist to people you would hand the TUI. The wolf is sandboxed too and can only write its project's control
   directory (+ its worktree). The workingman agent is told its replies go out
   over a phone messenger (short, plain text, no secrets).

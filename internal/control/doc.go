@@ -61,7 +61,7 @@
 //     [Option], [Check], [ReportNoop], [WolfReason] adjust them for the API.
 //   - [RequestCatchup], [CatchupMarker] — the catch-up request behind `orch
 //     catchup` and the API's catchup action.
-//   - [LoadArchivable], [Archive] — the :archive precondition and teardown.
+//   - [LoadArchivable], [Archive] — the archive precondition and teardown the daemon runs after a successful cleanup.
 //   - [NewProject], [QueueIntake], [WithdrawIntake] — the create-only writes
 //     behind the API's POST /projects and /projects/{id}/intake (§A.4.3);
 //     [ValidProjectName], [ValidIntakeName], [ProjectNameWarning],

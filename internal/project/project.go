@@ -157,8 +157,9 @@ type Project struct {
 	BlockedReason string `yaml:"blocked_reason,omitempty"`
 	// Archive means the project has been cleaned up (final commit pushed) and
 	// is now safe to archive. It is written by the cleanup/archive agent on
-	// success; `:archive` refuses to archive a project without it, and the TUI
-	// renders such a project with a blue border. It is an independent flag,
+	// success; the daemon archives the project right after a cleanup
+	// that set it, and the TUI renders one that is still in place with a blue
+	// border. It is an independent flag,
 	// not a Status. `omitempty` keeps existing project files byte-identical
 	// until the flag is actually set.
 	Archive bool `yaml:"archive,omitempty"`

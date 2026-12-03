@@ -221,7 +221,7 @@ func TestProjectViewRefusalText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if refusal := "is already cleaned up — run :archive"; !bytes.Contains(cleanup, []byte(refusal)) || !bytes.Contains(js, []byte(refusal)) {
+	if refusal := "is already cleaned up"; !bytes.Contains(cleanup, []byte(refusal)) || !bytes.Contains(js, []byte(refusal)) {
 		t.Errorf("the :cleanup refusal %q is not in both internal/control/cleanup.go and graph.js", refusal)
 	}
 }

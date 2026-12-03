@@ -838,8 +838,7 @@ func (d *Daemon) launchArchiveAgent(projectPath string, p *project.Project) {
 // revisit entirely for the same reason.
 //
 // An agent that ended without setting `archive: true` is recorded, not
-// punished: the project is left exactly as it was (`:archive` already refuses
-// to archive a project without the flag), so there is nothing here worth
+// punished: the project is left exactly as it was (nothing is archived without the flag), so there is nothing here worth
 // blocking over.
 func (d *Daemon) afterArchiveSession(projectPath string, waitErr error) {
 	// Held until every step below is done, so a late project.yaml event — the

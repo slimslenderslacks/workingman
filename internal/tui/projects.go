@@ -54,8 +54,8 @@ type ProjectView struct {
 	// for projects created before the field existed; those sort last.
 	CreatedAt time.Time
 	// Archive mirrors the project file's `archive` flag: the cleanup agent
-	// has pushed a final commit, so the project is ready for `:archive`.
-	// The gallery renders those cards with a blue border.
+	// has pushed a final commit, so the project is about to be archived by the
+	// daemon (or its archive failed). The gallery renders those cards with a blue border.
 	Archive bool
 	// CronActive means the project has a `cron:` schedule that is still live —
 	// set, and with its stop condition (`cron_until` / `cron_max_runs`) not yet

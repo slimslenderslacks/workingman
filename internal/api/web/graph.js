@@ -344,7 +344,7 @@
       label: flags.cleanup ? "Cleanup (requested)" : "Cleanup",
       command: ":cleanup",
       action: "cleanup",
-      refusal: flags.archive ? `${name} is already cleaned up — run :archive` : "",
+      refusal: flags.archive ? `${name} is already cleaned up` : "",
     });
     out.push(flags.hidden ? { label: "Show", command: ":show", action: "show", refusal: "" } : { label: "Hide", command: ":hide", action: "hide", refusal: "" });
     if (p.cron) out.push({ label: "Catch up", command: "orch catchup " + (p.path || "<project.yaml>"), action: "catchup", refusal: "" });
@@ -664,7 +664,7 @@
       const pr = (p.pull_requests || []).find((x) => x.state !== "merged" && x.state !== "closed") || (p.pull_requests || [])[0];
       badges.push({ kind: "pr", text: pr ? "PR #" + pr.number : "watching PR", title: pr ? pr.repo + "#" + pr.number : "" });
     }
-    if (p.flags && p.flags.archive) badges.push({ kind: "archive", text: "archive-ready", title: "cleaned up: :archive is next" });
+    if (p.flags && p.flags.archive) badges.push({ kind: "archive", text: "archive-ready", title: "cleaned up: the daemon archives it next" });
     if (p.flags && p.flags.hidden) badges.push({ kind: "muted", text: "hidden", title: "" });
     const live = p.live || {};
     let note = "";

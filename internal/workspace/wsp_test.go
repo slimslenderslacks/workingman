@@ -94,7 +94,7 @@ func TestParseRmResultNotFound(t *testing.T) {
 }
 
 // Current wsp nests each result under "removals"; these pin that shape for a
-// successful removal and for an already-removed workspace, which `:archive`
+// successful removal and for an already-removed workspace, which the post-cleanup archive
 // must treat as done rather than as a failure.
 func TestParseRmResultRemovalsSuccess(t *testing.T) {
 	out := []byte(`Removing workspace "x"...

@@ -72,8 +72,9 @@ cron_runs: 0
 cleanup: false
 
 # Set to true by the archive agent once every repo in the workspace is
-# committed and pushed. `:archive` refuses to archive a project without it, and
-# the TUI draws such a project with a blue border. Omitted until then; nothing
+# committed and pushed. the daemon archives the project right after a
+# cleanup that set it, and the TUI draws a project that still has it with a
+# blue border (its archive failed). Omitted until then; nothing
 # else writes it.
 archive: false
 

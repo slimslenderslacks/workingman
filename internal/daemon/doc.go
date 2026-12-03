@@ -59,7 +59,8 @@
 //   - dispatch_lifecycle.go: what happens when a session ends. Task results
 //     lead to the commit queue, retry or block; commit results lead to the
 //     next pass or project completion. Also the commit agent, the idle and
-//     blocked transitions, the wolf agent and the archive (cleanup) agent.
+//     blocked transitions, the wolf agent and the archive (cleanup) agent, plus
+//     the archive of the project once that cleanup succeeds.
 //   - cron_missed.go: sleep-aware cron. Persists when each schedule last
 //     fired ([WithCronState]), counts ticks lost to daemon downtime or host
 //     sleep into one [MissedSchedule] per project, and never fires them itself.
@@ -102,6 +103,9 @@
 //     [Daemon.OpenTaskSession], [Daemon.OpenOrchDirTab],
 //     [Daemon.OpenWorkspaceDirTab] and [Daemon.OpenTaskWorktreeDirTab], which
 //     back the TUI's :session, :orch and :workspace commands.
+//   - problem_notify.go: [WithProblemSink] and notifyProblem, the once-per-
+//     reason post-office notifications for failed cleanups and archives,
+//     blocked projects and other daemon errors.
 //   - archive_worktrees.go: the archive agent's pre-launch worktree cleanup
 //     and its list of unintegrated task work.
 //   - workingman_agent.go: supervises the always-on workingman agent

@@ -27,6 +27,6 @@
 // No internal imports. cmd/orch picks the implementation and hands it to the
 // daemon. internal/runner provisions a workspace for each agent it launches,
 // and internal/daemon calls AddRepos when a project's repo list grows (see
-// project.PlannedSnapshot). internal/tui uses [NewWsp] to remove workspaces on
-// `:archive`. task.Commit.Repo matches [Repo.DirName].
+// project.PlannedSnapshot). cmd/orch hands [NewWsp] to the daemon, which removes workspaces when
+// it archives a cleaned-up project. task.Commit.Repo matches [Repo.DirName].
 package workspace

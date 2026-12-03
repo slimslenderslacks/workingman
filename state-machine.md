@@ -801,9 +801,9 @@ short-circuits: the normal status agent must not run at the same time the
 archive agent is trying to leave the very same workspace clean and pushed.
 
 `:cleanup` is *intended* for projects in the `merged` state: every PR has
-landed, so the project is ready to be archived. The TUI renders `merged` in its
+landed, so the project is ready to be cleaned up and archived. The TUI renders `merged` in its
 own colour, and when a `merged` project is selected the `:` menu highlights
-`cleanup` and labels it "merged — ready to :cleanup/archive". Behaviour is
+`cleanup` and labels it "merged — ready to :cleanup". Behaviour is
 unchanged for every other status — the command is still accepted anywhere, and
 the archive agent itself is unaffected.
 
@@ -828,6 +828,14 @@ The contract, end to end:
    the clear lands does it call `revisitProject` to resume normal routing;
    if the clear fails to persist, the revisit is skipped so a second archive
    agent isn't dispatched against a request the file still shows as pending.
+4. If the cleanup succeeded (`archive: true` and a clean session exit),
+   `afterArchiveSession` then archives the project itself (`archiveProject`):
+   task worktrees, `.orch` and the wsp workspace are removed and the directory
+   moves to `<root>.backup/<name>-<YYYYMMDD-HHMMSS>`. A failed cleanup is never
+   archived. Failures notify the operator through post-office
+   (`cleanup_launch_failed`, `cleanup_incomplete`, `archive_failed`), as does a
+   project becoming `blocked`. The archive agent's sandbox also mounts
+   `<root>.backup/` read-write (`Plan.WritableMounts`).
 
 Whether the archive agent actually needs to push is decided per-repo by a
 **two-step upstream-then-count check**, specified in its prompt template
@@ -854,9 +862,12 @@ priority over status routing: a project being wound down has nothing left to
 re-plan, and a planning run mid-cleanup would dirty the workspace the archive
 agent is trying to leave clean.
 
-**"Archived" is not a project status, on purpose.** `:archive`
-(`internal/control/archive.go: Archive`, called by the TUI) only ever runs once `archive:
-true` is set, and what it does is `os.Rename` the whole project directory out
+**"Archived" is not a project status, on purpose.** The daemon
+(`archiveProject` → `internal/control/archive.go: Archive`) archives only after
+a cleanup that succeeded — the agent set `archive: true` *and* its session
+ended without error — and only after the `cleanup` flag has been cleared. If
+the archive fails, the project stays in place and the operator is notified
+through post-office (`archive_failed`). What the archive does is `os.Rename` the whole project directory out
 of the watched `--root` into a sibling `<root>.backup/` tree as `<name>-<YYYYMMDD-HHMMSS>` (UTC). There is no
 resting "archived" state to represent in the enum because an archived project
 doesn't keep existing in the daemon's view at all — it physically leaves the

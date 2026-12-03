@@ -476,7 +476,7 @@ func TestGitVersionCheck(t *testing.T) {
 	}
 }
 
-// RemoveProject is :archive's teardown (X6): every task worktree, the stale
+// RemoveProject is the archive's teardown (X6): every task worktree, the stale
 // ones included, and the project's refs under refs/heads/wm/<pb>/ and
 // refs/wm/<pb>/ go, unintegrated work and all. Another project's refs, and a
 // nested project's, stay.

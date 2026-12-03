@@ -744,7 +744,7 @@ func (s *Server) projectActionHandler() http.HandlerFunc {
 		if !ok {
 			msg := "no project action " + strconv.Quote(a) + "; the API serves " + strings.Join(ProjectActions, ", ")
 			if a == "archive" {
-				msg = "archive is not served by the API: it is destructive and multi-step; run :archive in the TUI"
+				msg = "archive is not served by the API: the daemon archives a project itself after a successful cleanup"
 			}
 			writeError(w, http.StatusNotFound, CodeNotFound, msg)
 			return

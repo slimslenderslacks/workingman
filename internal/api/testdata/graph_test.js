@@ -183,7 +183,7 @@ test("actions: all labelled with their TUI command; refusals match the TUI", () 
   assert.equal(more.find((a) => a.action === "catchup").command, "orch catchup /o/gui-api/project.yaml");
   const cl = more.find((a) => a.action === "cleanup");
   assert.equal(cl.label, "Cleanup (requested)");
-  assert.equal(cl.refusal, "gui-api is already cleaned up — run :archive");
+  assert.equal(cl.refusal, "gui-api is already cleaned up");
   assert.equal(pv.actionDone("review", { mode: "kick", expect: ["project.updated"] }), "review_now set: the review agent runs now · watch for project.updated");
   assert.equal(pv.actionDone("cleanup", { noop: true }), "cleanup is already requested");
   assert.match(pv.actionDone("start", { project: { status: "working" } }), /back to working/);

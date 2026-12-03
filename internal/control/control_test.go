@@ -249,7 +249,7 @@ func TestCleanupRefusesArchived(t *testing.T) {
 	path := writeYAML(t, t.TempDir(), "widget", "description: d\nstatus: idle\narchive: true\n")
 	before := readFile(t, path)
 	_, err := Cleanup(path)
-	assertRefused(t, err, "widget is already cleaned up — run :archive", path, before)
+	assertRefused(t, err, "widget is already cleaned up", path, before)
 }
 
 func TestHideAndShowWriteAsDaemon(t *testing.T) {

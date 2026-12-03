@@ -256,7 +256,7 @@ func TestAPIReviewCleanupHideShow(t *testing.T) {
 	}
 	// cleanup on an archived project is refused.
 	writeProject(t, f.root, "delta", "description: d\nstatus: idle\narchive: true\n")
-	if rec := send(t, h, f.tok, "POST", api.Prefix+"/projects/p_0.delta/actions/cleanup", `{}`, nil); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "run :archive") {
+	if rec := send(t, h, f.tok, "POST", api.Prefix+"/projects/p_0.delta/actions/cleanup", `{}`, nil); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "already cleaned up") {
 		t.Errorf("cleanup archived: %d %s", rec.Code, rec.Body)
 	}
 	// archive itself is not served.
