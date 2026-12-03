@@ -146,6 +146,10 @@
 //     the exited agent's existing sandbox) and [Daemon.DeleteInteractiveSession]
 //     (`sbx rm` it and drop the record), behind the TUI's `r`/`d` and the
 //     restart/delete endpoints under /interactive-sessions/{name}.
+//   - unsummon.go: [Daemon.UnsummonAgent] kills a summoned helper agent
+//     (concierge, sleepy-head): closes its ACP session, `sbx rm`s its sandbox
+//     and clears its session and harness records, behind the ACP tab view's
+//     `u` and POST /agents/{kind}/unsummon.
 //   - snapshot.go, snapshot_live.go, snapshot_text.go: the runtime-state
 //     snapshot. snapshot.go has the JSON model, the project/task collector
 //     and the offline builder; snapshot_live.go publishes it to --state-file;

@@ -228,6 +228,30 @@ while one is selected):
 
 Both are 404 for an unknown name and need the `write` scope.
 
+#### Un-summoning a helper agent
+
+The helper agents summoned on demand run in an ACP tab: the sandbox concierge
+(`:concierge`, `orch concierge`) and sleepy-head. They stay running until they
+are told to stop, so each can be un-summoned from its tab:
+
+- In the ACP tab view (`a`), `u` on a concierge or sleepy-head tab asks for
+  confirmation (`y` un-summons, `n`/esc cancels), then calls the
+  daemon's `UnsummonAgent`: it closes the agent's ACP session, runs `sbx rm --force`
+  on its sandbox (which stops it first) and releases its MCP gateway, deletes
+  the session directory and the sandbox's harness record, and the tab closes. The
+  next summon starts a fresh sandbox and session.
+- `POST /agents/{kind}/unsummon` (`concierge` or `sleepy-head`, or the ACP session id)
+  does the same without the confirmation; it needs the `write` scope. The response is
+  `{kind, session, sandbox}`. 404 when none is running, 409 `invalid_state` for an
+  agent that is not a summoned helper. A failed `sbx rm` is an error and keeps the
+  harness record.
+- Not applicable: task agents (the orchestrator owns them), and the always-on
+  workingman and step-up agents, which the daemon relaunches whenever they end.
+  `u` says so on those tabs.
+
+The sandbox concierge's own `ix-` sandboxes are interactive agents, deleted with
+`d` above.
+
 #### Session keys
 
 | key | agent |

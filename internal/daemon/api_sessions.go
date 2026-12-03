@@ -698,9 +698,9 @@ func (s apiSource) InteractiveSessions(ctx context.Context) ([]any, error) {
 // interactiveErr maps the interactive-session management errors to the API's.
 func interactiveErr(err error) error {
 	switch {
-	case errors.Is(err, ErrInteractiveNotFound):
+	case errors.Is(err, ErrInteractiveNotFound), errors.Is(err, ErrUnsummonNotFound):
 		return fmt.Errorf("%w: %s", api.ErrNotFound, err.Error())
-	case errors.Is(err, ErrInteractiveRunning), errors.Is(err, ErrInteractiveSandboxGone):
+	case errors.Is(err, ErrInteractiveRunning), errors.Is(err, ErrInteractiveSandboxGone), errors.Is(err, ErrUnsummonUnsupported):
 		return fmt.Errorf("%w: %s", api.ErrInvalidState, err.Error())
 	}
 	return err
@@ -737,4 +737,15 @@ func (s apiSource) DeleteInteractive(ctx context.Context, _ api.WriteRequest, na
 	res := InteractiveDeleted{Name: name, Sandbox: rec.Sandbox, Deleted: true}
 	redactStrings(&res)
 	return api.WriteResult{Body: res, Path: name}, nil
+}
+
+// UnsummonAgent is POST /agents/{kind}/unsummon: it kills a summoned helper
+// agent, removes its sandbox and clears its state.
+func (s apiSource) UnsummonAgent(ctx context.Context, _ api.WriteRequest, kind string) (api.WriteResult, error) {
+	res, err := s.d.UnsummonAgent(ctx, kind)
+	if err != nil {
+		return api.WriteResult{}, interactiveErr(err)
+	}
+	redactStrings(&res)
+	return api.WriteResult{Body: res, Path: kind}, nil
 }

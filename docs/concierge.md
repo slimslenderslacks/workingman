@@ -652,3 +652,12 @@ Prerequisites: `orch` running with `--acp-kit` (concierge is on by default; see
 The flow is covered end to end, with fakes, by `TestConciergeEndToEnd` in
 `internal/daemon/concierge_e2e_test.go`.
 
+
+## Un-summoning
+
+The concierge keeps running in its ACP tab until it is removed. `u` in the ACP
+tab view (after a `y`/`n` confirmation) or `POST /agents/concierge/unsummon`
+closes the session, `sbx rm`s the concierge sandbox and clears its session
+state, so the next `:concierge` starts fresh. Sandboxes it launched (`ix-…`) are
+not touched; delete those from the agents pane with `d`. See
+`docs/state-snapshot.md`.

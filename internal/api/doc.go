@@ -90,7 +90,11 @@
 // the management of an exited interactive agent, POST
 // /interactive-sessions/{name}/restart (reopen its tab on the same sandbox)
 // and DELETE /interactive-sessions/{name} (`sbx rm` its sandbox and drop it
-// from the list; 409 invalid_state while its tab is open). The
+// from the list; 409 invalid_state while its tab is open), and POST
+// /agents/{kind}/unsummon, which kills a summoned helper agent (concierge,
+// sleepy-head; or give its ACP session id), removes its sandbox and clears its
+// state (404 for none running, 409 invalid_state for an agent that cannot be
+// un-summoned). The
 // project, task and intake writes need the write scope, the inbox answers
 // the answer scope (403 without it; the bearer token has every scope).
 // Every write follows §A.4.1:

@@ -133,6 +133,9 @@ type model struct {
 	archiveTarget string
 	// deleteTarget is the agent row `d` opened the delete confirmation for.
 	deleteTarget SessionView
+	// unsummonID and unsummonKind name the helper agent whose ACP tab `u`
+	// opened the un-summon confirmation for; unsummonID is "" when none is open.
+	unsummonID, unsummonKind string
 	// wspRemover tears down a work stream's wsp workspace as part of
 	// `:archive`. Defaulted to the real wsp manager by newModel; tests swap in
 	// a fake. A nil remover means "no workspace manager wired in" and archive
@@ -362,6 +365,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleInteractiveDeleted(msg)
 	case conciergeSummonedMsg:
 		return m.handleConciergeSummoned(msg)
+	case agentUnsummonedMsg:
+		return m.handleAgentUnsummoned(msg)
 	case chordTimeoutMsg:
 		if m.pendingKey == "t" && m.pendingSeq == msg.seq {
 			m.pendingKey = ""
@@ -604,6 +609,7 @@ func (m model) moveSelectionInPane(delta int) model {
 }
 
 // handleACPKey processes a keystroke while the full-window ACP tab view is open.
+// u asks to un-summon the selected tab's helper agent (see unsummon.go).
 // alt-j/alt-k (or h/l) switch tabs; esc (or `a`) returns to the normal two-pane
 // UI; q and ctrl+c still quit the whole TUI. Cursor keys are unbound. j/k
 // scroll the transcript a line, ctrl+f/ctrl+b a page; scrolling up leaves
@@ -616,8 +622,13 @@ func (m model) handleACPKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.acpComposing {
 		return m.handleACPComposeKey(msg)
 	}
+	if m.unsummonID != "" {
+		return m.handleUnsummonKey(msg)
+	}
 	m.acpInputErr = ""
 	switch msg.String() {
+	case "u":
+		return m.askUnsummon()
 	case "q":
 		return m, tea.Quit
 	case "esc", "a":

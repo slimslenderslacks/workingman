@@ -69,6 +69,9 @@
 //   - interactive_manage.go — `r` (restart) and `d` (delete, behind a y/n
 //     confirm modal) on an exited interactive agent of the agents pane, through
 //     [InteractiveManager].
+//   - unsummon.go — `u` in the ACP tab view (then y/n) un-summons the selected
+//     tab's helper agent (concierge, sleepy-head) through [AgentUnsummoner]:
+//     kills it, removes its sandbox and closes the tab.
 //   - tab_attach.go — attaching to non-ACP sessions through [TabFocuser].
 //   - acpwatch.go — [WatchACPSessions]: discovers ACP sessions on disk,
 //     dials their sockets, sends the opening prompt and streams events.
@@ -132,6 +135,8 @@
 //   - [InteractiveManager] — interface for restarting and deleting an exited
 //     interactive agent; implemented in cmd/orch over the daemon's
 //     RestartInteractiveSession/DeleteInteractiveSession.
+//   - [AgentUnsummoner] — interface for un-summoning a helper agent from its
+//     ACP tab; implemented in cmd/orch over the daemon's UnsummonAgent.
 //   - [TabFocuser] — interface to focus a session's terminal tab; implemented
 //     by terminal.TabLauncher, shared with the daemon by cmd/orch.
 //   - [InboxStore] and [InboxItem] — the store interface the inbox reads and

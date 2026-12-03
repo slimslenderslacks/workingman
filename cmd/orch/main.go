@@ -607,6 +607,11 @@ func (l interactiveLauncher) RestartSession(ctx context.Context, name string) (s
 	return l.d.RestartInteractiveSession(ctx, name)
 }
 
+func (l interactiveLauncher) UnsummonAgent(ctx context.Context, who string) error {
+	_, err := l.d.UnsummonAgent(ctx, who)
+	return err
+}
+
 func (l interactiveLauncher) DeleteSession(ctx context.Context, name string) error {
 	return l.d.DeleteInteractiveSession(ctx, name)
 }
