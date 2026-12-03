@@ -68,6 +68,12 @@ func (s *Server) routes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc(p+"/agents", s.get(s.handleAgents))
 	mux.HandleFunc(p+"/interactive-sessions", s.get(s.handleInteractiveSessions))
+	mux.HandleFunc(p+"/interactive-sessions/{name}", s.methods(map[string]http.HandlerFunc{
+		http.MethodDelete: s.write("delete_interactive", ScopeWrite, s.handleDeleteInteractive),
+	}))
+	mux.HandleFunc(p+"/interactive-sessions/{name}/restart", s.methods(map[string]http.HandlerFunc{
+		http.MethodPost: s.write("restart_interactive", ScopeWrite, s.handleRestartInteractive),
+	}))
 	mux.HandleFunc(p+"/events", s.get(s.handleEvents))
 }
 

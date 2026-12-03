@@ -207,8 +207,26 @@ lists them. The same list is `GET /interactive-sessions` on the HTTP API.
 
 The TUI's agents pane (left, `tl`) lists these rows after the ACP ones, as
 `interactive` agents marked running (●) or exited (○); Enter focuses a running
-row's tab, and says the tab is no longer open for an exited one (reopen it with
-`:session`).
+row's tab, and says the tab is no longer open for an exited one.
+
+An exited agent can be acted on (the footer shows `r: restart  •  d: delete`
+while one is selected):
+
+- **Restart** (`r`, or `POST /interactive-sessions/{name}/restart`) opens a new
+  terminal tab attached to the agent's existing sandbox, through the same launch
+  path as the original (`LaunchInteractive`) with the sandbox, mounts, harness,
+  model and MCP set from the record, resuming the same claude conversation. It
+  never creates or recreates a sandbox: if `sbx ls` no longer lists it, or its
+  mounts changed, restart fails and says so (delete the agent instead). When the
+  tab is somehow still open it is focused (a 200 no-op over the API).
+- **Delete** (`d`, after a `y`/`n` confirmation, or `DELETE
+  /interactive-sessions/{name}`) runs `sbx rm --force` on the sandbox, releases
+  its MCP gateway and drops the agent from the list and the persisted file, so it
+  is gone for good. A running agent (tab open) is refused (409 `invalid_state`
+  over the API); a failed `sbx rm` keeps the record so the delete can be
+  retried; a sandbox that is already gone just drops the record.
+
+Both are 404 for an unknown name and need the `write` scope.
 
 #### Session keys
 

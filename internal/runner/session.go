@@ -76,6 +76,19 @@ func (r *Runner) sbxRunner() sbx.RunFunc {
 	}
 }
 
+// RemoveSandbox deletes an interactive sandbox with `sbx rm --force` and
+// releases its MCP gateway, for the TUI's delete of an exited agent. The
+// caller has checked that no tab is attached to it.
+func (r *Runner) RemoveSandbox(ctx context.Context, name string) error {
+	if err := r.sbxClient().Remove(ctx, name); err != nil {
+		return err
+	}
+	if gw, err := r.mcpGateway(nil, false); err == nil {
+		gw.Release(ctx, name)
+	}
+	return nil
+}
+
 // sbxClient is the sbx.Client for the JSON-parsed sbx calls of a `:session`
 // launch (`sbx ls`, `sbx secret ls`): retried and serialized under the same
 // lock file as acp-wrapper's (sbx.LockPath beside the sessions root, else

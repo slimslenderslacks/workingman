@@ -86,7 +86,11 @@
 // would break the task graph); the host tabs of §A.4.6, open-session and
 // open-shell ({"where": "orch"|"workspace"}) on a project and on a task,
 // which open a tab in the daemon's terminal and write nothing; and the
-// inbox answers of §A.4.5, POST /messages/{id}/answer and /dismiss. The
+// inbox answers of §A.4.5, POST /messages/{id}/answer and /dismiss; and
+// the management of an exited interactive agent, POST
+// /interactive-sessions/{name}/restart (reopen its tab on the same sandbox)
+// and DELETE /interactive-sessions/{name} (`sbx rm` its sandbox and drop it
+// from the list; 409 invalid_state while its tab is open). The
 // project, task and intake writes need the write scope, the inbox answers
 // the answer scope (403 without it; the bearer token has every scope).
 // Every write follows §A.4.1:

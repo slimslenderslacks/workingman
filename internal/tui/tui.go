@@ -51,6 +51,10 @@ const (
 	// root into the sibling ~/<root>.backup dir as <name>-<YYYYMMDD-HHMMSS> (UTC); the project then disappears
 	// from the gallery on the next scan.
 	modeConfirmArchive
+	// modeConfirmDeleteAgent is the yes/no confirmation shown by `d` on an
+	// exited interactive agent: on confirm its sandbox is removed (sbx rm)
+	// and the agent leaves the list (interactive_manage.go).
+	modeConfirmDeleteAgent
 	// modeInbox is the full-screen post-office inbox (inbox.go), opened with
 	// `I` from every mode that isn't typing text and closed with `I` or esc,
 	// which return to the mode it was opened from (inboxPrevMode).
@@ -127,6 +131,8 @@ type model struct {
 	// the confirm modal, so the move acts on the project that was selected at
 	// the time even if a background scan reconciles projSel meanwhile.
 	archiveTarget string
+	// deleteTarget is the agent row `d` opened the delete confirmation for.
+	deleteTarget SessionView
 	// wspRemover tears down a work stream's wsp workspace as part of
 	// `:archive`. Defaulted to the real wsp manager by newModel; tests swap in
 	// a fake. A nil remover means "no workspace manager wired in" and archive
@@ -352,6 +358,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case interactiveLaunchedMsg:
 		return m.handleInteractiveLaunched(msg)
+	case interactiveDeletedMsg:
+		return m.handleInteractiveDeleted(msg)
 	case conciergeSummonedMsg:
 		return m.handleConciergeSummoned(msg)
 	case chordTimeoutMsg:
@@ -391,6 +399,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleCommandPickerKey(msg)
 		case modeConfirmArchive:
 			return m.handleConfirmArchiveKey(msg)
+		case modeConfirmDeleteAgent:
+			return m.handleConfirmDeleteKey(msg)
 		}
 		return m.handleNormalKey(msg)
 	}
@@ -521,6 +531,16 @@ func (m model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		if m.focus == paneSessions {
 			return m.attachSelected()
+		}
+	case "r":
+		// Restart an exited interactive agent in the agents pane.
+		if m.focus == paneSessions {
+			return m.restartSelected()
+		}
+	case "d":
+		// Delete one (after a confirmation): sbx rm and drop it from the list.
+		if m.focus == paneSessions {
+			return m.askDeleteSelected()
 		}
 	}
 	return m, nil
@@ -2120,6 +2140,9 @@ func (m model) View() string {
 	if m.mode == modeConfirmArchive {
 		return m.renderConfirmArchiveModal()
 	}
+	if m.mode == modeConfirmDeleteAgent {
+		return m.renderConfirmDeleteModal()
+	}
 	if m.mode == modeInbox {
 		return m.renderInboxView()
 	}
@@ -2902,6 +2925,10 @@ func (m model) renderFooter() string {
 			mouseHint = "mouse mode (m: select text)"
 		}
 		base := mouseHint + "  •  y: copy selected  •  ⌥j/⌥k: switch center pane  •  ⌥h/⌥l: switch column  •  j/k: select in pane  •  " + zoomHint + "  •  tl/tr: toggle sessions/detail column  •  " + hiddenHint + "  •  enter/click: attach  •  q: quit"
+		// Leading, so a narrow terminal's truncation cuts the generic hints first.
+		if hint := m.manageHint(); hint != "" {
+			base = hint + "  •  " + base
+		}
 		if m.acpCh != nil {
 			base += "  •  a: acp tabs"
 		}

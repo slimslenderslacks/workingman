@@ -54,6 +54,14 @@ func (f *fakeActions) DismissMessage(_ context.Context, w WriteRequest, id strin
 	return f.record("dismiss "+id, w)
 }
 
+func (f *fakeActions) RestartInteractive(_ context.Context, w WriteRequest, name string) (WriteResult, error) {
+	return f.record("restart-interactive "+name, w)
+}
+
+func (f *fakeActions) DeleteInteractive(_ context.Context, w WriteRequest, name string) (WriteResult, error) {
+	return f.record("delete-interactive "+name, w)
+}
+
 func (f *fakeActions) TaskAction(_ context.Context, w WriteRequest, project, task, action string, req TaskActionRequest) (WriteResult, error) {
 	save := "-"
 	if req.Save != nil {
@@ -134,6 +142,8 @@ func TestWriteEndpointsRouteAndAnswer202(t *testing.T) {
 		{"POST", Prefix + "/projects", `{"root":0,"name":"gui","description":"draw"}`, `new 0 gui "draw"`},
 		{"POST", Prefix + "/projects/p_0.demo/intake", `{"name":"add-card","body":"please"}`, `intake p_0.demo add-card "please"`},
 		{"DELETE", Prefix + "/projects/p_0.demo/intake/add-card", "", "withdraw p_0.demo add-card"},
+		{"POST", Prefix + "/interactive-sessions/ix-demo/restart", "", "restart-interactive ix-demo"},
+		{"DELETE", Prefix + "/interactive-sessions/ix-demo", "", "delete-interactive ix-demo"},
 	} {
 		rec := bearerWrite(t, h, tok, tc.method, tc.path, tc.body, nil)
 		if rec.Code != http.StatusAccepted {
@@ -147,7 +157,7 @@ func TestWriteEndpointsRouteAndAnswer202(t *testing.T) {
 			t.Errorf("%s: call %q, want %q", tc.path, got, tc.call)
 		}
 	}
-	if len(*logged) != 3 {
+	if len(*logged) != 5 {
 		t.Errorf("audit lines: %v", *logged)
 	}
 	// The test logger joins keys and values with spaces.

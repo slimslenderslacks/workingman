@@ -66,6 +66,9 @@
 //     from the Tasks pane, :session and :workspace open the selected task's worktree.
 //     Also :concierge, through [ConciergeSummoner]: it summons (or focuses) the
 //     sandbox-concierge ACP tab and works from every pane.
+//   - interactive_manage.go — `r` (restart) and `d` (delete, behind a y/n
+//     confirm modal) on an exited interactive agent of the agents pane, through
+//     [InteractiveManager].
 //   - tab_attach.go — attaching to non-ACP sessions through [TabFocuser].
 //   - acpwatch.go — [WatchACPSessions]: discovers ACP sessions on disk,
 //     dials their sockets, sends the opening prompt and streams events.
@@ -126,6 +129,9 @@
 //   - [InteractiveLauncher] — interface for :session, :orch and :workspace; implemented in
 //     cmd/orch over the daemon's OpenInteractiveSession/OpenTaskSession/OpenOrchDirTab/
 //     OpenWorkspaceDirTab/OpenTaskWorktreeDirTab.
+//   - [InteractiveManager] — interface for restarting and deleting an exited
+//     interactive agent; implemented in cmd/orch over the daemon's
+//     RestartInteractiveSession/DeleteInteractiveSession.
 //   - [TabFocuser] — interface to focus a session's terminal tab; implemented
 //     by terminal.TabLauncher, shared with the daemon by cmd/orch.
 //   - [InboxStore] and [InboxItem] — the store interface the inbox reads and

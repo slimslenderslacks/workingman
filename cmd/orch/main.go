@@ -603,6 +603,14 @@ func (l interactiveLauncher) OpenTaskSession(ctx context.Context, projectPath, t
 	return l.d.OpenTaskSession(ctx, projectPath, taskPath)
 }
 
+func (l interactiveLauncher) RestartSession(ctx context.Context, name string) (string, error) {
+	return l.d.RestartInteractiveSession(ctx, name)
+}
+
+func (l interactiveLauncher) DeleteSession(ctx context.Context, name string) error {
+	return l.d.DeleteInteractiveSession(ctx, name)
+}
+
 // sshAgentUnusable reports whether current is an SSH_AUTH_SOCK that cannot
 // hold the signing key: unset, or the macOS system (launchd) agent a GUI/login
 // shell inherits. Any other value is assumed to be the private agent.

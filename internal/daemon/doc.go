@@ -142,6 +142,10 @@
 //     in terminal tabs (`:session`, concierge `ix-` sandboxes), running or
 //     exited by their tab; [Daemon.WatchSessions] lists them after the ACP
 //     sessions, and the snapshot and GET /interactive-sessions report them.
+//   - interactive_manage.go: [Daemon.RestartInteractiveSession] (a new tab on
+//     the exited agent's existing sandbox) and [Daemon.DeleteInteractiveSession]
+//     (`sbx rm` it and drop the record), behind the TUI's `r`/`d` and the
+//     restart/delete endpoints under /interactive-sessions/{name}.
 //   - snapshot.go, snapshot_live.go, snapshot_text.go: the runtime-state
 //     snapshot. snapshot.go has the JSON model, the project/task collector
 //     and the offline builder; snapshot_live.go publishes it to --state-file;

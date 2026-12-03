@@ -62,7 +62,12 @@ type InteractiveSession struct {
 	// Cwd is the working directory, Mounts every host path mounted.
 	Cwd    string   `json:"cwd"`
 	Mounts []string `json:"mounts"`
-	MCPs   []string `json:"mcps,omitempty"`
+	// MCPs is the static MCP set the sandbox was asked for: null for the
+	// runner's default, [] for none. It is kept apart so a restart asks the
+	// gateway for the same set. DynamicMCPs is the dynamic-gateway choice
+	// (null: the default).
+	MCPs        []string `json:"mcps"`
+	DynamicMCPs *bool    `json:"dynamic_mcps,omitempty"`
 	// StartedAt is when the tab was last opened.
 	StartedAt time.Time `json:"started_at"`
 	// Status is SessionStatusRunning or SessionStatusExited, derived from
@@ -163,6 +168,12 @@ func (d *Daemon) trackInteractive(spec runner.InteractiveSpec, kind, workStream,
 	rec.Cwd = spec.Cwd
 	rec.Mounts = slices.Clone(spec.Workspaces)
 	rec.MCPs = slices.Clone(spec.StaticMCPs)
+	if spec.DynamicMCPs != nil {
+		v := *spec.DynamicMCPs
+		rec.DynamicMCPs = &v
+	} else {
+		rec.DynamicMCPs = nil
+	}
 	reg.recs[spec.Name] = rec
 	reg.trimLocked()
 	reg.saveLocked()

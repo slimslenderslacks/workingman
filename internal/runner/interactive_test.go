@@ -467,3 +467,14 @@ func innerCommand(cmd []string) []string {
 	}
 	return cmd
 }
+
+func TestRemoveSandboxRunsSbxRm(t *testing.T) {
+	fs := &fakeSbx{}
+	r := &Runner{SbxPath: "/bin/sbx", SessionsRoot: filepath.Join(t.TempDir(), "sessions"), sbxRun: fs.run}
+	if err := r.RemoveSandbox(context.Background(), "ix-demo"); err != nil {
+		t.Fatal(err)
+	}
+	if c := fs.find("rm"); len(c) != 4 || c[2] != "--force" || c[3] != "ix-demo" {
+		t.Errorf("rm command = %v (all: %v)", c, fs.cmds)
+	}
+}
