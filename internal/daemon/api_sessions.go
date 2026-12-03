@@ -682,3 +682,15 @@ func (s apiSource) Agents(context.Context) ([]any, error) {
 	}
 	return out, nil
 }
+
+// InteractiveSessions is GET /interactive-sessions: the agents opened in
+// terminal tabs, running or exited.
+func (s apiSource) InteractiveSessions(ctx context.Context) ([]any, error) {
+	s.d.pruneInteractive(ctx)
+	out := []any{}
+	for _, rec := range s.d.ListInteractiveSessions() {
+		redactStrings(&rec)
+		out = append(out, rec)
+	}
+	return out, nil
+}

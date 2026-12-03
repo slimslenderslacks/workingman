@@ -237,6 +237,10 @@ type Daemon struct {
 	events  *eventPublisher
 	sbxOnce sync.Once
 	sbxList *sbx.ListCache
+	// interactive tracks the sandboxed agents opened in terminal tabs
+	// (interactive_tracking.go), loaded on first use (interactiveOnce).
+	interactiveOnce sync.Once
+	interactive     *interactiveRegistry
 	// relayAttach joins a session for the API's session relay
 	// (api_relay.go); nil means acpchat.Attach. Tests replace it.
 	relayAttach relayAttachFunc
@@ -475,6 +479,9 @@ func New(roots []string, a *audit.Logger, opts ...Option) (*Daemon, error) {
 func (d *Daemon) Run(ctx context.Context) error {
 	d.ctx = ctx
 	defer d.shutdown()
+	// Forget tracked interactive sessions whose sandbox was removed while the
+	// daemon was down; in the background, as `sbx ls` can be slow.
+	go d.pruneInteractive(ctx)
 	if err := d.gitPreflight(); err != nil {
 		return err
 	}

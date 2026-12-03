@@ -67,6 +67,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 		http.MethodPost: s.write("dismiss", ScopeAnswer, s.handleDismissMessage),
 	}))
 	mux.HandleFunc(p+"/agents", s.get(s.handleAgents))
+	mux.HandleFunc(p+"/interactive-sessions", s.get(s.handleInteractiveSessions))
 	mux.HandleFunc(p+"/events", s.get(s.handleEvents))
 }
 
@@ -339,4 +340,8 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 	s.list(w, r, s.src.Agents)
+}
+
+func (s *Server) handleInteractiveSessions(w http.ResponseWriter, r *http.Request) {
+	s.list(w, r, s.src.InteractiveSessions)
 }

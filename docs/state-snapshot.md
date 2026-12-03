@@ -94,6 +94,7 @@ Optional fields are omitted when empty.
 | `roots` | string[] | watched / scanned roots |
 | `projects` | object[] | one per `project.yaml`, sorted by path |
 | `sessions` | object[] | live sessions (daemon) or ACP dirs on disk (offline), oldest first |
+| `interactive_sessions` | object[] | agents opened in terminal tabs (`:session`, concierge `ix-` sandboxes), running or exited; daemon snapshots only, omitted when none (see below) |
 | `audit_events` | object[] | last N audit events, oldest first (default 50) |
 
 ### `daemon`
@@ -181,6 +182,33 @@ Optional fields are omitted when empty.
 | `sandbox_name` | the `sbx` sandbox (ACP sessions) |
 | `tab_name` | session name of the terminal tab a non-ACP session runs in (see `docs/terminal-tabs.md`) |
 | `acp` | ACP-backed sessions: `{session_id, session_dir, socket_path, status}`; `socket_path` is `<session_dir>/agent.sock`, `status` is from `session.json` |
+
+### `interactive_sessions[]`
+
+Sandboxed agents the daemon opened in a terminal tab — `:session` (also on a
+task's worktree) and the concierge's `ix-` sandboxes — which are not ACP
+sessions and so are not in `sessions`. The daemon records each one when it
+opens the tab and persists the list to `<sessions-root>/../state/interactive-sessions.json`,
+so it survives TUI and daemon restarts. Host shells (`:orch`, `:workspace`) are
+not agents and are not tracked. Records whose sandbox `sbx ls` no longer
+reports (and whose tab is closed) are dropped at daemon start and when the API
+lists them. The same list is `GET /interactive-sessions` on the HTTP API.
+
+| field | notes |
+|---|---|
+| `name` | the tab's session name (`session-<work-stream>[-<task>]`, `ix-<name>`); focuses the tab |
+| `kind` | `session`, `task` or `concierge` |
+| `sandbox` | the `sbx` sandbox the agent runs in |
+| `work_stream`, `task` | what it belongs to (empty for a concierge sandbox; `task` only for `kind: task`) |
+| `harness`, `model` | what it was launched with; `default` when none was requested |
+| `cwd`, `mounts`, `mcps` | working directory, mounted host paths, static MCP servers |
+| `started_at` | when the tab was last opened |
+| `status` | `running` while the tab is open, `exited` once it is closed (derived from the tab each time, never stale) |
+
+The TUI's agents pane (left, `tl`) lists these rows after the ACP ones, as
+`interactive` agents marked running (●) or exited (○); Enter focuses a running
+row's tab, and says the tab is no longer open for an exited one (reopen it with
+`:session`).
 
 #### Session keys
 

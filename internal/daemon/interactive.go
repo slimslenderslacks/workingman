@@ -233,7 +233,12 @@ func (d *Daemon) launchSession(ctx context.Context, workStream, suffix string, w
 
 	target, err := d.runner.LaunchInteractive(ctx, spec)
 	var already *terminal.AlreadyOpenError
+	kind := InteractiveKindSession
+	if suffix != "" {
+		kind = InteractiveKindTask
+	}
 	if errors.As(err, &already) {
+		d.trackInteractive(spec, kind, workStream, suffix, true)
 		d.audit.Log("interactive_already_open",
 			"work_stream", workStream,
 			"kind", "session",
@@ -244,6 +249,7 @@ func (d *Daemon) launchSession(ctx context.Context, workStream, suffix string, w
 	if err != nil {
 		return "", err
 	}
+	d.trackInteractive(spec, kind, workStream, suffix, false)
 	kv := []string{"work_stream", workStream, "kind", "session", "sandbox", spec.SandboxName, "target", target}
 	if suffix != "" {
 		kv = append(kv, "task", suffix)
@@ -410,6 +416,7 @@ func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxR
 	target, err := d.runner.LaunchInteractive(ctx, spec)
 	var already *terminal.AlreadyOpenError
 	if errors.As(err, &already) {
+		d.trackInteractive(spec, InteractiveKindConcierge, "", "", true)
 		d.audit.Log("concierge_already_open", append(kv, "target", target)...)
 		return target, err
 	}
@@ -417,6 +424,7 @@ func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxR
 		d.audit.Log("concierge_failed", append(kv, "error", err.Error())...)
 		return "", err
 	}
+	d.trackInteractive(spec, InteractiveKindConcierge, "", "", false)
 	d.audit.Log("interactive_open", append(kv, "target", target)...)
 	return target, nil
 }

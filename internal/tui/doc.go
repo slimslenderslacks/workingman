@@ -17,7 +17,9 @@
 //
 //   - Sessions (left, toggled by "tl") — live agent sessions from the
 //     daemon's feed. Enter or a click attaches: an ACP session opens its tab
-//     in the ACP view, any other session focuses its terminal tab.
+//     in the ACP view, any other session focuses its terminal tab. Agents opened
+//     in terminal tabs (`:session`, concierge sandboxes) are listed too, as
+//     "interactive" rows marked running or exited.
 //   - Work streams and Tasks (center) — the project gallery as a grid of
 //     cards (border colour shows archive-ready, live cron, PR watch, load
 //     errors; hidden streams appear only with "tp"), and the selected

@@ -138,6 +138,10 @@
 //     needs: [Daemon.WolfSessions], [Daemon.StatusSummary].
 //   - sessions.go: [Daemon.ListSessions] and [Daemon.WatchSessions], the live
 //     session feed for the TUI's sessions pane.
+//   - interactive_tracking.go: the persisted record of sandboxed agents opened
+//     in terminal tabs (`:session`, concierge `ix-` sandboxes), running or
+//     exited by their tab; [Daemon.WatchSessions] lists them after the ACP
+//     sessions, and the snapshot and GET /interactive-sessions report them.
 //   - snapshot.go, snapshot_live.go, snapshot_text.go: the runtime-state
 //     snapshot. snapshot.go has the JSON model, the project/task collector
 //     and the offline builder; snapshot_live.go publishes it to --state-file;

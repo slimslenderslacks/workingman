@@ -1768,6 +1768,26 @@ type tabOpener interface {
 	Open(ctx context.Context, spec agent.Spec) (*terminal.TabSession, error)
 }
 
+// tabLiveness is implemented by terminal.TabLauncher: IsOpen reports whether a
+// session's terminal tab is still open.
+type tabLiveness interface {
+	IsOpen(name string) bool
+}
+
+// InteractiveTabOpen reports whether the terminal tab an interactive session
+// was opened under (InteractiveSpec.Name) is still open. known is false when
+// the runner's launcher cannot tell, in which case open says nothing.
+func (r *Runner) InteractiveTabOpen(name string) (open, known bool) {
+	if r == nil {
+		return false, false
+	}
+	l, ok := r.Launcher.(tabLiveness)
+	if !ok {
+		return false, false
+	}
+	return l.IsOpen(name), true
+}
+
 // Pushes reports whether the session this Plan launches will `git push`: a
 // commit agent on a push task (PushBranch), or the archive agent publishing a
 // finished work stream. Those are the only sessions that need the wrapper's

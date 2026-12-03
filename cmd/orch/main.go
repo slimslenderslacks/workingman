@@ -510,6 +510,7 @@ func adaptSessionFeed(ctx context.Context, in <-chan []daemon.SessionInfo) <-cha
 						Mounts:      s.Mounts,
 						MCPs:        s.MCPs,
 						MCPDynamic:  s.MCPDynamic,
+						Terminal:    s.Terminal,
 					}
 				}
 				select {

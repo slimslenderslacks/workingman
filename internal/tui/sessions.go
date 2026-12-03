@@ -44,6 +44,12 @@ type SessionView struct {
 	Mounts     []string
 	MCPs       []string
 	MCPDynamic bool
+	// Terminal marks an interactive session: an agent running in a terminal
+	// tab (`:session`, a concierge sandbox) rather than over ACP. It has a
+	// SandboxName but attaching focuses its tab (TabName) instead of opening
+	// an ACP tab view. Status is "running" while the tab is open, "exited"
+	// after.
+	Terminal bool
 }
 
 // reconcileSelection returns the session ID the pane should keep highlighted

@@ -65,7 +65,7 @@
 // /projects/{id} and, under it, /tasks, /tasks/{name}, /graph, /intake,
 // /intake/{name}, /pulls and /audit; /sessions, /sessions/{sid} and its
 // /transcript (NDJSON, paged by byte offset) and /prompt; /sandboxes;
-// /audit; /messages; /agents; /events. Besides those: GET and DELETE
+// /audit; /messages; /agents; /interactive-sessions; /events. Besides those: GET and DELETE
 // /session, POST /session (login) and POST /login-codes. The server parses
 // and checks the query parameters (400 on a bad one) and maps [ErrNotFound]
 // to 404 and [ErrUnavailable] to 503; the resources themselves come from

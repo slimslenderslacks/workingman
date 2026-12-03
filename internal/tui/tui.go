@@ -878,12 +878,12 @@ func (m model) attachSelected() (tea.Model, tea.Cmd) {
 }
 
 // selectedIsACP reports whether the session row with the given id is ACP-backed
-// (it carries a sandbox name, which only ACP sessions do — see
-// SessionView.SandboxName).
+// (it carries a sandbox name — see SessionView.SandboxName — and is not a
+// terminal-tab session).
 func selectedIsACP(views []SessionView, id string) bool {
 	for _, v := range views {
 		if v.ID == id {
-			return v.SandboxName != ""
+			return v.SandboxName != "" && !v.Terminal
 		}
 	}
 	return false
@@ -1380,6 +1380,8 @@ func sessionDynamicLabel(s SessionView) string {
 	switch {
 	case s.MCPDynamic:
 		return "on"
+	case s.Terminal: // the gateway's mode is not tracked for tab sessions
+		return "—"
 	case s.SandboxName != "" || s.Harness != "":
 		return "off"
 	default:
