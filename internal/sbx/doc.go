@@ -52,6 +52,13 @@
 // so every create and reuse path calls it on every launch. See
 // docs/sandbox-custom-ca.md.
 //
+// LLM proxy: [LLMProxyPolicyRules] are the allow rules a sandbox needs for
+// the daemon's LLM proxy port, [ProbeLLMProxy] checks from inside a sandbox
+// that the proxy answers its per-sandbox /healthz ([LLMProxyProbeScript]),
+// [RedactLLMProxyURL] hides a per-sandbox URL's token in logs, and the
+// LLMRoute* and LLMProxyFallback* constants name the routes and fallbacks
+// (docs/capsule-llm-proxy.md §5.4).
+//
 // # Key types
 //
 //   - [Sandbox] — one `sbx ls --json` entry (name and workspaces).
@@ -66,7 +73,7 @@
 //
 // # Collaborators
 //
-// No internal imports. Used by internal/task (task-name budget),
+// Imports only internal/policy (the LLM proxy's allow rules). Used by internal/task (task-name budget),
 // internal/prompts (quotes that budget to agents), internal/runner and
 // internal/acpwrapper (sandbox names; acpwrapper also re-validates the extra
 // CA per launch), cmd/orch (the extra CA at startup), internal/daemon

@@ -41,6 +41,14 @@
 // POSTed before `sbx create` and the network policy is applied before the
 // first `sbx exec`; see docs/mcp-gateway.md.
 //
+// LLM proxy: when Runner.LLMProxy is enabled (orch --llm-proxy), every path
+// computes the sandbox's own proxy URL ([LLMProxyConfig.URLFor]) and allows
+// the proxy's port with the MCP gateway's rules. The ACP path forwards it as
+// acp-wrapper --llm-proxy-url; the terminal-tab and `:session` paths probe
+// it from inside the sandbox and pass ANTHROPIC_BASE_URL to `sbx exec` /
+// `sbx run`, falling back (llm_proxy_bypassed) when it does not answer. The
+// zero value changes no argv; see docs/capsule-llm-proxy.md.
+//
 // [Runner.LaunchInteractive] opens the TUI's ad-hoc `:orch`/`:workspace` (host
 // shell) and `:session` (claude in a per-work-stream sandbox) tabs. It sets up git
 // identity and SSH commit signing, and these sessions have no daemon lifecycle.
@@ -60,6 +68,7 @@
 //   - [Observe] — the orch state the workingman agent may read: roots,
 //     snapshot, audit log, sessions.
 //   - [InteractiveSpec] — the request for [Runner.LaunchInteractive].
+//   - [LLMProxyConfig] — how sandboxes reach the daemon's LLM proxy.
 //   - [CommandBuilder] and [DefaultCommandBuilder] — the claude argv for the
 //     terminal-tab path; tests replace it with `sleep`.
 //   - [SandboxCreator], [SandboxSpec] and [DefaultSandboxCreator] — the
@@ -75,7 +84,8 @@
 // (per-sandbox MCP gateways), internal/session
 // (session.json records for ACP sessions), internal/sbx and internal/policy
 // (sandbox names and network rules), internal/gitsign (identity and signing
-// for interactive tabs), internal/task (model defaults) and internal/audit.
+// for interactive tabs), internal/llmproxy (the per-sandbox LLM proxy URL),
+// internal/task (model defaults) and internal/audit.
 // Used by internal/daemon, which calls Start, UsesACP, StartFailure,
 // SessionLogPath, ResolveSessionsRoot and ACPSandboxNameFor, and routes the
 // TUI's `:session`/`:orch`/`:workspace` requests to LaunchInteractive. cmd/orch builds the

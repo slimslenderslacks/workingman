@@ -1,9 +1,10 @@
 # Capsule LLM proxy — design
 
-Status: the packages are implemented (`internal/llmproxy` and
-`internal/capsule`, §17 `llm-proxy-impl`) but not wired into the daemon, so
-the proxy is off. `llm-proxy-sandbox-wiring` adds the flags and sandbox
-routing.
+Status: implemented. The packages (`internal/llmproxy`, `internal/capsule`,
+§17 `llm-proxy-impl`) are wired into the daemon and every sandbox-creating
+path (§17 `llm-proxy-sandbox-wiring`, §18). The proxy is off unless orch runs
+with `--llm-proxy`. The live checks of §16 (A1–A6) still have to be run on a
+laptop with sbx; §16 records what is known.
 
 Goal: every LLM request a sandboxed agent makes to `llm.es.atko.services`, and
 the response to it, is published to Capsule Security as a session event, for
@@ -604,6 +605,26 @@ ignores it. If the token can't be read, publishing is disabled
 | A5 | sbx streams plain-HTTP SSE to the host without buffering | time-to-first-token of the same prompt through the gateway and through the proxy, in a test sandbox | if it buffers, use a header-based identity with the gateway URL unchanged, and revisit option B |
 | A6 | the Anthropic SDK keeps the base-URL path prefix | the proxy logs the incoming path | carry identity in `ANTHROPIC_CUSTOM_HEADERS` instead |
 
+Results so far (`llm-proxy-sandbox-wiring`). The wiring task ran in a
+sandbox without an `sbx` binary or a route to `llm.es.atko.services`, so none
+of A1–A6 could be checked live there. They are open, and each one is
+designed to fail safe:
+
+| # | Status | What protects a launch meanwhile |
+| --- | --- | --- |
+| A1 | open (`sbx secret --help` lists no read command, per the research notes) | the credential comes from 1Password, `env:` or `file:` |
+| A2 | open | `passthrough` is implemented; the default sets the proxy's own credential |
+| A3 | open | `--llm-proxy-auth-header` flips it without a rebuild |
+| A4 | open | F2: 4xx bodies are logged once per status per minute |
+| A5 | open | every launch probes `/healthz` through sbx; if streaming turns out to be buffered, `--llm-proxy` can simply stay off |
+| A6 | open | a wrong prefix shows as 403 `missing or invalid sandbox token` in the proxy and `token_rejected_total` in the snapshot, and the in-sandbox probe already covers the prefix: `/s/<sandbox>/<token>/healthz` must answer 200 for the proxy route to be chosen |
+
+To check them on a laptop: start orch with `--llm-proxy`, open a `:session`,
+and in it run `curl -v $ANTHROPIC_BASE_URL/v1/models` (A3, A6: the proxy's
+`requests_by_status` moves, and a 200 proves the prefix survives), then
+compare the time-to-first-token of the same prompt with
+`ANTHROPIC_BASE_URL=https://llm.es.atko.services` (A5).
+
 ## 17. Implementation outline
 
 ### `llm-proxy-impl` (packages only, nothing wired)
@@ -651,3 +672,70 @@ ignores it. If the token can't be read, publishing is disabled
 - Check A1–A6 and record the results in this doc.
 - Update README.md ("LLM gateway" section), setup.md and docs/packages.md.
 - With the proxy off, every existing argv golden test stays byte-identical.
+
+## 18. As wired (`llm-proxy-sandbox-wiring`)
+
+What the wiring task built, and where it differs from the outline above:
+
+- **Daemon** (`cmd/orch/llmproxy.go`): `registerLLMProxyFlags` adds every
+  §12 flag, each defaulting to its env var. `startLLMProxy` runs before the
+  Runner is built. It parses the flags, loads or creates the key, builds the
+  credential loader (`op://` through `onepassword.New(ctx).Secrets()`, built
+  only when a ref needs it), optionally the Capsule client and publisher,
+  binds the port and serves. Any failure is audited as `llm_proxy_disabled`
+  (or `capsule_disabled`) and the daemon runs on with today's routes. The
+  proxy stops after the daemon loop (`--llm-proxy-drain`, then 5 s for the
+  queue). SIGHUP reloads the credential (`llm_proxy_credential_reloaded`, or
+  `…_reload_failed`). `daemon_start` gains `llm_proxy=<listen|disabled|off>`.
+- **`orch service install`** writes `WORKINGMAN_LLM_PROXY=1`,
+  `WORKINGMAN_LLM_PROXY_*` and `WORKINGMAN_CAPSULE_*` from the installing
+  shell into the plist as flags, because launchd passes no environment. A
+  flag given after `--` wins. **`start.sh`** exports `WORKINGMAN_LLM_PROXY_URL`
+  for `sbx-create.sh` and prints `llm-proxy=…` in its status line.
+- **Runner** (`internal/runner/llmproxy.go`): `Runner.LLMProxy`
+  (`LLMProxyConfig{Listen, Key, Fallback, OnBypass}`) is the zero value when
+  the proxy is off, so every argv is unchanged (tests compare the argv with
+  the proxy on against the argv with it off).
+  - ACP: `--llm-proxy-url` (plus `--llm-proxy-fallback` only when it is
+    `fail`), next to `--extra-ca-certs`.
+  - `:session`: the proxy's rules join the gateway rules. `sbx create` gets
+    the proxy URL, and after the in-sandbox probe `sbx run` gets the proxy
+    URL or, if the probe failed, the gateway URL. `sessionEnv` now takes a
+    base URL.
+  - Legacy tab: `SandboxSpec.LLMProxyURL` adds the rules on create and reuse.
+    After the probe, the `sbx exec -it` argv gets `ANTHROPIC_BASE_URL` and
+    `sbx.ClaudeEnv`. When the proxy does not answer, the tab falls back to
+    what it had before (no LLM env at all), not to the gateway.
+- **acp-wrapper** (`internal/acpwrapper/llmroute.go`): `resolveLLMRoute`
+  implements §5.4 and replaces the bare `useGateway` check in `Run`. Without
+  a proxy it makes the same single `sbx secret ls` and fails the same way.
+  The proxy's rules are applied on create and in `reapplyPolicies`.
+  `llmTLSPreflight` skips the TLS probe on the proxy route (§11.1: the
+  in-sandbox `/healthz` probe has already run). After a fallback it probes
+  the gateway, and the hint says the proxy was bypassed. session.json gains
+  `llm_route` and `llm_proxy_bypassed`, and acp-wrapper.log says
+  `LLM route: proxy|gateway|direct (<url, token redacted>)`.
+- **`sbx` helpers** (`internal/sbx/llmproxy.go`): `LLMProxyPolicyRules`,
+  `ProbeLLMProxy` (`LLMProxyProbeScript`: body, status code and `curl=<n>`),
+  `RedactLLMProxyURL` and `ParseLLMProxyFallback`. A probe that cannot run
+  (no curl, `sbx exec` failed) keeps the proxy route, as the TLS preflight
+  treats those cases.
+- **Bypass accounting**: the runner audits its own `llm_proxy_bypassed`.
+  acp-wrapper is a separate process, so the daemon scans session.json every
+  5 s for records updated since it started that carry `llm_proxy_bypassed`.
+  It audits each one once (`llm_proxy_bypassed{sandbox, session, reason}`)
+  and counts it as `bypassed_sessions`.
+- **Snapshot**: a top-level `llm_proxy` object (`daemon.LLMProxySnapshot`,
+  docs/state-snapshot.md), and `acp.llm_route` / `acp.llm_proxy_bypassed`
+  on each ACP session.
+- **`sbx-create.sh`**: `--llm-proxy-url` / `--llm-proxy-key`, a host-side
+  `/healthz` probe, and the token from `openssl dgst -sha256 -mac HMAC
+  -macopt hexkey:…`. The key travels as hex, so key bytes such as NUL or a
+  newline survive. `TestSbxCreateTokenMatchesTokenFor` compares the result
+  with `TokenFor`.
+- **`check-ca.sh`** also runs `curl --cacert <pem>
+  https://llm.es.atko.services/health/readiness` from the host
+  (informational).
+- **Not done:** the optional persistent-env write of `ANTHROPIC_BASE_URL`
+  (§5.3, last row), so a human's `claude` in a plain sandbox shell still
+  uses the sandbox's create-time env.

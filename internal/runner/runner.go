@@ -326,12 +326,17 @@ func DefaultCommandBuilder(kind agent.Kind, _ string) []string {
 //
 // ExtraCACerts is the absolute path of the per-laptop extra-CA PEM bundle
 // (Runner.ExtraCACerts) the sandbox must trust; empty means none.
+//
+// LLMProxyURL is the sandbox's LLM proxy URL (Runner.LLMProxy); when set,
+// its port is allowed after the MCP gateway's rules, on create and reuse.
+// Empty means no proxy.
 type SandboxSpec struct {
 	Name         string
 	Workspaces   []string
 	Policies     []policy.Rule
 	MCPGateway   mcpgateway.Manager
 	ExtraCACerts string
+	LLMProxyURL  string
 }
 
 // SandboxCreator ensures a sandbox described by spec exists.
@@ -402,6 +407,7 @@ func DefaultSandboxCreator(ctx context.Context, spec SandboxSpec) error {
 			if gw, err := spec.MCPGateway.PolicyRules(); err == nil {
 				rules = append(rules, gw...)
 			}
+			rules = append(rules, llmProxyRules(spec.LLMProxyURL)...)
 			for _, r := range rules {
 				if r.Validate() == nil {
 					_ = exec.CommandContext(ctx, "sbx", r.CLIArgs(spec.Name)...).Run()
@@ -424,6 +430,7 @@ func DefaultSandboxCreator(ctx context.Context, spec SandboxSpec) error {
 	if err != nil {
 		return fmt.Errorf("sbx policy %s: %w", spec.Name, err)
 	}
+	gwRules = append(gwRules, llmProxyRules(spec.LLMProxyURL)...)
 	// Mint the gateway before the sandbox exists; record it once the sandbox
 	// and its policies are in place (the caller's Ensure then reuses it), and
 	// DELETE it again if any step fails.
@@ -610,6 +617,15 @@ type Runner struct {
 	// default) leaves every argv byte-identical to before.
 	ExtraCACerts string
 
+	// LLMProxy, when enabled (orch --llm-proxy and the proxy is listening),
+	// routes every sandbox's LLM traffic through the daemon's LLM proxy
+	// (docs/capsule-llm-proxy.md §5): each sandbox-creating path computes the
+	// sandbox's own URL (LLMProxyConfig.URLFor), allows the proxy's port in
+	// its network policy and sets ANTHROPIC_BASE_URL to it once the proxy
+	// answers from inside the sandbox. The zero value leaves every argv
+	// byte-identical to before.
+	LLMProxy LLMProxyConfig
+
 	// SessionsRoot is where per-session directories live; passed to
 	// `acp-wrapper --sessions-root` and used to write the initial session.json.
 	// Defaults to ~/.workingman/sessions when empty.
@@ -667,6 +683,10 @@ type Runner struct {
 	// sbxRun runs the sbx commands that set up a `:session` sandbox. Nil means
 	// a real exec; tests set it to avoid shelling out to sbx.
 	sbxRun sbx.RunFunc
+
+	// llmProxyProbe probes the LLM proxy from inside a sandbox; nil means
+	// sbx.ProbeLLMProxy. A test seam.
+	llmProxyProbe func(ctx context.Context, run sbx.RunFunc, sbxPath, sandbox, baseURL string) sbx.LLMProxyProbe
 
 	// preflightRun runs the interactive-session signing preflight command
 	// (`sbx exec ... ssh-add -l`). Nil means use the real exec (gitsign.ExecRun);
@@ -919,16 +939,26 @@ func (r *Runner) StartConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		if err != nil {
 			return nil, cfg, err
 		}
+		proxyURL := r.llmProxyURL(sandboxName)
 		if err := r.Sandbox(ctx, SandboxSpec{
 			Name:         sandboxName,
 			Workspaces:   workspaces,
 			Policies:     p.Policies,
 			MCPGateway:   gw,
 			ExtraCACerts: r.ExtraCACerts,
+			LLMProxyURL:  proxyURL,
 		}); err != nil {
 			return nil, cfg, fmt.Errorf("runner: sandbox: %w", err)
 		}
 		mcpEnv := r.ensureMCPGateway(ctx, gw, sandboxName)
+		// This path has never set ANTHROPIC_BASE_URL or the claude env, so
+		// a proxy that does not answer falls back to exactly that (the
+		// default API), unless --llm-proxy-fallback=fail.
+		baseURL, err := r.resolveLLMProxy(ctx, sandboxRun, "sbx", sandboxName, proxyURL, true)
+		if err != nil {
+			return nil, cfg, fmt.Errorf("runner: %w", err)
+		}
+		mcpEnv = append(mcpEnv, llmEnvArgs(baseURL)...)
 		cfg = SessionConfig{
 			// DefaultSandboxCreator builds every terminal-tab sandbox from the
 			// stock claude template.
@@ -1350,6 +1380,15 @@ func (r *Runner) acpWrapperCommand(h Harness, sessionID, sandboxName, sessionsRo
 	// omitted entirely when unset so the argv is byte-identical to before.
 	if ca := strings.TrimSpace(r.ExtraCACerts); ca != "" {
 		args = append(args, "--extra-ca-certs", ca)
+	}
+	// The sandbox's own LLM proxy URL (Runner.LLMProxy): the wrapper allows
+	// its port, probes it and points ANTHROPIC_BASE_URL at it. Omitted when
+	// the proxy is off, so the argv is byte-identical to before.
+	if u := r.llmProxyURL(sandboxName); u != "" {
+		args = append(args, "--llm-proxy-url", u)
+		if fb := r.LLMProxy.fallback(); fb != sbx.LLMProxyFallbackGateway {
+			args = append(args, "--llm-proxy-fallback", fb)
+		}
 	}
 	if persistent {
 		// Conversational session (the wolf): survive client disconnects — the TUI

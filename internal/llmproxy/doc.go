@@ -7,7 +7,9 @@
 //
 // The proxy is built to run inside the orch daemon on host loopback
 // (docs/capsule-llm-proxy.md, option A + C), but has no daemon imports.
-// Nothing starts it yet: it is disabled until the daemon wires it in.
+// cmd/orch starts it with --llm-proxy (off by default) and hands the runner
+// its listen address and key, so every sandbox-creating path computes the
+// sandbox's URL.
 //
 // Each sandbox's ANTHROPIC_BASE_URL carries its name and an HMAC token
 // ([SandboxBaseURL], [TokenFor], [VerifyToken]); the key lives in
@@ -50,6 +52,7 @@
 // Uses internal/capsule for the event types and publisher, internal/audit
 // for redaction, internal/onepassword for op:// credentials, internal/session
 // and internal/task for identity, and internal/sbx for the gateway host.
-// Meant to be started by cmd/orch (llm-proxy-sandbox-wiring). See
-// docs/capsule-llm-proxy.md.
+// Started by cmd/orch; internal/runner computes the per-sandbox URLs with
+// [SandboxBaseURL], and sbx-create.sh computes the same token with openssl.
+// See docs/capsule-llm-proxy.md.
 package llmproxy

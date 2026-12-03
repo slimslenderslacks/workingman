@@ -75,6 +75,8 @@ The orch daemon never talks to a sandbox directly: for each agent session (plann
 | --kit | acp-kit dir or published ref layered onto the sandbox (required) |
 | --template | prebuilt image for `sbx create -t` (orch passes ACP_IMAGE) |
 | --extra-ca-certs | PEM bundle of extra CAs the sandbox must trust; re-validated on every launch (orch passes it only when `--extra-ca-certs` / `WORKINGMAN_EXTRA_CA_CERTS` is set) |
+| --llm-proxy-url | this sandbox's LLM proxy URL, `http://host.docker.internal:<port>/s/<sandbox>/<token>` (orch passes it only with `--llm-proxy` running): its port is allowed in the sandbox's policy, its `/healthz` is probed from inside the sandbox, and when it answers `ANTHROPIC_BASE_URL` is this URL; session.json records `llm_route` (`proxy`, `gateway` or `direct`) |
+| --llm-proxy-fallback | with --llm-proxy-url, for a proxy that does not answer: `gateway` (default; use the gateway route when sbx holds its secret, recorded as `llm_proxy_bypassed`) or `fail` |
 | --sbx | path to the sbx binary (default: sbx on PATH) |
 | --workspace | host path to mount; first is the agent cwd and must be writable; `:ro` suffix for read-only (repeatable) |
 | --exit-when-empty | exit once the last client disconnects (one-shot stages) |
@@ -105,6 +107,7 @@ Orchestrate three things:
 * curl the $GATEWAY_URL to create a gateway
    * trap all failures with a gateway delete
 * `sbx secret ls ...` and `sbx policy allow network ...`
+* with `--llm-proxy-url URL` (default `$WORKINGMAN_LLM_PROXY_URL`, exported by `start.sh` when `WORKINGMAN_LLM_PROXY=1`): `curl URL/healthz` from the host; when it answers, `ANTHROPIC_BASE_URL=http://host.docker.internal:<port>/s/<name>/<token>` replaces the gateway URL and the proxy's port is allowed too. The token is `openssl dgst -sha256 -mac HMAC` of the name with `--llm-proxy-key` (default `~/.workingman/llm-proxy/key`), checked against `llmproxy.TokenFor` by a Go test. When the probe fails it warns and keeps the gateway logic
 * `sbx create ...`
 * with `--extra-ca-certs PEM` (default `$WORKINGMAN_EXTRA_CA_CERTS`): `sbx exec <name> -- sh -c <script> sh <base64 PEM>`, the daemon's idempotent CA install (the heredoc is byte-identical to `sbx.ExtraCAScript`, checked by a Go test)
 * `sbx run ...`
@@ -119,6 +122,7 @@ sbx `create` and `run` start with this environment
 | ANTHROPIC_DEFAULT_HAIKU_MODEL | model Claude Code uses for the haiku alias (`claude-haiku-5-5`) |
 | CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC | turn off non-essential network traffic (telemetry, error reporting, auto-updates) |
 | CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS | stop sending experimental beta headers to the API |
+| ANTHROPIC_BASE_URL | the sandbox's LLM proxy URL (with `--llm-proxy-url`), else `https://llm.es.atko.services` when sbx holds the gateway secret, else unset |
 
 ### checks
 
@@ -126,6 +130,56 @@ sbx `create` and `run` start with this environment
 * do we have a custom_secret set for the llm gateway? (`sbx secret ls --json`; acp-wrapper fails the launch if it never answers, `:session` carries on without the gateway)
 * both JSON calls go through `sbx.Client`: stdout only, `WARN:`/JSON log lines before or after the document skipped, retried up to 5 times with jittered backoff under the host-wide `~/.workingman/locks/sbx.lock` (held only while sbx runs); exhaustion names the command (`sbx ls --json failed after 5 attempts: ...`)
 * explicitly allow host.docker.interal:3333 and localhost:3333 for this sandbox
+* with the LLM proxy: allow host.docker.internal:7079 and localhost:7079 too
+
+## LLM proxy and Capsule
+
+Off unless the daemon runs with `--llm-proxy` (`WORKINGMAN_LLM_PROXY=1`); see
+README.md, "LLM proxy and Capsule", and [docs/capsule-llm-proxy.md](docs/capsule-llm-proxy.md).
+To turn it on:
+
+1. Store the same LiteLLM key the global sbx secret holds in a 1Password
+   vault the workingman service account can read, e.g.
+   `op://workingman-okta/LLM gateway/credential`. (`env:NAME` and
+   `file:PATH`, mode 0600, work too.)
+2. Optionally, get the Capsule portal's LiteLLM-integration endpoint and
+   token, and store the token the same way.
+3. Start orch with them:
+
+   ```bash
+   export WORKINGMAN_LLM_PROXY=1
+   export WORKINGMAN_LLM_PROXY_CREDENTIAL_REF='op://workingman-okta/LLM gateway/credential'
+   export WORKINGMAN_CAPSULE_ENDPOINT=https://agents.capsule.security   # optional
+   export WORKINGMAN_CAPSULE_TOKEN_REF='op://workingman-okta/Capsule/credential'
+   ./start.sh            # or: orch service install --root ~/orch (writes these into the plist)
+   ```
+
+4. Check: `llm_proxy_started` in the audit log, `start: … llm-proxy=127.0.0.1:7079 …`
+   in start.sh's status line, `LLM route: proxy (http://host.docker.internal:7079/s/<sandbox>/…)`
+   per session in `acp-wrapper.log`, and `orch status --json | jq .llm_proxy`.
+
+What changes, and what does not:
+
+* Keep the global sbx secret for `llm.es.atko.services` and its policy: they
+  are the fallback route when a sandbox cannot reach the proxy
+  (`llm_proxy_bypassed` in the audit log, `bypassed_sessions` in the
+  snapshot). For proxy-only operation, set `--llm-proxy-fallback=fail` and
+  remove the secret.
+* The daemon now holds the LiteLLM key in memory. It never enters a sandbox,
+  argv, a log, the snapshot or a Capsule event. Rotate it in 1Password and
+  send the daemon SIGHUP (an upstream 401 also reloads it, at most once a
+  minute).
+* **Capsule receives conversation content** with `--capsule-content=full`
+  (the default): prompts, tool calls and results, and answers, with
+  secret-looking strings masked (`--capsule-redact=on`, `audit.Redact`).
+  `--capsule-content=metadata` sends only roles, tool names, token counts and
+  timings. Capsule's verdicts are audited (`capsule_llm_deny`), never
+  enforced.
+* A restart of the daemon breaks in-flight LLM streams (Claude Code retries);
+  sandboxes keep their URLs because the HMAC key is kept on disk. Deleting
+  `~/.workingman/llm-proxy/key` invalidates every URL until each sandbox's
+  next launch.
+* With the proxy off, every argv and route is exactly what it was.
 
 ## sbx-rm.sh
 
@@ -141,7 +195,7 @@ When the laptop's VPN re-signs HTTPS with a corporate CA, sandboxes do not
 trust it, and inside them:
 
 * `git` over https to github.com fails with `SSL certificate verification failed: certificate signer not trusted` (or `SSL certificate problem: ...`). acp-wrapper's **git TLS preflight** (`git ls-remote https://github.com/slimslenderslacks/workingman` from inside the sandbox) fails the launch with `git TLS preflight FAILED` in `acp-wrapper.log` and the session's error.
-* the agent, when no global sbx secret targets the LLM gateway, answers only `Unable to connect to API: Self-signed certificate detected`; the **LLM TLS preflight** fails the launch with `LLM TLS preflight FAILED`.
+* the agent, when no global sbx secret targets the LLM gateway, answers only `Unable to connect to API: Self-signed certificate detected`; the **LLM TLS preflight** fails the launch with `LLM TLS preflight FAILED`. (Sandboxes on the LLM proxy route are not affected: they reach the proxy over plain HTTP, and the proxy's TLS to the gateway runs on the host with the system roots plus this CA; `check-ca.sh` checks that host-side call too.)
 
 Other failures of either probe (no git/curl in the sandbox, network policy, DNS, timeouts) only warn.
 Laptops not on such a VPN leave the setting unset and nothing changes.

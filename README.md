@@ -44,7 +44,10 @@ charged against it.
 LaunchAgent (`~/Library/LaunchAgents/com.workingman.orch.plist`) that runs
 `orch --headless --require-ac` at login and restarts it if it dies; logs go to
 `~/.workingman/logs` (`--log-dir`). `orch service status` / `uninstall` check
-and remove it.
+and remove it. launchd does not pass your shell's environment on, so the LLM
+proxy settings set at install time (`WORKINGMAN_LLM_PROXY=1`,
+`WORKINGMAN_LLM_PROXY_*`, `WORKINGMAN_CAPSULE_*`) are written into the plist
+as the matching flags; a flag given after `--` wins.
 
 `--require-ac` (on for the service, off for a plain `orch`; a no-op off macOS)
 polls `pmset -g batt` every 30s. **On battery the daemon pauses rather than
@@ -261,7 +264,73 @@ Check with:
 
 ```bash
 sbx secret ls --json | jq '.custom_secrets[] | select(.targets | index("llm.es.atko.services")) | .scope'
-grep -E 'LLM gateway|LLM TLS' ~/orch/acp-wrapper.log | tail
+grep -E 'LLM route|LLM TLS' ~/orch/acp-wrapper.log | tail
+```
+
+## LLM proxy and Capsule (`--llm-proxy`)
+
+Off by default. With `--llm-proxy` (or `WORKINGMAN_LLM_PROXY=1`) the daemon
+runs a reverse proxy on host loopback (`127.0.0.1:7079`) and every sandbox it
+creates talks to Claude through it, with no per-sandbox setting: the proxy
+forwards to `llm.es.atko.services` with its own copy of the gateway
+credential and, when `--capsule-endpoint` is set, publishes each
+`/v1/messages` request and response to Capsule Security as session events.
+Design: [docs/capsule-llm-proxy.md](docs/capsule-llm-proxy.md).
+
+Each sandbox's `ANTHROPIC_BASE_URL` is its own
+`http://host.docker.internal:7079/s/<sandbox>/<token>`, where the token is an
+HMAC of the sandbox name keyed by `~/.workingman/llm-proxy/key` (created
+0600 on first start). Every sandbox-creating path computes it and allows the
+proxy's port (`host.docker.internal:7079`, `localhost:7079`) in the sandbox's
+network policy, on create and on reuse:
+
+| Path | How it gets the proxy |
+|---|---|
+| ACP agents (planning, task, commit, review, wolf, workingman, Step-Up) | the runner passes `acp-wrapper --llm-proxy-url <url>`; the wrapper probes `<url>/healthz` from inside the sandbox and sets `-e ANTHROPIC_BASE_URL=<url>` on its `sbx exec` |
+| `:session` tabs | `sbx create` / `sbx run -e ANTHROPIC_BASE_URL=<url>` after the same probe |
+| Legacy terminal tabs (no `--acp-kit`) | `sbx exec -it -e ANTHROPIC_BASE_URL=<url>` plus the claude env (this path set no LLM env before) |
+| `sbx-create.sh` | `--llm-proxy-url http://127.0.0.1:7079` (default `$WORKINGMAN_LLM_PROXY_URL`, which `start.sh` exports when the proxy is on) and `--llm-proxy-key` |
+
+**Fallback.** The proxy is observability, not enforcement. When it does not
+answer from inside a sandbox (daemon down, policy missing, a stale key), the
+launch falls back to the gateway route when sbx holds the gateway secret
+(`--llm-proxy-fallback=gateway`, the default), audits `llm_proxy_bypassed`,
+and counts it in the snapshot; with `--llm-proxy-fallback=fail`, or no
+gateway secret to fall back to, the launch fails naming the proxy. If the
+proxy cannot start at all (credential unreadable, port taken) the daemon logs
+`llm_proxy_disabled` and every launch takes today's route. A Capsule outage
+never fails or slows an LLM call: events are queued off the request path and
+dropped (counted) when the queue is full.
+
+**Preflight.** On the proxy route the LLM TLS preflight is skipped: the
+sandbox reaches the proxy over plain HTTP, so the "Self-signed certificate
+detected" failure cannot happen; the proxy's own TLS to the gateway starts on
+the host and trusts the system roots plus `--extra-ca-certs`. After a
+fallback the gateway is probed exactly as before.
+
+| orch flag | Environment variable | Default | Meaning |
+|---|---|---|---|
+| `--llm-proxy` | `WORKINGMAN_LLM_PROXY=1` | off | run the proxy |
+| `--llm-proxy-listen` | `WORKINGMAN_LLM_PROXY_LISTEN` | `127.0.0.1:7079` | loopback only |
+| `--llm-proxy-upstream` | `WORKINGMAN_LLM_PROXY_UPSTREAM` | `https://llm.es.atko.services` | |
+| `--llm-proxy-credential-ref` | `WORKINGMAN_LLM_PROXY_CREDENTIAL_REF` | (required) | `op://vault/item/field` (1Password, same service account as `op-read`), `env:NAME`, `file:PATH` (0600) or `passthrough`; re-read on SIGHUP |
+| `--llm-proxy-auth-header` | `WORKINGMAN_LLM_PROXY_AUTH_HEADER` | `authorization` | or `x-api-key` |
+| `--llm-proxy-fallback` | `WORKINGMAN_LLM_PROXY_FALLBACK` | `gateway` | or `fail` |
+| `--llm-proxy-key` | | `~/.workingman/llm-proxy/key` | HMAC key file |
+| `--llm-proxy-drain` / `--llm-proxy-capture-max` | | `20s` / `32MiB` | |
+| `--capsule-endpoint` | `WORKINGMAN_CAPSULE_ENDPOINT` | empty: forward only | Capsule integration endpoint |
+| `--capsule-token-ref` | `WORKINGMAN_CAPSULE_TOKEN_REF` | | `op://…`, `env:NAME` or `file:PATH` |
+| `--capsule-gateway-name` | `WORKINGMAN_CAPSULE_GATEWAY_NAME` | `workingman@<hostname>` | |
+| `--capsule-content` | `WORKINGMAN_CAPSULE_CONTENT` | `full` | or `metadata` (no message text leaves the laptop) |
+| `--capsule-redact` | `WORKINGMAN_CAPSULE_REDACT` | `on` | mask secret-looking strings |
+| `--capsule-max-content` / `--capsule-queue` / `--capsule-workers` / `--capsule-timeout` | | `256KiB` / `2048` / `4` / `10s` | |
+
+Check with:
+
+```bash
+grep -E 'llm_proxy|capsule_' ~/orch/audit.log | tail       # started / disabled / bypassed / deny
+grep 'LLM route' ~/orch/acp-wrapper.log | tail              # proxy | gateway | direct, per session
+orch status --json | jq '.llm_proxy, [.sessions[].acp.llm_route]'
 ```
 
 ### Custom CA for a TLS-inspecting VPN (`--extra-ca-certs`)

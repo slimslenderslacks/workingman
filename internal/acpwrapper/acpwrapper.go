@@ -271,6 +271,30 @@ type Config struct {
 	// without the secret would just fail auth; execArgs adds it only when set.
 	useGateway bool
 
+	// LLMProxyURL, when set, is this sandbox's per-sandbox LLM proxy URL
+	// (http://host.docker.internal:<port>/s/<sandbox>/<token>, computed by the
+	// runner with llmproxy.SandboxBaseURL; docs/capsule-llm-proxy.md §5).
+	// The proxy's port is allowed in the sandbox's network policy (on create
+	// and reuse), and Run probes its /healthz from inside the sandbox: when
+	// it answers, ANTHROPIC_BASE_URL is this URL; when it does not,
+	// LLMProxyFallback decides. Empty (the default) keeps today's routes and
+	// argv exactly.
+	LLMProxyURL string
+	// LLMProxyFallback is sbx.LLMProxyFallbackGateway (the default: use the
+	// gateway route when sbx holds its secret) or sbx.LLMProxyFallbackFail
+	// (fail the launch) for a proxy that does not answer.
+	LLMProxyFallback string
+
+	// useProxy is set internally by Run() when the LLM proxy answered from
+	// inside the sandbox; execArgs then sets ANTHROPIC_BASE_URL=LLMProxyURL
+	// and useGateway is not consulted.
+	useProxy bool
+	// llmRoute is the resolved route (sbx.LLMRoute*), recorded in
+	// session.json; empty until Run resolves it.
+	llmRoute string
+	// llmProxyBypassed is why a configured proxy was not used.
+	llmProxyBypassed string
+
 	// pushPreflightFailed is set internally when the commit agent's ssh push
 	// preflight fails (see pushPreflightError); recorded in session.json.
 	pushPreflightFailed bool
@@ -351,6 +375,9 @@ func (c Config) sessionRecord(status session.Status, createdAt, updatedAt time.T
 		Persistent:    c.Persistent,
 		SigningBroken: c.signingPreflightFailed,
 		PushBroken:    c.pushPreflightFailed,
+
+		LLMRoute:         c.llmRoute,
+		LLMProxyBypassed: c.llmProxyBypassed,
 	}
 }
 
@@ -448,7 +475,8 @@ func (c Config) goModCacheDir() string {
 const gatewayHost = sbx.LLMGatewayHost
 
 // claudeEnv is injected into every `sbx exec` (see sbx.ClaudeEnv).
-// ANTHROPIC_BASE_URL is added separately, and only when c.useGateway is set.
+// ANTHROPIC_BASE_URL is added separately, and only when c.useProxy or
+// c.useGateway is set.
 var claudeEnv = sbx.ClaudeEnv
 
 // execArgs builds the argv (after the sbx binary) that runs acp-kit's
@@ -464,7 +492,10 @@ func (c Config) execArgs() []string {
 	if c.mcpURL != "" {
 		args = append(args, "-e", mcpgateway.EnvVar+"="+c.mcpURL)
 	}
-	if c.useGateway {
+	switch {
+	case c.useProxy:
+		args = append(args, "-e", "ANTHROPIC_BASE_URL="+c.LLMProxyURL)
+	case c.useGateway:
 		args = append(args, "-e", "ANTHROPIC_BASE_URL=https://"+gatewayHost)
 	}
 	for _, kv := range claudeEnv {
@@ -599,6 +630,18 @@ func (c *Config) normalize() error {
 		c.ExtraCACerts = ""
 	}
 
+	c.LLMProxyURL = strings.TrimSpace(c.LLMProxyURL)
+	if c.LLMProxyURL != "" {
+		if _, err := sbx.LLMProxyPolicyRules(c.LLMProxyURL); err != nil {
+			return fmt.Errorf("acpwrapper: --llm-proxy-url: %w", err)
+		}
+	}
+	fb, err := sbx.ParseLLMProxyFallback(c.LLMProxyFallback)
+	if err != nil {
+		return fmt.Errorf("acpwrapper: %w", err)
+	}
+	c.LLMProxyFallback = fb
+
 	// Default the gateway record store even when no gateway is configured now,
 	// so gateways recorded by an earlier, gateway-enabled run are still
 	// released when their sandboxes go.
@@ -673,6 +716,7 @@ func createSandbox(ctx context.Context, run commandFunc, c Config, name string) 
 	if err != nil {
 		return "", fmt.Errorf("acpwrapper: mcp gateway policy %s: %w", name, err)
 	}
+	gwRules = append(gwRules, c.llmProxyRules()...)
 	// Mint the gateway before the sandbox exists; it is recorded only once
 	// the sandbox and its policies are in place (ensureMCPGateway then reuses
 	// it), and DELETEd again if creating the sandbox fails.
@@ -801,6 +845,18 @@ func ensureExtraCA(ctx context.Context, run commandFunc, c Config, name string) 
 	return nil
 }
 
+// llmProxyRules are the allow rules for the LLM proxy's port
+// (sbx.LLMProxyPolicyRules), or none when no proxy is configured. They follow
+// the MCP gateway's rules on create and on reuse. normalize has validated
+// the URL.
+func (c Config) llmProxyRules() []policy.Rule {
+	if c.LLMProxyURL == "" {
+		return nil
+	}
+	rules, _ := sbx.LLMProxyPolicyRules(c.LLMProxyURL)
+	return rules
+}
+
 // reapplyPolicies applies c.Policies, then the MCP gateway's allow rules, to
 // a reused sandbox, in the order createSandbox applies them. Best-effort: a
 // failure (sbx refusing a duplicate rule, say) is logged, never returned —
@@ -813,6 +869,7 @@ func reapplyPolicies(ctx context.Context, run commandFunc, c Config) {
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING mcp gateway policy: %v\n", c.SessionID, err)
 	}
 	rules = append(rules, gwRules...)
+	rules = append(rules, c.llmProxyRules()...)
 	for _, r := range rules {
 		if err := r.Validate(); err != nil {
 			fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING skipping policy on %s: %v\n", c.SessionID, c.SandboxName, err)
@@ -1131,19 +1188,15 @@ func Run(ctx context.Context, c Config) error {
 		}
 	}
 
-	// Route the agent through the LLM gateway only when sbx can authenticate
-	// it there; otherwise leave ANTHROPIC_BASE_URL unset (the default API).
-	// Not knowing is a failure, not "no secret": falling back to the default
-	// API on a TLS-inspecting network only fails later, less clearly.
-	useGateway, err := gatewaySecretConfigured(ctx, c.sbxOutput, c)
-	if err != nil {
-		err = fmt.Errorf("acpwrapper: cannot tell whether sbx holds the %s secret, not starting the agent without knowing whether to set ANTHROPIC_BASE_URL: %w", gatewayHost, err)
+	// Pick the agent's LLM route: the daemon's LLM proxy when one is
+	// configured and answers from inside the sandbox, else the LLM gateway
+	// when sbx can authenticate it there, else the default API
+	// (resolveLLMRoute, docs/capsule-llm-proxy.md §5.4).
+	if err := c.resolveLLMRoute(ctx, execCommand, c.sbxOutput); err != nil {
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: ERROR %v\n", c.SessionID, err)
 		failRecord(store, c, createdAt, err)
 		return err
 	}
-	c.useGateway = useGateway
-	fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: LLM gateway %s: %v\n", c.SessionID, gatewayHost, useGateway)
 	if err := llmTLSPreflight(ctx, execCommand, c); err != nil {
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: ERROR %v\n", c.SessionID, err)
 		failRecord(store, c, createdAt, err)

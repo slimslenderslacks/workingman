@@ -66,7 +66,11 @@ type Snapshot struct {
 	// Notes carries human-readable caveats (e.g. why live state is missing).
 	Notes []string `json:"notes,omitempty"`
 
-	Daemon      *DaemonInfo       `json:"daemon,omitempty"`
+	Daemon *DaemonInfo `json:"daemon,omitempty"`
+	// LLMProxy is the daemon's LLM proxy (docs/capsule-llm-proxy.md §13):
+	// its config and counters. Absent from offline snapshots and when the
+	// daemon was started without --llm-proxy.
+	LLMProxy    *LLMProxySnapshot `json:"llm_proxy,omitempty"`
 	Roots       []string          `json:"roots"`
 	Projects    []ProjectSnapshot `json:"projects"`
 	Sessions    []SessionSnapshot `json:"sessions"`
@@ -337,6 +341,60 @@ type ACPInfo struct {
 	// Status is the session.json status ("starting", "running", ...) when the
 	// record could be read.
 	Status string `json:"status,omitempty"`
+	// LLMRoute is where the agent's ANTHROPIC_BASE_URL points ("proxy",
+	// "gateway" or "direct"), as acp-wrapper resolved it; empty until then.
+	LLMRoute string `json:"llm_route,omitempty"`
+	// LLMProxyBypassed is why a configured LLM proxy was not used.
+	LLMProxyBypassed string `json:"llm_proxy_bypassed,omitempty"`
+}
+
+// LLMProxySnapshot is the snapshot's llm_proxy object: the LLM proxy's
+// configuration (never its credential) and cheap counters.
+type LLMProxySnapshot struct {
+	Enabled bool `json:"enabled"`
+	// DisabledReason is why --llm-proxy is set but the proxy is off (the
+	// credential could not be read, the port is taken, ...).
+	DisabledReason string `json:"disabled_reason,omitempty"`
+	Listen         string `json:"listen,omitempty"`
+	Upstream       string `json:"upstream,omitempty"`
+	// UpstreamStatus is "unknown", "ok" or "degraded" (the host-side
+	// readiness check, §11.2).
+	UpstreamStatus string `json:"upstream_status,omitempty"`
+	// CredentialRef is --llm-proxy-credential-ref: the reference, never the
+	// value.
+	CredentialRef string `json:"credential_ref,omitempty"`
+	Fallback      string `json:"fallback,omitempty"`
+
+	Capsule CapsuleSnapshot `json:"capsule"`
+
+	RequestsTotal uint64 `json:"requests_total"`
+	// RequestsByStatus counts upstream responses (and the proxy's own 502s)
+	// by HTTP status.
+	RequestsByStatus      map[string]uint64 `json:"requests_by_status"`
+	TokenRejectedTotal    uint64            `json:"token_rejected_total"`
+	CaptureTruncatedTotal uint64            `json:"capture_truncated_total"`
+	EventsSentTotal       uint64            `json:"events_sent_total"`
+	EventsFailedTotal     uint64            `json:"events_failed_total"`
+	DeniedTotal           uint64            `json:"denied_total"`
+	// DroppedTotal counts dropped Capsule events by reason (queue_full,
+	// breaker_open, pair_dropped, shutdown, closed).
+	DroppedTotal map[string]uint64 `json:"dropped_total"`
+	QueueDepth   int               `json:"queue_depth"`
+	// BypassedSessions counts the sessions since the daemon started whose
+	// sandbox could not reach the proxy and fell back to another route
+	// (llm_proxy_bypassed).
+	BypassedSessions uint64 `json:"bypassed_sessions"`
+}
+
+// CapsuleSnapshot is llm_proxy.capsule: whether LLM events are published
+// to Capsule, where, and whether its circuit breaker is open.
+type CapsuleSnapshot struct {
+	Enabled        bool   `json:"enabled"`
+	DisabledReason string `json:"disabled_reason,omitempty"`
+	EndpointHost   string `json:"endpoint_host,omitempty"`
+	Content        string `json:"content,omitempty"`
+	Redact         string `json:"redact,omitempty"`
+	BreakerOpen    bool   `json:"breaker_open"`
 }
 
 // AuditEvent is one parsed audit-log line.
@@ -726,6 +784,9 @@ func diskSessions(root string, skip map[string]bool) []SessionSnapshot {
 				SessionDir: store.Dir(rec.ID),
 				SocketPath: socketOf(store, rec),
 				Status:     string(rec.Status),
+
+				LLMRoute:         rec.LLMRoute,
+				LLMProxyBypassed: rec.LLMProxyBypassed,
 			},
 		}
 		if rec.ProjectPath != "" {

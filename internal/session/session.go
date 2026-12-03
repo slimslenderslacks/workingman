@@ -143,6 +143,17 @@ type Session struct {
 	// (agent empty, key not authorised, host unreachable); the wrapper aborted.
 	PushBroken bool `json:"push_broken,omitempty"`
 
+	// LLMRoute is where the agent's ANTHROPIC_BASE_URL points, as acp-wrapper
+	// resolved it: "proxy" (the daemon's LLM proxy, docs/capsule-llm-proxy.md),
+	// "gateway" (llm.es.atko.services through the sbx secret) or "direct"
+	// (unset: api.anthropic.com). Empty until the route is resolved, and for
+	// records written before this field existed.
+	LLMRoute string `json:"llm_route,omitempty"`
+	// LLMProxyBypassed is why the configured LLM proxy was not used (its
+	// /healthz did not answer from inside the sandbox), when acp-wrapper
+	// fell back to another route. The daemon audits it as llm_proxy_bypassed.
+	LLMProxyBypassed string `json:"llm_proxy_bypassed,omitempty"`
+
 	// Error is why the session failed, set alongside StatusFailed when the
 	// wrapper gave up before the agent ever ran (sandbox create failed, push
 	// preflight failed, ...). The TUI shows it on the session's tab and the

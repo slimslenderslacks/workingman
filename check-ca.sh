@@ -20,7 +20,11 @@
 #   6. if sbx can stop sandboxes, stops the probe and re-runs the probes
 #      without re-installing (informational: the daemon re-installs on every
 #      launch anyway);
-#   7. prints a summary and removes the probe sandbox (trap).
+#   7. prints a summary and removes the probe sandbox (trap);
+#   8. checks, from the HOST with the same bundle, that the LLM gateway's
+#      readiness endpoint verifies: the orch daemon's LLM proxy
+#      (docs/capsule-llm-proxy.md §11.2) calls it from the host, through the
+#      same VPN inspection (informational: it does not change the exit code).
 #
 # Exits 0 only when every probe passes with the CA and at least one cert in
 # the bundle is unexpired.
@@ -187,10 +191,23 @@ if sbx stop --help >/dev/null 2>&1; then
   fi
 fi
 
+# --- 8. host-side LLM gateway (the LLM proxy's upstream) ----------------------------
+LLM_UPSTREAM="${WORKINGMAN_LLM_PROXY_UPSTREAM:-https://llm.es.atko.services}"
+log ""
+log "host: curl $LLM_UPSTREAM/health/readiness with the bundle (the LLM proxy's upstream)"
+if HOST_OUT=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 --cacert "$PEM" "$LLM_UPSTREAM/health/readiness" 2>&1); then
+  HOST_LLM="ok (HTTP $HOST_OUT)"
+elif curl -sS -o /dev/null --max-time 15 "$LLM_UPSTREAM/health/readiness" >/dev/null 2>&1; then
+  HOST_LLM="ok with the system roots only ($HOST_OUT with --cacert alone)"
+else
+  HOST_LLM="FAIL: $HOST_OUT"
+fi
+log "  $HOST_LLM"
+
 # --- 7. summary -------------------------------------------------------------------
 short() { case "$1" in ok) echo ok ;; cert:*) echo CERT-FAIL ;; *) echo FAIL ;; esac; }
 log ""
-log "summary for $PEM ($VALID valid, $EXPIRED expired cert(s); install: $IDEMPOTENT)"
+log "summary for $PEM ($VALID valid, $EXPIRED expired cert(s); install: $IDEMPOTENT; host LLM gateway: $HOST_LLM)"
 printf '  %-16s' probe; for ph in "${PHASES[@]}"; do printf ' %-10s' "$ph"; done; printf '\n'
 NEEDED=0; WITH_OK=1
 for p in "${PROBES[@]}"; do

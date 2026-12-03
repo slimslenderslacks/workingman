@@ -10,6 +10,13 @@
 #   3. sbx create ... --kit $ACP_KIT -e MCP_URL=... plus acp-wrapper's claude
 #      env (gateway model aliases, and ANTHROPIC_BASE_URL=https://llm.es.atko.services
 #      when sbx holds a secret for that host); allow the gateway port
+#   3a. with --llm-proxy-url (the orch daemon's LLM proxy, from
+#      $WORKINGMAN_LLM_PROXY_URL): probe <url>/healthz from the host, point
+#      ANTHROPIC_BASE_URL at this sandbox's own proxy URL
+#      (<url>/s/<sandbox>/<token>, token = HMAC of the name with
+#      --llm-proxy-key) instead of the gateway, and allow the proxy's port;
+#      when the probe fails, warn and keep the gateway logic.
+#      See docs/capsule-llm-proxy.md
 #   3b. with --extra-ca-certs: install the CA into the sandbox's trust store
 #      (the daemon's own idempotent step, docs/sandbox-custom-ca.md §4.3)
 #   4. sbx run --name <sandbox> -e ...   (attach; skip with --no-run)
@@ -34,12 +41,30 @@
 #   --extra-ca-certs PEM extra CA bundle (a TLS-inspecting VPN's root) to install
 #                        into the sandbox (default $WORKINGMAN_EXTRA_CA_CERTS;
 #                        "" for none). See docs/sandbox-custom-ca.md
+#   --llm-proxy-url URL  the orch daemon's LLM proxy as the host reaches it,
+#                        e.g. http://127.0.0.1:7079 (default
+#                        $WORKINGMAN_LLM_PROXY_URL; "" for none: the gateway)
+#   --llm-proxy-key FILE the proxy's HMAC key (default
+#                        ~/.workingman/llm-proxy/key)
 #   --no-run             create only; don't attach
 #   workspace...         paths to mount (default: current directory)
 set -euo pipefail
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
 die() { echo "sbx-create: $*" >&2; exit 1; }
+
+# llm_proxy_token NAME KEYFILE: the sandbox's LLM proxy token,
+# base64url(HMAC-SHA256(key, name))[:22] — llmproxy.TokenFor, which a Go
+# test compares this with. The key is raw bytes, so it goes to openssl as hex;
+# only its first 32 bytes count, as in llmproxy.LoadOrCreateKey.
+llm_proxy_token() {
+  local hexkey
+  hexkey=$(head -c 32 "$2" | od -An -v -tx1 | tr -d ' \n')
+  printf '%s' "$1" | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$hexkey" -binary |
+    base64 | tr '+/' '-_' | tr -d '=\n' | cut -c1-22
+}
+# For that test only: print the token and exit.
+if [ "${1:-}" = "--print-llm-proxy-token" ]; then llm_proxy_token "$2" "$3"; exit 0; fi
 
 NAME=""
 SERVERS="github"
@@ -51,6 +76,8 @@ else DEFAULT_KIT="$HOME/dev/repos/slimslenderslacks/acp-kit"; fi
 KIT="${ACP_KIT-$DEFAULT_KIT}"
 AGENT="claude"
 EXTRA_CA="${WORKINGMAN_EXTRA_CA_CERTS-}"
+LLM_PROXY_URL="${WORKINGMAN_LLM_PROXY_URL-}"
+LLM_PROXY_KEY="$HOME/.workingman/llm-proxy/key"
 DYNAMIC=true
 RUN=1
 WORKSPACES=()
@@ -69,6 +96,10 @@ while [ $# -gt 0 ]; do
     --agent) AGENT="${2:?--agent needs a value}"; shift 2 ;;
     --extra-ca-certs) EXTRA_CA="${2?--extra-ca-certs needs a value}"; shift 2 ;;
     --extra-ca-certs=*) EXTRA_CA="${1#*=}"; shift ;;
+    --llm-proxy-url) LLM_PROXY_URL="${2?--llm-proxy-url needs a value}"; shift 2 ;;
+    --llm-proxy-url=*) LLM_PROXY_URL="${1#*=}"; shift ;;
+    --llm-proxy-key) LLM_PROXY_KEY="${2:?--llm-proxy-key needs a value}"; shift 2 ;;
+    --llm-proxy-key=*) LLM_PROXY_KEY="${1#*=}"; shift ;;
     --no-run) RUN=0; shift ;;
     --static) DYNAMIC=false; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -151,7 +182,30 @@ CLAUDE_ENV=(
   -e "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
   -e "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1"
 )
-if sbx secret ls --json 2>/dev/null | jq -e --arg h "$LLM_GATEWAY_HOST" --arg n "$NAME" \
+# With the orch daemon's LLM proxy (3a), the sandbox reaches it as
+# host.docker.internal:<port> on its own per-sandbox URL; the gateway secret
+# and its policy stay as the fallback route.
+LLM_PROXY_SANDBOX_URL=""
+LLM_PROXY_PORT=""
+if [ -n "$LLM_PROXY_URL" ]; then
+  LLM_PROXY_URL="${LLM_PROXY_URL%/}"
+  LLM_PROXY_PORT=$(sed -E 's#^https?://[^/]*:([0-9]+).*#\1#' <<<"$LLM_PROXY_URL")
+  if ! [[ "$LLM_PROXY_PORT" =~ ^[0-9]+$ ]]; then
+    echo "sbx-create: WARNING --llm-proxy-url $LLM_PROXY_URL has no port; not using the LLM proxy" >&2
+  elif [ ! -r "$LLM_PROXY_KEY" ]; then
+    echo "sbx-create: WARNING LLM proxy key $LLM_PROXY_KEY not readable (does orch run with --llm-proxy?); not using the LLM proxy" >&2
+  elif ! command -v openssl >/dev/null; then
+    echo "sbx-create: WARNING 'openssl' not found; not using the LLM proxy" >&2
+  elif ! curl -fsS -m 5 -o /dev/null "$LLM_PROXY_URL/healthz"; then
+    echo "sbx-create: WARNING LLM proxy not answering at $LLM_PROXY_URL/healthz; using the gateway logic" >&2
+  else
+    LLM_PROXY_SANDBOX_URL="http://host.docker.internal:$LLM_PROXY_PORT/s/$NAME/$(llm_proxy_token "$NAME" "$LLM_PROXY_KEY")"
+  fi
+fi
+if [ -n "$LLM_PROXY_SANDBOX_URL" ]; then
+  CLAUDE_ENV+=(-e "ANTHROPIC_BASE_URL=$LLM_PROXY_SANDBOX_URL")
+  echo "sbx-create: LLM proxy http://host.docker.internal:$LLM_PROXY_PORT/s/$NAME/…"
+elif sbx secret ls --json 2>/dev/null | jq -e --arg h "$LLM_GATEWAY_HOST" --arg n "$NAME" \
     '.custom_secrets[]? | select(.scope == "global" or .scope == $n) | select(.targets | index($h))' >/dev/null; then
   CLAUDE_ENV+=(-e "ANTHROPIC_BASE_URL=https://$LLM_GATEWAY_HOST")
   echo "sbx-create: LLM gateway $LLM_GATEWAY_HOST"
@@ -163,6 +217,9 @@ args=(create "$AGENT" --name "$NAME" "${CLAUDE_ENV[@]}")
 [ -n "$IMAGE" ] && args+=(-t "$IMAGE" --pull missing)
 sbx "${args[@]}" "${WORKSPACES[@]}"
 sbx policy allow network --sandbox "$NAME" "host.docker.internal:$PORT,localhost:$PORT" >/dev/null
+if [ -n "$LLM_PROXY_SANDBOX_URL" ]; then
+  sbx policy allow network --sandbox "$NAME" "host.docker.internal:$LLM_PROXY_PORT,localhost:$LLM_PROXY_PORT" >/dev/null
+fi
 if [ -n "$EXTRA_CA_B64" ]; then
   sbx exec "$NAME" -- sh -c "$EXTRA_CA_SCRIPT" sh "$EXTRA_CA_B64"
   echo "sbx-create: extra CA $EXTRA_CA installed"

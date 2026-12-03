@@ -17,9 +17,14 @@ const directAPIURL = "https://api.anthropic.com"
 // be authenticated" (CURLE_PEER_FAILED_VERIFICATION).
 const curlCertFailure = "60"
 
-// llmURL is the API endpoint the agent will talk to: the LLM gateway when sbx
-// can authenticate it there (c.useGateway), otherwise the default API.
+// llmURL is the API endpoint the agent will talk to: the LLM proxy when it
+// answered from inside the sandbox (c.useProxy; its token redacted, since
+// this is for logs and errors), the LLM gateway when sbx can authenticate it
+// there (c.useGateway), otherwise the default API.
 func (c Config) llmURL() string {
+	if c.useProxy {
+		return sbx.RedactLLMProxyURL(c.LLMProxyURL)
+	}
 	if c.useGateway {
 		return "https://" + gatewayHost
 	}
@@ -40,7 +45,16 @@ func (c Config) llmURL() string {
 // failure is the agent's failure. Only that failure is an error: a sandbox
 // without curl, an HTTP error status, or a network problem is left for the
 // agent to report, since none of them is a certificate the sandbox rejects.
+//
+// The proxy route needs no TLS probe: the sandbox reaches the proxy over
+// plain HTTP, and resolveLLMRoute has already checked its /healthz from
+// inside the sandbox (docs/capsule-llm-proxy.md §11.1). After a fallback from
+// the proxy, the gateway is probed as before.
 func llmTLSPreflight(ctx context.Context, run commandFunc, c Config) error {
+	if c.useProxy {
+		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: LLM TLS preflight not needed: the LLM proxy route is plain HTTP and its /healthz answered\n", c.SessionID)
+		return nil
+	}
 	url := c.llmURL()
 	probe := `command -v curl >/dev/null 2>&1 || { echo "curl=missing"; exit 0; }; ` +
 		`curl -sS -o /dev/null --max-time 20 "$1" 2>&1; echo "curl=$?"`
@@ -69,8 +83,12 @@ func llmTLSPreflight(ctx context.Context, run commandFunc, c Config) error {
 
 // llmTLSHint is the remediation for a failed llmTLSPreflight.
 func (c Config) llmTLSHint() string {
+	bypassed := ""
+	if c.llmProxyBypassed != "" {
+		bypassed = " (the LLM proxy was bypassed: " + c.llmProxyBypassed + "; with the proxy reachable, the sandbox needs no certificate for the LLM at all)"
+	}
 	if c.useGateway {
-		return "the sbx proxy should re-sign " + gatewayHost + " with its own CA; check `sbx policy log` and the sandbox's CA bundle (/etc/ssl/certs/ca-certificates.crt)"
+		return "the sbx proxy should re-sign " + gatewayHost + " with its own CA; check `sbx policy log` and the sandbox's CA bundle (/etc/ssl/certs/ca-certificates.crt)" + bypassed
 	}
 	hint := "no sbx custom secret targeting " + gatewayHost + " applies to this sandbox, so ANTHROPIC_BASE_URL was left unset and the agent goes to " + directAPIURL +
 		" through the network's TLS-inspecting proxy. Configure the LLM gateway secret globally (`sbx secret ls --json` must list a custom secret with scope \"global\" and target " + gatewayHost +

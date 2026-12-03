@@ -91,6 +91,7 @@ Optional fields are omitted when empty.
 | `live_state_available` | bool | true only for a running daemon's snapshot |
 | `notes` | string[] | caveats, e.g. why live state is missing |
 | `daemon` | object | absent when `source` is `offline` (see below) |
+| `llm_proxy` | object | the LLM proxy (`--llm-proxy`, docs/capsule-llm-proxy.md); absent when it is off and in offline snapshots (see below) |
 | `roots` | string[] | watched / scanned roots |
 | `projects` | object[] | one per `project.yaml`, sorted by path |
 | `sessions` | object[] | live sessions (daemon) or ACP dirs on disk (offline), oldest first |
@@ -107,6 +108,24 @@ Optional fields are omitted when empty.
 | `audit_log`, `state_file` | absolute paths |
 | `headless` | `--headless` |
 | `roots` | the `--root` list |
+
+### `llm_proxy`
+
+Present when the daemon was started with `--llm-proxy`, including when the
+proxy then could not start (`enabled: false` with `disabled_reason`). No
+field ever holds the gateway credential or the Capsule token.
+
+| field | notes |
+|---|---|
+| `enabled`, `disabled_reason` | whether the proxy is listening; why not |
+| `listen`, `upstream`, `upstream_status` | bound address, gateway URL, host-side readiness: `unknown`, `ok` or `degraded` |
+| `credential_ref`, `fallback` | `--llm-proxy-credential-ref` (the reference), `--llm-proxy-fallback` |
+| `capsule` | `{enabled, disabled_reason, endpoint_host, content, redact, breaker_open}` |
+| `requests_total`, `requests_by_status` | proxied calls; upstream (and the proxy's own 502) responses by status code |
+| `token_rejected_total`, `capture_truncated_total` | 403s for a bad sandbox token; calls whose Capsule events were metadata only |
+| `events_sent_total`, `events_failed_total`, `denied_total` | Capsule events sent, failed after the retry, and `deny` verdicts (audited, not enforced) |
+| `dropped_total`, `queue_depth` | dropped events by reason (`queue_full`, `breaker_open`, `pair_dropped`, `shutdown`, `closed`); events waiting |
+| `bypassed_sessions` | launches since the daemon started whose sandbox did not reach the proxy and fell back (`llm_proxy_bypassed`) |
 
 ### `projects[]`
 
@@ -180,7 +199,7 @@ Optional fields are omitted when empty.
 | `source` | `"daemon"` or `"disk"` |
 | `sandbox_name` | the `sbx` sandbox (ACP sessions) |
 | `tab_name` | session name of the terminal tab a non-ACP session runs in (see `docs/terminal-tabs.md`) |
-| `acp` | ACP-backed sessions: `{session_id, session_dir, socket_path, status}`; `socket_path` is `<session_dir>/agent.sock`, `status` is from `session.json` |
+| `acp` | ACP-backed sessions: `{session_id, session_dir, socket_path, status, llm_route, llm_proxy_bypassed}`; `socket_path` is `<session_dir>/agent.sock`, `status` is from `session.json`; `llm_route` is where acp-wrapper pointed the agent (`proxy`, `gateway`, `direct`; empty until resolved), `llm_proxy_bypassed` why a configured LLM proxy was not used |
 
 #### Session keys
 

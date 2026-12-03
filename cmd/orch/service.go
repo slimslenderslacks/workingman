@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 
 	"github.com/slimslenderslacks/work/internal/service"
 )
@@ -21,7 +22,10 @@ const serviceUsage = `usage: orch service install --root <dir> [--root <dir>...]
 Runs the daemon headless in the background as a launchd LaunchAgent (macOS).
 The agent starts with --require-ac: while on battery the daemon pauses new
 work and cron firings (recorded as missed) and resumes on AC. Flags after "--"
-are passed to the daemon verbatim.
+are passed to the daemon verbatim. launchd does not pass the shell's
+environment on, so the LLM proxy settings in it (WORKINGMAN_LLM_PROXY,
+WORKINGMAN_LLM_PROXY_*, WORKINGMAN_CAPSULE_*) are written into the plist as
+the matching flags, unless that flag is already given after "--".
 `
 
 // launchctlFn runs launchctl; tests replace it.
@@ -81,6 +85,51 @@ func serviceMain(args []string, stdout, stderr io.Writer, goos string, homeFn fu
 	return 2
 }
 
+// llmProxyEnvFlags maps each LLM proxy env var to the daemon flag it
+// defaults (registerLLMProxyFlags), in plist order.
+var llmProxyEnvFlags = []struct{ env, flag string }{
+	{"WORKINGMAN_LLM_PROXY_LISTEN", "--llm-proxy-listen"},
+	{"WORKINGMAN_LLM_PROXY_UPSTREAM", "--llm-proxy-upstream"},
+	{"WORKINGMAN_LLM_PROXY_CREDENTIAL_REF", "--llm-proxy-credential-ref"},
+	{"WORKINGMAN_LLM_PROXY_AUTH_HEADER", "--llm-proxy-auth-header"},
+	{"WORKINGMAN_LLM_PROXY_FALLBACK", "--llm-proxy-fallback"},
+	{"WORKINGMAN_CAPSULE_ENDPOINT", "--capsule-endpoint"},
+	{"WORKINGMAN_CAPSULE_TOKEN_REF", "--capsule-token-ref"},
+	{"WORKINGMAN_CAPSULE_GATEWAY_NAME", "--capsule-gateway-name"},
+	{"WORKINGMAN_CAPSULE_CONTENT", "--capsule-content"},
+	{"WORKINGMAN_CAPSULE_REDACT", "--capsule-redact"},
+}
+
+// llmProxyServiceArgs turns the LLM proxy env vars set at install time into
+// daemon flags for the plist, because a launchd job does not inherit the
+// shell's environment. A flag already in passthrough (the args after "--")
+// wins; with WORKINGMAN_LLM_PROXY unset (or not 1) and no --llm-proxy in
+// passthrough, nothing is added.
+func llmProxyServiceArgs(getenv func(string) string, passthrough []string) []string {
+	given := func(flag string) bool {
+		for _, a := range passthrough {
+			if a == flag || strings.HasPrefix(a, flag+"=") {
+				return true
+			}
+		}
+		return false
+	}
+	on := getenv("WORKINGMAN_LLM_PROXY") == "1"
+	if !on && !given("--llm-proxy") {
+		return nil
+	}
+	var args []string
+	if on && !given("--llm-proxy") {
+		args = append(args, "--llm-proxy")
+	}
+	for _, m := range llmProxyEnvFlags {
+		if v := getenv(m.env); v != "" && !given(m.flag) {
+			args = append(args, m.flag, v)
+		}
+	}
+	return args
+}
+
 func serviceInstall(args []string, stdout, stderr io.Writer, home, plist, domain string,
 	exeFn func() (string, error), lctl launchctlFn) int {
 	fs := flag.NewFlagSet("orch service install", flag.ContinueOnError)
@@ -107,7 +156,7 @@ func serviceInstall(args []string, stdout, stderr io.Writer, home, plist, domain
 	cfg := service.Config{
 		Binary: exe, Roots: roots, LogDir: *logDir, RequireAC: !*noAC,
 		Path:      os.Getenv("PATH"),
-		ExtraArgs: append([]string{"--audit-log", filepath.Join(*logDir, "audit.log")}, fs.Args()...),
+		ExtraArgs: append(append([]string{"--audit-log", filepath.Join(*logDir, "audit.log")}, llmProxyServiceArgs(os.Getenv, fs.Args())...), fs.Args()...),
 	}
 	if err := os.MkdirAll(*logDir, 0o755); err != nil {
 		fmt.Fprintf(stderr, "orch service: %v\n", err)

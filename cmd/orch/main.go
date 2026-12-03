@@ -16,6 +16,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/daemon"
+	"github.com/slimslenderslacks/work/internal/gitsign"
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
 	"github.com/slimslenderslacks/work/internal/postoffice"
 	"github.com/slimslenderslacks/work/internal/power"
@@ -149,6 +150,7 @@ func runDaemon(args []string) {
 	maxParallelTasks := fs.Int("max-parallel-tasks", 0, "cap on task agents running at once across all projects (each is a sandbox plus a model session); a project still runs at most its own max_parallel_tasks. Commit, planning, review and wolf agents do not count. 0 means no cap")
 	apiMode := fs.String("api", "off", `serve the HTTP API from the daemon process: "unix" (a socket, ~/.workingman/api.sock, mode 0600), "loopback" (TCP, 127.0.0.1:7078, which also serves the web GUI; see orch gui) or "off" (default). Requests need the bearer token from ~/.workingman/api/token (see orch api token). A failure to listen is logged as api_listen_error and the daemon runs on without the API. See docs/proposals/workingman-gui.md §A.6`)
 	apiListen := fs.String("api-listen", "", `where the API listens: a socket path with --api=unix, or a loopback host:port with --api=loopback (non-loopback addresses are refused; port 0 picks one and records it in ~/.workingman/api.json)`)
+	llmProxy := registerLLMProxyFlags(fs, os.Getenv)
 	requireAC := fs.Bool("require-ac", false, "pause dispatching new work and cron firings while the laptop is on battery (macOS, via pmset), resuming on AC; skipped cron ticks are recorded as missed. No-op off macOS. `orch service install` turns it on")
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
@@ -216,6 +218,31 @@ func runDaemon(args []string) {
 		log.Fatalf("orch: --extra-ca-certs: %v", err)
 	}
 
+	// The LLM proxy (docs/capsule-llm-proxy.md): started before the runner so
+	// every sandbox-creating path gets its URL. It never stops the daemon: a
+	// problem is audited as llm_proxy_disabled and sandboxes keep today's
+	// LLM routes.
+	var extraCAPEM []byte
+	if extraCA != "" {
+		if ca, err := sbx.LoadExtraCA(extraCA); err == nil {
+			extraCAPEM = ca.PEM
+		}
+	}
+	proxySessionsRoot := *sessionsRoot
+	if proxySessionsRoot == "" {
+		proxySessionsRoot, _ = session.DefaultRoot()
+	}
+	_, gitEmail := gitsign.Identity()
+	proxy := startLLMProxy(context.Background(), llmProxy, llmProxyDeps{
+		audit:        a,
+		sessionsRoot: proxySessionsRoot,
+		extraCA:      extraCAPEM,
+		userEmail:    gitEmail,
+		logf:         log.Printf,
+		opResolver:   opSecrets,
+	})
+	defer proxy.stop()
+
 	wsMgr, err := buildWorkspaceManager(*workspaceMode, *stubRoot)
 	if err != nil {
 		log.Fatal(err)
@@ -244,6 +271,7 @@ func runDaemon(args []string) {
 		MCPGatewayServers: splitList(*mcpGatewayServers),
 		MCPGatewayStatic:  *mcpGatewayStatic,
 		ExtraCACerts:      extraCA,
+		LLMProxy:          proxy.runnerConfig(),
 
 		WorkingmanAgentMCPStatic: !*workingmanMCPDynamic,
 	}
@@ -302,6 +330,9 @@ func runDaemon(args []string) {
 	}
 	if *requireAC {
 		dopts = append(dopts, daemon.WithPowerSource(power.New(), 0))
+	}
+	if proxy != nil {
+		dopts = append(dopts, daemon.WithLLMProxyStats(proxy.snapshot))
 	}
 	if r.MCPGatewayURL != "" {
 		// The daemon's own github-only gateway, for the PR fingerprint check.
@@ -380,6 +411,7 @@ func runDaemon(args []string) {
 		"require_ac", fmt.Sprintf("%t", *requireAC),
 		"state_file", stateFilePath,
 		"api", string(apiCfg.Mode),
+		"llm_proxy", proxy.statusLine(),
 	)
 
 	if *headless {
@@ -389,6 +421,7 @@ func runDaemon(args []string) {
 			log.Fatal(err)
 		}
 		ch.stop(a)
+		proxy.stop()
 		a.Log("daemon_stop")
 		return
 	}
@@ -437,6 +470,7 @@ func runDaemon(args []string) {
 	cancel()
 	daemonErr := <-daemonErrCh
 	ch.stop(a)
+	proxy.stop()
 
 	a.Log("daemon_stop")
 

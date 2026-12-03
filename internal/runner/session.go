@@ -17,10 +17,14 @@ import (
 //  1. mint a per-sandbox MCP gateway (dynamic, over SessionMCPServers — none
 //     by default, so the agent attaches what it needs with mcp-add);
 //  2. `sbx create claude --kit <Kit> -t <Image> --pull missing -e MCP_URL=…
-//     -e <claude env> <workspaces…>`, then allow the gateway's port, install
+//     -e <claude env> <workspaces…>`, then allow the gateway's port (and the
+//     LLM proxy's, when Runner.LLMProxy is enabled), install
 //     the extra CA when Runner.ExtraCACerts is set (also on reuse), and
 //     record the gateway;
-//  3. attach the tab with `sbx run --name <sandbox> -e …`, so the pty runs the
+//  3. with the LLM proxy enabled, probe its /healthz from inside the sandbox
+//     and attach with ANTHROPIC_BASE_URL set to the sandbox's proxy URL, or,
+//     when it does not answer, to the gateway (llm_proxy_bypassed);
+//  4. attach the tab with `sbx run --name <sandbox> -e …`, so the pty runs the
 //     sandbox's own interactive claude. With acp-kit's image that `claude` is
 //     its shim, which registers MCP_URL as the `okta-gateway` MCP server.
 //
@@ -72,9 +76,11 @@ func (r *Runner) gatewaySecretConfigured(ctx context.Context, sandbox string) (b
 }
 
 // sessionEnv is the `-e` flags shared by `sbx create` and `sbx run`: MCP_URL
-// (when there is a gateway), the claude env, and ANTHROPIC_BASE_URL when sbx
-// can authenticate to the LLM gateway.
-func sessionEnv(mcpURL string, useGateway bool) []string {
+// (when there is a gateway), the claude env, and ANTHROPIC_BASE_URL=baseURL
+// when the agent has an LLM route other than the default API (the LLM
+// proxy's per-sandbox URL, or https://llm.es.atko.services when sbx can
+// authenticate to the LLM gateway; see sessionBaseURL).
+func sessionEnv(mcpURL, baseURL string) []string {
 	var args []string
 	if mcpURL != "" {
 		args = append(args, "-e", mcpgateway.EnvVar+"="+mcpURL)
@@ -82,10 +88,18 @@ func sessionEnv(mcpURL string, useGateway bool) []string {
 	for _, kv := range sbx.ClaudeEnv {
 		args = append(args, "-e", kv)
 	}
-	if useGateway {
-		args = append(args, "-e", sbx.GatewayBaseURLEnv)
+	if baseURL != "" {
+		args = append(args, "-e", "ANTHROPIC_BASE_URL="+baseURL)
 	}
 	return args
+}
+
+// gatewayBaseURL is the LLM gateway's base URL when useGateway, else "".
+func gatewayBaseURL(useGateway bool) string {
+	if useGateway {
+		return "https://" + sbx.LLMGatewayHost
+	}
+	return ""
 }
 
 // ensureSessionSandbox makes the `:session` sandbox exist with exactly
@@ -108,6 +122,15 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 	gwRules, err := gw.PolicyRules()
 	if err != nil {
 		return nil, fmt.Errorf("mcp gateway policy: %w", err)
+	}
+	// The LLM proxy (Runner.LLMProxy): its port is allowed with the gateway's,
+	// and a new sandbox is created pointing at it. Which route the tab attaches
+	// with is decided below, once the sandbox exists to probe it from.
+	proxyURL := r.llmProxyURL(name)
+	gwRules = append(gwRules, llmProxyRules(proxyURL)...)
+	createBaseURL := gatewayBaseURL(useGateway)
+	if proxyURL != "" {
+		createBaseURL = proxyURL
 	}
 
 	list, err := r.sbxClient().List(ctx)
@@ -138,7 +161,7 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 			return nil, err
 		}
 		args := []string{"create", "claude", "--name", name}
-		args = append(args, sessionEnv(rec.SandboxURL, useGateway)...)
+		args = append(args, sessionEnv(rec.SandboxURL, createBaseURL)...)
 		if kit := strings.TrimSpace(r.Kit); kit != "" {
 			args = append(args, "--kit", kit)
 		}
@@ -188,7 +211,16 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 			}
 		}
 	}
-	return sessionEnv(mcpURL, useGateway), nil
+	// The route the tab attaches with: `sbx run -e` overrides whatever the
+	// sandbox was created with.
+	baseURL, err := r.resolveLLMProxy(ctx, run, bin, name, proxyURL, useGateway)
+	if err != nil {
+		return nil, err
+	}
+	if baseURL == "" {
+		baseURL = gatewayBaseURL(useGateway)
+	}
+	return sessionEnv(mcpURL, baseURL), nil
 }
 
 // sessionAgentArgs are the claude arguments that open (or resume) the stable

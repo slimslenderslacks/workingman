@@ -31,8 +31,13 @@
 // goes through [sbx.Client]: stdout only, WARN/log lines around the document
 // skipped, retried with backoff and serialized host-wide by a lock file
 // beside the sessions root, failing the launch if it never answers. Before
-// the agent starts, Run also routes it through the LLM gateway when a gateway
-// secret is configured,
+// the agent starts, Run also picks its LLM route: the daemon's LLM proxy when
+// Config.LLMProxyURL is set and its /healthz answers from inside the sandbox
+// (the proxy's port is allowed in the sandbox's policy on create and reuse),
+// else the LLM gateway when a gateway secret is configured, else the default
+// API; a proxy that does not answer falls back to the gateway or fails the
+// launch (LLMProxyFallback), and the route is recorded in session.json
+// (docs/capsule-llm-proxy.md §5.4). Off the proxy route it
 // checks from inside the sandbox that the API endpoint's TLS chain is trusted
 // (failing the launch rather than starting an agent that can only answer
 // "Self-signed certificate detected"),

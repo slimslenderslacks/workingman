@@ -49,6 +49,7 @@ type snapshotState struct {
 	path        string
 	auditEvents int
 	info        RuntimeInfo
+	llmProxy    func() *LLMProxySnapshot
 	startedAt   time.Time
 	pid         int
 	collector   *snapshotCollector
@@ -60,6 +61,13 @@ type snapshotState struct {
 	lastAt   time.Time
 	lastErr  string // last write error logged, to avoid repeating it every tick
 	stopped  bool   // final (stopped) snapshot written; no further writes
+}
+
+// WithLLMProxyStats makes every daemon snapshot carry the LLM proxy's state
+// as llm_proxy, from stats (called once per snapshot; it must be cheap). nil
+// results leave llm_proxy out.
+func WithLLMProxyStats(stats func() *LLMProxySnapshot) Option {
+	return func(d *Daemon) { d.snapshot.llmProxy = stats }
 }
 
 // WithRuntimeInfo records the daemon's flags for inclusion in snapshots.
@@ -302,6 +310,9 @@ func (d *Daemon) buildSnapshotN(live bool, n int) *Snapshot {
 		Roots:       append([]string{}, d.roots...),
 		Daemon:      d.daemonInfo(),
 	}
+	if d.snapshot.llmProxy != nil {
+		snap.LLMProxy = d.snapshot.llmProxy()
+	}
 
 	snap.Projects = d.snapshot.collector.projects(d.roots)
 
@@ -426,6 +437,7 @@ func (d *Daemon) liveSessionSnapshots() []SessionSnapshot {
 		}
 		if rec, err := (session.Store{Root: sessionsRoot}).Read(a.SessionID); err == nil {
 			a.Status = string(rec.Status)
+			a.LLMRoute, a.LLMProxyBypassed = rec.LLMRoute, rec.LLMProxyBypassed
 			if rec.SocketPath != "" {
 				a.SocketPath = rec.SocketPath
 			}

@@ -46,8 +46,10 @@ fi
 # a shared vault granted to the service account (default: vault "workingman-okta").
 # ORCH_OP_READ overrides the op-read binary (tests point it at a stub).
 #
-# This op-read is the ONLY 1Password call in workingman, and it runs exactly once
-# per start.sh. The key then lives only in the private agent's memory for the
+# This op-read is the only 1Password call start.sh makes, and it runs exactly
+# once per start.sh. (The one other 1Password read in workingman is orch's own,
+# at daemon start, of the LLM proxy's gateway credential when --llm-proxy is
+# on with an op:// --llm-proxy-credential-ref; see "LLM proxy" below.) The key then lives only in the private agent's memory for the
 # life of the daemon: nothing re-reads it — not orch, acp-wrapper, the
 # preflights, nor check-signing.sh's sandboxd restart, which rebinds sandboxd
 # to this same in-memory agent. orch also pins its host-side git/ssh to this
@@ -238,11 +240,25 @@ if [ "$CHECK_AGENT" != 1 ] && [ -n "$WORKINGMAN_MCP_GATEWAY_URL" ]; then
   fi
 fi
 
+# The LLM proxy (docs/capsule-llm-proxy.md): off unless WORKINGMAN_LLM_PROXY=1.
+# orch reads WORKINGMAN_LLM_PROXY* and WORKINGMAN_CAPSULE_* itself; with the
+# proxy on, every sandbox's ANTHROPIC_BASE_URL is its own URL on the proxy,
+# which forwards to llm.es.atko.services with the credential read (once, at
+# daemon start, and on SIGHUP) from WORKINGMAN_LLM_PROXY_CREDENTIAL_REF and
+# publishes each LLM exchange to Capsule when WORKINGMAN_CAPSULE_ENDPOINT is
+# set. sbx-create.sh finds the proxy through WORKINGMAN_LLM_PROXY_URL.
+if [ "${WORKINGMAN_LLM_PROXY:-}" = 1 ]; then
+  export WORKINGMAN_LLM_PROXY_URL="${WORKINGMAN_LLM_PROXY_URL-http://${WORKINGMAN_LLM_PROXY_LISTEN:-127.0.0.1:7079}}"
+  llm_proxy_status="${WORKINGMAN_LLM_PROXY_LISTEN:-127.0.0.1:7079} credential=${WORKINGMAN_LLM_PROXY_CREDENTIAL_REF:-<unset: the proxy stays off>} capsule=${WORKINGMAN_CAPSULE_ENDPOINT:-<none: forward only>}"
+else
+  llm_proxy_status="<off>"
+fi
+
 # orch reads WORKINGMAN_EXTRA_CA_CERTS (the per-laptop VPN root, see
 # docs/sandbox-custom-ca.md) itself, so it needs no flag here; just echo it.
 # Say which kit, image and gateway this run uses: the usual answer to "why does
 # a sandbox have mcp-gateway instead of okta-gateway" is one of these three.
-echo "start: acp-kit=$ACP_KIT acp-image=${ACP_IMAGE:-<stock claude template>} mcp-gateway-url=${WORKINGMAN_MCP_GATEWAY_URL:-<none: sandboxes keep mcp-gateway>} mcp-gateway-servers=${WORKINGMAN_MCP_GATEWAY_SERVERS:-<none>} workingman-agent-mcp-dynamic=$WORKINGMAN_AGENT_MCP_DYNAMIC extra-ca-certs=${WORKINGMAN_EXTRA_CA_CERTS:-<none>}" >&2
+echo "start: acp-kit=$ACP_KIT acp-image=${ACP_IMAGE:-<stock claude template>} mcp-gateway-url=${WORKINGMAN_MCP_GATEWAY_URL:-<none: sandboxes keep mcp-gateway>} mcp-gateway-servers=${WORKINGMAN_MCP_GATEWAY_SERVERS:-<none>} workingman-agent-mcp-dynamic=$WORKINGMAN_AGENT_MCP_DYNAMIC extra-ca-certs=${WORKINGMAN_EXTRA_CA_CERTS:-<none>} llm-proxy=$llm_proxy_status" >&2
 
 # Run orch as a child (not exec) so the EXIT trap can stop the private agent.
 # Forward INT/TERM to it for a clean shutdown and preserve its exit status.
