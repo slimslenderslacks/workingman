@@ -139,6 +139,7 @@ func (d *Daemon) handleProjectSeed(path string) {
 // daemon-write filter (otherwise our own created_at stamp save, also
 // written as `daemon`, would silence every subsequent cron firing).
 func (d *Daemon) dispatchProject(path string, p *project.Project) {
+	d.ensureIntakeDir(path)
 	// On battery nothing new starts; the project is re-dispatched on AC.
 	if d.deferForPower(path) {
 		d.audit.Log("power_deferred", "path", path)

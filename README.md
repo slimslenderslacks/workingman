@@ -550,6 +550,7 @@ In the project root:
 
 ```
 tasks/*.yaml         # written by the planning agent; observed in audit
+intake/              # created empty by the daemon when the project is first seen
 ```
 
 Daemon-owned writes carry `updated_by: daemon` in `project.yaml` so the
