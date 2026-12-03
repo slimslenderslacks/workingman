@@ -230,3 +230,24 @@ func TestOpenConciergeSandboxConflictAndReplace(t *testing.T) {
 		t.Errorf("Replace did not remove the sandbox:\n%s", raw)
 	}
 }
+
+// failingLauncher's tab open always fails, like a terminal that refuses.
+type failingLauncher struct{ openerLauncher }
+
+func (l *failingLauncher) Open(context.Context, agent.Spec) (*terminal.TabSession, error) {
+	return nil, errors.New("ghostty: open tab \"ix-slim\": boom")
+}
+
+func TestOpenConciergeSandboxTabFailureSuggestsAttachCommand(t *testing.T) {
+	d, _, _, _ := newConciergeDaemon(t)
+	d.runner.Launcher = &failingLauncher{}
+	_, err := d.OpenConciergeSandbox(context.Background(), ConciergeSandboxRequest{Name: "slim", Workspaces: []string{t.TempDir()}})
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	for _, want := range []string{"boom", "to attach by hand", " run --name ix-slim"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+}

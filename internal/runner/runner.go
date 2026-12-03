@@ -1202,6 +1202,9 @@ func (r *Runner) LaunchInteractive(ctx context.Context, spec InteractiveSpec) (s
 		sess, err = r.Launcher.Launch(ctx, launch)
 	}
 	if err != nil {
+		if spec.SandboxName != "" {
+			return "", fmt.Errorf("runner: launch interactive session %q: %w\nThe sandbox %q is set up; to attach by hand, run in a terminal: %s", spec.Name, err, spec.SandboxName, shellJoinArgs([]string{r.sbxBin(), "run", "--name", spec.SandboxName}))
+		}
 		return "", fmt.Errorf("runner: launch interactive session %q: %w", spec.Name, err)
 	}
 	if r.Audit != nil {
@@ -2252,4 +2255,16 @@ func shortID(s string) string {
 		h *= 16777619
 	}
 	return fmt.Sprintf("%08x", h)
+}
+
+// shellJoinArgs renders argv as a copy-pasteable shell command line.
+func shellJoinArgs(argv []string) string {
+	q := make([]string, len(argv))
+	for i, a := range argv {
+		q[i] = a
+		if a == "" || strings.ContainsAny(a, " \t'\"$`\\&;|<>()*?[]{}!#~") {
+			q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		}
+	}
+	return strings.Join(q, " ")
 }

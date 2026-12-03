@@ -117,7 +117,7 @@ tell application "Ghostty"
 		set w to new window with configuration cfg
 		set t to selected tab of w
 	else
-		set t to new tab with configuration cfg
+		set t to new tab in front window with configuration cfg
 	end if
 	set name override of t to "my-project"
 	activate
@@ -127,6 +127,12 @@ end tell
 
 - With no Ghostty window open there is no window to add a tab to, so the first
   tab opens as a new window; otherwise it is always a tab.
+- `new tab` names its window (`in front window`): bare, it can fail with
+  AppleScript error -1708 ("Can't continue new tab"). If the script still fails,
+  orch retries once with a script that always opens a new window, and the final
+  error says what failed, why, and what to check (Ghostty running, Automation
+  permission). For sandboxed sessions the runner also appends the
+  `sbx run --name <sandbox>` command to attach by hand.
 - Ghostty runs the `command` through the user's shell, so orch shell-quotes
   the argv first.
 - The title is set as a *name override*, so the program in the tab can't

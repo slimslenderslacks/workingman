@@ -47,7 +47,7 @@ func TestGhosttyMacOSOpenTab(t *testing.T) {
 		`set initial working directory of cfg to "/ws/widget"`,
 		// The command is shell-quoted, then AppleScript-escaped.
 		`set command of cfg to "sbx exec -it session-widget bash -lc 'echo \"it'\\''s\"'"`,
-		`set t to new tab with configuration cfg`,
+		`set t to new tab in front window with configuration cfg`,
 		// No Ghostty window yet: open a window instead of failing.
 		`if (count of windows) is 0 then`,
 		`set w to new window with configuration cfg`,
@@ -183,5 +183,43 @@ func TestShellQuote(t *testing.T) {
 		if got := shellQuote(in); got != want {
 			t.Errorf("shellQuote(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestGhosttyMacOSOpenTabRetriesInNewWindow(t *testing.T) {
+	calls := 0
+	var scripts []string
+	g := &Ghostty{GOOS: "darwin", Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+		calls++
+		scripts = append(scripts, args[1])
+		if calls == 1 {
+			return []byte("Ghostty got an error: Can't continue new tab (-1708)"), errors.New("exit status 1")
+		}
+		return []byte("win-1\n"), nil
+	}}
+	id, err := g.OpenTab(context.Background(), sampleTab)
+	if err != nil || id != "win-1" {
+		t.Fatalf("id, err = %q, %v; want the retry's id", id, err)
+	}
+	if !strings.Contains(scripts[1], "if true then") || strings.Contains(scripts[1], "count of windows") {
+		t.Errorf("retry script should always open a new window:\n%s", scripts[1])
+	}
+}
+
+func TestGhosttyMacOSOpenTabFailureIsActionable(t *testing.T) {
+	g := &Ghostty{GOOS: "darwin", Run: func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("boom (-1708)"), errors.New("exit status 1")
+	}}
+	_, err := g.OpenTab(context.Background(), sampleTab)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	for _, want := range []string{`open tab "widget"`, "-1708", "retry in a new window", "Automation"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "\n") {
+		t.Errorf("error should be one line: %q", err)
 	}
 }
