@@ -38,6 +38,7 @@ var projectCommands = []projectCommand{
 	{"start", "start", "resume a stopped work stream"},
 	{"hide", "hide", "hide this work stream (tp shows hidden)"},
 	{"show", "show", "unhide a hidden work stream"},
+	{"concierge", "concierge", "summon the sandbox concierge (builds interactive sandboxes); not tied to a work stream"},
 }
 
 // projectCommandIndex returns the menu row of the command with the given key,
@@ -222,6 +223,8 @@ func (m model) dispatchProjectCommand(cmd string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.statusMsg = "showing " + name
+	case "concierge":
+		return m.summonConcierge()
 	case "session":
 		return m.openInteractive("session")
 	case "orch":

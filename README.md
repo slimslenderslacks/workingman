@@ -85,6 +85,20 @@ request is ignored if the project is no longer behind (so repeating it can't
 double-fire), and on battery it is deferred. `cron_max_runs` is only charged if
 the firing really started a cycle.
 
+### The sandbox concierge
+
+`:concierge` in the TUI (from any pane) or `orch concierge` summons the
+sandbox-concierge: an ACP tab with a helper agent that interviews you about the
+sandbox you want (harness, model, static MCPs, dynamic MCPs on/off, working
+directories) and then opens it as a new terminal tab with an interactive
+session, built like `:session`. There is at most one concierge; summoning it
+again focuses its tab. It needs `--acp-kit` and is on by default with it
+(`--concierge=off` disables; `--concierge-dir`, `--concierge-dir-root`
+(repeatable) and `--concierge-max-per-hour` tune it). `orch concierge` drops a
+`summon` marker in the concierge directory (`--concierge-dir`, default
+`~/.workingman/concierge`) and fails if the daemon is not running. See
+[docs/concierge.md](docs/concierge.md).
+
 ## Prerequisites
 
 - Go 1.22+

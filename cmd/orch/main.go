@@ -50,6 +50,7 @@ const usageHeader = `usage: orch --root <dir> [flags]        run the daemon, wit
        orch api token [--rotate]        create or rotate the API's bearer token (see --api)
        orch gui [--project id]          open the web GUI, logged in (needs --api=loopback)
        orch catchup <project-path>      fire a behind project's schedule once, now (used by sleepy-head)
+       orch concierge                   summon the sandbox-concierge agent (an ACP tab that builds interactive sandboxes)
        orch whatsapp <subcommand>       set up and check the WhatsApp channel (see docs/channels.md)
        orch signal <subcommand>         set up and check the Signal channel (see docs/channels.md)
        orch slack <subcommand>          set up and check the Slack channel (see docs/channels.md)
@@ -92,6 +93,9 @@ func main() {
 	}
 	if len(args) > 0 && args[0] == "catchup" {
 		os.Exit(runCatchup(args[1:], os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && args[0] == "concierge" {
+		os.Exit(runConcierge(args[1:], os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "help" {
 		fmt.Fprint(os.Stdout, usageHeader)
@@ -141,6 +145,12 @@ func runDaemon(args []string) {
 	var stepUpMode workingmanFlag
 	fs.Var(&stepUpMode, "step-up-agent", `run the Step-Up agent: a persistent agent in its own sandbox that takes other agents' requests for more sandbox capability (such as a network route) through post-office, asks the operator and replies. "auto" (default) turns it on when --acp-kit is set and post-office answers on `+postoffice.DefaultAddr+`; --step-up-agent / =on forces it on (requires --acp-kit); =off disables it`)
 	headless := fs.Bool("headless", false, "run the daemon without the embedded TUI (for CI/non-interactive use)")
+	var conciergeMode workingmanFlag
+	fs.Var(&conciergeMode, "concierge", `enable the sandbox-concierge agent: summoned with :concierge in the TUI or `+"`orch concierge`"+`, it comes up as an ACP tab and helps build interactive sandboxes (harness, model, MCPs, directories) that open in new terminal tabs. "auto" (default) turns it on whenever --acp-kit is set; --concierge / =on forces it on (requires --acp-kit); =off disables it. See docs/concierge.md`)
+	conciergeDir := fs.String("concierge-dir", "", "the concierge's request/result directory (default <sessions-root>/../concierge); must be outside every --root")
+	var conciergeRoots stringList
+	fs.Var(&conciergeRoots, "concierge-dir-root", "host directory a concierge-launched sandbox may mount from (repeatable)")
+	conciergeMaxPerHour := fs.Int("concierge-max-per-hour", 0, "cap on sandboxes the concierge may launch per hour (default 6)")
 	mcpGatewayURL := fs.String("mcp-gateway-url", os.Getenv("WORKINGMAN_MCP_GATEWAY_URL"), "base URL of the host's standalone-codemode gateway, e.g. http://localhost:3333 (default $WORKINGMAN_MCP_GATEWAY_URL). When set, every sandbox gets its own sub-gateway (POST /gateways) over the task's static_mcps — or --mcp-gateway-servers when a task names none — exposed inside it as MCP_URL (localhost rewritten to host.docker.internal), with the gateway's port allowed in its network policy; the gateway is DELETEd when the sandbox is removed. Empty disables the gateway (and MCP_URL)")
 	mcpGatewayStatic := fs.Bool("mcp-gateway-static", os.Getenv("WORKINGMAN_MCP_GATEWAY_STATIC") == "1", "give no sandbox a dynamic gateway (default false, or true when $WORKINGMAN_MCP_GATEWAY_STATIC=1). By default the wolf and task agents' gateways are dynamic: they also serve mcp-find and mcp-add over the whole catalog")
 	workingmanMCPDynamic := fs.Bool("workingman-agent-mcp-dynamic", os.Getenv("WORKINGMAN_AGENT_MCP_DYNAMIC") != "0", "give the workingman agent a dynamic gateway: --mcp-gateway-servers plus mcp-find and mcp-add over the whole catalog, so it can attach servers such as Slack mid-session (default true; false when $WORKINGMAN_AGENT_MCP_DYNAMIC=0). --mcp-gateway-static overrides it")
@@ -357,6 +367,19 @@ func runDaemon(args []string) {
 			log.Fatalf("%s", why)
 		}
 		a.Log("step_up_agent_flag", "enabled", "false", "why", why)
+	}
+	if on, why := conciergeEnabled(conciergeMode, *acpKit); on {
+		dopts = append(dopts, daemon.WithConcierge(daemon.ConciergeConfig{
+			Dir:        absPathIfSet(*conciergeDir),
+			DirRoots:   conciergeRoots,
+			MaxPerHour: *conciergeMaxPerHour,
+		}))
+		a.Log("concierge_flag", "enabled", "true", "why", why)
+	} else {
+		if conciergeMode == workingmanOn {
+			log.Fatalf("%s", why)
+		}
+		a.Log("concierge_flag", "enabled", "false", "why", why)
 	}
 	d, err := daemon.New(roots, a, dopts...)
 	if err != nil {

@@ -127,3 +127,68 @@ func (m model) selectedTask() (TaskView, bool) {
 	}
 	return TaskView{}, false
 }
+
+// ConciergeSummoner starts (or finds) the sandbox-concierge agent, an ACP
+// session independent of any work stream, and returns its ACP tab id.
+// existing is true when it was already running. Backs `:concierge`. It is a
+// separate interface, satisfied by the same value wired in as the
+// InteractiveLauncher in integrated daemon mode, so standalone `orch tui` and
+// launchers that cannot summon simply report it unavailable.
+type ConciergeSummoner interface {
+	SummonConcierge(ctx context.Context) (id string, existing bool, err error)
+}
+
+// conciergeSummonedMsg carries the result of a SummonConcierge call back into
+// Update.
+type conciergeSummonedMsg struct {
+	id       string
+	existing bool
+	err      error
+}
+
+// summonConcierge kicks off `:concierge`. Unlike the work-stream commands it
+// needs no selection, so it works from every pane.
+func (m model) summonConcierge() (tea.Model, tea.Cmd) {
+	summoner, ok := m.interactive.(ConciergeSummoner)
+	if !ok || summoner == nil {
+		m.statusMsg = "concierge unavailable (run the integrated daemon)"
+		return m, nil
+	}
+	m.statusMsg = "summoning the concierge…"
+	return m, func() tea.Msg {
+		id, existing, err := summoner.SummonConcierge(context.Background())
+		return conciergeSummonedMsg{id: id, existing: existing, err: err}
+	}
+}
+
+// handleConciergeSummoned focuses the concierge's ACP tab. A freshly started
+// session's tab appears through the normal ACP discovery a moment later, so
+// the id is remembered and selected when it does.
+func (m model) handleConciergeSummoned(msg conciergeSummonedMsg) (tea.Model, tea.Cmd) {
+	if msg.err != nil {
+		m.statusMsg = "concierge: " + msg.err.Error()
+		return m, nil
+	}
+	if m.acpCh == nil {
+		m.statusMsg = "concierge running (" + msg.id + ") but the ACP tab view is not available here"
+		return m, nil
+	}
+	m.acpFocusID = msg.id
+	m.showACP = true
+	if m.acp.selectID(msg.id) {
+		m.acpFocusID = ""
+	}
+	if msg.existing {
+		m.statusMsg = "concierge already running — switched to its tab"
+	} else {
+		m.statusMsg = "summoned the concierge"
+	}
+	return m, nil
+}
+
+// focusPendingACP selects the tab `:concierge` is waiting for once it appears.
+func (m *model) focusPendingACP(id string) {
+	if m.acpFocusID != "" && m.acpFocusID == id && m.acp.selectID(id) {
+		m.acpFocusID = ""
+	}
+}

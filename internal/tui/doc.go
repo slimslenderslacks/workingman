@@ -62,6 +62,8 @@
 //     sibling <root>.backup directory as <name>-<YYYYMMDD-HHMMSS>) is control.Archive.
 //   - interactive.go — :session, :orch and :workspace through [InteractiveLauncher];
 //     from the Tasks pane, :session and :workspace open the selected task's worktree.
+//     Also :concierge, through [ConciergeSummoner]: it summons (or focuses) the
+//     sandbox-concierge ACP tab and works from every pane.
 //   - tab_attach.go — attaching to non-ACP sessions through [TabFocuser].
 //   - acpwatch.go — [WatchACPSessions]: discovers ACP sessions on disk,
 //     dials their sockets, sends the opening prompt and streams events.

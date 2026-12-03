@@ -159,6 +159,13 @@ The conversation tab appears through the normal ACP discovery path; the opening
 prompt is the rendered `concierge.tmpl`, sent by the TUI (or the daemon if no TUI
 attaches) via the existing claim.
 
+Implemented as `Daemon.SummonConcierge` (`internal/daemon/concierge.go`),
+`orch concierge` (`cmd/orch/concierge.go`) and the TUI's `:concierge`
+(`internal/tui/interactive.go`, the optional `ConciergeSummoner` interface). The
+summon marker is `<concierge-dir>/summon`, consumed by the executor loop. The TUI
+selects the concierge's ACP tab (`acpFocusID` covers the moment before ACP
+discovery has produced it).
+
 ### 4.3 Sandbox and mounts
 
 Scratch dir: `<sessions-root>/../concierge-agent` (sibling of `workingman-agent`,

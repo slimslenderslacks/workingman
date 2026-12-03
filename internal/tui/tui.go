@@ -163,6 +163,9 @@ type model struct {
 	// standalone `orch tui` (and most tests), where those commands report that
 	// interactive sessions aren't available.
 	interactive InteractiveLauncher
+	// acpFocusID is an ACP tab id to select as soon as its tab appears (set by
+	// `:concierge` when the session was only just started).
+	acpFocusID string
 
 	// leftVisible / rightVisible show or hide the sessions-as-left-column and
 	// detail-dashboard-as-right-column panes, flipped by the "tl" / "tr"
@@ -323,8 +326,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case acpTabAdded:
 			m.acp.upsert(msg.id, msg.title)
 			m.acp.setInteractive(msg.id, msg.interactive)
+			m.focusPendingACP(msg.id)
 		case acpTabStarting:
 			m.acp.upsertPlaceholder(msg.id, msg.title)
+			m.focusPendingACP(msg.id)
 		case acpTabPrompt:
 			m.acp.addPrompt(msg.id, msg.text)
 		case acpTabStream:
@@ -347,6 +352,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case interactiveLaunchedMsg:
 		return m.handleInteractiveLaunched(msg)
+	case conciergeSummonedMsg:
+		return m.handleConciergeSummoned(msg)
 	case chordTimeoutMsg:
 		if m.pendingKey == "t" && m.pendingSeq == msg.seq {
 			m.pendingKey = ""

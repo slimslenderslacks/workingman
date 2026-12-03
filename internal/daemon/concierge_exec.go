@@ -141,10 +141,13 @@ func (e *conciergeExecutor) loop(ctx context.Context) {
 		if err := w.Add(e.requests()); err == nil {
 			events = w.Events
 		}
+		// The summon marker lands in the concierge dir itself.
+		_ = w.Add(e.dir)
 	}
 	tick := time.NewTicker(poll)
 	defer tick.Stop()
 	for {
+		e.consumeSummon(ctx)
 		e.refreshChoices(ctx)
 		e.drain(ctx)
 		select {
