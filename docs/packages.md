@@ -22,6 +22,7 @@ no doc.go or no valid `Role:` line yet.
 | `internal/agent` | daemon | Package agent defines the process model for orch's claude-code sessions: agent kinds, the launch spec, and the Launcher and Session interfaces. | `Launcher`, `Session` | `Kind`, `ProcessLauncher`, `Spec` |
 | `internal/api` | daemon | Package api is the daemon's optional HTTP API: the listener, its lifecycle and authentication, the response conventions every endpoint shares, the live event stream, the write actions' rules, and the web GUI's static bundle and browser login. | `Actions`, `LogReader`, `Relays`, `Resources`, `Source`, `Upstream` | `APIInfo`, `AnswerRequest`, `AuditQuery`, `Client`, `Config`, `CursorData`, `ErrorBody`, `ErrorDetail`, `Event`, `Hello`, `Hub`, `List`, `LogFrame`, `LoginCode`, `MessageQuery`, `Mode`, `NewProjectRequest`, `ProjectActionRequest`, `ProjectOptions`, `ProjectQuery`, `QueueIntakeRequest`, `RelayClientMessage`, `RelayEnded`, `RelayError`, `RelayFrame`, `RelayHello`, `RelaySession`, `RelayState`, `RelayTurn`, `SandboxQuery`, `Server`, `SessionInfo`, `SessionQuery`, `Status`, `StatusError`, `StreamEvent`, `TaskActionRequest`, `TaskPatch`, `Transcript`, `WriteRequest`, `WriteResult` |
 | `internal/audit` | daemon | Package audit writes and reads the daemon's append-only audit log of timestamped key=value events, and redacts secrets from text before it is published. | — | `Event`, `Line`, `Logger` |
+| `internal/capsule` | daemon | Package capsule publishes LLM session events to Capsule Security's hooks API in its LiteLLM dialect, off the request path, through a bounded, non-blocking queue. | `Auditor`, `Sender` | `Caller`, `Client`, `ClientConfig`, `Event`, `Kind`, `Message`, `PostEvent`, `PreEvent`, `Publisher`, `PublisherConfig`, `RequestContext`, `Stats`, `StatusError`, `ToolCall`, `Verdict` |
 | `internal/channels` | daemon | Package channels is the messaging-channel foundation for the workingman daemon: the Channel interface transports implement, the Registry that runs them, and the channels.yaml config they are built from. | `Channel`, `Chunker`, `ConversationIndex`, `Resolver`, `Typer` | `ChannelConfig`, `Config`, `ConversationTarget`, `CredentialRef`, `Credentials`, `Factory`, `FileConversationIndex`, `InboundHandler`, `InboundMessage`, `Notifier`, `NotifyConfig`, `OutboundMessage`, `Registry`, `Resolution`, `Route`, `RouterConfig`, `Secret`, `SendResult` |
 | `internal/channels/channeltest` | daemon | Package channeltest provides an in-memory fake channels.Channel for tests of code that sends to, or receives from, a channel. | — | `Fake` |
 | `internal/channels/signal` | daemon | Package signal is the Signal channel: a channels.Channel that talks to a signal-cli daemon running in HTTP mode. | — | `AccessConfig`, `AccessPolicy`, `Channel`, `Config`, `Decision`, `Inbound`, `Info`, `Options`, `Reason` |
@@ -35,6 +36,7 @@ no doc.go or no valid `Role:` line yet.
 | `internal/control` | shared | Package control holds the write actions that steer a work stream through its files: stop/start, summon the wolf, review, cleanup, hide/show and archive on project.yaml, the catch-up marker beside it, the create-only new project and intake, and the task actions on tasks/<name>.yaml, each with its precondition and its user-facing refusal text. | `WorkspaceRemover` | `Option`, `Retry`, `RetryResult`, `TaskEdit` |
 | `internal/daemon` | daemon | Package daemon is the orch control loop: it watches the orch roots, drives each project and task through its state machine, and launches the agent sessions that do the work. | `ChannelSender`, `PrimeConversation`, `StepUpConversation` | `ACPInfo`, `APIAuditEvent`, `APIBlockedSession`, `APICheckState`, `APIIntegration`, `APIPRFingerprint`, `APIPolicyRule`, `APIPullRequest`, `APIRepo`, `APITaskSource`, `AgentResource`, `AuditEvent`, `ChannelOption`, `Daemon`, `DaemonInfo`, `DeferredInfo`, `Graph`, `GraphEdge`, `GraphNode`, `HostTabResult`, `IntakeRemovedEvent`, `IntakeRequest`, `IntakeTask`, `IntakeWriteResult`, `IntegrationSnapshot`, `MessageResource`, `MessageWriteResult`, `MissedSchedule`, `NewProjectResult`, `OfflineOptions`, `Option`, `ProjectActionResult`, `ProjectDetail`, `ProjectFlags`, `ProjectLive`, `ProjectLiveEvent`, `ProjectRemovedEvent`, `ProjectSnapshot`, `ProjectStatusEvent`, `ProjectSummary`, `ProjectUpdatedEvent`, `PromptFiles`, `PullRequest`, `PullRequestSummary`, `QueueUpdatedEvent`, `RepoCommit`, `ReviewBudgets`, `ReviewGatewayConfig`, `ReviewPollInfo`, `RuntimeInfo`, `SandboxResource`, `SessionACP`, `SessionEndedEvent`, `SessionGateway`, `SessionInfo`, `SessionResource`, `SessionSandbox`, `SessionSnapshot`, `SessionStatus`, `SessionUpdatedEvent`, `SleepyHeadSession`, `Snapshot`, `StepUpAgentConfig`, `StepUpAgentSession`, `TaskActionResult`, `TaskCapabilities`, `TaskOutput`, `TaskRemovedEvent`, `TaskResource`, `TaskSnapshot`, `TaskStatusEvent`, `TaskUpdatedEvent`, `VerifyChecks`, `WolfSession`, `WorkingmanAgentConfig`, `WorkingmanAgentSession`, `WriteInfo` |
 | `internal/gitsign` | shared | Package gitsign makes a sandboxed agent commit as the host user, SSH-sign those commits, and check that the SSH agent forwarded into the sandbox can sign and push. | — | `Config`, `PushResult`, `RunFunc` |
+| `internal/llmproxy` | daemon | Package llmproxy is the LLM reverse proxy sandboxes reach as http://host.docker.internal:7079/s/<sandbox>/<token>: it forwards their Anthropic API calls to llm.es.atko.services with the proxy's own credential and publishes each /v1/messages exchange to Capsule as session events. | `Auditor`, `EventPublisher`, `Resolver` | `AuthHeader`, `Config`, `ContentMode`, `CredentialLoader`, `Identity`, `RedactMode`, `Server`, `SessionResolver`, `Stats` |
 | `internal/mcpgateway` | shared | Package mcpgateway gives every sandbox workingman creates its own MCP gateway: a sub-gateway of the host's standalone-codemode gateway, minted with POST /gateways and torn down with DELETE /gateways/{id}. | `GatewayAPI`, `GatewaySource`, `SessionConn`, `ToolCaller`, `ToolLister` | `Client`, `Content`, `DaemonGateway`, `DaemonSession`, `Gateway`, `Manager`, `RPCError`, `Record`, `ServerState`, `Session`, `SessionOptions`, `Store`, `Tool`, `ToolError`, `ToolResult`, `UnknownServersError` |
 | `internal/notify` | daemon | Package notify is the daemon's user-notification interface: how an agent that needs human attention reaches a person. | `Sender`, `TopicSender` | `Async`, `Call`, `Multi`, `Noop`, `Osascript`, `Recorder` |
 | `internal/onepassword` | daemon | Package onepassword reads secrets from 1Password through the 1Password Go SDK (github.com/1password/onepassword-sdk-go), authenticated as a service account, so nothing in workingman needs the `op` CLI, `op signin` or a biometric unlock. | `Resolver` | `KeychainItem`, `KeychainLookup`, `TokenSource` |
@@ -77,6 +79,7 @@ graph LR
     internal_agent["agent"]
     internal_api["api"]
     internal_audit["audit"]
+    internal_capsule["capsule"]
     internal_channels["channels"]
     internal_channels_channeltest["channels/channeltest"]
     internal_channels_signal["channels/signal"]
@@ -88,6 +91,7 @@ graph LR
     internal_channels_whatsapp_setup["channels/whatsapp/setup"]
     internal_channels_yamledit["channels/yamledit"]
     internal_daemon["daemon"]
+    internal_llmproxy["llmproxy"]
     internal_notify["notify"]
     internal_onepassword["onepassword"]
     internal_postoffice_mcpserver["postoffice/mcpserver"]
@@ -165,6 +169,7 @@ graph LR
   internal_acpwrapper --> internal_sbx
   internal_acpwrapper --> internal_session
   internal_acpwrapper --> internal_task
+  internal_capsule --> internal_audit
   internal_channels --> internal_notify
   internal_channels_channeltest --> internal_channels
   internal_channels_signal --> internal_channels
@@ -212,6 +217,12 @@ graph LR
   internal_daemon --> internal_terminal
   internal_daemon --> internal_workspace
   internal_daemon --> internal_worktree
+  internal_llmproxy --> internal_audit
+  internal_llmproxy --> internal_capsule
+  internal_llmproxy --> internal_onepassword
+  internal_llmproxy --> internal_sbx
+  internal_llmproxy --> internal_session
+  internal_llmproxy --> internal_task
   internal_mcpgateway --> internal_policy
   internal_postoffice --> internal_audit
   internal_postoffice --> internal_channels
@@ -259,7 +270,7 @@ graph LR
   classDef entry fill:#e8e8e8,stroke:#555,stroke-width:2px,color:#000
   class cmd_acp_wrapper,cmd_op_read,cmd_orch,cmd_post_office entry
   classDef daemon fill:#dbe9ff,stroke:#2f6fd6,color:#000
-  class internal_acpchat,internal_agent,internal_api,internal_audit,internal_channels,internal_channels_channeltest,internal_channels_signal,internal_channels_signal_setup,internal_channels_slack,internal_channels_slack_setup,internal_channels_whatsapp,internal_channels_whatsapp_bridge,internal_channels_whatsapp_setup,internal_channels_yamledit,internal_daemon,internal_notify,internal_onepassword,internal_postoffice_mcpserver,internal_power,internal_prompts,internal_router,internal_runner,internal_scheduler,internal_service,internal_setup,internal_taskgraph daemon
+  class internal_acpchat,internal_agent,internal_api,internal_audit,internal_capsule,internal_channels,internal_channels_channeltest,internal_channels_signal,internal_channels_signal_setup,internal_channels_slack,internal_channels_slack_setup,internal_channels_whatsapp,internal_channels_whatsapp_bridge,internal_channels_whatsapp_setup,internal_channels_yamledit,internal_daemon,internal_llmproxy,internal_notify,internal_onepassword,internal_postoffice_mcpserver,internal_power,internal_prompts,internal_router,internal_runner,internal_scheduler,internal_service,internal_setup,internal_taskgraph daemon
   classDef tui fill:#e4f6df,stroke:#3c9a2c,color:#000
   class internal_tui tui
   classDef shared fill:#fff1cc,stroke:#c99a06,color:#000
@@ -283,7 +294,8 @@ The same graph as text: each package's internal imports and importers.
 | `internal/acpwrapper` | `gitsign`, `mcpgateway`, `policy`, `project`, `sbx`, `session`, `task` | `cmd/acp-wrapper` |
 | `internal/agent` | — | `cmd/orch`, `daemon`, `prompts`, `runner`, `terminal` |
 | `internal/api` | — | `cmd/orch`, `daemon` |
-| `internal/audit` | — | `cmd/orch`, `daemon`, `postoffice`, `router`, `runner` |
+| `internal/audit` | — | `cmd/orch`, `capsule`, `daemon`, `llmproxy`, `postoffice`, `router`, `runner` |
+| `internal/capsule` | `audit` | `llmproxy` |
 | `internal/channels` | `notify` | `cmd/orch`, `channels/channeltest`, `channels/signal`, `channels/signal/setup`, `channels/slack`, `channels/slack/setup`, `channels/whatsapp`, `channels/whatsapp/setup`, `channels/yamledit`, `daemon`, `postoffice`, `router` |
 | `internal/channels/channeltest` | `channels` | — |
 | `internal/channels/signal` | `channels`, `channels/whatsapp` | `cmd/orch`, `channels/signal/setup` |
@@ -297,9 +309,10 @@ The same graph as text: each package's internal imports and importers.
 | `internal/control` | `pathlock`, `project`, `sbx`, `task`, `taskgraph`, `worktree` | `daemon`, `tui` |
 | `internal/daemon` | `acpchat`, `agent`, `api`, `audit`, `channels`, `control`, `gitsign`, `mcpgateway`, `notify`, `policy`, `postoffice`, `power`, `project`, `prompts`, `runner`, `sbx`, `scheduler`, `session`, `task`, `taskgraph`, `terminal`, `workspace`, `worktree` | `cmd/orch` |
 | `internal/gitsign` | — | `cmd/acp-wrapper`, `acpwrapper`, `daemon`, `runner` |
+| `internal/llmproxy` | `audit`, `capsule`, `onepassword`, `sbx`, `session`, `task` | — |
 | `internal/mcpgateway` | `policy` | `cmd/acp-wrapper`, `cmd/orch`, `cmd/post-office`, `acpwrapper`, `channels/slack`, `daemon`, `postoffice/mcpserver`, `runner` |
 | `internal/notify` | — | `cmd/orch`, `channels`, `daemon` |
-| `internal/onepassword` | — | `cmd/op-read` |
+| `internal/onepassword` | — | `cmd/op-read`, `llmproxy` |
 | `internal/pathlock` | — | `control`, `project`, `task` |
 | `internal/policy` | — | `cmd/acp-wrapper`, `acpwrapper`, `daemon`, `mcpgateway`, `runner`, `task`, `tui` |
 | `internal/postoffice` | `audit`, `channels` | `cmd/orch`, `cmd/post-office`, `daemon`, `postoffice/mcpserver`, `router`, `tui` |
@@ -309,12 +322,12 @@ The same graph as text: each package's internal imports and importers.
 | `internal/prompts` | `agent`, `sbx`, `task` | `daemon`, `runner` |
 | `internal/router` | `acpchat`, `audit`, `channels`, `postoffice` | `cmd/orch` |
 | `internal/runner` | `agent`, `audit`, `gitsign`, `mcpgateway`, `policy`, `prompts`, `sbx`, `session`, `setup`, `task`, `terminal`, `workspace` | `cmd/orch`, `daemon` |
-| `internal/sbx` | — | `cmd/orch`, `acpwrapper`, `control`, `daemon`, `prompts`, `runner`, `task`, `tui` |
+| `internal/sbx` | — | `cmd/orch`, `acpwrapper`, `control`, `daemon`, `llmproxy`, `prompts`, `runner`, `task`, `tui` |
 | `internal/scheduler` | — | `cmd/orch`, `daemon` |
 | `internal/service` | — | `cmd/orch` |
-| `internal/session` | — | `cmd/orch`, `cmd/post-office`, `acpchat`, `acpwrapper`, `daemon`, `postoffice/mcpserver`, `runner`, `tui` |
+| `internal/session` | — | `cmd/orch`, `cmd/post-office`, `acpchat`, `acpwrapper`, `daemon`, `llmproxy`, `postoffice/mcpserver`, `runner`, `tui` |
 | `internal/setup` | — | `runner` |
-| `internal/task` | `pathlock`, `policy`, `sbx` | `acpwrapper`, `control`, `daemon`, `postoffice/mcpserver`, `prompts`, `runner`, `taskgraph`, `tui` |
+| `internal/task` | `pathlock`, `policy`, `sbx` | `acpwrapper`, `control`, `daemon`, `llmproxy`, `postoffice/mcpserver`, `prompts`, `runner`, `taskgraph`, `tui` |
 | `internal/taskgraph` | `task` | `control`, `daemon`, `tui` |
 | `internal/terminal` | `agent` | `cmd/orch`, `daemon`, `runner`, `tui` |
 | `internal/tui` | `acpclient`, `control`, `policy`, `postoffice`, `project`, `sbx`, `session`, `task`, `taskgraph`, `terminal`, `workspace` | `cmd/orch` |

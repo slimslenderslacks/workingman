@@ -1,7 +1,9 @@
 # Capsule LLM proxy — design
 
-Status: design only, for the `llm-proxy-impl` and `llm-proxy-sandbox-wiring`
-tasks. No code here.
+Status: the packages are implemented (`internal/llmproxy` and
+`internal/capsule`, §17 `llm-proxy-impl`) but not wired into the daemon, so
+the proxy is off. `llm-proxy-sandbox-wiring` adds the flags and sandbox
+routing.
 
 Goal: every LLM request a sandboxed agent makes to `llm.es.atko.services`, and
 the response to it, is published to Capsule Security as a session event, for
