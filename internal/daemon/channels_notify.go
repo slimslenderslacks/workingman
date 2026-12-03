@@ -123,7 +123,9 @@ func workStreamName(projectPath string) string {
 // that has just started. It never blocks the caller: the send runs on its own
 // goroutine under a timeout, failures are audit-logged (channel_send_error),
 // and a work stream that was announced within the rate-limit interval is
-// skipped (wolf_start_suppressed).
+// skipped (wolf_start_suppressed) — but only while the previous wolf's block
+// is unresolved: once a wolf ends with the project out of `blocked`, the next
+// wolf is announced regardless of the interval.
 func (d *Daemon) announceWolfStart(ann *wolfAnnouncement, key, projectPath, sessionID, reason string, failedTaskPaths []string) {
 	c := d.channels
 	if c == nil {
@@ -174,6 +176,14 @@ func (d *Daemon) announceWolfEnd(ann *wolfAnnouncement, projectPath string) {
 	c := d.channels
 	if c == nil {
 		return
+	}
+	// A wolf that ended with the project out of `blocked` resolved its block:
+	// the next wolf is a genuinely new one (a fresh block or a manual summon),
+	// not a relaunch loop, so it must not be rate-limited away. Done here,
+	// synchronously, so it is ordered before any relaunch the session end
+	// triggers.
+	if p, err := project.Load(projectPath); err == nil && p.Status != project.StatusBlocked {
+		c.releaseWolfStart(projectPath)
 	}
 	c.inflight.Add(1)
 	go func() {

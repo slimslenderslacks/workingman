@@ -122,6 +122,11 @@
 //   - channels_notify.go: wolf start and end messages on the `wolf` channel
 //     topic ([WithChannels]), with message IDs recorded so replies can find
 //     the wolf again.
+//     Every wolf creation path (daemon-driven block, TUI/GUI summon, re-summon
+//     with no live wolf) funnels through launchWolfAgent and is announced; a
+//     reused live wolf is not a new wolf and stays silent, as does a daemon
+//     with no channels. The per-work-stream rate limit only suppresses
+//     relaunches while the previous wolf's block is unresolved.
 //   - router_support.go: the read-only views the inbound-message router
 //     needs: [Daemon.WolfSessions], [Daemon.StatusSummary].
 //   - sessions.go: [Daemon.ListSessions] and [Daemon.WatchSessions], the live
