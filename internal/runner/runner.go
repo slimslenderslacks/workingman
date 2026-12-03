@@ -206,8 +206,9 @@ type Plan struct {
 	// (WorkingDir). For the workingman agent: the orch roots, where it edits
 	// project.yaml / tasks/*.yaml and creates project.md / intake/*.md on a
 	// human's request. For sleepy-head: the orch dirs of the behind projects,
-	// where it drops catch-up markers. Ignored for every other Kind. See
-	// workingmanWorkspaces.
+	// where it drops catch-up markers. For the archive agent: the backup root
+	// (<root>.backup/), mounted after its workspace and orch dir. Ignored for
+	// every other Kind. See workingmanWorkspaces.
 	WritableMounts []string
 
 	// ReadOnlyMounts, for the workingman agent, are host paths bind-mounted into
@@ -1996,7 +1997,8 @@ func (r *Runner) resolveWolfWorktree(ctx context.Context, p Plan) string {
 //
 // The archive agent needs the same two mounts and for the same reason: it does
 // its git work in the wsp workspace but writes `archive: true` back to
-// `project.yaml` in the orch dir.
+// `project.yaml` in the orch dir. Its Plan.WritableMounts (the backup root)
+// follow them read-write.
 //
 // Planning's primary mount is the project's orch dir (where .orch/ lives).
 // When planningWorktree is non-empty, it is mounted as a second workspace so
@@ -2015,10 +2017,18 @@ func sandboxWorkspaces(p Plan, workingDir, planningWorktree string) []string {
 			}
 		}
 		orchDir := filepath.Dir(p.ProjectPath)
-		if orchDir == "" || orchDir == workingDir {
-			return out
+		if orchDir != "" && orchDir != workingDir {
+			out = append(out, orchDir)
 		}
-		return append(out, orchDir)
+		if p.Kind == agent.ArchiveAgent {
+			// The archive agent also writes the backup root (<root>.backup/).
+			for _, m := range p.WritableMounts {
+				if m != "" && !slices.Contains(out, m) {
+					out = append(out, m)
+				}
+			}
+		}
+		return out
 	case agent.PlanningAgent, agent.WolfAgent:
 		// The wolf, like planning, runs in the control dir and optionally mounts
 		// the project's source worktree as a second workspace (see

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/audit"
+	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/gitsign"
 	"github.com/slimslenderslacks/work/internal/policy"
 	"github.com/slimslenderslacks/work/internal/project"
@@ -472,6 +474,14 @@ func TestCleanupDispatchesArchiveAgentUnderACP(t *testing.T) {
 		t.Fatalf("acp launches = %+v, want exactly one archive launch.\naudit:\n%s", specs, buf.String())
 	}
 	cmd := specs[0].Command
+	// <root>.backup/ is created and mounted read-write (plain path, no :ro).
+	backup := control.BackupRoot(dir)
+	if fi, err := os.Stat(backup); err != nil || !fi.IsDir() {
+		t.Errorf("backup dir %q not created: %v", backup, err)
+	}
+	if !slices.Contains(cmd, backup) {
+		t.Errorf("archive argv missing the backup mount %q: %v", backup, cmd)
+	}
 	want := policy.Rule{Action: policy.ActionAllow, Kind: policy.KindNetwork, Resource: gitsign.PushHost}.Encode()
 	if !argvHas(cmd, "--policy", want) {
 		t.Errorf("archive argv missing --policy %q: %v", want, cmd)

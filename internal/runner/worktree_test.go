@@ -117,6 +117,22 @@ func TestTaskWithoutWorktreeKeepsSharedWorkspace(t *testing.T) {
 	}
 }
 
+// The archive agent mounts its WritableMounts (the backup root) read-write
+// after the workspace and orch dir; other kinds ignore the field.
+func TestArchiveMountsBackupRoot(t *testing.T) {
+	orch := t.TempDir()
+	p := Plan{Kind: agent.ArchiveAgent, ProjectPath: filepath.Join(orch, "project.yaml"), WritableMounts: []string{"/x/orch.backup"}}
+	if got, want := sandboxWorkspaces(p, "/ws", ""), []string{"/ws", orch, "/x/orch.backup"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("archive sandboxWorkspaces = %v, want %v", got, want)
+	}
+	for _, k := range []agent.Kind{agent.TaskAgent, agent.CommitAgent} {
+		p.Kind = k
+		if got, want := sandboxWorkspaces(p, "/ws", ""), []string{"/ws", orch}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s sandboxWorkspaces = %v, want %v", k, got, want)
+		}
+	}
+}
+
 // The wolf gets the daemon's state dir as a read-only mount, after its control
 // dir and source worktree, so it can read the live snapshot (X3). A read-only
 // path nested in a writable mount is dropped. Other kinds ignore the field.
