@@ -248,6 +248,8 @@ type Daemon struct {
 	// stepUp is the Step-Up agent supervision state; nil unless
 	// WithStepUpAgent. See step_up.go.
 	stepUp *stepUpAgent
+	// concierge is the concierge launch surface; nil unless WithConcierge.
+	concierge *conciergeAgent
 
 	// primeAttach joins a session to give it its opening prompt (nil means
 	// acpchat.Attach), primePoll is how often the primer re-reads a starting
@@ -438,6 +440,10 @@ func New(roots []string, a *audit.Logger, opts ...Option) (*Daemon, error) {
 		w.Close()
 		return nil, fmt.Errorf("daemon: %w", err)
 	}
+	if err := d.resolveConcierge(); err != nil {
+		w.Close()
+		return nil, fmt.Errorf("daemon: %w", err)
+	}
 	if d.cronStatePath != "" {
 		if err := validateStateFile(d.cronStatePath, roots); err != nil {
 			w.Close()
@@ -510,6 +516,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// can't delay it (nor it them).
 	d.beginWorkingmanAgent(ctx)
 	d.beginStepUpAgent(ctx)
+	d.beginConcierge(ctx)
 	// Off the startup path: minting can take a while (or fail and back off),
 	// and nothing but the PR fingerprint check needs it.
 	d.startReviewGateway(ctx)
