@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/slimslenderslacks/work/internal/gitsign"
@@ -322,4 +323,196 @@ func sessionUUID(workStream string) string {
 	b[6] = (b[6] & 0x0f) | 0x50 // version 5
 	b[8] = (b[8] & 0x3f) | 0x80 // RFC-4122 variant
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// conciergeSandboxPrefix starts the name of every sandbox, and tab, the
+// concierge opens, so they can never collide with a `:session`, task or
+// agent sandbox (docs/concierge.md §6.4).
+const conciergeSandboxPrefix = "ix-"
+
+var (
+	conciergeNameRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
+	conciergeModelRE = regexp.MustCompile(`^[A-Za-z0-9._\[\]-]{1,64}$`)
+	conciergeMCPRE   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+)
+
+const (
+	conciergeMaxWorkspaces = 8
+	conciergeMaxMCPs       = 16
+)
+
+// ConciergeSandboxRequest asks for one interactive sandbox, built the way
+// `:session` builds its own but with a chosen harness, model and MCP set.
+type ConciergeSandboxRequest struct {
+	// Name becomes the sandbox and tab name "ix-<Name>". Required.
+	Name string
+	// Harness defaults to the default harness. Model defaults to claude's own
+	// ("default" or empty).
+	Harness string
+	Model   string
+	// StaticMCPs are the gateway's catalog servers. DynamicMCPs nil is the
+	// `:session` default (on unless the gateway is static).
+	StaticMCPs  []string
+	DynamicMCPs *bool
+	// Workspaces are the host directories to mount; the first is primary.
+	// Required, at most 8. Cwd must be one of them; empty means the first.
+	Workspaces []string
+	Cwd        string
+	// Replace allows an existing sandbox of this name with different mounts to
+	// be removed and recreated. Without it that is a *runner.SandboxConflictError.
+	Replace bool
+}
+
+// OpenConciergeSandbox validates req and opens (or resumes) the interactive
+// sandbox "ix-<name>" in a new terminal tab, like OpenInteractiveSession does
+// for `:session`: not an ACP session, but the sandbox's own claude on the tab's
+// pty, resuming the same conversation when reopened. It returns the session
+// name the TUI can focus the tab by. If the tab is already open it is focused
+// and a *terminal.AlreadyOpenError is returned with the name. A request that
+// fails validation opens nothing.
+func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxRequest) (string, error) {
+	if d.runner == nil {
+		return "", fmt.Errorf("concierge sandboxes need a runner (none configured)")
+	}
+	req, err := d.validateConciergeRequest(req)
+	if err != nil {
+		d.audit.Log("concierge_rejected", "name", req.Name, "error", err.Error())
+		return "", err
+	}
+	name := conciergeSandboxPrefix + req.Name
+	gitName, gitEmail := gitsign.Identity()
+	spec := runner.InteractiveSpec{
+		SandboxName:     sanitizeSandboxName(name),
+		Workspaces:      req.Workspaces,
+		Cwd:             req.Cwd,
+		ClaudeSessionID: sessionUUID("concierge/" + req.Name),
+		Name:            name,
+		Title:           name,
+		GitName:         gitName,
+		GitEmail:        gitEmail,
+		SigningKey:      gitsign.Resolve().Key(),
+		Banner:          conciergeBanner(req),
+		Harness:         req.Harness,
+		Model:           req.Model,
+		StaticMCPs:      req.StaticMCPs,
+		DynamicMCPs:     req.DynamicMCPs,
+		NoRecreate:      !req.Replace,
+	}
+	kv := []string{"kind", "concierge", "sandbox", spec.SandboxName,
+		"harness", req.Harness, "model", req.Model,
+		"static_mcps", strings.Join(req.StaticMCPs, ","),
+		"workspaces", strings.Join(req.Workspaces, ",")}
+	if req.DynamicMCPs != nil {
+		kv = append(kv, "dynamic_mcps", fmt.Sprint(*req.DynamicMCPs))
+	}
+
+	target, err := d.runner.LaunchInteractive(ctx, spec)
+	var already *terminal.AlreadyOpenError
+	if errors.As(err, &already) {
+		d.audit.Log("concierge_already_open", append(kv, "target", target)...)
+		return target, err
+	}
+	if err != nil {
+		d.audit.Log("concierge_failed", append(kv, "error", err.Error())...)
+		return "", err
+	}
+	d.audit.Log("interactive_open", append(kv, "target", target)...)
+	return target, nil
+}
+
+// validateConciergeRequest checks and normalizes req (cleaned paths, default
+// cwd, trimmed names) without touching sbx or the terminal.
+func (d *Daemon) validateConciergeRequest(req ConciergeSandboxRequest) (ConciergeSandboxRequest, error) {
+	req.Name = strings.TrimSpace(req.Name)
+	if !conciergeNameRE.MatchString(req.Name) || strings.HasPrefix(req.Name, conciergeSandboxPrefix) {
+		return req, fmt.Errorf("invalid sandbox name %q: want lowercase letters, digits and hyphens, starting with a letter or digit, at most 41 characters, not starting with %q", req.Name, conciergeSandboxPrefix)
+	}
+	if got := sanitizeSandboxName(conciergeSandboxPrefix + req.Name); got != conciergeSandboxPrefix+req.Name {
+		return req, fmt.Errorf("sandbox name %q is not accepted by sbx as is (would become %q)", conciergeSandboxPrefix+req.Name, got)
+	}
+
+	req.Harness = strings.TrimSpace(req.Harness)
+	if err := d.runner.CheckHarness(req.Harness); err != nil {
+		return req, err
+	}
+	req.Model = strings.TrimSpace(req.Model)
+	if req.Model != "" && !conciergeModelRE.MatchString(req.Model) {
+		return req, fmt.Errorf("invalid model %q", req.Model)
+	}
+
+	if len(req.StaticMCPs) > conciergeMaxMCPs {
+		return req, fmt.Errorf("too many static MCPs: %d (max %d)", len(req.StaticMCPs), conciergeMaxMCPs)
+	}
+	mcps := []string{}
+	seen := map[string]bool{}
+	for _, m := range req.StaticMCPs {
+		m = strings.TrimSpace(m)
+		if !conciergeMCPRE.MatchString(m) {
+			return req, fmt.Errorf("invalid MCP server name %q", m)
+		}
+		if !seen[m] {
+			seen[m] = true
+			mcps = append(mcps, m)
+		}
+	}
+	// Non-nil even when empty: "no static MCPs" must not fall back to the
+	// `:session` default servers.
+	req.StaticMCPs = mcps
+
+	if len(req.Workspaces) == 0 {
+		return req, fmt.Errorf("at least one workspace is required")
+	}
+	if len(req.Workspaces) > conciergeMaxWorkspaces {
+		return req, fmt.Errorf("too many workspaces: %d (max %d)", len(req.Workspaces), conciergeMaxWorkspaces)
+	}
+	var dirs []string
+	seen = map[string]bool{}
+	for _, w := range req.Workspaces {
+		if !filepath.IsAbs(w) {
+			return req, fmt.Errorf("workspace %q is not an absolute path", w)
+		}
+		w = filepath.Clean(w)
+		if fi, err := os.Stat(w); err != nil || !fi.IsDir() {
+			return req, fmt.Errorf("workspace directory %s does not exist", w)
+		}
+		if !seen[w] {
+			seen[w] = true
+			dirs = append(dirs, w)
+		}
+	}
+	req.Workspaces = dirs
+	if req.Cwd == "" {
+		req.Cwd = dirs[0]
+	} else {
+		req.Cwd = filepath.Clean(req.Cwd)
+		if !seen[req.Cwd] {
+			return req, fmt.Errorf("cwd %s is not one of the workspaces", req.Cwd)
+		}
+	}
+	return req, nil
+}
+
+// conciergeBanner is what an `ix-` tab prints before claude starts: what the
+// sandbox was built with, useful when the tab is reopened later.
+func conciergeBanner(req ConciergeSandboxRequest) string {
+	harness, model, dynamic := req.Harness, req.Model, "default"
+	if harness == "" {
+		harness = "default"
+	}
+	if model == "" {
+		model = "default"
+	}
+	if req.DynamicMCPs != nil {
+		dynamic = fmt.Sprint(*req.DynamicMCPs)
+	}
+	mcps := "none"
+	if len(req.StaticMCPs) > 0 {
+		mcps = strings.Join(req.StaticMCPs, ", ")
+	}
+	return strings.Join([]string{
+		"Sandbox " + conciergeSandboxPrefix + req.Name + " (built by the concierge)",
+		"  harness: " + harness + "   model: " + model,
+		"  static MCPs: " + mcps + "   dynamic MCPs: " + dynamic,
+		"  mounts: " + strings.Join(req.Workspaces, ", "),
+	}, "\n")
 }

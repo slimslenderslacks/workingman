@@ -30,7 +30,34 @@ import (
 // sessionGateway is the gateway manager for a `:session` sandbox: dynamic
 // unless MCPGatewayStatic, over SessionMCPServers.
 func (r *Runner) sessionGateway() (mcpgateway.Manager, error) {
-	return r.mcpGateway(nonBlank(r.SessionMCPServers), !r.MCPGatewayStatic)
+	return r.sessionGatewayFor(InteractiveSpec{})
+}
+
+// sessionGatewayFor is sessionGateway for a spec that may override the server
+// set (StaticMCPs) and the dynamic flag (DynamicMCPs). The zero spec is the
+// `:session` gateway. MCPGatewayStatic still forces dynamic off.
+func (r *Runner) sessionGatewayFor(spec InteractiveSpec) (mcpgateway.Manager, error) {
+	servers := r.SessionMCPServers
+	if spec.StaticMCPs != nil {
+		servers = spec.StaticMCPs
+	}
+	dynamic := !r.MCPGatewayStatic
+	if spec.DynamicMCPs != nil {
+		dynamic = dynamic && *spec.DynamicMCPs
+	}
+	return r.mcpGateway(nonBlank(servers), dynamic)
+}
+
+// SandboxConflictError reports that a sandbox of the requested name exists
+// with different mounts and the spec forbade recreating it (NoRecreate).
+type SandboxConflictError struct {
+	Name     string
+	Existing []string
+	Wanted   []string
+}
+
+func (e *SandboxConflictError) Error() string {
+	return fmt.Sprintf("sandbox %q exists with different mounts (existing %v, wanted %v)", e.Name, e.Existing, e.Wanted)
 }
 
 func (r *Runner) sbxBin() string {
@@ -90,7 +117,7 @@ func sessionEnv(mcpURL string, useGateway bool) []string {
 
 // ensureSessionSandbox makes the `:session` sandbox exist with exactly
 // workspaces mounted and returns the env (`-e` flags) to attach with.
-func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspaces []string, gw mcpgateway.Manager) ([]string, error) {
+func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspaces []string, gw mcpgateway.Manager, h Harness, noRecreate bool) ([]string, error) {
 	run, bin := r.sbxRunner(), r.sbxBin()
 	ca, err := loadSpecExtraCA(r.ExtraCACerts)
 	if err != nil {
@@ -122,6 +149,9 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 		}
 	}
 	if found && !sameWorkspaceSet(existing, workspaces) {
+		if noRecreate {
+			return nil, &SandboxConflictError{Name: name, Existing: existing, Wanted: workspaces}
+		}
 		if out, err := run(ctx, bin, "rm", "--force", name); err != nil {
 			return nil, fmt.Errorf("sbx rm %s: %w: %s", name, err, strings.TrimSpace(string(out)))
 		}
@@ -139,10 +169,10 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 		}
 		args := []string{"create", "claude", "--name", name}
 		args = append(args, sessionEnv(rec.SandboxURL, useGateway)...)
-		if kit := strings.TrimSpace(r.Kit); kit != "" {
+		if kit := strings.TrimSpace(h.Kit); kit != "" {
 			args = append(args, "--kit", kit)
 		}
-		if img := strings.TrimSpace(r.Image); img != "" {
+		if img := strings.TrimSpace(h.Image); img != "" {
 			args = append(args, "-t", img, "--pull", "missing")
 		}
 		args = append(args, workspaces...)
@@ -196,10 +226,20 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 // fails if one exists, so the transcript is probed first: the sandbox's
 // ~/.claude/projects is a persistent volume, so an existing transcript means
 // --resume. The id is a v5 UUID (hex and hyphens), safe to interpolate.
-func (r *Runner) sessionAgentArgs(ctx context.Context, name, id string) []string {
-	if id == "" {
-		return nil
+// A model other than ""/"default" is appended as `--model <model>`; it is one
+// argv element, never interpolated into a shell.
+func (r *Runner) sessionAgentArgs(ctx context.Context, name, id, model string) []string {
+	var args []string
+	if id != "" {
+		args = r.sessionIDArgs(ctx, name, id)
 	}
+	if m := strings.TrimSpace(model); m != "" && m != "default" {
+		args = append(args, "--model", m)
+	}
+	return args
+}
+
+func (r *Runner) sessionIDArgs(ctx context.Context, name, id string) []string {
 	probe := fmt.Sprintf(`ls ~/.claude/projects/*/%s.jsonl >/dev/null 2>&1`, id)
 	if _, err := r.sbxRunner()(ctx, r.sbxBin(), "exec", name, "--", "sh", "-c", probe); err == nil {
 		return []string{"--resume", id}

@@ -1030,6 +1030,23 @@ type InteractiveSpec struct {
 	// the warnings a human working in the session needs
 	// (docs/parallel-task-worktrees.md X3). Empty runs the command as is.
 	Banner string
+	// Harness names the harness (kit and image) the sandbox is created from.
+	// Empty is the default harness, i.e. today's `:session` kit and image.
+	// Unknown names fail the launch. Only applies when SandboxName is set.
+	Harness string
+	// Model is the claude model passed as `--model` on attach. Empty or
+	// "default" leaves claude's own default.
+	Model string
+	// StaticMCPs are the catalog servers the sandbox's gateway is created
+	// with. nil means Runner.SessionMCPServers (today's `:session`); a
+	// non-nil empty slice means none.
+	StaticMCPs []string
+	// DynamicMCPs says whether the gateway offers mcp-find/mcp-add. nil means
+	// on unless Runner.MCPGatewayStatic; MCPGatewayStatic always wins.
+	DynamicMCPs *bool
+	// NoRecreate makes an existing sandbox with different mounts a
+	// *SandboxConflictError instead of removing and recreating it.
+	NoRecreate bool
 }
 
 // LaunchInteractive opens an interactive session in a new terminal tab and
@@ -1064,12 +1081,24 @@ func (r *Runner) LaunchInteractive(ctx context.Context, spec InteractiveSpec) (s
 		if len(spec.Workspaces) == 0 {
 			return "", fmt.Errorf("runner: sandboxed interactive session needs at least one workspace")
 		}
-		gw, err := r.sessionGateway()
+		// No harness is today's `:session` kit and image, even when unset.
+		h := Harness{Name: task.HarnessDefault, Kit: r.Kit, Image: r.Image}
+		if strings.TrimSpace(spec.Harness) != "" {
+			var err error
+			if h, err = r.resolveHarness(spec.Harness); err != nil {
+				return "", err
+			}
+		}
+		gw, err := r.sessionGatewayFor(spec)
 		if err != nil {
 			return "", err
 		}
-		env, err := r.ensureSessionSandbox(ctx, spec.SandboxName, spec.Workspaces, gw)
+		env, err := r.ensureSessionSandbox(ctx, spec.SandboxName, spec.Workspaces, gw, h, spec.NoRecreate)
 		if err != nil {
+			var conflict *SandboxConflictError
+			if errors.As(err, &conflict) {
+				return "", err
+			}
 			return "", fmt.Errorf("runner: ensure interactive sandbox %q: %w", spec.SandboxName, err)
 		}
 		sbxBin := r.sbxBin()
@@ -1098,7 +1127,7 @@ func (r *Runner) LaunchInteractive(ctx context.Context, spec InteractiveSpec) (s
 		runArgs = append(runArgs, env...)
 		runArgs = append(runArgs, gitsign.IdentityEnvArgs(spec.GitName, spec.GitEmail)...)
 		runArgs = append(runArgs, gitsign.SigningEnvArgs(signingKey)...)
-		if agentArgs := r.sessionAgentArgs(ctx, spec.SandboxName, spec.ClaudeSessionID); len(agentArgs) > 0 {
+		if agentArgs := r.sessionAgentArgs(ctx, spec.SandboxName, spec.ClaudeSessionID, spec.Model); len(agentArgs) > 0 {
 			runArgs = append(append(runArgs, "--"), agentArgs...)
 		}
 		command = append([]string{sbxBin}, runArgs...)
@@ -1321,6 +1350,17 @@ func (r *Runner) resolveHarness(name string) (Harness, error) {
 		return Harness{}, fmt.Errorf("runner: acp launch requires Kit (the acp-kit reference)")
 	}
 	return Harness{Name: name, Kit: r.Kit, Image: r.Image}, nil
+}
+
+// CheckHarness reports whether name (empty for the default) is a harness the
+// runner can launch, so callers can reject a bad request before any sandbox
+// work.
+func (r *Runner) CheckHarness(name string) error {
+	if strings.TrimSpace(name) == "" {
+		return nil
+	}
+	_, err := r.resolveHarness(name)
+	return err
 }
 
 // acpWrapperCommand builds the argv that launches one acp-wrapper host process
