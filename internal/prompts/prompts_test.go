@@ -342,7 +342,8 @@ func TestRenderArchive(t *testing.T) {
 		"notification",
 		"switch to this terminal tab",
 	} {
-		if strings.Contains(out, unwanted) {
+		// The shared escalation snippet legitimately names send_notification.
+		if strings.Contains(strings.ReplaceAll(out, escalationText(t), ""), unwanted) {
 			t.Errorf("archive template still waits on a human (%q) in:\n%s", unwanted, out)
 		}
 	}
@@ -479,6 +480,7 @@ func TestRenderAllKinds(t *testing.T) {
 		agent.WorkingmanAgent,
 		agent.SleepyHeadAgent,
 		agent.StepUpAgent,
+		agent.ConciergeAgent,
 	} {
 		if _, err := Render(k, Data{Workspace: "/ws"}); err != nil {
 			t.Errorf("Render(%s): %v", k, err)
@@ -821,5 +823,55 @@ func TestRenderPlanningNoIntakeNoBackReference(t *testing.T) {
 		if strings.Contains(out, "kind: intake") || strings.Contains(out, "source ref") {
 			t.Errorf("intake back-reference leaked into a prompt with no intake (replan=%v):\n%s", d.Replan, out)
 		}
+	}
+}
+
+func conciergeData() Data {
+	return Data{
+		Workspace:      "/scratch/concierge-agent",
+		ConciergeDir:   "/state/concierge",
+		ConciergeRoots: []string{"/Users/me/dev", "/Users/me/wsp"},
+	}
+}
+
+// TestRenderConcierge checks the paths are substituted and that the prompt
+// keeps its interview-then-confirm-then-request contract.
+func TestRenderConcierge(t *testing.T) {
+	out, err := Render(agent.ConciergeAgent, conciergeData())
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	for _, want := range []string{
+		"INTERACTIVE",
+		"/scratch/concierge-agent",
+		"/state/concierge/info/choices.json",
+		"/state/concierge/requests/<id>.yaml",
+		"/state/concierge/results/<id>.yaml",
+		"/Users/me/dev", "/Users/me/wsp",
+		// the interview covers every part of a sandbox
+		"harness", "model", "static MCPs", "dynamic MCPs", "directories", "name",
+		"mcp-find",
+		// the launch contract
+		"launch_interactive_sandbox", "version: 1", "static_mcps", "dynamic_mcps", "workspaces:",
+		"FULL spec", "explicit yes", "NEVER write a request without",
+		"until a result says\n    `opened` or `already_open`",
+		"opened", "already_open", "rejected", "failed", "pending",
+		"Never set `replace: true` on your own",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+// TestRenderConciergeWithoutDir: with no concierge directory the agent is told
+// it cannot launch rather than being handed empty paths.
+func TestRenderConciergeWithoutDir(t *testing.T) {
+	out, err := Render(agent.ConciergeAgent, Data{Workspace: "/ws"})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if !strings.Contains(out, "not configured") || strings.Contains(out, "choices.json\n") {
+		t.Errorf("expected a not-configured notice and no paths:\n%s", out)
 	}
 }

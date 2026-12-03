@@ -51,6 +51,10 @@ const (
 	// root into the sibling ~/<root>.backup dir as <name>-<YYYYMMDD-HHMMSS> (UTC); the project then disappears
 	// from the gallery on the next scan.
 	modeConfirmArchive
+	// modeConfirmDeleteAgent is the yes/no confirmation shown by `d` on an
+	// exited interactive agent: on confirm its sandbox is removed (sbx rm)
+	// and the agent leaves the list (interactive_manage.go).
+	modeConfirmDeleteAgent
 	// modeInbox is the full-screen post-office inbox (inbox.go), opened with
 	// `I` from every mode that isn't typing text and closed with `I` or esc,
 	// which return to the mode it was opened from (inboxPrevMode).
@@ -127,6 +131,11 @@ type model struct {
 	// the confirm modal, so the move acts on the project that was selected at
 	// the time even if a background scan reconciles projSel meanwhile.
 	archiveTarget string
+	// deleteTarget is the agent row `d` opened the delete confirmation for.
+	deleteTarget SessionView
+	// unsummonID and unsummonKind name the helper agent whose ACP tab `u`
+	// opened the un-summon confirmation for; unsummonID is "" when none is open.
+	unsummonID, unsummonKind string
 	// wspRemover tears down a work stream's wsp workspace as part of
 	// `:archive`. Defaulted to the real wsp manager by newModel; tests swap in
 	// a fake. A nil remover means "no workspace manager wired in" and archive
@@ -163,6 +172,9 @@ type model struct {
 	// standalone `orch tui` (and most tests), where those commands report that
 	// interactive sessions aren't available.
 	interactive InteractiveLauncher
+	// acpFocusID is an ACP tab id to select as soon as its tab appears (set by
+	// `:concierge` when the session was only just started).
+	acpFocusID string
 
 	// leftVisible / rightVisible show or hide the sessions-as-left-column and
 	// detail-dashboard-as-right-column panes, flipped by the "tl" / "tr"
@@ -323,8 +335,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case acpTabAdded:
 			m.acp.upsert(msg.id, msg.title)
 			m.acp.setInteractive(msg.id, msg.interactive)
+			m.focusPendingACP(msg.id)
 		case acpTabStarting:
 			m.acp.upsertPlaceholder(msg.id, msg.title)
+			m.focusPendingACP(msg.id)
 		case acpTabPrompt:
 			m.acp.addPrompt(msg.id, msg.text)
 		case acpTabStream:
@@ -347,6 +361,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case interactiveLaunchedMsg:
 		return m.handleInteractiveLaunched(msg)
+	case interactiveDeletedMsg:
+		return m.handleInteractiveDeleted(msg)
+	case conciergeSummonedMsg:
+		return m.handleConciergeSummoned(msg)
+	case agentUnsummonedMsg:
+		return m.handleAgentUnsummoned(msg)
 	case chordTimeoutMsg:
 		if m.pendingKey == "t" && m.pendingSeq == msg.seq {
 			m.pendingKey = ""
@@ -384,6 +404,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleCommandPickerKey(msg)
 		case modeConfirmArchive:
 			return m.handleConfirmArchiveKey(msg)
+		case modeConfirmDeleteAgent:
+			return m.handleConfirmDeleteKey(msg)
 		}
 		return m.handleNormalKey(msg)
 	}
@@ -515,6 +537,16 @@ func (m model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.focus == paneSessions {
 			return m.attachSelected()
 		}
+	case "r":
+		// Restart an exited interactive agent in the agents pane.
+		if m.focus == paneSessions {
+			return m.restartSelected()
+		}
+	case "d":
+		// Delete one (after a confirmation): sbx rm and drop it from the list.
+		if m.focus == paneSessions {
+			return m.askDeleteSelected()
+		}
 	}
 	return m, nil
 }
@@ -577,6 +609,7 @@ func (m model) moveSelectionInPane(delta int) model {
 }
 
 // handleACPKey processes a keystroke while the full-window ACP tab view is open.
+// u asks to un-summon the selected tab's helper agent (see unsummon.go).
 // alt-j/alt-k (or h/l) switch tabs; esc (or `a`) returns to the normal two-pane
 // UI; q and ctrl+c still quit the whole TUI. Cursor keys are unbound. j/k
 // scroll the transcript a line, ctrl+f/ctrl+b a page; scrolling up leaves
@@ -589,8 +622,13 @@ func (m model) handleACPKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.acpComposing {
 		return m.handleACPComposeKey(msg)
 	}
+	if m.unsummonID != "" {
+		return m.handleUnsummonKey(msg)
+	}
 	m.acpInputErr = ""
 	switch msg.String() {
+	case "u":
+		return m.askUnsummon()
 	case "q":
 		return m, tea.Quit
 	case "esc", "a":
@@ -871,12 +909,12 @@ func (m model) attachSelected() (tea.Model, tea.Cmd) {
 }
 
 // selectedIsACP reports whether the session row with the given id is ACP-backed
-// (it carries a sandbox name, which only ACP sessions do — see
-// SessionView.SandboxName).
+// (it carries a sandbox name — see SessionView.SandboxName — and is not a
+// terminal-tab session).
 func selectedIsACP(views []SessionView, id string) bool {
 	for _, v := range views {
 		if v.ID == id {
-			return v.SandboxName != ""
+			return v.SandboxName != "" && !v.Terminal
 		}
 	}
 	return false
@@ -1373,6 +1411,8 @@ func sessionDynamicLabel(s SessionView) string {
 	switch {
 	case s.MCPDynamic:
 		return "on"
+	case s.Terminal: // the gateway's mode is not tracked for tab sessions
+		return "—"
 	case s.SandboxName != "" || s.Harness != "":
 		return "off"
 	default:
@@ -2110,6 +2150,9 @@ func (m model) View() string {
 	}
 	if m.mode == modeConfirmArchive {
 		return m.renderConfirmArchiveModal()
+	}
+	if m.mode == modeConfirmDeleteAgent {
+		return m.renderConfirmDeleteModal()
 	}
 	if m.mode == modeInbox {
 		return m.renderInboxView()
@@ -2893,6 +2936,10 @@ func (m model) renderFooter() string {
 			mouseHint = "mouse mode (m: select text)"
 		}
 		base := mouseHint + "  •  y: copy selected  •  ⌥j/⌥k: switch center pane  •  ⌥h/⌥l: switch column  •  j/k: select in pane  •  " + zoomHint + "  •  tl/tr: toggle sessions/detail column  •  " + hiddenHint + "  •  enter/click: attach  •  q: quit"
+		// Leading, so a narrow terminal's truncation cuts the generic hints first.
+		if hint := m.manageHint(); hint != "" {
+			base = hint + "  •  " + base
+		}
 		if m.acpCh != nil {
 			base += "  •  a: acp tabs"
 		}

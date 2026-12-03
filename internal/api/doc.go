@@ -65,7 +65,7 @@
 // /projects/{id} and, under it, /tasks, /tasks/{name}, /graph, /intake,
 // /intake/{name}, /pulls and /audit; /sessions, /sessions/{sid} and its
 // /transcript (NDJSON, paged by byte offset) and /prompt; /sandboxes;
-// /audit; /messages; /agents; /events. Besides those: GET and DELETE
+// /audit; /messages; /agents; /interactive-sessions; /events. Besides those: GET and DELETE
 // /session, POST /session (login) and POST /login-codes. The server parses
 // and checks the query parameters (400 on a bad one) and maps [ErrNotFound]
 // to 404 and [ErrUnavailable] to 503; the resources themselves come from
@@ -86,7 +86,15 @@
 // would break the task graph); the host tabs of §A.4.6, open-session and
 // open-shell ({"where": "orch"|"workspace"}) on a project and on a task,
 // which open a tab in the daemon's terminal and write nothing; and the
-// inbox answers of §A.4.5, POST /messages/{id}/answer and /dismiss. The
+// inbox answers of §A.4.5, POST /messages/{id}/answer and /dismiss; and
+// the management of an exited interactive agent, POST
+// /interactive-sessions/{name}/restart (reopen its tab on the same sandbox)
+// and DELETE /interactive-sessions/{name} (`sbx rm` its sandbox and drop it
+// from the list; 409 invalid_state while its tab is open), and POST
+// /agents/{kind}/unsummon, which kills a summoned helper agent (concierge,
+// sleepy-head; or give its ACP session id), removes its sandbox and clears its
+// state (404 for none running, 409 invalid_state for an agent that cannot be
+// un-summoned). The
 // project, task and intake writes need the write scope, the inbox answers
 // the answer scope (403 without it; the bearer token has every scope).
 // Every write follows §A.4.1:

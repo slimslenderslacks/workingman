@@ -21,10 +21,11 @@ var errFakeNoKey = errors.New("exit status 1")
 
 // fakeSbx scripts the sbx commands a `:session` launch runs and records them.
 type fakeSbx struct {
-	ls      string // `sbx ls --json` output
-	secrets string // `sbx secret ls --json` output
-	resume  bool   // the transcript probe finds an existing conversation
-	cmds    [][]string
+	ls          string // `sbx ls --json` output
+	secrets     string // `sbx secret ls --json` output
+	resume      bool   // the transcript probe finds an existing conversation
+	failSecrets bool   // `sbx secret ls` fails
+	cmds        [][]string
 }
 
 func (f *fakeSbx) run(_ context.Context, name string, args ...string) ([]byte, error) {
@@ -36,6 +37,9 @@ func (f *fakeSbx) run(_ context.Context, name string, args ...string) ([]byte, e
 		}
 		return []byte(f.ls), nil
 	case len(args) >= 2 && args[0] == "secret":
+		if f.failSecrets {
+			return []byte("boom"), errors.New("exit status 1")
+		}
 		if f.secrets == "" {
 			return []byte(`{"custom_secrets":[]}`), nil
 		}
@@ -141,7 +145,7 @@ func TestLaunchInteractiveSessionFollowsSbxCreate(t *testing.T) {
 
 	wantRun := append([]string{"/bin/sbx", "run", "--name", "session-widget"}, wantEnv...)
 	wantRun = append(wantRun, "--", "--session-id", "abc")
-	if !reflect.DeepEqual(launcher.last.Command, wantRun) {
+	if !reflect.DeepEqual(innerCommand(launcher.last.Command), wantRun) {
 		t.Errorf("command = %v\nwant      %v", launcher.last.Command, wantRun)
 	}
 	if launcher.last.Workspace != "/ws/widget" {
@@ -181,7 +185,7 @@ func TestLaunchInteractiveSessionReusesAndResumes(t *testing.T) {
 	if c := fs.find("rm"); c != nil {
 		t.Errorf("reused sandbox was removed: %v", c)
 	}
-	cmd := strings.Join(launcher.last.Command, " ")
+	cmd := strings.Join(innerCommand(launcher.last.Command), " ")
 	if !strings.HasPrefix(cmd, "sbx run --name session-widget -e MCP_URL=http://host.docker.internal:3333/gateways/gw1") ||
 		!strings.HasSuffix(cmd, "-- --resume abc") {
 		t.Errorf("command = %s", cmd)
@@ -275,7 +279,7 @@ func TestLaunchInteractiveInjectsSigning(t *testing.T) {
 		"-e", "GIT_CONFIG_KEY_3=commit.gpgsign",
 		"-e", "GIT_CONFIG_VALUE_3=true",
 	)
-	if !reflect.DeepEqual(launcher.last.Command, want) {
+	if !reflect.DeepEqual(innerCommand(launcher.last.Command), want) {
 		t.Errorf("command = %v\nwant %v", launcher.last.Command, want)
 	}
 }
@@ -414,5 +418,63 @@ func TestLaunchInteractiveBanner(t *testing.T) {
 	out, err := exec.Command(want[0], append(want[1:4], "echo", "ran")...).Output()
 	if err != nil || string(out) != "careful\nnow\n\nran\n" {
 		t.Errorf("wrapped output = %q %v", out, err)
+	}
+}
+
+// A sandbox tab always exits 0 (leaving the sandbox is normal), and an
+// ExitNotice is printed after the command ends.
+func TestLaunchInteractiveCleanExit(t *testing.T) {
+	gwSrv, _ := newGatewayServer(t)
+	launcher := &fakeLauncher{}
+	fs := &fakeSbx{}
+	r := &Runner{Launcher: launcher, SbxPath: "/bin/sbx", SessionsRoot: filepath.Join(t.TempDir(), "sessions"), MCPGatewayURL: gwSrv.URL, sbxRun: fs.run}
+	if _, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
+		SandboxName: "ix-w", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-w",
+		Banner: "hi", ExitNotice: "sandbox ix-w remains: sbx rm ix-w",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := launcher.last.Command
+	if cmd[0] != "sh" || cmd[1] != "-c" || cmd[3] != "hi" || cmd[4] != "sandbox ix-w remains: sbx rm ix-w" || cmd[5] != "/bin/sbx" {
+		t.Fatalf("command = %q", cmd)
+	}
+	// Run the wrapper with a failing command in place of sbx.
+	c := exec.Command("sh", "-c", cmd[2], cmd[3], cmd[4], "sh", "-c", "exit 7")
+	c.Stdin = strings.NewReader("\n")
+	out, err := c.Output()
+	if err != nil {
+		t.Errorf("wrapper must exit 0, got %v", err)
+	}
+	if !strings.Contains(string(out), "hi\n\n") || !strings.Contains(string(out), "sbx rm ix-w") {
+		t.Errorf("output = %q", out)
+	}
+}
+
+// Without a notice a sandbox tab still exits 0 and prints nothing extra.
+func TestWithCleanExitNoNotice(t *testing.T) {
+	cmd := withCleanExit("", "", []string{"sh", "-c", "echo ran; exit 3"})
+	c := exec.Command(cmd[0], cmd[1:]...)
+	out, err := c.Output()
+	if err != nil || string(out) != "ran\n" {
+		t.Errorf("out = %q err = %v", out, err)
+	}
+}
+
+// innerCommand strips the clean-exit wrapper from a sandbox tab's command.
+func innerCommand(cmd []string) []string {
+	if len(cmd) > 5 && cmd[0] == "sh" && cmd[1] == "-c" && cmd[2] == cleanExitScript {
+		return cmd[5:]
+	}
+	return cmd
+}
+
+func TestRemoveSandboxRunsSbxRm(t *testing.T) {
+	fs := &fakeSbx{}
+	r := &Runner{SbxPath: "/bin/sbx", SessionsRoot: filepath.Join(t.TempDir(), "sessions"), sbxRun: fs.run}
+	if err := r.RemoveSandbox(context.Background(), "ix-demo"); err != nil {
+		t.Fatal(err)
+	}
+	if c := fs.find("rm"); len(c) != 4 || c[2] != "--force" || c[3] != "ix-demo" {
+		t.Errorf("rm command = %v (all: %v)", c, fs.cmds)
 	}
 }

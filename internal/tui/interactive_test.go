@@ -293,3 +293,113 @@ func TestCommandPickerModalRenders(t *testing.T) {
 		}
 	}
 }
+
+// fakeSummoner is an InteractiveLauncher that can also summon the concierge.
+type fakeSummoner struct {
+	fakeInteractive
+	calls    int
+	id       string
+	existing bool
+	err      error
+}
+
+func (f *fakeSummoner) SummonConcierge(context.Context) (string, bool, error) {
+	f.calls++
+	return f.id, f.existing, f.err
+}
+
+func runConciergeCommand(t *testing.T, m model) (model, tea.Msg) {
+	t.Helper()
+	m, cmd := runProjectCommand(t, m, "concierge")
+	if cmd == nil {
+		return m, nil
+	}
+	return m, cmd()
+}
+
+func TestConciergeCommandInPicker(t *testing.T) {
+	if projectCommands[projectCommandIndex("concierge")].key != "concierge" {
+		t.Fatal(":concierge missing from the command picker")
+	}
+}
+
+func TestConciergeUnavailableWithoutSummoner(t *testing.T) {
+	root := t.TempDir()
+	m, _ := selectProject(t, root, "alpha")
+	m.interactive = &fakeInteractive{}
+	m, msg := runConciergeCommand(t, m)
+	if msg != nil || !strings.Contains(m.statusMsg, "concierge unavailable") {
+		t.Errorf("status = %q, msg = %v", m.statusMsg, msg)
+	}
+	m.interactive = nil
+	m, _ = runConciergeCommand(t, m)
+	if !strings.Contains(m.statusMsg, "concierge unavailable") {
+		t.Errorf("nil launcher: status = %q", m.statusMsg)
+	}
+}
+
+func TestConciergeSummonFocusesACPTab(t *testing.T) {
+	root := t.TempDir()
+	m, _ := selectProject(t, root, "alpha")
+	m.projSel = "" // not tied to a work stream
+	m.acpCh = make(chan acpTabEvent)
+	f := &fakeSummoner{id: "sandbox-concierge"}
+	m.interactive = f
+	m.acp.upsert("other", "other")
+	m.acp.upsert("sandbox-concierge", "concierge")
+	m.acp.selectID("other")
+
+	m, msg := runConciergeCommand(t, m)
+	if f.calls != 1 || msg == nil {
+		t.Fatalf("calls = %d, msg = %v", f.calls, msg)
+	}
+	next, _ := m.Update(msg)
+	m = next.(model)
+	if !m.showACP {
+		t.Error("ACP view not opened")
+	}
+	if tab, ok := m.acp.selected(); !ok || tab.id != "sandbox-concierge" {
+		t.Errorf("selected = %+v, want the concierge tab", tab)
+	}
+
+	// Already running: still focuses, and says so.
+	f.existing = true
+	m.showACP = false
+	m, msg = runConciergeCommand(t, m)
+	next, _ = m.Update(msg)
+	m = next.(model)
+	if !m.showACP || !strings.Contains(m.statusMsg, "already running") {
+		t.Errorf("existing: showACP=%v status=%q", m.showACP, m.statusMsg)
+	}
+}
+
+func TestConciergeSummonSelectsTabWhenItAppears(t *testing.T) {
+	root := t.TempDir()
+	m, _ := selectProject(t, root, "alpha")
+	m.acpCh = make(chan acpTabEvent)
+	m.interactive = &fakeSummoner{id: "sandbox-concierge"}
+	m.acp.upsert("other", "other")
+	m, msg := runConciergeCommand(t, m)
+	next, _ := m.Update(msg)
+	m = next.(model)
+	if tab, _ := m.acp.selected(); tab.id != "other" {
+		t.Fatalf("selected %q before the tab exists", tab.id)
+	}
+	next, _ = m.Update(acpTabEvent{kind: acpTabAdded, id: "sandbox-concierge", title: "concierge"})
+	m = next.(model)
+	if tab, _ := m.acp.selected(); tab.id != "sandbox-concierge" || m.acpFocusID != "" {
+		t.Errorf("selected %q, pending %q", tab.id, m.acpFocusID)
+	}
+}
+
+func TestConciergeSummonErrorReported(t *testing.T) {
+	root := t.TempDir()
+	m, _ := selectProject(t, root, "alpha")
+	m.interactive = &fakeSummoner{err: errors.New("boom")}
+	m, msg := runConciergeCommand(t, m)
+	next, _ := m.Update(msg)
+	m = next.(model)
+	if !strings.Contains(m.statusMsg, "concierge: boom") || m.showACP {
+		t.Errorf("status = %q showACP = %v", m.statusMsg, m.showACP)
+	}
+}

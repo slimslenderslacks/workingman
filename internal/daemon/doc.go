@@ -122,10 +122,34 @@
 //   - channels_notify.go: wolf start and end messages on the `wolf` channel
 //     topic ([WithChannels]), with message IDs recorded so replies can find
 //     the wolf again.
+//     Every wolf creation path (daemon-driven block, TUI/GUI summon, re-summon
+//     with no live wolf) funnels through launchWolfAgent and is announced; a
+//     reused live wolf is not a new wolf and stays silent, as does a daemon
+//     with no channels. The per-work-stream rate limit only suppresses
+//     relaunches while the previous wolf's block is unresolved.
+//   - inbox_notify.go: with channels enabled, a watcher on the post-office
+//     inbox ([postoffice.Store.Watch]) that sends one concise notice (kind,
+//     sender, subject, truncated body) on the `post-office` topic for each
+//     message arriving after startup, exactly once however Watch coalesces.
+//     Operator-addressed mail is left to the post-office Dispatcher. Failures
+//     are audit-logged (channel_send_error) and never block the daemon; with
+//     no channels it is a silent no-op.
 //   - router_support.go: the read-only views the inbound-message router
 //     needs: [Daemon.WolfSessions], [Daemon.StatusSummary].
 //   - sessions.go: [Daemon.ListSessions] and [Daemon.WatchSessions], the live
 //     session feed for the TUI's sessions pane.
+//   - interactive_tracking.go: the persisted record of sandboxed agents opened
+//     in terminal tabs (`:session`, concierge `ix-` sandboxes), running or
+//     exited by their tab; [Daemon.WatchSessions] lists them after the ACP
+//     sessions, and the snapshot and GET /interactive-sessions report them.
+//   - interactive_manage.go: [Daemon.RestartInteractiveSession] (a new tab on
+//     the exited agent's existing sandbox) and [Daemon.DeleteInteractiveSession]
+//     (`sbx rm` it and drop the record), behind the TUI's `r`/`d` and the
+//     restart/delete endpoints under /interactive-sessions/{name}.
+//   - unsummon.go: [Daemon.UnsummonAgent] kills a summoned helper agent
+//     (concierge, sleepy-head): closes its ACP session, `sbx rm`s its sandbox
+//     and clears its session and harness records, behind the ACP tab view's
+//     `u` and POST /agents/{kind}/unsummon.
 //   - snapshot.go, snapshot_live.go, snapshot_text.go: the runtime-state
 //     snapshot. snapshot.go has the JSON model, the project/task collector
 //     and the offline builder; snapshot_live.go publishes it to --state-file;

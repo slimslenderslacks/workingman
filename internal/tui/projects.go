@@ -98,7 +98,7 @@ type ProjectView struct {
 	// blocked (see project.Project.BlockedReason's own contract).
 	BlockedReason string
 	// MaxParallel is the project's effective task limit
-	// (project.Project.MaxParallel): 1 unless max_parallel_tasks raises it.
+	// (project.Project.MaxParallel): 5 unless max_parallel_tasks sets it.
 	MaxParallel int
 	// Parallelism is taskgraph.ParallelismNote for the project: how many
 	// tasks may run at once and why it may be fewer, for the detail pane's

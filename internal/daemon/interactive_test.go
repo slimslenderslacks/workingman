@@ -212,7 +212,7 @@ func TestInteractiveSessionNoBannerWithoutWorktrees(t *testing.T) {
 	if _, err := d.OpenInteractiveSession(context.Background(), projectPath); err != nil {
 		t.Fatal(err)
 	}
-	if len(launcher.specs) != 1 || strings.Contains(strings.Join(launcher.specs[0].Command, " "), "printf") {
+	if len(launcher.specs) != 1 || strings.Contains(strings.Join(launcher.specs[0].Command, " "), "shared workspace of") {
 		t.Errorf("specs = %v, want one with no banner", launcher.specs)
 	}
 }
@@ -284,5 +284,14 @@ func TestOpenTaskSessionWithoutWorktree(t *testing.T) {
 	}
 	if len(launcher.specs) != 0 {
 		t.Errorf("no tab should open; got %v", launcher.specs)
+	}
+}
+
+func TestConciergeExitNotice(t *testing.T) {
+	n := conciergeExitNotice("ix-foo")
+	for _, want := range []string{"ix-foo", "still exists", "sbx rm ix-foo"} {
+		if !strings.Contains(n, want) {
+			t.Errorf("notice %q lacks %q", n, want)
+		}
 	}
 }

@@ -751,3 +751,26 @@ func TestAPIResourceETags(t *testing.T) {
 		}
 	}
 }
+
+func TestAPIInteractiveSessions(t *testing.T) {
+	f := newAPIFixture(t)
+	var l listOf[InteractiveSession]
+	f.get(t, api.Prefix+"/interactive-sessions", &l)
+	if len(l.Items) != 0 {
+		t.Fatalf("items = %+v, want none", l.Items)
+	}
+
+	// alpha-ship exists in the fixture's `sbx ls`; gone-box does not.
+	f.d.trackInteractive(runner.InteractiveSpec{Name: "session-alpha", SandboxName: "alpha-ship", Workspaces: []string{"/w/alpha"}, Cwd: "/w/alpha"},
+		InteractiveKindSession, "alpha", "", false)
+	f.d.trackInteractive(runner.InteractiveSpec{Name: "ix-gone", SandboxName: "gone-box", Workspaces: []string{"/w/x"}},
+		InteractiveKindConcierge, "", "", false)
+	f.get(t, api.Prefix+"/interactive-sessions", &l)
+	if len(l.Items) != 1 {
+		t.Fatalf("items = %+v, want just session-alpha (ix-gone's sandbox is gone)", l.Items)
+	}
+	s := l.Items[0]
+	if s.Name != "session-alpha" || s.Sandbox != "alpha-ship" || s.WorkStream != "alpha" || s.Status != SessionStatusExited || s.Cwd != "/w/alpha" {
+		t.Errorf("item = %+v", s)
+	}
+}

@@ -445,3 +445,46 @@ func TestInteractiveStyleDiffersFromAutonomous(t *testing.T) {
 			intr, sel, dim)
 	}
 }
+
+func terminalView(status string) SessionView {
+	return SessionView{
+		ID: "interactive:ix-demo", AgentName: "interactive", Project: "concierge", TabName: "ix-demo",
+		Status: status, SandboxName: "ix-demo", Harness: "default", Model: "haiku",
+		Mounts: []string{"/w/demo"}, Terminal: true,
+	}
+}
+
+func TestRenderSessionBoxShowsInteractiveTabSessionStatus(t *testing.T) {
+	for _, status := range []string{"running", "exited"} {
+		out := renderSessionBox(terminalView(status), 60, time.Now(), false)
+		for _, want := range []string{"interactive", "ix-demo", status, "demo", "haiku"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s box lacks %q:\n%s", status, want, out)
+			}
+		}
+	}
+	if sessionStatusGlyph("exited") == sessionStatusGlyph("running") {
+		t.Error("exited and running share a glyph")
+	}
+	if got := sessionDynamicLabel(terminalView("running")); got != "—" {
+		t.Errorf("dynamic label = %q, want a dash", got)
+	}
+}
+
+// A terminal-tab row carries a sandbox name but is not ACP: attaching focuses
+// its tab rather than opening an ACP tab view.
+func TestEnterOnInteractiveTabSessionFocusesTab(t *testing.T) {
+	att := &fakeAttacher{}
+	m := newModel(nil, make(<-chan []SessionView), att)
+	m.acpCh = make(<-chan acpTabEvent)
+	step, _ := m.Update(sessionsMsg{views: []SessionView{terminalView("running")}})
+	m = focusSessionsPane(t, step.(model))
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_ = runCmd(t, cmd)
+	if len(att.targets) != 1 || att.targets[0] != "ix-demo" {
+		t.Errorf("targets = %v, want [ix-demo]", att.targets)
+	}
+	if m.showACP {
+		t.Error("attach opened the ACP view")
+	}
+}

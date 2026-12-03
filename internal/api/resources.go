@@ -58,6 +58,10 @@ type Resources interface {
 	// Agents lists the daemon-owned agents (workingman, sleepy-head,
 	// step-up) and their state.
 	Agents(ctx context.Context) ([]any, error)
+	// InteractiveSessions lists the agents the daemon opened in terminal
+	// tabs (`:session`, concierge sandboxes), running or exited, oldest
+	// first.
+	InteractiveSessions(ctx context.Context) ([]any, error)
 }
 
 // Hidden filter values for [ProjectQuery.Hidden].

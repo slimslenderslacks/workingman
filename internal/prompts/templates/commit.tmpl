@@ -212,3 +212,5 @@ by the daemon. Valid: `ready`, `running`, `success`, `failed`,
 `blocked`, `committed`. For *your* exit: use `committed` on success{{if .PushBranch}}, or
 `blocked` (with a `blocked_reason`) only if a required push was rejected{{end}}. Do not
 invent values like `done` or `merged`.{{end}}
+
+{{template "escalation" .}}

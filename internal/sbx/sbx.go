@@ -72,3 +72,9 @@ func Alive(ctx context.Context, name string) (bool, error) {
 	}
 	return false, nil
 }
+
+// Remove runs `sbx rm --force name`, retried and serialized like the other
+// Client calls. sbx prints no document for it, so any output is accepted.
+func (q Client) Remove(ctx context.Context, name string) error {
+	return q.Call(ctx, func([]byte) error { return nil }, "rm", "--force", name)
+}

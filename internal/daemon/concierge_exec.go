@@ -1,0 +1,542 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
+	"gopkg.in/yaml.v3"
+
+	"github.com/slimslenderslacks/work/internal/audit"
+	"github.com/slimslenderslacks/work/internal/runner"
+	"github.com/slimslenderslacks/work/internal/sbx"
+	"github.com/slimslenderslacks/work/internal/task"
+	"github.com/slimslenderslacks/work/internal/terminal"
+)
+
+// Concierge executor (docs/concierge.md §6). Like the Step-Up executor it
+// takes one request at a time from requests/, enforces every limit itself and
+// writes results/<id>.yaml: first "pending", then the final status. The
+// request file is removed once its result is written.
+
+// ConciergeRequestVersion is the request format version.
+const ConciergeRequestVersion = 1
+
+const opLaunchInteractiveSandbox = "launch_interactive_sandbox"
+
+// Result statuses.
+const (
+	conciergePending     = "pending"
+	conciergeOpened      = "opened"
+	conciergeAlreadyOpen = "already_open"
+	conciergeRejected    = "rejected"
+	conciergeFailed      = "failed"
+)
+
+const (
+	conciergeMaxRequest   = 64 << 10
+	conciergeMaxReason    = 500
+	conciergeMaxOutput    = 16 << 10
+	defaultConciergePoll  = 2 * time.Second
+	defaultConciergeLimit = 6
+	conciergeRateWindow   = time.Hour
+)
+
+var conciergeID = regexp.MustCompile(`^req_[A-Za-z0-9_-]{1,64}$`)
+
+// conciergeRequest is requests/<id>.yaml.
+type conciergeRequest struct {
+	Version int    `yaml:"version"`
+	ID      string `yaml:"id"`
+	Op      string `yaml:"op"`
+	Spec    struct {
+		Name        string   `yaml:"name"`
+		Harness     string   `yaml:"harness"`
+		Model       string   `yaml:"model"`
+		StaticMCPs  []string `yaml:"static_mcps"`
+		DynamicMCPs *bool    `yaml:"dynamic_mcps"`
+		Workspaces  []string `yaml:"workspaces"`
+		Cwd         string   `yaml:"cwd"`
+		Replace     bool     `yaml:"replace"`
+	} `yaml:"spec"`
+	Reason string `yaml:"reason"`
+}
+
+// conciergeResult is results/<id>.yaml.
+type conciergeResult struct {
+	ID       string    `yaml:"id"`
+	Status   string    `yaml:"status"`
+	Detail   string    `yaml:"detail"`
+	Sandbox  string    `yaml:"sandbox,omitempty"`
+	Tab      string    `yaml:"tab,omitempty"`
+	Warnings []string  `yaml:"warnings"`
+	At       time.Time `yaml:"at"`
+}
+
+type conciergeExecutor struct {
+	d        *Daemon
+	cfg      ConciergeConfig
+	dir      string
+	home     string
+	protect  []string // subtrees (and their ancestors) no workspace may touch
+	now      func() time.Time
+	log      *audit.Logger
+	mu       sync.Mutex // one launch at a time: two would both run `sbx create`
+	launches []time.Time
+	lastHash [32]byte
+}
+
+func (e *conciergeExecutor) requests() string { return filepath.Join(e.dir, ConciergeRequestsDir) }
+func (e *conciergeExecutor) results() string  { return filepath.Join(e.dir, ConciergeResultsDir) }
+func (e *conciergeExecutor) info() string     { return filepath.Join(e.dir, ConciergeInfoDir) }
+
+func (d *Daemon) newConciergeExecutor() (*conciergeExecutor, error) {
+	c := d.concierge
+	home := c.cfg.Home
+	if home == "" {
+		var err error
+		if home, err = os.UserHomeDir(); err != nil {
+			return nil, err
+		}
+	}
+	now := c.cfg.Now
+	if now == nil {
+		now = d.clock
+	}
+	protect := []string{filepath.Join(home, ".ssh"), filepath.Join(home, ".config"), filepath.Join(home, ".workingman"), c.dir}
+	if root, err := d.runner.ResolveSessionsRoot(); err == nil {
+		protect = append(protect, root)
+	}
+	return &conciergeExecutor{d: d, cfg: c.cfg, dir: c.dir, home: home, protect: protect, now: now, log: d.audit}, nil
+}
+
+// loop serves requests/ until ctx is done.
+func (e *conciergeExecutor) loop(ctx context.Context) {
+	poll := e.cfg.ExecPoll
+	if poll <= 0 {
+		poll = defaultConciergePoll
+	}
+	for _, dir := range []string{e.requests(), e.results(), e.info()} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			e.log.Log("concierge_exec_error", "err", err.Error())
+		}
+	}
+	// The agent writes requests; nothing else may pre-empt the result dir.
+	_ = os.Chmod(e.requests(), 0o777)
+	var events <-chan fsnotify.Event
+	if w, err := fsnotify.NewWatcher(); err == nil {
+		defer w.Close()
+		if err := w.Add(e.requests()); err == nil {
+			events = w.Events
+		}
+		// The summon marker lands in the concierge dir itself.
+		_ = w.Add(e.dir)
+	}
+	tick := time.NewTicker(poll)
+	defer tick.Stop()
+	for {
+		e.consumeSummon(ctx)
+		e.refreshChoices(ctx)
+		e.drain(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-events:
+		case <-tick.C:
+		}
+	}
+}
+
+func (e *conciergeExecutor) drain(ctx context.Context) {
+	entries, err := os.ReadDir(e.requests())
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			e.log.Log("concierge_exec_error", "err", err.Error())
+		}
+		return
+	}
+	for _, ent := range entries {
+		name := ent.Name()
+		if ctx.Err() != nil || ent.IsDir() || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".yaml") {
+			continue
+		}
+		e.handle(ctx, name)
+	}
+}
+
+// handle processes requests/<name> to its result and removes it.
+func (e *conciergeExecutor) handle(ctx context.Context, name string) {
+	path := filepath.Join(e.requests(), name)
+	id := strings.TrimSuffix(name, ".yaml")
+	if !conciergeID.MatchString(id) {
+		e.log.Log("concierge_rejected", "file", name, "error", "request file name is not req_<id>.yaml")
+		_ = os.Remove(path)
+		return
+	}
+	resultPath := filepath.Join(e.results(), id+".yaml")
+	if _, err := os.Stat(resultPath); err == nil {
+		e.log.Log("concierge_rejected", "id", id, "error", "duplicate request id")
+		_ = os.Remove(path)
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	res := e.process(ctx, id, path, resultPath)
+	res.At = e.now().UTC()
+	if res.Warnings == nil {
+		res.Warnings = []string{}
+	}
+	if err := writeYAMLAtomic(resultPath, res); err != nil {
+		// Leave the request: it is retried on the next pass.
+		e.log.Log("concierge_exec_error", "id", id, "err", err.Error())
+		return
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		e.log.Log("concierge_exec_error", "id", id, "err", err.Error())
+	}
+}
+
+func reject(id, format string, args ...any) conciergeResult {
+	return conciergeResult{ID: id, Status: conciergeRejected, Detail: fmt.Sprintf(format, args...)}
+}
+
+// process checks one request and, if it passes, launches the sandbox.
+func (e *conciergeExecutor) process(ctx context.Context, id, path, resultPath string) conciergeResult {
+	if _, err := os.Stat(filepath.Join(e.dir, conciergeKillFile)); err == nil {
+		e.log.Log("concierge_rejected", "id", id, "error", "disabled")
+		return reject(id, "the concierge is disabled (kill file present)")
+	}
+	data, err := readCapped(path, conciergeMaxRequest)
+	if err != nil {
+		return reject(id, "read request: %v", err)
+	}
+	req, err := parseConciergeRequest(data, id)
+	if err != nil {
+		e.log.Log("concierge_rejected", "id", id, "error", err.Error())
+		return reject(id, "%v", err)
+	}
+	raw, _ := yamlToJSON(data)
+	e.log.Log("concierge_request", "id", id, "request", string(raw))
+
+	sreq := ConciergeSandboxRequest{
+		Name: req.Spec.Name, Harness: req.Spec.Harness, Model: req.Spec.Model,
+		StaticMCPs: req.Spec.StaticMCPs, DynamicMCPs: req.Spec.DynamicMCPs,
+		Workspaces: req.Spec.Workspaces, Cwd: req.Spec.Cwd, Replace: req.Spec.Replace,
+	}
+	if e.d.runner == nil || e.d.runner.Launcher == nil {
+		return conciergeResult{ID: id, Status: conciergeFailed, Detail: "terminal tabs need a runner"}
+	}
+	norm, err := e.d.validateConciergeRequest(sreq)
+	if err != nil {
+		e.log.Log("concierge_rejected", "id", id, "error", err.Error())
+		return reject(id, "%v", err)
+	}
+	for i, w := range norm.Workspaces {
+		real, err := e.checkWorkspace(w)
+		if err != nil {
+			e.log.Log("concierge_rejected", "id", id, "error", err.Error())
+			return reject(id, "%v", err)
+		}
+		if norm.Cwd == w {
+			norm.Cwd = real
+		}
+		norm.Workspaces[i] = real
+	}
+	var warnings []string
+	if norm.DynamicMCPs != nil && *norm.DynamicMCPs && e.d.runner.MCPGatewayStatic {
+		off := false
+		norm.DynamicMCPs = &off
+		warnings = append(warnings, "dynamic MCPs are disabled on this daemon; the sandbox has static MCPs only")
+	}
+	if err := e.takeRate(); err != nil {
+		e.log.Log("concierge_rejected", "id", id, "error", err.Error())
+		return reject(id, "%v", err)
+	}
+
+	name := conciergeSandboxPrefix + norm.Name
+	_ = writeYAMLAtomic(resultPath, conciergeResult{ID: id, Status: conciergePending,
+		Detail:  "launching " + name + "; the first launch can pull an image and wait for the MCP gateway",
+		Sandbox: name, Warnings: []string{}, At: e.now().UTC()})
+	e.log.Log("concierge_pending", "id", id, "sandbox", name)
+
+	target, err := e.d.OpenConciergeSandbox(ctx, norm)
+	res := conciergeResult{ID: id, Sandbox: name, Tab: target, Warnings: warnings}
+	var already *terminal.AlreadyOpenError
+	var conflict *runner.SandboxConflictError
+	switch {
+	case errors.As(err, &already):
+		res.Status, res.Detail, res.Tab = conciergeAlreadyOpen, "tab "+name+" was already open and was focused", name
+		e.log.Log("concierge_already_open", "id", id, "sandbox", name)
+	case errors.As(err, &conflict):
+		res.Status = conciergeRejected
+		res.Detail = fmt.Sprintf("sandbox %s exists with different mounts; nothing was removed. existing: %v; requested: %v. Pick another name, or resend with replace: true after the user agrees to lose the sandbox's conversation history", name, conflict.Existing, conflict.Wanted)
+		e.log.Log("concierge_rejected", "id", id, "error", res.Detail)
+	case err != nil:
+		res.Status, res.Detail, res.Tab = conciergeFailed, capString(err.Error()), ""
+		e.log.Log("concierge_failed", "id", id, "error", err.Error())
+	default:
+		res.Status, res.Detail = conciergeOpened, "opened tab "+name
+		e.log.Log("concierge_opened", "id", id, "sandbox", name, "target", target)
+	}
+	return res
+}
+
+func capString(s string) string {
+	if len(s) > conciergeMaxOutput {
+		return s[:conciergeMaxOutput]
+	}
+	return s
+}
+
+// parseConciergeRequest decodes a request strictly (unknown fields rejected).
+func parseConciergeRequest(data []byte, fileID string) (conciergeRequest, error) {
+	var req conciergeRequest
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&req); err != nil {
+		return req, fmt.Errorf("invalid request: %v", err)
+	}
+	if req.Version != ConciergeRequestVersion {
+		return req, fmt.Errorf("unsupported version %d (want %d)", req.Version, ConciergeRequestVersion)
+	}
+	if req.ID != fileID {
+		return req, fmt.Errorf("id %q does not match the file name %q", req.ID, fileID)
+	}
+	if req.Op != opLaunchInteractiveSandbox {
+		return req, fmt.Errorf("unknown op %q (allowed: %s)", req.Op, opLaunchInteractiveSandbox)
+	}
+	if len(req.Reason) > conciergeMaxReason {
+		req.Reason = req.Reason[:conciergeMaxReason]
+	}
+	return req, nil
+}
+
+// checkWorkspace resolves symlinks and requires dir to be inside an allowed
+// root and clear of the protected subtrees. It returns the resolved path.
+func (e *conciergeExecutor) checkWorkspace(dir string) (string, error) {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", fmt.Errorf("workspace %s: %v", dir, err)
+	}
+	if pathWithin(e.home, real) {
+		return "", fmt.Errorf("workspace %s is or contains the home directory", dir)
+	}
+	for _, p := range e.protect {
+		if pathWithin(real, p) || pathWithin(p, real) {
+			return "", fmt.Errorf("workspace %s overlaps protected path %s", dir, p)
+		}
+	}
+	roots := append([]string{}, e.cfg.DirRoots...)
+	roots = append(roots, e.d.roots...)
+	for _, r := range roots {
+		rr, err := filepath.EvalSymlinks(r)
+		if err != nil {
+			continue
+		}
+		if pathWithin(real, rr) {
+			return real, nil
+		}
+	}
+	return "", fmt.Errorf("workspace %s is not inside an allowed directory root", dir)
+}
+
+// takeRate records one launch, or fails when the hourly limit is reached.
+func (e *conciergeExecutor) takeRate() error {
+	limit := e.cfg.MaxPerHour
+	if limit <= 0 {
+		limit = defaultConciergeLimit
+	}
+	now := e.now()
+	kept := e.launches[:0]
+	for _, t := range e.launches {
+		if now.Sub(t) < conciergeRateWindow {
+			kept = append(kept, t)
+		}
+	}
+	e.launches = kept
+	if len(kept) >= limit {
+		return fmt.Errorf("rate limit: at most %d launches per hour", limit)
+	}
+	e.launches = append(e.launches, now)
+	return nil
+}
+
+// --- choices.json (§5.1) ---
+
+type conciergeChoices struct {
+	Version     int       `json:"version"`
+	GeneratedAt time.Time `json:"generated_at"`
+	Harnesses   []struct {
+		Name        string `json:"name"`
+		Default     bool   `json:"default"`
+		Kit         string `json:"kit,omitempty"`
+		Image       string `json:"image,omitempty"`
+		Description string `json:"description"`
+	} `json:"harnesses"`
+	Models struct {
+		Default  string               `json:"default"`
+		Options  []conciergeModelInfo `json:"options"`
+		FreeForm bool                 `json:"free_form"`
+	} `json:"models"`
+	MCP struct {
+		GatewayConfigured bool     `json:"gateway_configured"`
+		DefaultStatic     []string `json:"default_static"`
+		SessionStatic     []string `json:"session_static"`
+		DynamicDefault    bool     `json:"dynamic_default"`
+		DynamicAllowed    bool     `json:"dynamic_allowed"`
+		KnownServers      []string `json:"known_servers"`
+	} `json:"mcp"`
+	Directories struct {
+		Roots      []string           `json:"roots"`
+		Candidates []conciergeDirInfo `json:"candidates"`
+	} `json:"directories"`
+	Limits struct {
+		MaxWorkspaces int `json:"max_workspaces"`
+		NameMax       int `json:"name_max"`
+	} `json:"limits"`
+}
+
+type conciergeModelInfo struct {
+	Name       string `json:"name"`
+	ResolvesTo string `json:"resolves_to"`
+}
+
+type conciergeDirInfo struct {
+	Path   string `json:"path"`
+	Kind   string `json:"kind"`
+	Source string `json:"source"`
+}
+
+const conciergeMaxCandidates = 200
+
+// Choices describes what a concierge sandbox can be built from.
+func (d *Daemon) Choices() conciergeChoices {
+	var c conciergeChoices
+	c.Version = 1
+	c.GeneratedAt = time.Now().UTC()
+	r := d.runner
+	if r != nil {
+		h, ok := r.DefaultHarness()
+		if ok {
+			c.Harnesses = append(c.Harnesses, struct {
+				Name        string `json:"name"`
+				Default     bool   `json:"default"`
+				Kit         string `json:"kit,omitempty"`
+				Image       string `json:"image,omitempty"`
+				Description string `json:"description"`
+			}{h.Name, true, h.Kit, h.Image, "claude code in the acp-kit sandbox image"})
+		}
+		c.MCP.GatewayConfigured = true
+		c.MCP.DefaultStatic = nonNil(r.MCPGatewayServers)
+		c.MCP.SessionStatic = nonNil(r.SessionMCPServers)
+		c.MCP.DynamicDefault = !r.MCPGatewayStatic
+		c.MCP.DynamicAllowed = !r.MCPGatewayStatic
+		c.MCP.KnownServers = nonNil(append(append([]string{}, r.MCPGatewayServers...), r.SessionMCPServers...))
+	}
+	c.Models.Default = task.ModelDefault
+	c.Models.FreeForm = true
+	c.Models.Options = []conciergeModelInfo{{Name: task.ModelDefault, ResolvesTo: "claude's own default"}}
+	for _, kv := range sbx.ClaudeEnv {
+		k, v, _ := strings.Cut(kv, "=")
+		if alias, ok := strings.CutPrefix(k, "ANTHROPIC_DEFAULT_"); ok && strings.HasSuffix(alias, "_MODEL") {
+			alias = strings.ToLower(strings.TrimSuffix(alias, "_MODEL"))
+			c.Models.Options = append(c.Models.Options, conciergeModelInfo{Name: alias, ResolvesTo: v})
+		}
+	}
+	c.Limits.MaxWorkspaces = conciergeMaxWorkspaces
+	c.Limits.NameMax = 41
+	c.Directories.Roots = []string{}
+	c.Directories.Candidates = []conciergeDirInfo{}
+	if d.concierge != nil {
+		for _, root := range d.concierge.cfg.DirRoots {
+			c.Directories.Roots = append(c.Directories.Roots, root)
+			c.Directories.Candidates = append(c.Directories.Candidates, gitChildren(root)...)
+		}
+	}
+	return c
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// gitChildren lists the immediate children of root that contain .git, in
+// name order and capped.
+func gitChildren(root string) []conciergeDirInfo {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	var out []conciergeDirInfo
+	for _, ent := range entries {
+		if len(out) >= conciergeMaxCandidates {
+			break
+		}
+		p := filepath.Join(root, ent.Name())
+		if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(p, ".git")); err == nil {
+			out = append(out, conciergeDirInfo{Path: p, Kind: "git", Source: "root"})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+// refreshChoices rewrites info/choices.json atomically when its content
+// (ignoring the timestamp) changed.
+func (e *conciergeExecutor) refreshChoices(ctx context.Context) {
+	c := e.d.Choices()
+	c.GeneratedAt = time.Time{}
+	probe, err := json.Marshal(c)
+	if err != nil {
+		return
+	}
+	sum := sha256.Sum256(probe)
+	if sum == e.lastHash {
+		return
+	}
+	c.GeneratedAt = e.now().UTC()
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(e.info(), 0o755); err != nil {
+		e.log.Log("concierge_exec_error", "err", err.Error())
+		return
+	}
+	path := filepath.Join(e.info(), conciergeChoicesFile)
+	tmp, err := os.CreateTemp(e.info(), ".choices.*")
+	if err != nil {
+		e.log.Log("concierge_exec_error", "err", err.Error())
+		return
+	}
+	defer os.Remove(tmp.Name())
+	_, werr := tmp.Write(data)
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil {
+		return
+	}
+	_ = os.Chmod(tmp.Name(), 0o644)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		e.log.Log("concierge_exec_error", "err", err.Error())
+		return
+	}
+	e.lastHash = sum
+}

@@ -38,9 +38,18 @@ func (g *Ghostty) OpenTab(ctx context.Context, tab Tab) (string, error) {
 		return "", err
 	}
 	out, err := run(ctx, g.Run, name, args...)
+	if err != nil && g.goos() == "darwin" {
+		// The tab-in-front-window route failed (e.g. -1708 when Ghostty has
+		// no usable front window); a window of its own needs none.
+		first := err
+		out, err = run(ctx, g.Run, name, "-e", ghosttyScript(tab, true))
+		if err != nil {
+			err = fmt.Errorf("%v; retry in a new window: %v", oneLine(first), oneLine(err))
+		}
+	}
 	if err != nil {
 		// osascript errors are multi-line; keep the TUI status line readable.
-		return "", fmt.Errorf("ghostty: open tab %q: %s", tab.Title, strings.Join(strings.Fields(err.Error()), " "))
+		return "", fmt.Errorf("ghostty: open tab %q: %s%s", tab.Title, oneLine(err), g.openHint())
 	}
 	if g.goos() == "darwin" {
 		return strings.TrimSpace(string(out)), nil
@@ -74,6 +83,16 @@ func (g *Ghostty) openCommand(tab Tab) (string, []string, error) {
 	return bin, args, nil
 }
 
+func oneLine(err error) string { return strings.Join(strings.Fields(err.Error()), " ") }
+
+// openHint says what to check when opening a tab failed.
+func (g *Ghostty) openHint() string {
+	if g.goos() == "darwin" {
+		return ". Check that Ghostty is installed and running, and that this process may control it (System Settings > Privacy & Security > Automation); starting Ghostty and retrying, or setting another terminal in the settings file, may help"
+	}
+	return ". Check that Ghostty is running (GTK build) so `ghostty +new-tab` can reach it; starting Ghostty and retrying may help"
+}
+
 func (g *Ghostty) osascript() string {
 	if g.Osascript != "" {
 		return g.Osascript
@@ -86,7 +105,11 @@ func (g *Ghostty) osascript() string {
 // command is a shell command line (Ghostty runs it through the user's shell),
 // hence the shellJoin. The title is set as a name override so the program
 // running in the tab can't retitle it with an escape sequence.
-func ghosttyOpenScript(tab Tab) string {
+func ghosttyOpenScript(tab Tab) string { return ghosttyScript(tab, false) }
+
+// ghosttyScript builds the open script; newWindow always opens a window of its
+// own instead of adding a tab to the front window.
+func ghosttyScript(tab Tab, newWindow bool) string {
 	var b strings.Builder
 	b.WriteString("tell application \"Ghostty\"\n")
 	b.WriteString("\tset cfg to new surface configuration\n")
@@ -96,11 +119,16 @@ func ghosttyOpenScript(tab Tab) string {
 	fmt.Fprintf(&b, "\tset command of cfg to %s\n", appleScriptString(shellJoin(tab.Command)))
 	// With no window open there is nothing to add a tab to, so the first
 	// "tab" is the new window's own.
-	b.WriteString("\tif (count of windows) is 0 then\n")
+	if newWindow {
+		b.WriteString("\tif true then\n")
+	} else {
+		b.WriteString("\tif (count of windows) is 0 then\n")
+	}
 	b.WriteString("\t\tset w to new window with configuration cfg\n")
 	b.WriteString("\t\tset t to selected tab of w\n")
 	b.WriteString("\telse\n")
-	b.WriteString("\t\tset t to new tab with configuration cfg\n")
+	// `new tab` needs its window named: bare, it can fail with -1708.
+	b.WriteString("\t\tset t to new tab in front window with configuration cfg\n")
 	b.WriteString("\tend if\n")
 	if tab.Title != "" {
 		fmt.Fprintf(&b, "\tset name override of t to %s\n", appleScriptString(tab.Title))

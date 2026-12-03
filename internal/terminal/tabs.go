@@ -350,3 +350,18 @@ func pidAlive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
+
+// IsOpen reports whether the named session's tab is open: its command's pid is
+// alive, or the terminal accepted the tab moments ago. Like Open it clears a
+// stale record. It is how the daemon tells a running interactive session from
+// one that has exited.
+func (l *TabLauncher) IsOpen(name string) bool {
+	dir, err := l.stateDir()
+	if err != nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, ok := l.live(dir, name)
+	return ok
+}

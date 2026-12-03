@@ -134,3 +134,24 @@ func TestDefaultLockPath(t *testing.T) {
 		t.Errorf("LockPath = %q, want %q", got, want)
 	}
 }
+
+// Remove runs `sbx rm --force <name>` and accepts any output.
+func TestClientRemove(t *testing.T) {
+	var got [][]string
+	q := Client{Attempts: 1, Run: func(_ context.Context, name string, args ...string) ([]byte, []byte, error) {
+		got = append(got, append([]string{name}, args...))
+		return []byte("removed\n"), nil, nil
+	}}
+	if err := q.Remove(context.Background(), "ix-demo"); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || strings.Join(got[0], " ") != "sbx rm --force ix-demo" {
+		t.Errorf("calls = %v", got)
+	}
+	q.Run = func(context.Context, string, ...string) ([]byte, []byte, error) {
+		return nil, []byte("no such sandbox"), errors.New("exit status 1")
+	}
+	if err := q.Remove(context.Background(), "ix-demo"); err == nil || !strings.Contains(err.Error(), "no such sandbox") {
+		t.Errorf("err = %v, want the sbx failure", err)
+	}
+}

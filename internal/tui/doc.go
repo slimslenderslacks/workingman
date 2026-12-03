@@ -17,7 +17,9 @@
 //
 //   - Sessions (left, toggled by "tl") — live agent sessions from the
 //     daemon's feed. Enter or a click attaches: an ACP session opens its tab
-//     in the ACP view, any other session focuses its terminal tab.
+//     in the ACP view, any other session focuses its terminal tab. Agents opened
+//     in terminal tabs (`:session`, concierge sandboxes) are listed too, as
+//     "interactive" rows marked running or exited.
 //   - Work streams and Tasks (center) — the project gallery as a grid of
 //     cards (border colour shows archive-ready, live cron, PR watch, load
 //     errors; hidden streams appear only with "tp"), and the selected
@@ -62,6 +64,14 @@
 //     sibling <root>.backup directory as <name>-<YYYYMMDD-HHMMSS>) is control.Archive.
 //   - interactive.go — :session, :orch and :workspace through [InteractiveLauncher];
 //     from the Tasks pane, :session and :workspace open the selected task's worktree.
+//     Also :concierge, through [ConciergeSummoner]: it summons (or focuses) the
+//     sandbox-concierge ACP tab and works from every pane.
+//   - interactive_manage.go — `r` (restart) and `d` (delete, behind a y/n
+//     confirm modal) on an exited interactive agent of the agents pane, through
+//     [InteractiveManager].
+//   - unsummon.go — `u` in the ACP tab view (then y/n) un-summons the selected
+//     tab's helper agent (concierge, sleepy-head) through [AgentUnsummoner]:
+//     kills it, removes its sandbox and closes the tab.
 //   - tab_attach.go — attaching to non-ACP sessions through [TabFocuser].
 //   - acpwatch.go — [WatchACPSessions]: discovers ACP sessions on disk,
 //     dials their sockets, sends the opening prompt and streams events.
@@ -122,6 +132,11 @@
 //   - [InteractiveLauncher] — interface for :session, :orch and :workspace; implemented in
 //     cmd/orch over the daemon's OpenInteractiveSession/OpenTaskSession/OpenOrchDirTab/
 //     OpenWorkspaceDirTab/OpenTaskWorktreeDirTab.
+//   - [InteractiveManager] — interface for restarting and deleting an exited
+//     interactive agent; implemented in cmd/orch over the daemon's
+//     RestartInteractiveSession/DeleteInteractiveSession.
+//   - [AgentUnsummoner] — interface for un-summoning a helper agent from its
+//     ACP tab; implemented in cmd/orch over the daemon's UnsummonAgent.
 //   - [TabFocuser] — interface to focus a session's terminal tab; implemented
 //     by terminal.TabLauncher, shared with the daemon by cmd/orch.
 //   - [InboxStore] and [InboxItem] — the store interface the inbox reads and

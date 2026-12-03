@@ -644,7 +644,7 @@ to publish the commit-only fix commits a batch of review-agent tasks
 integrated — so a ready push task with its dependencies committed joins that
 queue directly and runs on the **commit agent** in push mode, skipping the
 task-agent phase. Then `Graph.Runnable` admits ready tasks, in name order, up
-to the project's `max_parallel_tasks` (default 1) minus the tasks in flight
+to the project's `max_parallel_tasks` (default 5) minus the tasks in flight
 (`running` or `success`), within the daemon's global `--max-parallel-tasks`,
 and never two whose independence hints overlap (a task with no hints overlaps
 everything). Each goes to `launchTaskAgent`, which starts a task agent in the

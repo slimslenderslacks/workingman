@@ -958,6 +958,12 @@ func (m model) renderACPView() string {
 		hintText = "x: dismiss  •  " + hintText
 		hint = hintStyle.Render(truncate(hintText, width))
 	}
+	if _, _, why := m.unsummonTarget(); why == "" {
+		if _, ok := m.interactive.(AgentUnsummoner); ok {
+			hintText = "u: un-summon  •  " + hintText
+			hint = hintStyle.Render(truncate(hintText, width))
+		}
+	}
 	// A conversational tab gets one extra row for its message line (and a hint
 	// that says how to use it); acpBodySize shrinks the body by the same row so
 	// the composed view's height is unchanged.
@@ -1000,6 +1006,9 @@ func (m model) renderACPView() string {
 		// No message line on this tab: an error (e.g. a refused `x`) takes the
 		// hint's row so the view's height doesn't change.
 		hint = statusErrStyle.Render(truncate(m.acpInputErr, width))
+	}
+	if m.unsummonID != "" {
+		hint = statusErrStyle.Render(truncate(m.unsummonPrompt(), width))
 	}
 	parts = append(parts, hint)
 	view := lipgloss.JoinVertical(lipgloss.Left, parts...)

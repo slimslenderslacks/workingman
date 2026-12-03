@@ -118,7 +118,8 @@ type Data struct {
 	// tooling — sbx, the other agents' sandboxes, osascript — so its template
 	// drops the host-only advice and tells it so. For the SleepyHeadAgent it
 	// means the same (an ACP sandbox rather than a host terminal tab): the
-	// conversation may reach it from a messaging channel as well as the TUI.
+	// conversation may reach it from a messaging channel as well as the TUI. The
+	// ConciergeAgent is always sandboxed.
 	Sandboxed bool
 
 	// The fields below are for the WorkingmanAgent: the orch state it observes.
@@ -140,6 +141,14 @@ type Data struct {
 	// may read. It also reads SnapshotFile, AuditLog and SessionsRoot, like the
 	// workingman agent, but has no Roots.
 	StepUpDir string
+
+	// The fields below are for the ConciergeAgent. ConciergeDir is the daemon's
+	// concierge directory (docs/concierge.md §4.3): requests/ is mounted
+	// read-write, results/ and info/ (choices.json) read-only. ConciergeRoots
+	// are the host directories mounted read-only so it can look at candidate
+	// repos; the daemon only accepts workspaces under them.
+	ConciergeDir   string
+	ConciergeRoots []string
 
 	// The fields below are for the SleepyHeadAgent.
 	BehindProjects []BehindProject // cron projects that missed ticks, in the order to report them

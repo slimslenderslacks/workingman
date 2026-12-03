@@ -103,8 +103,8 @@ func TestSandboxedLaunchGetsMCPGateway(t *testing.T) {
 		}
 	}
 
-	if len(gw.created) != 1 || len(gw.created[0]) != 1 || gw.created[0][0] != "gmail" {
-		t.Fatalf("POST /gateways calls = %v, want exactly one for [gmail]", gw.created)
+	if len(gw.created) != 1 || len(gw.created[0]) != 2 || gw.created[0][0] != "gmail" || gw.created[0][1] != "post-office" {
+		t.Fatalf("POST /gateways calls = %v, want exactly one for [gmail post-office]", gw.created)
 	}
 	port := gw.srv.URL[strings.LastIndex(gw.srv.URL, ":")+1:]
 	rules, err := specs[0].MCPGateway.PolicyRules()

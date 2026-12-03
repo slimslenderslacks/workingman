@@ -297,8 +297,8 @@ func TestACPLaunchTaskAgentForwardsStaticMCPs(t *testing.T) {
 	if got := argValues(cmd, "--static-mcp"); len(got) != 0 {
 		t.Errorf("--static-mcp = %v, want none (MCP traffic goes through the gateway)", got)
 	}
-	if got := argValues(cmd, "--mcp-server"); !reflect.DeepEqual(got, []string{"github", "web-search"}) {
-		t.Errorf("--mcp-server = %v, want [github web-search] (the task's static_mcps)", got)
+	if got := argValues(cmd, "--mcp-server"); !reflect.DeepEqual(got, []string{"github", "web-search", "post-office"}) {
+		t.Errorf("--mcp-server = %v, want [github web-search post-office] (static_mcps + post-office)", got)
 	}
 	if got := argValues(cmd, "--mcp-gateway-url"); !reflect.DeepEqual(got, []string{"http://localhost:3333"}) {
 		t.Errorf("--mcp-gateway-url = %v", got)
@@ -355,8 +355,8 @@ func TestACPLaunchMCPGatewayDefaultsAndDisabled(t *testing.T) {
 		defaults    []string
 		wantServers []string
 	}{
-		{name: "defaults", url: "http://localhost:3333", defaults: []string{"gmail", "linear"}, wantServers: []string{"gmail", "linear"}},
-		{name: "no-servers", url: "http://localhost:3333"},
+		{name: "defaults", url: "http://localhost:3333", defaults: []string{"gmail", "linear"}, wantServers: []string{"gmail", "linear", "post-office"}},
+		{name: "no-servers", url: "http://localhost:3333", wantServers: []string{"post-office"}},
 		{name: "disabled", defaults: []string{"gmail"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

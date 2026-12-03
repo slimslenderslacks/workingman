@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/task"
 )
 
@@ -303,7 +304,7 @@ func ExclusiveReason(t *task.Task) string {
 
 // ParallelismNote explains, for display, how many of a project's tasks may run
 // at once and why it may be fewer: configured is the raw max_parallel_tasks
-// (below 1 means the default, 1). Above 1 it counts the unfinished tasks
+// (below 1 means project.DefaultMaxParallel). Above 1 it counts the unfinished tasks
 // ExclusiveReason holds to running alone, so a reader can see why tasks with
 // no dependencies between them still run one at a time. It changes nothing
 // about scheduling.
@@ -324,13 +325,13 @@ func ParallelismNote(configured int, tasks []*task.Task) string {
 // ParallelismNoteCounts is ParallelismNote over counts already taken: pending
 // unfinished tasks, exclusive of them held to running alone.
 func ParallelismNoteCounts(configured, pending, exclusive int) string {
-	if configured < 1 {
-		return "max_parallel_tasks=1 (default): tasks run one at a time"
-	}
 	if configured == 1 {
 		return "max_parallel_tasks=1: tasks run one at a time"
 	}
 	note := fmt.Sprintf("max_parallel_tasks=%d", configured)
+	if configured < 1 {
+		note = fmt.Sprintf("max_parallel_tasks=%d (default)", project.DefaultMaxParallel)
+	}
 	switch {
 	case pending > 1 && exclusive == pending:
 		note += ": every pending task is exclusive (no usable touches/areas hints), so they run one at a time"

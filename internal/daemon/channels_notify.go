@@ -40,6 +40,10 @@ type channelNotify struct {
 	sendTimeout time.Duration
 	now         func() time.Time
 
+	// Inbox watcher (inbox_notify.go); zero values mean the defaults. Test seams.
+	inboxDir  string
+	inboxPoll time.Duration
+
 	mu        sync.Mutex
 	lastStart map[string]time.Time // work-stream (project path) → last wolf-start send
 	inflight  sync.WaitGroup
@@ -123,7 +127,9 @@ func workStreamName(projectPath string) string {
 // that has just started. It never blocks the caller: the send runs on its own
 // goroutine under a timeout, failures are audit-logged (channel_send_error),
 // and a work stream that was announced within the rate-limit interval is
-// skipped (wolf_start_suppressed).
+// skipped (wolf_start_suppressed) — but only while the previous wolf's block
+// is unresolved: once a wolf ends with the project out of `blocked`, the next
+// wolf is announced regardless of the interval.
 func (d *Daemon) announceWolfStart(ann *wolfAnnouncement, key, projectPath, sessionID, reason string, failedTaskPaths []string) {
 	c := d.channels
 	if c == nil {
@@ -175,6 +181,14 @@ func (d *Daemon) announceWolfEnd(ann *wolfAnnouncement, projectPath string) {
 	if c == nil {
 		return
 	}
+	// A wolf that ended with the project out of `blocked` resolved its block:
+	// the next wolf is a genuinely new one (a fresh block or a manual summon),
+	// not a relaunch loop, so it must not be rate-limited away. Done here,
+	// synchronously, so it is ordered before any relaunch the session end
+	// triggers.
+	if p, err := project.Load(projectPath); err == nil && p.Status != project.StatusBlocked {
+		c.releaseWolfStart(projectPath)
+	}
 	c.inflight.Add(1)
 	go func() {
 		defer c.inflight.Done()
@@ -200,10 +214,15 @@ func (d *Daemon) announceWolfEnd(ann *wolfAnnouncement, projectPath string) {
 // fail); failures are audit-logged as channel_send_error and never returned
 // to dispatch.
 func (d *Daemon) sendChannelMessage(text, event, projectPath string) ([]channels.SendResult, bool) {
+	return d.sendChannelTopic(wolfTopic, text, event, projectPath)
+}
+
+// sendChannelTopic is sendChannelMessage on an explicit topic.
+func (d *Daemon) sendChannelTopic(topic, text, event, projectPath string) ([]channels.SendResult, bool) {
 	c := d.channels
 	ctx, cancel := context.WithTimeout(d.ctx, c.sendTimeout)
 	defer cancel()
-	results, err := safeSendTopic(ctx, c.sender, wolfTopic, text)
+	results, err := safeSendTopic(ctx, c.sender, topic, text)
 	delivered := false
 	for _, r := range results {
 		if r.Err != nil {

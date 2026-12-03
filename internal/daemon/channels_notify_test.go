@@ -15,6 +15,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/channels"
 	"github.com/slimslenderslacks/work/internal/channels/channeltest"
+	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/runner"
 )
@@ -42,6 +43,12 @@ func (l *capturingLauncher) last() *stubSession {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.sessions[len(l.sessions)-1]
+}
+
+func (l *capturingLauncher) count() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.sessions)
 }
 
 type channelHarness struct {
@@ -199,16 +206,23 @@ func TestWolfStartRateLimitedPerWorkStream(t *testing.T) {
 	now := time.Now()
 	h.d.channels.now = func() time.Time { return now }
 
+	// The block is unresolved when the wolves end (a relaunch loop).
+	if err := project.Save(h.proj, &project.Project{Branch: "feat/x", Status: project.StatusBlocked, BlockedReason: "still broken"}); err != nil {
+		t.Fatal(err)
+	}
 	h.launch("first")
 	eventually(t, "first start message", func() bool { return len(h.fake.Sent()) == 1 })
 	_ = h.launcher.last().Close()
 	eventually(t, "end message", func() bool { return len(h.fake.Sent()) == 2 })
-	eventually(t, "session gone", func() bool { return !h.d.hasSession(wolfSessionKey(h.proj)) })
 
-	// Relaunched in a loop within the window: no new start, and (since no
-	// start went out) no end message either.
-	h.launch("second")
+	// The block is unresolved, so session end relaunches the wolf in a loop
+	// within the window: no new start, and (since no start went out) no end
+	// message either.
 	eventually(t, "suppression logged", func() bool { return strings.Contains(h.audit.String(), "wolf_start_suppressed") })
+	eventually(t, "relaunched wolf", func() bool { return h.d.hasSession(wolfSessionKey(h.proj)) && h.launcher.count() == 2 })
+	if err := project.Save(h.proj, &project.Project{Branch: "feat/x", Status: project.StatusStopped}); err != nil {
+		t.Fatal(err)
+	}
 	_ = h.launcher.last().Close()
 	eventually(t, "session gone", func() bool { return !h.d.hasSession(wolfSessionKey(h.proj)) })
 	time.Sleep(50 * time.Millisecond)
@@ -324,5 +338,121 @@ func TestWolfStartTextTruncatesAndCapsTasks(t *testing.T) {
 	}
 	if bare := wolfStartText("ws", "", nil); bare != "🐺 wolf is running for ws\n"+wolfReplyInstruction {
 		t.Errorf("bare message = %q", bare)
+	}
+}
+
+// A wolf created by the daemon's own block (transitionProjectBlocked: failed
+// task, commit conflict, ...) is announced on the channel.
+func TestWolfCreatedByAutomaticBlockNotifiesChannel(t *testing.T) {
+	h := newChannelHarness(t)
+	h.d.transitionProjectBlocked(h.proj, &project.Project{Branch: "feat/x", Status: project.StatusWorking}, "task build failed")
+	eventually(t, "start message", func() bool { return len(h.fake.Sent()) == 1 })
+	if got := h.fake.Sent()[0].Text; !strings.Contains(got, "task build failed") {
+		t.Errorf("message %q lacks the block reason", got)
+	}
+}
+
+// A manual summon (TUI :wolf, GUI) writes status:blocked as the agent; the
+// project watcher's handleProject then creates and announces the wolf.
+func TestWolfCreatedByManualSummonNotifiesChannel(t *testing.T) {
+	h := newChannelHarness(t)
+	if _, err := control.SummonWolf(h.proj); err != nil {
+		t.Fatal(err)
+	}
+	h.d.handleProject(h.proj)
+	eventually(t, "start message", func() bool { return len(h.fake.Sent()) == 1 })
+	if got := h.fake.Sent()[0].Text; !strings.Contains(got, "summoned manually") {
+		t.Errorf("message %q lacks the summon reason", got)
+	}
+}
+
+// The GUI/API summon (ActionWolf) carries its own reason through the same
+// block-then-observe path.
+func TestWolfCreatedByGUISummonNotifiesChannel(t *testing.T) {
+	h := newChannelHarness(t)
+	if _, err := control.SummonWolf(h.proj, control.WolfReason(control.SummonReasonGUI)); err != nil {
+		t.Fatal(err)
+	}
+	h.d.handleProject(h.proj)
+	eventually(t, "start message", func() bool { return len(h.fake.Sent()) == 1 })
+	if got := h.fake.Sent()[0].Text; !strings.Contains(got, "via the GUI") {
+		t.Errorf("message %q lacks the GUI summon reason", got)
+	}
+}
+
+// Re-summoning while a wolf is live reuses it: no second wolf, no second
+// message. Re-summoning an already-blocked project whose wolf is gone (daemon
+// restart, wolf exited) creates a new wolf, which is announced.
+func TestResummonAnnouncesOnlyNewWolves(t *testing.T) {
+	h := newChannelHarness(t, WithWolfStartInterval(0))
+	blocked := &project.Project{Branch: "feat/x", Status: project.StatusBlocked, BlockedReason: "stuck"}
+	if err := project.Save(h.proj, blocked); err != nil {
+		t.Fatal(err)
+	}
+
+	h.d.transitionProjectBlocked(h.proj, blocked, "stuck")
+	eventually(t, "first message", func() bool { return len(h.fake.Sent()) == 1 })
+
+	h.d.transitionProjectBlocked(h.proj, blocked, "stuck")
+	h.d.launchWolfAgent(h.proj, blocked, "stuck")
+	time.Sleep(50 * time.Millisecond)
+	if got := len(h.fake.Sent()); got != 1 {
+		t.Fatalf("messages = %d, want 1 (reused wolf is not a new wolf)", got)
+	}
+	if got := h.launcher.count(); got != 1 {
+		t.Fatalf("sessions = %d, want 1", got)
+	}
+
+	// End the wolf; the file still says blocked, so session end relaunches a
+	// new wolf, which is announced (rate limit disabled here).
+	_ = h.launcher.last().Close()
+	eventually(t, "relaunched wolf announced", func() bool {
+		return strings.Count(h.audit.String(), "wolf_start_notified") == 2
+	})
+}
+
+// A wolf that resolved its block and a later, genuinely new wolf inside the
+// rate-limit window: the second is announced, not suppressed.
+func TestNewWolfAfterResolvedBlockIsNotRateLimited(t *testing.T) {
+	h := newChannelHarness(t, WithWolfStartInterval(10*time.Minute))
+	h.launch("first block")
+	eventually(t, "first message", func() bool { return len(h.fake.Sent()) == 1 })
+	// The harness project file says "stopped": the wolf resolved its block.
+	_ = h.launcher.last().Close()
+	eventually(t, "end message", func() bool { return len(h.fake.Sent()) == 2 })
+	eventually(t, "session gone", func() bool { return !h.d.hasSession(wolfSessionKey(h.proj)) })
+
+	h.launch("a brand new block")
+	eventually(t, "second wolf announced", func() bool { return len(h.fake.Sent()) == 3 })
+	if strings.Contains(h.audit.String(), "wolf_start_suppressed") {
+		t.Error("a new wolf after a resolved block was rate-limited")
+	}
+}
+
+// With no channel configured every creation path is a silent no-op.
+func TestNoChannelCreationPathsAreSilent(t *testing.T) {
+	d, _ := newTestDaemon(t)
+	d.runner = &runner.Runner{
+		Launcher: spawningLauncher{},
+		Command:  func(agent.Kind, string) []string { return []string{"true"} },
+	}
+	projectPath := filepath.Join(t.TempDir(), "myproj", "project.yaml")
+	if err := os.MkdirAll(filepath.Dir(projectPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := project.Save(projectPath, &project.Project{Branch: "b", Status: project.StatusWorking}); err != nil {
+		t.Fatal(err)
+	}
+	d.transitionProjectBlocked(projectPath, &project.Project{Branch: "b", Status: project.StatusWorking}, "boom")
+	if !d.hasSession(wolfSessionKey(projectPath)) {
+		t.Fatal("wolf did not launch with channels disabled")
+	}
+	ann := newWolfAnnouncement()
+	d.announceWolfStart(ann, "k", projectPath, "s", "r", nil)
+	d.announceWolfEnd(ann, projectPath) // must not panic or block
+	select {
+	case <-ann.done:
+	default:
+		t.Fatal("announcement left pending with channels disabled")
 	}
 }

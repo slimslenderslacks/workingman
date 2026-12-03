@@ -9,7 +9,7 @@ import (
 
 func TestMaxParallelClamps(t *testing.T) {
 	cases := []struct{ set, want int }{
-		{0, 1}, {-3, 1}, {1, 1}, {2, 2}, {8, 8},
+		{0, DefaultMaxParallel}, {-3, DefaultMaxParallel}, {1, 1}, {2, 2}, {8, 8},
 	}
 	for _, c := range cases {
 		if got := (&Project{MaxParallelTasks: c.set}).MaxParallel(); got != c.want {
@@ -57,7 +57,7 @@ func TestOlderProjectFileUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if p.MaxParallel() != 1 || p.Verify != "" || p.EffectiveConflictResolution() != ConflictResolutionRerun {
+	if p.MaxParallel() != DefaultMaxParallel || p.Verify != "" || p.EffectiveConflictResolution() != ConflictResolutionRerun {
 		t.Errorf("older file: MaxParallel=%d Verify=%q conflict=%q", p.MaxParallel(), p.Verify, p.EffectiveConflictResolution())
 	}
 	if w := p.Warnings(); len(w) != 0 {

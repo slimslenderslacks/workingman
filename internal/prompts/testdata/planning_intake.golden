@@ -212,3 +212,20 @@ sandbox has no network credentials and those calls will fail. Treat the
 worktree as read-only for planning; the task agents that run later get their
 own write access in the same worktree.
 
+
+
+## If you cannot finish: escalate through post-office
+
+If you cannot complete your work, or you hit trouble you cannot resolve, do
+not fail silently: use the post-office MCP server to send a message to the
+human operator before you exit. `send_notification` (subject, body) with no
+`recipient` goes to the human operator; use `send_request` (also with no
+`recipient`, and `wait_seconds: 0` so you do not wait) instead when you need
+their answer. The message must say:
+
+1. what you were trying to do,
+2. what failed, and
+3. what you already tried.
+
+Keep it short and concrete enough to act on without reading your session.
+

@@ -66,11 +66,15 @@ type Snapshot struct {
 	// Notes carries human-readable caveats (e.g. why live state is missing).
 	Notes []string `json:"notes,omitempty"`
 
-	Daemon      *DaemonInfo       `json:"daemon,omitempty"`
-	Roots       []string          `json:"roots"`
-	Projects    []ProjectSnapshot `json:"projects"`
-	Sessions    []SessionSnapshot `json:"sessions"`
-	AuditEvents []AuditEvent      `json:"audit_events"`
+	Daemon   *DaemonInfo       `json:"daemon,omitempty"`
+	Roots    []string          `json:"roots"`
+	Projects []ProjectSnapshot `json:"projects"`
+	Sessions []SessionSnapshot `json:"sessions"`
+	// InteractiveSessions lists the agents opened in terminal tabs
+	// (`:session`, concierge sandboxes), running or exited. Daemon-sourced
+	// snapshots only; omitted when there are none.
+	InteractiveSessions []InteractiveSession `json:"interactive_sessions,omitempty"`
+	AuditEvents         []AuditEvent         `json:"audit_events"`
 }
 
 // DaemonInfo describes the daemon process that produced (or last produced) a
@@ -125,7 +129,7 @@ type ProjectSnapshot struct {
 	PullRequests []PullRequestSummary `json:"pull_requests"`
 
 	// MaxParallelTasks is the effective per-project task limit
-	// (project.MaxParallel): 1 unless max_parallel_tasks raises it.
+	// (project.MaxParallel): 5 unless max_parallel_tasks sets it.
 	MaxParallelTasks int `json:"max_parallel_tasks"`
 	// Parallelism explains, for display, how many tasks may run at once and
 	// why it may be fewer (taskgraph.ParallelismNote), e.g.

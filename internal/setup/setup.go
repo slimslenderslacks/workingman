@@ -83,6 +83,11 @@ type Context struct {
 	// StepUpDir is the Step-Up agent's request directory. See
 	// prompts.Data.StepUpDir.
 	StepUpDir string `yaml:"step_up_dir,omitempty"`
+
+	// ConciergeDir and ConciergeRoots are the concierge agent's request
+	// directory and candidate roots. See prompts.Data.ConciergeDir.
+	ConciergeDir   string   `yaml:"concierge_dir,omitempty"`
+	ConciergeRoots []string `yaml:"concierge_roots,omitempty"`
 }
 
 // InFlightTask is one entry of in_flight_tasks in .orch/context.yaml.

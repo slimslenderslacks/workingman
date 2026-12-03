@@ -153,7 +153,7 @@ func TestOfflineSnapshotContent(t *testing.T) {
 	if !a.Tasks[1].Exclusive || a.Tasks[1].ExclusiveReason != "no touches or areas hints" {
 		t.Errorf("ship exclusive = %v reason %q", a.Tasks[1].Exclusive, a.Tasks[1].ExclusiveReason)
 	}
-	if a.Parallelism != "max_parallel_tasks=1 (default): tasks run one at a time" {
+	if a.Parallelism != "max_parallel_tasks=5 (default): every pending task is exclusive (no usable touches/areas hints), so they run one at a time" {
 		t.Errorf("alpha parallelism = %q", a.Parallelism)
 	}
 

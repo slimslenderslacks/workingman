@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -247,6 +248,11 @@ type Observe struct {
 	// (~/.workingman/step-up): requests/ is mounted read-write and results/
 	// read-only. Empty for every other agent.
 	StepUpDir string
+	// ConciergeDir is the concierge agent's directory (<dir>/requests mounted
+	// read-write, <dir>/results and <dir>/info read-only), and ConciergeRoots
+	// the candidate roots mounted read-only. Empty for every other agent.
+	ConciergeDir   string
+	ConciergeRoots []string
 }
 
 // WorkingmanAgentSandbox is the sbx sandbox name — and WorkingmanAgentSession the
@@ -683,6 +689,14 @@ func (r *Runner) signingPreflightRun() gitsign.RunFunc {
 	return gitsign.ExecRun
 }
 
+// ConciergeSandbox is the sbx sandbox name — and ConciergeSession the ACP
+// session id — of the sandbox-concierge agent. There is at most one,
+// independent of any project path. See docs/concierge.md.
+const (
+	ConciergeSandbox = "sandbox-concierge"
+	ConciergeSession = "sandbox-concierge"
+)
+
 // UsesACP reports whether a Start for kind would take the ACP path (i.e. the
 // agent runs inside an acp-wrapper-managed sandbox). The daemon uses this to
 // decide whether to surface a session's sandbox name to the TUI: only ACP
@@ -765,6 +779,22 @@ func (r *Runner) StartConfigured(ctx context.Context, p Plan) (agent.Session, Se
 			}
 		}
 	}
+	if p.Kind == agent.ConciergeAgent {
+		// Its request/result mounts and its server-less dynamic gateway only
+		// exist on the ACP path, and without them it could not launch anything.
+		if !r.UsesACP(p.Kind) {
+			return nil, cfg, fmt.Errorf("runner: the concierge agent needs an ACP launcher (--acp-kit)")
+		}
+		if p.SessionName == "" {
+			p.SessionName = ConciergeSession
+		}
+		p.Persistent = true
+		if p.WorkingDir != "" {
+			if err := os.MkdirAll(p.WorkingDir, 0o755); err != nil {
+				return nil, cfg, fmt.Errorf("runner: concierge scratch dir: %w", err)
+			}
+		}
+	}
 	if p.Kind == agent.SleepyHeadAgent && r.UsesACP(p.Kind) {
 		// Conversational like the wolf: the wrapper must outlive the TUI watcher
 		// that drives the opening prompt, since the agent then waits for the
@@ -838,12 +868,14 @@ func (r *Runner) StartConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		Verify:                  p.Verify,
 		DocsOnly:                p.DocsOnly,
 		PushBranch:              p.PushBranch,
-		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent),
+		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.ConciergeAgent),
 		Roots:                   p.Observe.Roots,
 		SnapshotFile:            p.Observe.SnapshotFile,
 		AuditLog:                p.Observe.AuditLog,
 		SessionsRoot:            p.Observe.SessionsRoot,
 		StepUpDir:               p.Observe.StepUpDir,
+		ConciergeDir:            p.Observe.ConciergeDir,
+		ConciergeRoots:          p.Observe.ConciergeRoots,
 		BehindProjects:          p.BehindProjects,
 		ReplanInstruction:       p.ReplanInstruction,
 	}
@@ -883,12 +915,14 @@ func (r *Runner) StartConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		Verify:                  p.Verify,
 		DocsOnly:                p.DocsOnly,
 		PushBranch:              p.PushBranch,
-		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent),
+		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.ConciergeAgent),
 		Roots:                   p.Observe.Roots,
 		SnapshotFile:            p.Observe.SnapshotFile,
 		AuditLog:                p.Observe.AuditLog,
 		SessionsRoot:            p.Observe.SessionsRoot,
 		StepUpDir:               p.Observe.StepUpDir,
+		ConciergeDir:            p.Observe.ConciergeDir,
+		ConciergeRoots:          p.Observe.ConciergeRoots,
 	}
 	if err := setup.Apply(workingDir, ctxFile, instructions, p.Skills); err != nil {
 		return nil, cfg, err
@@ -1026,10 +1060,32 @@ type InteractiveSpec struct {
 	// makes commits SSH-sign — mirroring the ACP commit agent so a `:session`
 	// user's commits are signed too. Ignored for a host command.
 	SigningKey string
+	// ExitNotice, when set, is printed in the tab after the command ends, and
+	// the tab waits for Enter so the terminal doesn't close over it. It is for
+	// sandboxes that outlive their tab (the concierge's), telling the user
+	// what is left behind. Plain information, not an error.
+	ExitNotice string
 	// Banner, when set, is printed in the tab before the command starts:
 	// the warnings a human working in the session needs
 	// (docs/parallel-task-worktrees.md X3). Empty runs the command as is.
 	Banner string
+	// Harness names the harness (kit and image) the sandbox is created from.
+	// Empty is the default harness, i.e. today's `:session` kit and image.
+	// Unknown names fail the launch. Only applies when SandboxName is set.
+	Harness string
+	// Model is the claude model passed as `--model` on attach. Empty or
+	// "default" leaves claude's own default.
+	Model string
+	// StaticMCPs are the catalog servers the sandbox's gateway is created
+	// with. nil means Runner.SessionMCPServers (today's `:session`); a
+	// non-nil empty slice means none.
+	StaticMCPs []string
+	// DynamicMCPs says whether the gateway offers mcp-find/mcp-add. nil means
+	// on unless Runner.MCPGatewayStatic; MCPGatewayStatic always wins.
+	DynamicMCPs *bool
+	// NoRecreate makes an existing sandbox with different mounts a
+	// *SandboxConflictError instead of removing and recreating it.
+	NoRecreate bool
 }
 
 // LaunchInteractive opens an interactive session in a new terminal tab and
@@ -1064,12 +1120,24 @@ func (r *Runner) LaunchInteractive(ctx context.Context, spec InteractiveSpec) (s
 		if len(spec.Workspaces) == 0 {
 			return "", fmt.Errorf("runner: sandboxed interactive session needs at least one workspace")
 		}
-		gw, err := r.sessionGateway()
+		// No harness is today's `:session` kit and image, even when unset.
+		h := Harness{Name: task.HarnessDefault, Kit: r.Kit, Image: r.Image}
+		if strings.TrimSpace(spec.Harness) != "" {
+			var err error
+			if h, err = r.resolveHarness(spec.Harness); err != nil {
+				return "", err
+			}
+		}
+		gw, err := r.sessionGatewayFor(spec)
 		if err != nil {
 			return "", err
 		}
-		env, err := r.ensureSessionSandbox(ctx, spec.SandboxName, spec.Workspaces, gw)
+		env, err := r.ensureSessionSandbox(ctx, spec.SandboxName, spec.Workspaces, gw, h, spec.NoRecreate)
 		if err != nil {
+			var conflict *SandboxConflictError
+			if errors.As(err, &conflict) {
+				return "", err
+			}
 			return "", fmt.Errorf("runner: ensure interactive sandbox %q: %w", spec.SandboxName, err)
 		}
 		sbxBin := r.sbxBin()
@@ -1098,12 +1166,14 @@ func (r *Runner) LaunchInteractive(ctx context.Context, spec InteractiveSpec) (s
 		runArgs = append(runArgs, env...)
 		runArgs = append(runArgs, gitsign.IdentityEnvArgs(spec.GitName, spec.GitEmail)...)
 		runArgs = append(runArgs, gitsign.SigningEnvArgs(signingKey)...)
-		if agentArgs := r.sessionAgentArgs(ctx, spec.SandboxName, spec.ClaudeSessionID); len(agentArgs) > 0 {
+		if agentArgs := r.sessionAgentArgs(ctx, spec.SandboxName, spec.ClaudeSessionID, spec.Model); len(agentArgs) > 0 {
 			runArgs = append(append(runArgs, "--"), agentArgs...)
 		}
 		command = append([]string{sbxBin}, runArgs...)
 	}
-	if spec.Banner != "" {
+	if spec.SandboxName != "" || spec.ExitNotice != "" {
+		command = withCleanExit(spec.Banner, spec.ExitNotice, command)
+	} else if spec.Banner != "" {
 		command = withBanner(spec.Banner, command)
 	}
 
@@ -1133,6 +1203,9 @@ func (r *Runner) LaunchInteractive(ctx context.Context, spec InteractiveSpec) (s
 		sess, err = r.Launcher.Launch(ctx, launch)
 	}
 	if err != nil {
+		if spec.SandboxName != "" {
+			return "", fmt.Errorf("runner: launch interactive session %q: %w\nThe sandbox %q is set up; to attach by hand, run in a terminal: %s", spec.Name, err, spec.SandboxName, shellJoinArgs([]string{r.sbxBin(), "run", "--name", spec.SandboxName}))
+		}
 		return "", fmt.Errorf("runner: launch interactive session %q: %w", spec.Name, err)
 	}
 	if r.Audit != nil {
@@ -1174,7 +1247,7 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 	}
 	sessionID := acpSessionID(p)
 	workspaces := sandboxWorkspaces(p, workingDir, planningWorktree)
-	if p.Kind == agent.WorkingmanAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.StepUpAgent {
+	if p.Kind == agent.WorkingmanAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.StepUpAgent || p.Kind == agent.ConciergeAgent {
 		workspaces = workingmanWorkspaces(workingDir, p.WritableMounts, p.ReadOnlyMounts)
 	}
 
@@ -1323,6 +1396,17 @@ func (r *Runner) resolveHarness(name string) (Harness, error) {
 	return Harness{Name: name, Kit: r.Kit, Image: r.Image}, nil
 }
 
+// CheckHarness reports whether name (empty for the default) is a harness the
+// runner can launch, so callers can reject a bad request before any sandbox
+// work.
+func (r *Runner) CheckHarness(name string) error {
+	if strings.TrimSpace(name) == "" {
+		return nil
+	}
+	_, err := r.resolveHarness(name)
+	return err
+}
+
 // acpWrapperCommand builds the argv that launches one acp-wrapper host process
 // for an ACP session. The wrapper resolves --workspace paths to absolute itself,
 // but they already are (workspace.Manager and the orch dir both yield abs paths).
@@ -1451,13 +1535,13 @@ func (r *Runner) acpWrapperCommand(h Harness, sessionID, sandboxName, sessionsRo
 // acpGateway resolves whether an ACP session of kind gets a per-sandbox MCP
 // gateway and, if so, with which servers and whether it is dynamic: a gateway
 // needs MCPGatewayURL and at least one server, except that the workingman agent
-// falls back to a dynamic gateway with none unless MCPGatewayStatic forbids it.
+// and the concierge fall back to a dynamic gateway with none unless MCPGatewayStatic forbids it.
 func (r *Runner) acpGateway(kind string, mcpServers []string, mcpDynamic bool) (bool, []string, bool) {
 	if strings.TrimSpace(r.MCPGatewayURL) == "" {
 		return false, nil, false
 	}
 	if len(mcpServers) == 0 {
-		if kind != agent.WorkingmanAgent.String() || r.MCPGatewayStatic {
+		if (kind != agent.WorkingmanAgent.String() && kind != agent.ConciergeAgent.String()) || r.MCPGatewayStatic {
 			return false, nil, false
 		}
 		mcpDynamic = true
@@ -1471,7 +1555,7 @@ func (r *Runner) acpGateway(kind string, mcpServers []string, mcpDynamic bool) (
 // MCPGatewayDynamic reports whether kind's sandbox gateway is dynamic: it
 // also serves mcp-find and mcp-add over the whole catalog, so the agent can
 // find and attach servers beyond MCPServersFor. On by default for the wolf,
-// task and workingman agents; MCPGatewayStatic turns it off for all of them,
+// task, workingman and concierge agents; MCPGatewayStatic turns it off for all of them,
 // WorkingmanAgentMCPStatic for the workingman agent only. Never for the
 // Step-Up agent, whose only server is post-office.
 func (r *Runner) MCPGatewayDynamic(kind agent.Kind) bool {
@@ -1481,15 +1565,36 @@ func (r *Runner) MCPGatewayDynamic(kind agent.Kind) bool {
 	if kind == agent.WorkingmanAgent {
 		return !r.WorkingmanAgentMCPStatic
 	}
-	return kind == agent.WolfAgent || kind == agent.TaskAgent
+	// The concierge needs mcp-find to browse the live catalog for the user.
+	return kind == agent.WolfAgent || kind == agent.TaskAgent || kind == agent.ConciergeAgent
 }
 
+// The ephemeral agent kinds in EscalationKinds additionally always get
+// PostOfficeMCP (appended unless already listed) when an MCP gateway is
+// configured, so they can escalate trouble to the human: static_mcps replaces
+// the default set, and post-office cannot be attached later with mcp-add.
 func (r *Runner) MCPServersFor(p Plan) []string {
-	if names := nonBlank(p.StaticMCPs); len(names) > 0 {
-		return names
+	names := nonBlank(p.StaticMCPs)
+	if len(names) == 0 {
+		names = nonBlank(r.MCPGatewayServers)
 	}
-	return nonBlank(r.MCPGatewayServers)
+	if strings.TrimSpace(r.MCPGatewayURL) != "" && escalates(p.Kind) && !slices.Contains(names, PostOfficeMCP) {
+		names = append(slices.Clone(names), PostOfficeMCP)
+	}
+	return names
 }
+
+// PostOfficeMCP is the catalog name of the post-office messaging server.
+const PostOfficeMCP = "post-office"
+
+// EscalationKinds are the ephemeral agent kinds whose prompts tell them to
+// message the human through post-office, and so whose gateway must include it.
+var EscalationKinds = []agent.Kind{
+	agent.ReviewAgent, agent.ArchiveAgent, agent.ProjectAgent, agent.PlanningAgent,
+	agent.TaskAgent, agent.CommitAgent, agent.WolfAgent,
+}
+
+func escalates(k agent.Kind) bool { return slices.Contains(EscalationKinds, k) }
 
 func nonBlank(in []string) []string {
 	var out []string
@@ -1687,6 +1792,26 @@ type tabOpener interface {
 	Open(ctx context.Context, spec agent.Spec) (*terminal.TabSession, error)
 }
 
+// tabLiveness is implemented by terminal.TabLauncher: IsOpen reports whether a
+// session's terminal tab is still open.
+type tabLiveness interface {
+	IsOpen(name string) bool
+}
+
+// InteractiveTabOpen reports whether the terminal tab an interactive session
+// was opened under (InteractiveSpec.Name) is still open. known is false when
+// the runner's launcher cannot tell, in which case open says nothing.
+func (r *Runner) InteractiveTabOpen(name string) (open, known bool) {
+	if r == nil {
+		return false, false
+	}
+	l, ok := r.Launcher.(tabLiveness)
+	if !ok {
+		return false, false
+	}
+	return l.IsOpen(name), true
+}
+
 // Pushes reports whether the session this Plan launches will `git push`: a
 // commit agent on a push task (PushBranch), or the archive agent publishing a
 // finished work stream. Those are the only sessions that need the wrapper's
@@ -1814,6 +1939,10 @@ func ACPSandboxNameFor(kind agent.Kind, projectPath, taskName string) string {
 	if kind == agent.StepUpAgent {
 		// One Step-Up agent serves every sandbox.
 		return StepUpSandbox
+	}
+	if kind == agent.ConciergeAgent {
+		// One concierge builds every interactive sandbox.
+		return ConciergeSandbox
 	}
 	if kind == agent.WolfAgent {
 		if projectPath == "" {
@@ -1983,6 +2112,19 @@ func withBanner(banner string, command []string) []string {
 	return append([]string{"sh", "-c", `printf '%s\n\n' "$0"; exec "$@"`, banner}, command...)
 }
 
+// cleanExitScript runs the command ($@ after banner and notice) as a child, not
+// exec'd, so the tab can exit 0 whatever the command returned: leaving a
+// sandbox shell or agent is normal, and a non-zero status makes Ghostty and
+// the TUI report a failure. $0 is the banner, $1 the exit notice.
+const cleanExitScript = `if [ -n "$0" ]; then printf '%s\n\n' "$0"; fi; n=$1; shift; "$@"; ` +
+	`if [ -n "$n" ]; then printf '\n%s\n\nPress Enter to close this tab.\n' "$n"; read _; fi; exit 0`
+
+// withCleanExit wraps command so the tab prints banner (if any), runs the
+// command, prints notice (if any), and always exits 0.
+func withCleanExit(banner, notice string, command []string) []string {
+	return append([]string{"sh", "-c", cleanExitScript, banner, notice}, command...)
+}
+
 // setupUnintegrated converts the archive agent's unintegrated-work list into
 // the .orch/context.yaml shape.
 func setupUnintegrated(in []prompts.UnintegratedTask) []setup.UnintegratedTask {
@@ -2134,4 +2276,16 @@ func shortID(s string) string {
 		h *= 16777619
 	}
 	return fmt.Sprintf("%08x", h)
+}
+
+// shellJoinArgs renders argv as a copy-pasteable shell command line.
+func shellJoinArgs(argv []string) string {
+	q := make([]string, len(argv))
+	for i, a := range argv {
+		q[i] = a
+		if a == "" || strings.ContainsAny(a, " \t'\"$`\\&;|<>()*?[]{}!#~") {
+			q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		}
+	}
+	return strings.Join(q, " ")
 }

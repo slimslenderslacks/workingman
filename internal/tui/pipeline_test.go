@@ -283,8 +283,8 @@ func TestExclusiveReasonAndWaitHint(t *testing.T) {
 		{Name: "c", Status: task.StatusReady, ExclusiveReason: taskgraph.ExclusiveNoHints},
 		{Name: "d", Status: task.StatusReady, DependsOn: []string{"a"}},
 	}
-	v := ProjectView{Tasks: serial, MaxParallel: 1, Parallelism: parallelismNote(0, serial)}
-	if h := renderProjectDetailWaitHint(v, 200); !strings.Contains(h, "2 ready, waiting: max_parallel_tasks=1 (default): tasks run one at a time") {
+	v := ProjectView{Tasks: serial, MaxParallel: 1, Parallelism: parallelismNote(1, serial)}
+	if h := renderProjectDetailWaitHint(v, 200); !strings.Contains(h, "2 ready, waiting: max_parallel_tasks=1: tasks run one at a time") {
 		t.Errorf("serial wait hint = %q", h)
 	}
 	v.MaxParallel, v.Parallelism = 3, parallelismNote(3, serial)
@@ -307,7 +307,7 @@ func TestExclusiveReasonAndWaitHint(t *testing.T) {
 		t.Fatal(err)
 	}
 	pv, _ := loadProjectView(filepath.Join(dir, "project.yaml"))
-	if pv.Parallelism != "max_parallel_tasks=1 (default): tasks run one at a time" {
+	if pv.Parallelism != "max_parallel_tasks=5 (default): 2 pending tasks are exclusive and run alone" {
 		t.Errorf("project view parallelism = %q", pv.Parallelism)
 	}
 }

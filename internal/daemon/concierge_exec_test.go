@@ -1,0 +1,194 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// newConciergeExec builds an executor over a concierge daemon whose allowed
+// root is root; the home directory is a separate temp dir.
+func newConciergeExec(t *testing.T) (*conciergeExecutor, *dirTabLauncher, string, string) {
+	t.Helper()
+	d, launcher, _, log := newConciergeDaemon(t)
+	root := t.TempDir()
+	d.concierge = &conciergeAgent{cfg: ConciergeConfig{DirRoots: []string{root}, Home: t.TempDir(), MaxPerHour: 2}, dir: filepath.Join(t.TempDir(), "concierge")}
+	e, err := d.newConciergeExecutor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{e.requests(), e.results(), e.info()} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e, launcher, root, log
+}
+
+func submit(t *testing.T, e *conciergeExecutor, id, body string) conciergeResult {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(e.requests(), id+".yaml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.drain(context.Background())
+	data, err := os.ReadFile(filepath.Join(e.results(), id+".yaml"))
+	if err != nil {
+		t.Fatalf("no result for %s: %v", id, err)
+	}
+	var res conciergeResult
+	if err := yaml.Unmarshal(data, &res); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(e.requests(), id+".yaml")); err == nil {
+		t.Errorf("request %s not removed", id)
+	}
+	return res
+}
+
+func reqYAML(id, name string, ws ...string) string {
+	return "version: 1\nid: " + id + "\nop: launch_interactive_sandbox\nspec:\n  name: " + name + "\n  model: haiku\n  static_mcps: [github]\n  workspaces:\n    - " + strings.Join(ws, "\n    - ") + "\nreason: demo\n"
+}
+
+func TestConciergeExecutorLaunches(t *testing.T) {
+	e, launcher, root, _ := newConciergeExec(t)
+	ws := filepath.Join(root, "proj")
+	if err := os.Mkdir(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res := submit(t, e, "req_1", reqYAML("req_1", "demo", ws))
+	if res.Status != conciergeOpened || res.Sandbox != "ix-demo" || len(launcher.specs) != 1 {
+		t.Fatalf("result = %+v, launches = %d", res, len(launcher.specs))
+	}
+}
+
+func TestConciergeExecutorRejects(t *testing.T) {
+	e, launcher, root, log := newConciergeExec(t)
+	ws := filepath.Join(root, "proj")
+	_ = os.Mkdir(ws, 0o755)
+	outside := t.TempDir()
+	link := filepath.Join(root, "escape")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	ssh := filepath.Join(e.home, ".ssh")
+	_ = os.MkdirAll(ssh, 0o755)
+	cases := map[string]string{
+		"unknown field": "version: 1\nid: req_a\nop: launch_interactive_sandbox\nbogus: 1\nspec: {name: x, workspaces: [" + ws + "]}\n",
+		"wrong version": strings.Replace(reqYAML("req_b", "x", ws), "version: 1", "version: 2", 1),
+		"wrong op":      strings.Replace(reqYAML("req_c", "x", ws), "launch_interactive_sandbox", "rm_rf", 1),
+		"bad name":      reqYAML("req_e", "Bad_Name", ws),
+		"ix prefix":     reqYAML("req_f", "ix-x", ws),
+		"relative":      reqYAML("req_g", "x", "proj"),
+		"missing dir":   reqYAML("req_h", "x", filepath.Join(root, "nope")),
+		"outside root":  reqYAML("req_i", "x", outside),
+		"symlink":       reqYAML("req_j", "x", link),
+		"home":          reqYAML("req_k", "x", e.home),
+		"ssh":           reqYAML("req_l", "x", ssh),
+		"bad model":     strings.Replace(reqYAML("req_m", "x", ws), "haiku", "a b;rm", 1),
+		"no workspaces": "version: 1\nid: req_n\nop: launch_interactive_sandbox\nspec: {name: x}\n",
+	}
+	for name, body := range cases {
+		id := strings.TrimSuffix(strings.TrimPrefix(strings.SplitN(body, "\n", 3)[1], "id: "), "")
+		res := submit(t, e, id, body)
+		if res.Status != conciergeRejected {
+			t.Errorf("%s: status = %q (%s)", name, res.Status, res.Detail)
+		}
+	}
+	if len(launcher.specs) != 0 {
+		t.Errorf("launched %d tabs for rejected requests", len(launcher.specs))
+	}
+	if b, _ := os.ReadFile(log); strings.Contains(string(b), "create") {
+		t.Errorf("sbx create ran: %s", b)
+	}
+}
+
+func TestConciergeExecutorKillFileAndRateLimit(t *testing.T) {
+	e, _, root, _ := newConciergeExec(t)
+	ws := filepath.Join(root, "proj")
+	_ = os.Mkdir(ws, 0o755)
+	for i, id := range []string{"req_1", "req_2"} {
+		if res := submit(t, e, id, reqYAML(id, "n"+string(rune('a'+i)), ws)); res.Status != conciergeOpened {
+			t.Fatalf("%s: %+v", id, res)
+		}
+	}
+	if res := submit(t, e, "req_3", reqYAML("req_3", "nc", ws)); res.Status != conciergeRejected || !strings.Contains(res.Detail, "rate limit") {
+		t.Fatalf("rate limit: %+v", res)
+	}
+	e.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	if res := submit(t, e, "req_4", reqYAML("req_4", "nd", ws)); res.Status != conciergeOpened {
+		t.Fatalf("after window: %+v", res)
+	}
+	if err := os.WriteFile(filepath.Join(e.dir, conciergeKillFile), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res := submit(t, e, "req_5", reqYAML("req_5", "ne", ws)); res.Status != conciergeRejected || !strings.Contains(res.Detail, "disabled") {
+		t.Fatalf("kill file: %+v", res)
+	}
+}
+
+func TestConciergeExecutorAlreadyOpenAndConflict(t *testing.T) {
+	e, _, root, _ := newConciergeExec(t)
+	e.d.runner.Launcher = &openerLauncher{}
+	ws := filepath.Join(root, "proj")
+	_ = os.Mkdir(ws, 0o755)
+	if res := submit(t, e, "req_1", reqYAML("req_1", "demo", ws)); res.Status != conciergeAlreadyOpen {
+		t.Fatalf("already open: %+v", res)
+	}
+}
+
+func TestConciergeChoicesWritten(t *testing.T) {
+	e, _, root, _ := newConciergeExec(t)
+	repo := filepath.Join(root, "repo")
+	_ = os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+	_ = os.Mkdir(filepath.Join(root, "plain"), 0o755)
+	e.d.runner.MCPGatewayServers = []string{"github"}
+	e.refreshChoices(context.Background())
+	data, err := os.ReadFile(filepath.Join(e.info(), conciergeChoicesFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c conciergeChoices
+	if err := json.Unmarshal(data, &c); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Harnesses) != 1 || !c.Harnesses[0].Default || !c.MCP.DynamicDefault || len(c.Directories.Candidates) != 1 || c.Directories.Candidates[0].Path != repo {
+		t.Fatalf("choices = %s", data)
+	}
+	names := map[string]string{}
+	for _, m := range c.Models.Options {
+		names[m.Name] = m.ResolvesTo
+	}
+	if names["haiku"] != "claude-haiku-5-5" || names["opus"] == "" || names["default"] == "" {
+		t.Fatalf("models = %v", names)
+	}
+	before, _ := os.Stat(filepath.Join(e.info(), conciergeChoicesFile))
+	e.refreshChoices(context.Background())
+	after, _ := os.Stat(filepath.Join(e.info(), conciergeChoicesFile))
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Error("choices.json rewritten without a change")
+	}
+}
+
+func TestResolveConciergeRejectsOverlap(t *testing.T) {
+	d, _, _, _ := newConciergeDaemon(t)
+	d.concierge = &conciergeAgent{cfg: ConciergeConfig{Dir: filepath.Join(d.roots[0], "c")}}
+	if err := d.resolveConcierge(); err == nil {
+		t.Fatal("expected overlap error")
+	}
+	d.concierge = &conciergeAgent{cfg: ConciergeConfig{Dir: filepath.Join(t.TempDir(), "c")}}
+	if err := d.resolveConcierge(); err != nil || d.ConciergeDir() == "" {
+		t.Fatalf("err = %v, dir = %q", err, d.ConciergeDir())
+	}
+}
+
+func TestParseConciergeRequestIDMismatch(t *testing.T) {
+	if _, err := parseConciergeRequest([]byte(reqYAML("req_zzz", "x", "/tmp")), "req_other"); err == nil {
+		t.Fatal("expected id mismatch error")
+	}
+}

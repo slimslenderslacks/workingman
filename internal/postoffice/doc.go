@@ -61,6 +61,11 @@
 //     done/, sends a [ClosingNote] to every delivery except the one that
 //     answered (through channels.Resolver when the channel has it).
 //     [RenderMessage] is the outbound text.
+//   - Inbox arrival notices — the daemon (internal/daemon/inbox_notify.go)
+//     also watches the inbox with [Store.Watch] and, when channels are
+//     enabled, announces each newly arrived message that is not addressed to
+//     the operator on [Topic]; it rescans on every signal and tracks seen ids,
+//     since a Watch value is a hint, not a diff.
 //   - [DeliveryRecord] / [Delivery] — deliveries/<id>.json; [Store.Deliveries]
 //     reads it.
 //

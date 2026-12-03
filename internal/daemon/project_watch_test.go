@@ -225,6 +225,10 @@ func projectWatchDaemon(t *testing.T) (*Daemon, *safeBuf, string) {
 		t.Fatal(err)
 	}
 	d.ctx = t.Context()
+	// Asynchronous handlers may still be writing under root when the test
+	// ends; wait for them before TempDir's cleanup (registered earlier, so
+	// it runs after this one) removes the directory.
+	t.Cleanup(d.endHandlers)
 	return d, buf, filepath.Join(root, project.FileName)
 }
 

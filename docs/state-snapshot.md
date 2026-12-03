@@ -94,6 +94,7 @@ Optional fields are omitted when empty.
 | `roots` | string[] | watched / scanned roots |
 | `projects` | object[] | one per `project.yaml`, sorted by path |
 | `sessions` | object[] | live sessions (daemon) or ACP dirs on disk (offline), oldest first |
+| `interactive_sessions` | object[] | agents opened in terminal tabs (`:session`, concierge `ix-` sandboxes), running or exited; daemon snapshots only, omitted when none (see below) |
 | `audit_events` | object[] | last N audit events, oldest first (default 50) |
 
 ### `daemon`
@@ -125,8 +126,8 @@ Optional fields are omitted when empty.
 | `pull_requests[]` | `{repo, number, url, state}` — `state` is `open`/`merged`/`closed` |
 | `task_counts` | object with a count for **every** task status (`ready`, `running`, `success`, `failed`, `blocked`, `committed`), zeros included. `running` may exceed 1 once a project runs tasks in parallel |
 | `task_total` | sum of `task_counts` |
-| `max_parallel_tasks` | effective task limit (`max_parallel_tasks`, default 1). Always present |
-| `parallelism` | human-readable note on why tasks may not run in parallel (`taskgraph.ParallelismNote`): `"max_parallel_tasks=1 (default): tasks run one at a time"`, `"max_parallel_tasks=1: …"` when set explicitly, or, above 1, how many unfinished tasks are exclusive (`"max_parallel_tasks=3: every pending task is exclusive (no usable touches/areas hints), so they run one at a time"`). Display only; omitted when `project.yaml` doesn't load |
+| `max_parallel_tasks` | effective task limit (`max_parallel_tasks`, default 5). Always present |
+| `parallelism` | human-readable note on why tasks may not run in parallel (`taskgraph.ParallelismNote`): `"max_parallel_tasks=5 (default)"` (plus the exclusive-task note below when it applies), `"max_parallel_tasks=1: tasks run one at a time"` when set explicitly to 1, or, above 1, how many unfinished tasks are exclusive (`"max_parallel_tasks=3: every pending task is exclusive (no usable touches/areas hints), so they run one at a time"`). Display only; omitted when `project.yaml` doesn't load |
 | `commit_queue` | names of the tasks waiting to be integrated onto the shared branch, head first: every non-push task at `success`, plus every push task at `ready` whose deps are all committed, ordered by `succeeded_at` (unstamped first, then name). Derived from the task files, so offline snapshots have it too. Always present (`[]` when empty) |
 | `verify_checks` | `{run, failed, skipped}`: the pre-integration build check (`verify:`) since the daemon started. `run` counts every check that ran, `failed` those of them that failed, `skipped` integrations that skipped it (fast path or docs-only). Daemon snapshots only, and only for a project that sets `verify:` |
 | `tasks[]` | one per task, sorted by name, below. A not-yet-named planning seed appears under its filename stem |
@@ -181,6 +182,75 @@ Optional fields are omitted when empty.
 | `sandbox_name` | the `sbx` sandbox (ACP sessions) |
 | `tab_name` | session name of the terminal tab a non-ACP session runs in (see `docs/terminal-tabs.md`) |
 | `acp` | ACP-backed sessions: `{session_id, session_dir, socket_path, status}`; `socket_path` is `<session_dir>/agent.sock`, `status` is from `session.json` |
+
+### `interactive_sessions[]`
+
+Sandboxed agents the daemon opened in a terminal tab — `:session` (also on a
+task's worktree) and the concierge's `ix-` sandboxes — which are not ACP
+sessions and so are not in `sessions`. The daemon records each one when it
+opens the tab and persists the list to `<sessions-root>/../state/interactive-sessions.json`,
+so it survives TUI and daemon restarts. Host shells (`:orch`, `:workspace`) are
+not agents and are not tracked. Records whose sandbox `sbx ls` no longer
+reports (and whose tab is closed) are dropped at daemon start and when the API
+lists them. The same list is `GET /interactive-sessions` on the HTTP API.
+
+| field | notes |
+|---|---|
+| `name` | the tab's session name (`session-<work-stream>[-<task>]`, `ix-<name>`); focuses the tab |
+| `kind` | `session`, `task` or `concierge` |
+| `sandbox` | the `sbx` sandbox the agent runs in |
+| `work_stream`, `task` | what it belongs to (empty for a concierge sandbox; `task` only for `kind: task`) |
+| `harness`, `model` | what it was launched with; `default` when none was requested |
+| `cwd`, `mounts`, `mcps` | working directory, mounted host paths, static MCP servers |
+| `started_at` | when the tab was last opened |
+| `status` | `running` while the tab is open, `exited` once it is closed (derived from the tab each time, never stale) |
+
+The TUI's agents pane (left, `tl`) lists these rows after the ACP ones, as
+`interactive` agents marked running (●) or exited (○); Enter focuses a running
+row's tab, and says the tab is no longer open for an exited one.
+
+An exited agent can be acted on (the footer shows `r: restart  •  d: delete`
+while one is selected):
+
+- **Restart** (`r`, or `POST /interactive-sessions/{name}/restart`) opens a new
+  terminal tab attached to the agent's existing sandbox, through the same launch
+  path as the original (`LaunchInteractive`) with the sandbox, mounts, harness,
+  model and MCP set from the record, resuming the same claude conversation. It
+  never creates or recreates a sandbox: if `sbx ls` no longer lists it, or its
+  mounts changed, restart fails and says so (delete the agent instead). When the
+  tab is somehow still open it is focused (a 200 no-op over the API).
+- **Delete** (`d`, after a `y`/`n` confirmation, or `DELETE
+  /interactive-sessions/{name}`) runs `sbx rm --force` on the sandbox, releases
+  its MCP gateway and drops the agent from the list and the persisted file, so it
+  is gone for good. A running agent (tab open) is refused (409 `invalid_state`
+  over the API); a failed `sbx rm` keeps the record so the delete can be
+  retried; a sandbox that is already gone just drops the record.
+
+Both are 404 for an unknown name and need the `write` scope.
+
+#### Un-summoning a helper agent
+
+The helper agents summoned on demand run in an ACP tab: the sandbox concierge
+(`:concierge`, `orch concierge`) and sleepy-head. They stay running until they
+are told to stop, so each can be un-summoned from its tab:
+
+- In the ACP tab view (`a`), `u` on a concierge or sleepy-head tab asks for
+  confirmation (`y` un-summons, `n`/esc cancels), then calls the
+  daemon's `UnsummonAgent`: it closes the agent's ACP session, runs `sbx rm --force`
+  on its sandbox (which stops it first) and releases its MCP gateway, deletes
+  the session directory and the sandbox's harness record, and the tab closes. The
+  next summon starts a fresh sandbox and session.
+- `POST /agents/{kind}/unsummon` (`concierge` or `sleepy-head`, or the ACP session id)
+  does the same without the confirmation; it needs the `write` scope. The response is
+  `{kind, session, sandbox}`. 404 when none is running, 409 `invalid_state` for an
+  agent that is not a summoned helper. A failed `sbx rm` is an error and keeps the
+  harness record.
+- Not applicable: task agents (the orchestrator owns them), and the always-on
+  workingman and step-up agents, which the daemon relaunches whenever they end.
+  `u` says so on those tabs.
+
+The sandbox concierge's own `ix-` sandboxes are interactive agents, deleted with
+`d` above.
 
 #### Session keys
 
@@ -257,8 +327,8 @@ The full contract, including events of later phases, is D3 in
     "review": false, "review_now": false, "cleanup": false, "archive": false,
     "replan": false, "hidden": false, "watching_pr": false, "cron_active": false,
     "pull_requests": [],
-    "max_parallel_tasks": 1,
-    "parallelism": "max_parallel_tasks=1 (default): tasks run one at a time",
+    "max_parallel_tasks": 5,
+    "parallelism": "max_parallel_tasks=5 (default): every pending task is exclusive (no usable touches/areas hints), so they run one at a time",
     "commit_queue": ["lint"],
     "task_counts": {"ready": 0, "running": 1, "success": 1, "failed": 0, "blocked": 0, "committed": 2},
     "task_total": 4,

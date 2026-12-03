@@ -11,6 +11,10 @@ macOS notification and a wolf-agent session to drop into.
 > around the code; [docs/package-docs.md](docs/package-docs.md) explains the
 > `doc.go` convention that feeds it.
 
+> **Concierge:** [docs/concierge.md](docs/concierge.md) is the design and a short
+> demo walkthrough of the sandbox-concierge helper agent (`orch concierge` /
+> TUI `:concierge`), which builds interactive sandboxes in new terminal tabs.
+
 > **Proposals:** [docs/proposals/workingman-gui.md](docs/proposals/workingman-gui.md)
 > is a draft design for a local web GUI next to the TUI, driven by a daemon
 > API, with files remaining the source of truth. It is not implemented. Its
@@ -84,6 +88,20 @@ however many ticks were missed, so the planner re-plans a single time. The
 request is ignored if the project is no longer behind (so repeating it can't
 double-fire), and on battery it is deferred. `cron_max_runs` is only charged if
 the firing really started a cycle.
+
+### The sandbox concierge
+
+`:concierge` in the TUI (from any pane) or `orch concierge` summons the
+sandbox-concierge: an ACP tab with a helper agent that interviews you about the
+sandbox you want (harness, model, static MCPs, dynamic MCPs on/off, working
+directories) and then opens it as a new terminal tab with an interactive
+session, built like `:session`. There is at most one concierge; summoning it
+again focuses its tab. It needs `--acp-kit` and is on by default with it
+(`--concierge=off` disables; `--concierge-dir`, `--concierge-dir-root`
+(repeatable) and `--concierge-max-per-hour` tune it). `orch concierge` drops a
+`summon` marker in the concierge directory (`--concierge-dir`, default
+`~/.workingman/concierge`) and fails if the daemon is not running. See
+[docs/concierge.md](docs/concierge.md).
 
 ## Prerequisites
 
@@ -536,6 +554,7 @@ In the project root:
 
 ```
 tasks/*.yaml         # written by the planning agent; observed in audit
+intake/              # created empty by the daemon when the project is first seen
 ```
 
 Daemon-owned writes carry `updated_by: daemon` in `project.yaml` so the

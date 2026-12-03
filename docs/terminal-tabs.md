@@ -117,7 +117,7 @@ tell application "Ghostty"
 		set w to new window with configuration cfg
 		set t to selected tab of w
 	else
-		set t to new tab with configuration cfg
+		set t to new tab in front window with configuration cfg
 	end if
 	set name override of t to "my-project"
 	activate
@@ -127,6 +127,12 @@ end tell
 
 - With no Ghostty window open there is no window to add a tab to, so the first
   tab opens as a new window; otherwise it is always a tab.
+- `new tab` names its window (`in front window`): bare, it can fail with
+  AppleScript error -1708 ("Can't continue new tab"). If the script still fails,
+  orch retries once with a script that always opens a new window, and the final
+  error says what failed, why, and what to check (Ghostty running, Automation
+  permission). For sandboxed sessions the runner also appends the
+  `sbx run --name <sandbox>` command to attach by hand.
 - Ghostty runs the `command` through the user's shell, so orch shell-quotes
   the argv first.
 - The title is set as a *name override*, so the program in the tab can't
@@ -203,10 +209,18 @@ Build with `go build -o orch ./cmd/orch` and start orch from Ghostty
    `⚠ … already open — switched to it` warning.
 3. **Reopen after close.** Close the workspace tab (or `exit` in it), then run
    `:workspace` again. Expect a fresh tab.
+   A sandbox tab (`:session`, concierge `ix-` sandboxes) runs its command
+   under a small `sh` wrapper that always exits 0, so leaving the sandbox
+   shell or agent is not reported by Ghostty or the TUI as a failure. Launch
+   failures (sandbox creation) happen before the tab opens and still surface
+   as errors.
 4. **`:session`.** Same as steps 1–3, with a claude session in the
    `session-<work-stream>` sandbox, attached with `sbx run`. In it, `/mcp`
    lists only `okta-gateway`, with `mcp-find` and `mcp-add` and no servers
    until you add one.
+   Concierge `ix-` tabs additionally print, when the session ends, that the
+   sandbox still exists and must be removed manually (`sbx rm <name>`), then
+   wait for Enter before closing. `:session` tabs print no such notice.
 5. **Host wolf.** Run `./orch --root … --acp-kit … --wolf-host` and block a
    project (`status: blocked`). Expect a tab titled with the project name
    running claude. Enter on the wolf's row in the sessions pane switches to

@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -406,4 +407,29 @@ func newDaemon(t *testing.T, roots []string, a *audit.Logger, opts ...Option) (*
 		t.Cleanup(func() { _ = d.watcher.Close() })
 	}
 	return d, err
+}
+
+// TestProjectGetsIntakeDir: a newly seeded project gets an empty intake/
+// directory, and an existing one (with its files) is left untouched.
+func TestProjectGetsIntakeDir(t *testing.T) {
+	root := t.TempDir()
+	buf, _ := startDaemon(t, root)
+
+	sub := filepath.Join(root, "widget")
+	if err := mkdirAll(sub); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if ok, snap := waitFor(t, buf, "watch_added"); !ok {
+		t.Fatalf("daemon never watched new dir.\naudit:\n%s", snap)
+	}
+	if err := writeFile(filepath.Join(sub, "project.md"), []byte("build a widget\n")); err != nil {
+		t.Fatalf("writeFile: %v", err)
+	}
+	if ok, snap := waitFor(t, buf, "project_unpopulated"); !ok {
+		t.Fatalf("seed not routed.\naudit:\n%s", snap)
+	}
+	fi, err := os.Stat(filepath.Join(sub, "intake"))
+	if err != nil || !fi.IsDir() {
+		t.Fatalf("intake/ not created: %v", err)
+	}
 }

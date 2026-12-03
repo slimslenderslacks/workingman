@@ -296,3 +296,28 @@ func TestTabLauncherValidatesSpec(t *testing.T) {
 		t.Error("expected an error without a command")
 	}
 }
+
+func TestTabLauncherIsOpen(t *testing.T) {
+	term := &fakeTerm{}
+	l := newTabLauncher(t, term)
+	if l.IsOpen(sleepSpec.Name) {
+		t.Fatal("IsOpen before any tab was opened")
+	}
+	sess, err := l.Open(context.Background(), sleepSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !l.IsOpen(sleepSpec.Name) {
+		t.Error("IsOpen = false for an open tab")
+	}
+	waitForPid(t, l.StateDir, sleepSpec.Name)
+	if err := sess.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = sess.Wait(ctx)
+	if l.IsOpen(sleepSpec.Name) {
+		t.Error("IsOpen = true after the session ended")
+	}
+}

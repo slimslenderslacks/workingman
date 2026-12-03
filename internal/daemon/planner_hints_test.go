@@ -22,7 +22,8 @@ func TestPlannerParallelism(t *testing.T) {
 		limit int
 		want  int
 	}{
-		{"default", git, 0, 0, 1},
+		{"default", git, 0, 0, project.DefaultMaxParallel},
+		{"explicit 1", git, 0, 1, 1},
 		{"project limit", git, 0, 3, 3},
 		{"global cap lowers it", git, 2, 3, 2},
 		{"global cap above it", git, 5, 3, 3},

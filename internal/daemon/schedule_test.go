@@ -373,10 +373,10 @@ func TestScheduleLimitTwoVsOne(t *testing.T) {
 	})
 }
 
-// Without max_parallel_tasks a project behaves exactly as before: tasks run
-// one at a time even when their hints are disjoint (D7).
-func TestScheduleNoLimitIsSerial(t *testing.T) {
-	e := newSchedEnv(t, 0)
+// max_parallel_tasks: 1 is the one-at-a-time pipeline: tasks run one at a
+// time even when their hints are disjoint (D7).
+func TestScheduleLimitOneIsSerial(t *testing.T) {
+	e := newSchedEnv(t, 1)
 	e.addTask("a", []string{"gateway/a/**"})
 	e.addTask("b", []string{"gateway/b/**"})
 	e.pass()

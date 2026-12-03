@@ -73,6 +73,11 @@ type SessionInfo struct {
 	Mounts     []string
 	MCPs       []string
 	MCPDynamic bool
+	// Terminal marks an interactive session: an agent running in a terminal
+	// tab (`:session`, the concierge's sandboxes) rather than over ACP. Its
+	// SandboxName is set, but the row attaches by focusing the tab (TabName);
+	// Status is running or exited. See interactive_tracking.go.
+	Terminal bool
 }
 
 // ListSessions returns a snapshot of every session the daemon is currently
@@ -121,6 +126,12 @@ func (d *Daemon) ListSessions() []SessionInfo {
 	return out
 }
 
+// listAllSessions is ListSessions followed by the interactive terminal-tab
+// sessions: what the TUI's agents pane lists.
+func (d *Daemon) listAllSessions() []SessionInfo {
+	return append(d.ListSessions(), d.interactiveSessionInfos()...)
+}
+
 // WatchSessions polls Daemon.sessions on interval and emits a snapshot
 // whenever the result differs from the previous one. The first snapshot is
 // emitted immediately. The channel closes when ctx is cancelled.
@@ -137,7 +148,7 @@ func (d *Daemon) WatchSessions(ctx context.Context, interval time.Duration) <-ch
 	out := make(chan []SessionInfo)
 	go func() {
 		defer close(out)
-		snap := d.ListSessions()
+		snap := d.listAllSessions()
 		select {
 		case out <- snap:
 		case <-ctx.Done():
@@ -151,7 +162,7 @@ func (d *Daemon) WatchSessions(ctx context.Context, interval time.Duration) <-ch
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				snap := d.ListSessions()
+				snap := d.listAllSessions()
 				if sessionInfoSlicesEqual(prev, snap) {
 					continue
 				}
@@ -193,5 +204,6 @@ func sessionInfoEqual(a, b SessionInfo) bool {
 		a.Model == b.Model &&
 		slices.Equal(a.Mounts, b.Mounts) &&
 		slices.Equal(a.MCPs, b.MCPs) &&
-		a.MCPDynamic == b.MCPDynamic
+		a.MCPDynamic == b.MCPDynamic &&
+		a.Terminal == b.Terminal
 }

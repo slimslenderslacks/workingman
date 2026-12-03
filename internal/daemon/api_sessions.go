@@ -682,3 +682,70 @@ func (s apiSource) Agents(context.Context) ([]any, error) {
 	}
 	return out, nil
 }
+
+// InteractiveSessions is GET /interactive-sessions: the agents opened in
+// terminal tabs, running or exited.
+func (s apiSource) InteractiveSessions(ctx context.Context) ([]any, error) {
+	s.d.pruneInteractive(ctx)
+	out := []any{}
+	for _, rec := range s.d.ListInteractiveSessions() {
+		redactStrings(&rec)
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+// interactiveErr maps the interactive-session management errors to the API's.
+func interactiveErr(err error) error {
+	switch {
+	case errors.Is(err, ErrInteractiveNotFound), errors.Is(err, ErrUnsummonNotFound):
+		return fmt.Errorf("%w: %s", api.ErrNotFound, err.Error())
+	case errors.Is(err, ErrInteractiveRunning), errors.Is(err, ErrInteractiveSandboxGone), errors.Is(err, ErrUnsummonUnsupported):
+		return fmt.Errorf("%w: %s", api.ErrInvalidState, err.Error())
+	}
+	return err
+}
+
+// RestartInteractive is POST /interactive-sessions/{name}/restart: it reopens
+// the session in a new tab, on its existing sandbox. A tab that is already open
+// is focused and reported as a 200 no-op.
+func (s apiSource) RestartInteractive(ctx context.Context, _ api.WriteRequest, name string) (api.WriteResult, error) {
+	target, err := s.d.RestartInteractiveSession(ctx, name)
+	if errors.Is(err, ErrInteractiveNotFound) || errors.Is(err, ErrInteractiveSandboxGone) {
+		return api.WriteResult{}, interactiveErr(err)
+	}
+	return tabResult("interactive session", target, err)
+}
+
+// InteractiveDeleted is the response of DELETE /interactive-sessions/{name}.
+type InteractiveDeleted struct {
+	Name    string `json:"name"`
+	Sandbox string `json:"sandbox"`
+	Deleted bool   `json:"deleted"`
+}
+
+// DeleteInteractive is DELETE /interactive-sessions/{name}: it removes the
+// session's sandbox and drops it from the list.
+func (s apiSource) DeleteInteractive(ctx context.Context, _ api.WriteRequest, name string) (api.WriteResult, error) {
+	rec, err := s.d.interactiveRecord(name)
+	if err != nil {
+		return api.WriteResult{}, interactiveErr(err)
+	}
+	if err := s.d.DeleteInteractiveSession(ctx, name); err != nil {
+		return api.WriteResult{}, interactiveErr(err)
+	}
+	res := InteractiveDeleted{Name: name, Sandbox: rec.Sandbox, Deleted: true}
+	redactStrings(&res)
+	return api.WriteResult{Body: res, Path: name}, nil
+}
+
+// UnsummonAgent is POST /agents/{kind}/unsummon: it kills a summoned helper
+// agent, removes its sandbox and clears its state.
+func (s apiSource) UnsummonAgent(ctx context.Context, _ api.WriteRequest, kind string) (api.WriteResult, error) {
+	res, err := s.d.UnsummonAgent(ctx, kind)
+	if err != nil {
+		return api.WriteResult{}, interactiveErr(err)
+	}
+	redactStrings(&res)
+	return api.WriteResult{Body: res, Path: kind}, nil
+}

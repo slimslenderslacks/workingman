@@ -237,6 +237,10 @@ type Daemon struct {
 	events  *eventPublisher
 	sbxOnce sync.Once
 	sbxList *sbx.ListCache
+	// interactive tracks the sandboxed agents opened in terminal tabs
+	// (interactive_tracking.go), loaded on first use (interactiveOnce).
+	interactiveOnce sync.Once
+	interactive     *interactiveRegistry
 	// relayAttach joins a session for the API's session relay
 	// (api_relay.go); nil means acpchat.Attach. Tests replace it.
 	relayAttach relayAttachFunc
@@ -248,6 +252,8 @@ type Daemon struct {
 	// stepUp is the Step-Up agent supervision state; nil unless
 	// WithStepUpAgent. See step_up.go.
 	stepUp *stepUpAgent
+	// concierge is the concierge launch surface; nil unless WithConcierge.
+	concierge *conciergeAgent
 
 	// primeAttach joins a session to give it its opening prompt (nil means
 	// acpchat.Attach), primePoll is how often the primer re-reads a starting
@@ -438,6 +444,10 @@ func New(roots []string, a *audit.Logger, opts ...Option) (*Daemon, error) {
 		w.Close()
 		return nil, fmt.Errorf("daemon: %w", err)
 	}
+	if err := d.resolveConcierge(); err != nil {
+		w.Close()
+		return nil, fmt.Errorf("daemon: %w", err)
+	}
 	if d.cronStatePath != "" {
 		if err := validateStateFile(d.cronStatePath, roots); err != nil {
 			w.Close()
@@ -469,6 +479,9 @@ func New(roots []string, a *audit.Logger, opts ...Option) (*Daemon, error) {
 func (d *Daemon) Run(ctx context.Context) error {
 	d.ctx = ctx
 	defer d.shutdown()
+	// Forget tracked interactive sessions whose sandbox was removed while the
+	// daemon was down; in the background, as `sbx ls` can be slow.
+	go d.pruneInteractive(ctx)
 	if err := d.gitPreflight(); err != nil {
 		return err
 	}
@@ -510,6 +523,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// can't delay it (nor it them).
 	d.beginWorkingmanAgent(ctx)
 	d.beginStepUpAgent(ctx)
+	d.beginConcierge(ctx)
+	d.beginInboxNotify(ctx)
 	// Off the startup path: minting can take a while (or fail and back off),
 	// and nothing but the PR fingerprint check needs it.
 	d.startReviewGateway(ctx)

@@ -295,6 +295,18 @@ type Actions interface {
 	TaskAction(ctx context.Context, w WriteRequest, project, task, action string, req TaskActionRequest) (WriteResult, error)
 	// EditTask applies a merge-patch to a task's inputs.
 	EditTask(ctx context.Context, w WriteRequest, project, task string, patch TaskPatch) (WriteResult, error)
+	// RestartInteractive reopens an interactive session (GET
+	// /interactive-sessions) in a new terminal tab of the daemon's terminal,
+	// attached to its existing sandbox.
+	RestartInteractive(ctx context.Context, w WriteRequest, name string) (WriteResult, error)
+	// DeleteInteractive removes an exited interactive session's sandbox and
+	// drops the session from the list.
+	DeleteInteractive(ctx context.Context, w WriteRequest, name string) (WriteResult, error)
+	// UnsummonAgent kills a summoned helper agent (the concierge, sleepy-head):
+	// it closes the agent's ACP session, removes its sandbox and clears its
+	// state so a later summon starts fresh. kind is the agent kind or the id
+	// of its ACP session.
+	UnsummonAgent(ctx context.Context, w WriteRequest, kind string) (WriteResult, error)
 }
 
 // MatchETag reports whether an If-Match header admits a resource whose etag
@@ -854,4 +866,39 @@ func (s *Server) handleEditTask(r *http.Request, w WriteRequest) (WriteResult, e
 		return WriteResult{}, fmt.Errorf("%w: a task edit needs If-Match with the task's etag", ErrPreconditionRequired)
 	}
 	return act.EditTask(r.Context(), w, r.PathValue("id"), r.PathValue("name"), patch)
+}
+
+// handleRestartInteractive serves POST /interactive-sessions/{name}/restart.
+func (s *Server) handleRestartInteractive(r *http.Request, w WriteRequest) (WriteResult, error) {
+	act := s.actions()
+	if act == nil {
+		return WriteResult{}, fmt.Errorf("%w: this API serves no writes", ErrUnavailable)
+	}
+	var req struct{}
+	if err := decodeBody(r, &req); err != nil {
+		return WriteResult{}, err
+	}
+	return act.RestartInteractive(r.Context(), w, r.PathValue("name"))
+}
+
+// handleDeleteInteractive serves DELETE /interactive-sessions/{name}.
+func (s *Server) handleDeleteInteractive(r *http.Request, w WriteRequest) (WriteResult, error) {
+	act := s.actions()
+	if act == nil {
+		return WriteResult{}, fmt.Errorf("%w: this API serves no writes", ErrUnavailable)
+	}
+	return act.DeleteInteractive(r.Context(), w, r.PathValue("name"))
+}
+
+// handleUnsummonAgent serves POST /agents/{kind}/unsummon.
+func (s *Server) handleUnsummonAgent(r *http.Request, w WriteRequest) (WriteResult, error) {
+	act := s.actions()
+	if act == nil {
+		return WriteResult{}, fmt.Errorf("%w: this API serves no writes", ErrUnavailable)
+	}
+	var req struct{}
+	if err := decodeBody(r, &req); err != nil {
+		return WriteResult{}, err
+	}
+	return act.UnsummonAgent(r.Context(), w, r.PathValue("kind"))
 }
