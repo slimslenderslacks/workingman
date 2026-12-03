@@ -1125,8 +1125,10 @@ such as `step-up`. Without it, those tools do not exist for the agent.
   default set (`MCPServersFor`), such a task lists every other server it needs
   too. Agents whose plan the daemon builds itself get it by hard-coding it, as
   review hard-codes `github`; that is how the Step-Up agent gets it (§9).
-  `post-office` is **never** in `--mcp-gateway-servers`, so no agent has it by
-  default.
+  `post-office` is **never** in `--mcp-gateway-servers`; instead
+  `MCPServersFor` appends it for the ephemeral kinds in `runner.EscalationKinds`
+  (review, archive, project, planning, task, commit, wolf), whose prompts tell
+  them to escalate through it. No-op when no gateway URL is configured.
 - **The catalog entry** (standalone-codemode `mcp-servers.json` and
   `mcp-servers-personal.json`): `url: http://127.0.0.1:7077/mcp`,
   `Authorization: Bearer ${post_office_token}` (the secret

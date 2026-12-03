@@ -64,8 +64,8 @@ func TestListSessionsSurfacesLaunchConfig(t *testing.T) {
 	if !reflect.DeepEqual(s.Mounts, []string{orchDir}) {
 		t.Errorf("Mounts = %v, want [%s]", s.Mounts, orchDir)
 	}
-	if !reflect.DeepEqual(s.MCPs, []string{"github", "linear"}) || s.MCPDynamic {
-		t.Errorf("MCPs = %v, MCPDynamic = %v; want [github linear], static", s.MCPs, s.MCPDynamic)
+	if !reflect.DeepEqual(s.MCPs, []string{"github", "linear", "post-office"}) || s.MCPDynamic {
+		t.Errorf("MCPs = %v, MCPDynamic = %v; want [github linear post-office], static", s.MCPs, s.MCPDynamic)
 	}
 
 	// The snapshot is a copy: mutating it must not reach the tracked entry.
@@ -169,7 +169,7 @@ func TestReconcileSessionsRestoresConfig(t *testing.T) {
 	if !reflect.DeepEqual(s.Mounts, mounts) {
 		t.Errorf("Mounts = %v, want %v", s.Mounts, mounts)
 	}
-	if !reflect.DeepEqual(s.MCPs, []string{"linear"}) || !s.MCPDynamic {
-		t.Errorf("MCPs = %v, MCPDynamic = %v; want [linear], dynamic", s.MCPs, s.MCPDynamic)
+	if !reflect.DeepEqual(s.MCPs, []string{"linear", "post-office"}) || !s.MCPDynamic {
+		t.Errorf("MCPs = %v, MCPDynamic = %v; want [linear post-office], dynamic", s.MCPs, s.MCPDynamic)
 	}
 }

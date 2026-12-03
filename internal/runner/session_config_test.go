@@ -28,11 +28,11 @@ func TestStartConfiguredACPReportsLaunchConfig(t *testing.T) {
 		wantMCPs    []string
 		wantDynamic bool
 	}{
-		{name: "task dynamic gateway", kind: agent.TaskAgent, image: "img:1", model: "claude-opus-5-5", url: "http://gw", wantHarness: "img:1", wantModel: "claude-opus-5-5", wantMCPs: []string{"gmail"}, wantDynamic: true},
-		{name: "task static_mcps", kind: agent.TaskAgent, staticMCPs: []string{"linear"}, url: "http://gw", wantHarness: "claude", wantModel: task.ModelDefault, wantMCPs: []string{"linear"}, wantDynamic: true},
-		{name: "commit static gateway", kind: agent.CommitAgent, url: "http://gw", wantHarness: "claude", wantModel: task.ModelDefault, wantMCPs: []string{"gmail"}},
-		{name: "planning", kind: agent.PlanningAgent, url: "http://gw", wantHarness: "claude", wantModel: task.ModelDefault, wantMCPs: []string{"gmail"}},
-		{name: "wolf", kind: agent.WolfAgent, url: "http://gw", wantHarness: "claude", wantModel: task.ModelDefault, wantMCPs: []string{"gmail"}, wantDynamic: true},
+		{name: "task dynamic gateway", kind: agent.TaskAgent, image: "img:1", model: "claude-opus-5-5", url: "http://gw", wantHarness: "img:1", wantModel: "claude-opus-5-5", wantMCPs: []string{"gmail", "post-office"}, wantDynamic: true},
+		{name: "task static_mcps", kind: agent.TaskAgent, staticMCPs: []string{"linear"}, url: "http://gw", wantHarness: "claude", wantModel: task.ModelDefault, wantMCPs: []string{"linear", "post-office"}, wantDynamic: true},
+		{name: "commit static gateway", kind: agent.CommitAgent, url: "http://gw", wantHarness: "claude", wantModel: task.ModelDefault, wantMCPs: []string{"gmail", "post-office"}},
+		{name: "planning", kind: agent.PlanningAgent, url: "http://gw", wantHarness: "claude", wantModel: task.ModelDefault, wantMCPs: []string{"gmail", "post-office"}},
+		{name: "wolf", kind: agent.WolfAgent, url: "http://gw", wantHarness: "claude", wantModel: task.ModelDefault, wantMCPs: []string{"gmail", "post-office"}, wantDynamic: true},
 		{name: "no gateway url", kind: agent.TaskAgent, wantHarness: "claude", wantModel: task.ModelDefault},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

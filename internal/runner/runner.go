@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1568,12 +1569,32 @@ func (r *Runner) MCPGatewayDynamic(kind agent.Kind) bool {
 	return kind == agent.WolfAgent || kind == agent.TaskAgent || kind == agent.ConciergeAgent
 }
 
+// The ephemeral agent kinds in EscalationKinds additionally always get
+// PostOfficeMCP (appended unless already listed) when an MCP gateway is
+// configured, so they can escalate trouble to the human: static_mcps replaces
+// the default set, and post-office cannot be attached later with mcp-add.
 func (r *Runner) MCPServersFor(p Plan) []string {
-	if names := nonBlank(p.StaticMCPs); len(names) > 0 {
-		return names
+	names := nonBlank(p.StaticMCPs)
+	if len(names) == 0 {
+		names = nonBlank(r.MCPGatewayServers)
 	}
-	return nonBlank(r.MCPGatewayServers)
+	if strings.TrimSpace(r.MCPGatewayURL) != "" && escalates(p.Kind) && !slices.Contains(names, PostOfficeMCP) {
+		names = append(slices.Clone(names), PostOfficeMCP)
+	}
+	return names
 }
+
+// PostOfficeMCP is the catalog name of the post-office messaging server.
+const PostOfficeMCP = "post-office"
+
+// EscalationKinds are the ephemeral agent kinds whose prompts tell them to
+// message the human through post-office, and so whose gateway must include it.
+var EscalationKinds = []agent.Kind{
+	agent.ReviewAgent, agent.ArchiveAgent, agent.ProjectAgent, agent.PlanningAgent,
+	agent.TaskAgent, agent.CommitAgent, agent.WolfAgent,
+}
+
+func escalates(k agent.Kind) bool { return slices.Contains(EscalationKinds, k) }
 
 func nonBlank(in []string) []string {
 	var out []string
