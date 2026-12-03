@@ -404,6 +404,10 @@ func newDaemon(t *testing.T, roots []string, a *audit.Logger, opts ...Option) (*
 	t.Helper()
 	d, err := New(roots, a, opts...)
 	if d != nil {
+		// Problem notifications must never reach the real post-office store.
+		if d.problemSink == nil {
+			d.problemSink = discardSink{}
+		}
 		t.Cleanup(func() { _ = d.watcher.Close() })
 	}
 	return d, err

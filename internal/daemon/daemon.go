@@ -34,14 +34,17 @@ import (
 // agents. WithRunner wires it to runner.Runner so dispatch actually starts
 // agent sessions.
 type Daemon struct {
-	roots     []string
-	audit     *audit.Logger
-	watcher   *fsnotify.Watcher
-	runner    *runner.Runner
-	notifier  notify.Sender
-	channels  *channelNotify // nil unless WithChannels; see channels_notify.go
-	scheduler *scheduler.Scheduler
-	ctx       context.Context // assigned at Run() entry; used by session goroutines
+	roots    []string
+	audit    *audit.Logger
+	watcher  *fsnotify.Watcher
+	runner   *runner.Runner
+	notifier notify.Sender
+	channels *channelNotify // nil unless WithChannels; see channels_notify.go
+	// problemSink and problems back notifyProblem; see problem_notify.go.
+	problemSink problemSink
+	problems    problemNotes
+	scheduler   *scheduler.Scheduler
+	ctx         context.Context // assigned at Run() entry; used by session goroutines
 
 	sessionsMu sync.Mutex
 	// sessions is keyed by the project file path for the project and review

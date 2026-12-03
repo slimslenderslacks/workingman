@@ -604,6 +604,9 @@ func (d *Daemon) transitionProjectBlocked(projectPath string, p *project.Project
 		return
 	}
 	d.audit.Log("project_blocked", "path", projectPath, "reason", reason)
+	d.notifyProblem(projectPath, "blocked: "+reason,
+		"Project blocked: "+workStreamName(projectPath),
+		fmt.Sprintf("%s is blocked.\n\nreason: %s\nproject: %s", workStreamName(projectPath), reason, projectPath))
 	// A blocked project needs a human via the wolf, not a background PR poll —
 	// stop polling until the block is resolved (the resolving agent's status
 	// write re-arms it if the project returns to reviewing).
@@ -811,6 +814,9 @@ func (d *Daemon) launchArchiveAgent(projectPath string, p *project.Project) {
 		// cleanup that couldn't start shouldn't derail the work itself. The
 		// session_start_error entry startSession logged carries the reason.
 		d.endCleanup(projectPath)
+		d.notifyProblem(projectPath, "cleanup_launch_failed",
+			"Cleanup agent failed to start: "+workStreamName(projectPath),
+			fmt.Sprintf("The cleanup agent for %s could not be launched: %v\nproject: %s\n\nThe cleanup request is still pending.", workStreamName(projectPath), err, projectPath))
 	}
 }
 
@@ -857,6 +863,9 @@ func (d *Daemon) afterArchiveSession(projectPath string, waitErr error) {
 			reason = fmt.Sprintf("archive session exited with error: %v", waitErr)
 		}
 		d.audit.Log("archive_incomplete", "path", projectPath, "reason", reason)
+		d.notifyProblem(projectPath, "cleanup_incomplete",
+			"Cleanup incomplete: "+workStreamName(projectPath),
+			fmt.Sprintf("The cleanup agent for %s ended without completing the cleanup.\n\n%s\nproject: %s", workStreamName(projectPath), reason, projectPath))
 	}
 	if p.Cleanup {
 		if _, err := d.updateProject(projectPath, p, func(cur *project.Project) bool {
@@ -918,10 +927,12 @@ func (d *Daemon) archiveProject(projectPath string) (string, error) {
 }
 
 // notifyArchiveFailure is the single seam called when archiving a cleaned-up
-// project fails. It currently only logs; a later change hooks post-office
-// notifications in here.
+// project fails. It logs and sends the operator a post-office notification.
 func (d *Daemon) notifyArchiveFailure(projectPath string, err error) {
 	d.audit.Log("archive_failure_notify", "path", projectPath, "error", err.Error())
+	d.notifyProblem(projectPath, "archive_failed",
+		"Archive failed: "+workStreamName(projectPath),
+		fmt.Sprintf("Cleanup finished but archiving %s failed: %v\nproject: %s\n\nThe project was left in place.", workStreamName(projectPath), err, projectPath))
 }
 
 // beginCleanup reserves the archive slot for projectPath, returning false if a
