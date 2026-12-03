@@ -93,11 +93,6 @@ func (r *Runner) sbxClient() sbx.Client {
 	return q
 }
 
-// gatewaySecretConfigured is sbx.Client.GatewayConfigured for sandbox.
-func (r *Runner) gatewaySecretConfigured(ctx context.Context, sandbox string) (bool, error) {
-	return r.sbxClient().GatewayConfigured(ctx, sandbox)
-}
-
 // sessionEnv is the `-e` flags shared by `sbx create` and `sbx run`: MCP_URL
 // (when there is a gateway), the claude env, and ANTHROPIC_BASE_URL when sbx
 // can authenticate to the LLM gateway.
@@ -128,10 +123,13 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 	if err := gw.WaitReady(ctx, name, r.MCPGatewayReadyTimeout); err != nil {
 		return nil, fmt.Errorf("MCP gateway (okta-gateway) unavailable: %w", err)
 	}
-	useGateway, err := r.gatewaySecretConfigured(ctx, name)
+	// Unlike acp-wrapper this goes on without the gateway when sbx can't say
+	// (audited), so a flaky `sbx secret ls` doesn't block opening a sandbox.
+	global, scoped, err := r.sbxClient().GatewayScopes(ctx, name)
 	if err != nil {
 		r.audit("session_llm_gateway_unknown", "sandbox", name, "err", err.Error())
 	}
+	useGateway := global || scoped
 	gwRules, err := gw.PolicyRules()
 	if err != nil {
 		return nil, fmt.Errorf("mcp gateway policy: %w", err)
@@ -157,6 +155,12 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 		}
 		gw.Release(ctx, name)
 		found = false
+		// sbx deletes a sandbox-scoped secret with the sandbox, so one that
+		// was the only reason for the gateway no longer applies.
+		useGateway = global
+		if scoped && !global {
+			r.audit("session_llm_gateway_scoped_secret_lost", "sandbox", name)
+		}
 	}
 
 	if !found {

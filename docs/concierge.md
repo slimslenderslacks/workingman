@@ -451,6 +451,36 @@ Audit events: `concierge_request`, `concierge_pending`, `concierge_opened`,
 `concierge_already_open`, `concierge_rejected`, `concierge_failed`, plus the
 existing `interactive_open` line with `kind=concierge`.
 
+### 6.6 LLM gateway environment
+
+Laptops that hold an `sbx` custom secret targeting `llm.es.atko.services`
+(`sbx.LLMGatewayHost`; `sbx secret ls --json` lists it with scope `global` or
+the sandbox name) route their agents through that gateway. The concierge
+follows the same rule as every other agent:
+
+- *The concierge's own sandbox* (`sandbox-concierge`) is an ACP session, so
+  acp-wrapper decides: `-e ANTHROPIC_BASE_URL=https://llm.es.atko.services`
+  on every `sbx exec` when the secret applies, plus `sbx.ClaudeEnv` always.
+- *Interactive `ix-<name>` sandboxes* (`OpenConciergeSandbox` →
+  `runner.LaunchInteractive` → `ensureSessionSandbox`) pass
+  `sbx.ClaudeEnv` and, when the secret applies,
+  `sbx.GatewayBaseURLEnv` as `-e` flags on both `sbx create` and every
+  `sbx run`, whatever the harness or model (`--model` is a claude argument and
+  does not affect the env; the `opus`/`sonnet`/`haiku` aliases resolve through
+  `ANTHROPIC_DEFAULT_*_MODEL`). Without the secret, `ANTHROPIC_BASE_URL` is left
+  unset and behavior is unchanged.
+- The secret is looked up on every open, so a reopened sandbox picks up a
+  secret added since it was created. If `sbx secret ls` fails, the open goes on
+  without the gateway and audits `session_llm_gateway_unknown`.
+- With `replace: true` the old sandbox is removed first. `sbx` deletes a
+  sandbox-scoped secret with its sandbox, so the secret is only counted after
+  that if it is global; otherwise the new sandbox is created without
+  `ANTHROPIC_BASE_URL` (audited as `session_llm_gateway_scoped_secret_lost`)
+  rather than pointed at a gateway it cannot authenticate to. Make the secret
+  global to keep it.
+
+Tests: `internal/runner/interactive_gateway_test.go`.
+
 ## 7. Name collisions and reuse
 
 Names are deterministic, as everywhere else: `ix-<name>`. The concierge never

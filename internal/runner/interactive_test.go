@@ -21,10 +21,11 @@ var errFakeNoKey = errors.New("exit status 1")
 
 // fakeSbx scripts the sbx commands a `:session` launch runs and records them.
 type fakeSbx struct {
-	ls      string // `sbx ls --json` output
-	secrets string // `sbx secret ls --json` output
-	resume  bool   // the transcript probe finds an existing conversation
-	cmds    [][]string
+	ls          string // `sbx ls --json` output
+	secrets     string // `sbx secret ls --json` output
+	resume      bool   // the transcript probe finds an existing conversation
+	failSecrets bool   // `sbx secret ls` fails
+	cmds        [][]string
 }
 
 func (f *fakeSbx) run(_ context.Context, name string, args ...string) ([]byte, error) {
@@ -36,6 +37,9 @@ func (f *fakeSbx) run(_ context.Context, name string, args ...string) ([]byte, e
 		}
 		return []byte(f.ls), nil
 	case len(args) >= 2 && args[0] == "secret":
+		if f.failSecrets {
+			return []byte("boom"), errors.New("exit status 1")
+		}
 		if f.secrets == "" {
 			return []byte(`{"custom_secrets":[]}`), nil
 		}
