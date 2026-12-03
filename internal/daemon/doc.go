@@ -127,6 +127,13 @@
 //     reused live wolf is not a new wolf and stays silent, as does a daemon
 //     with no channels. The per-work-stream rate limit only suppresses
 //     relaunches while the previous wolf's block is unresolved.
+//   - inbox_notify.go: with channels enabled, a watcher on the post-office
+//     inbox ([postoffice.Store.Watch]) that sends one concise notice (kind,
+//     sender, subject, truncated body) on the `post-office` topic for each
+//     message arriving after startup, exactly once however Watch coalesces.
+//     Operator-addressed mail is left to the post-office Dispatcher. Failures
+//     are audit-logged (channel_send_error) and never block the daemon; with
+//     no channels it is a silent no-op.
 //   - router_support.go: the read-only views the inbound-message router
 //     needs: [Daemon.WolfSessions], [Daemon.StatusSummary].
 //   - sessions.go: [Daemon.ListSessions] and [Daemon.WatchSessions], the live

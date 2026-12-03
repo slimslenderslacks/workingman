@@ -40,6 +40,10 @@ type channelNotify struct {
 	sendTimeout time.Duration
 	now         func() time.Time
 
+	// Inbox watcher (inbox_notify.go); zero values mean the defaults. Test seams.
+	inboxDir  string
+	inboxPoll time.Duration
+
 	mu        sync.Mutex
 	lastStart map[string]time.Time // work-stream (project path) → last wolf-start send
 	inflight  sync.WaitGroup
@@ -210,10 +214,15 @@ func (d *Daemon) announceWolfEnd(ann *wolfAnnouncement, projectPath string) {
 // fail); failures are audit-logged as channel_send_error and never returned
 // to dispatch.
 func (d *Daemon) sendChannelMessage(text, event, projectPath string) ([]channels.SendResult, bool) {
+	return d.sendChannelTopic(wolfTopic, text, event, projectPath)
+}
+
+// sendChannelTopic is sendChannelMessage on an explicit topic.
+func (d *Daemon) sendChannelTopic(topic, text, event, projectPath string) ([]channels.SendResult, bool) {
 	c := d.channels
 	ctx, cancel := context.WithTimeout(d.ctx, c.sendTimeout)
 	defer cancel()
-	results, err := safeSendTopic(ctx, c.sender, wolfTopic, text)
+	results, err := safeSendTopic(ctx, c.sender, topic, text)
 	delivered := false
 	for _, r := range results {
 		if r.Err != nil {

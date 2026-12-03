@@ -517,6 +517,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.beginWorkingmanAgent(ctx)
 	d.beginStepUpAgent(ctx)
 	d.beginConcierge(ctx)
+	d.beginInboxNotify(ctx)
 	// Off the startup path: minting can take a while (or fail and back off),
 	// and nothing but the PR fingerprint check needs it.
 	d.startReviewGateway(ctx)
