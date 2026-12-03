@@ -247,6 +247,11 @@ type Observe struct {
 	// (~/.workingman/step-up): requests/ is mounted read-write and results/
 	// read-only. Empty for every other agent.
 	StepUpDir string
+	// ConciergeDir is the concierge agent's directory (<dir>/requests mounted
+	// read-write, <dir>/results and <dir>/info read-only), and ConciergeRoots
+	// the candidate roots mounted read-only. Empty for every other agent.
+	ConciergeDir   string
+	ConciergeRoots []string
 }
 
 // WorkingmanAgentSandbox is the sbx sandbox name — and WorkingmanAgentSession the
@@ -683,6 +688,14 @@ func (r *Runner) signingPreflightRun() gitsign.RunFunc {
 	return gitsign.ExecRun
 }
 
+// ConciergeSandbox is the sbx sandbox name — and ConciergeSession the ACP
+// session id — of the sandbox-concierge agent. There is at most one,
+// independent of any project path. See docs/concierge.md.
+const (
+	ConciergeSandbox = "sandbox-concierge"
+	ConciergeSession = "sandbox-concierge"
+)
+
 // UsesACP reports whether a Start for kind would take the ACP path (i.e. the
 // agent runs inside an acp-wrapper-managed sandbox). The daemon uses this to
 // decide whether to surface a session's sandbox name to the TUI: only ACP
@@ -765,6 +778,22 @@ func (r *Runner) StartConfigured(ctx context.Context, p Plan) (agent.Session, Se
 			}
 		}
 	}
+	if p.Kind == agent.ConciergeAgent {
+		// Its request/result mounts and its server-less dynamic gateway only
+		// exist on the ACP path, and without them it could not launch anything.
+		if !r.UsesACP(p.Kind) {
+			return nil, cfg, fmt.Errorf("runner: the concierge agent needs an ACP launcher (--acp-kit)")
+		}
+		if p.SessionName == "" {
+			p.SessionName = ConciergeSession
+		}
+		p.Persistent = true
+		if p.WorkingDir != "" {
+			if err := os.MkdirAll(p.WorkingDir, 0o755); err != nil {
+				return nil, cfg, fmt.Errorf("runner: concierge scratch dir: %w", err)
+			}
+		}
+	}
 	if p.Kind == agent.SleepyHeadAgent && r.UsesACP(p.Kind) {
 		// Conversational like the wolf: the wrapper must outlive the TUI watcher
 		// that drives the opening prompt, since the agent then waits for the
@@ -838,12 +867,14 @@ func (r *Runner) StartConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		Verify:                  p.Verify,
 		DocsOnly:                p.DocsOnly,
 		PushBranch:              p.PushBranch,
-		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent),
+		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.ConciergeAgent),
 		Roots:                   p.Observe.Roots,
 		SnapshotFile:            p.Observe.SnapshotFile,
 		AuditLog:                p.Observe.AuditLog,
 		SessionsRoot:            p.Observe.SessionsRoot,
 		StepUpDir:               p.Observe.StepUpDir,
+		ConciergeDir:            p.Observe.ConciergeDir,
+		ConciergeRoots:          p.Observe.ConciergeRoots,
 		BehindProjects:          p.BehindProjects,
 		ReplanInstruction:       p.ReplanInstruction,
 	}
@@ -883,12 +914,14 @@ func (r *Runner) StartConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		Verify:                  p.Verify,
 		DocsOnly:                p.DocsOnly,
 		PushBranch:              p.PushBranch,
-		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent),
+		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.ConciergeAgent),
 		Roots:                   p.Observe.Roots,
 		SnapshotFile:            p.Observe.SnapshotFile,
 		AuditLog:                p.Observe.AuditLog,
 		SessionsRoot:            p.Observe.SessionsRoot,
 		StepUpDir:               p.Observe.StepUpDir,
+		ConciergeDir:            p.Observe.ConciergeDir,
+		ConciergeRoots:          p.Observe.ConciergeRoots,
 	}
 	if err := setup.Apply(workingDir, ctxFile, instructions, p.Skills); err != nil {
 		return nil, cfg, err
@@ -1203,7 +1236,7 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 	}
 	sessionID := acpSessionID(p)
 	workspaces := sandboxWorkspaces(p, workingDir, planningWorktree)
-	if p.Kind == agent.WorkingmanAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.StepUpAgent {
+	if p.Kind == agent.WorkingmanAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.StepUpAgent || p.Kind == agent.ConciergeAgent {
 		workspaces = workingmanWorkspaces(workingDir, p.WritableMounts, p.ReadOnlyMounts)
 	}
 
@@ -1491,13 +1524,13 @@ func (r *Runner) acpWrapperCommand(h Harness, sessionID, sandboxName, sessionsRo
 // acpGateway resolves whether an ACP session of kind gets a per-sandbox MCP
 // gateway and, if so, with which servers and whether it is dynamic: a gateway
 // needs MCPGatewayURL and at least one server, except that the workingman agent
-// falls back to a dynamic gateway with none unless MCPGatewayStatic forbids it.
+// and the concierge fall back to a dynamic gateway with none unless MCPGatewayStatic forbids it.
 func (r *Runner) acpGateway(kind string, mcpServers []string, mcpDynamic bool) (bool, []string, bool) {
 	if strings.TrimSpace(r.MCPGatewayURL) == "" {
 		return false, nil, false
 	}
 	if len(mcpServers) == 0 {
-		if kind != agent.WorkingmanAgent.String() || r.MCPGatewayStatic {
+		if (kind != agent.WorkingmanAgent.String() && kind != agent.ConciergeAgent.String()) || r.MCPGatewayStatic {
 			return false, nil, false
 		}
 		mcpDynamic = true
@@ -1511,7 +1544,7 @@ func (r *Runner) acpGateway(kind string, mcpServers []string, mcpDynamic bool) (
 // MCPGatewayDynamic reports whether kind's sandbox gateway is dynamic: it
 // also serves mcp-find and mcp-add over the whole catalog, so the agent can
 // find and attach servers beyond MCPServersFor. On by default for the wolf,
-// task and workingman agents; MCPGatewayStatic turns it off for all of them,
+// task, workingman and concierge agents; MCPGatewayStatic turns it off for all of them,
 // WorkingmanAgentMCPStatic for the workingman agent only. Never for the
 // Step-Up agent, whose only server is post-office.
 func (r *Runner) MCPGatewayDynamic(kind agent.Kind) bool {
@@ -1521,7 +1554,8 @@ func (r *Runner) MCPGatewayDynamic(kind agent.Kind) bool {
 	if kind == agent.WorkingmanAgent {
 		return !r.WorkingmanAgentMCPStatic
 	}
-	return kind == agent.WolfAgent || kind == agent.TaskAgent
+	// The concierge needs mcp-find to browse the live catalog for the user.
+	return kind == agent.WolfAgent || kind == agent.TaskAgent || kind == agent.ConciergeAgent
 }
 
 func (r *Runner) MCPServersFor(p Plan) []string {
@@ -1854,6 +1888,10 @@ func ACPSandboxNameFor(kind agent.Kind, projectPath, taskName string) string {
 	if kind == agent.StepUpAgent {
 		// One Step-Up agent serves every sandbox.
 		return StepUpSandbox
+	}
+	if kind == agent.ConciergeAgent {
+		// One concierge builds every interactive sandbox.
+		return ConciergeSandbox
 	}
 	if kind == agent.WolfAgent {
 		if projectPath == "" {

@@ -20,6 +20,7 @@ func TestKindString(t *testing.T) {
 		{WorkingmanAgent, "workingman"},
 		{SleepyHeadAgent, "sleepy-head"},
 		{StepUpAgent, "step-up"},
+		{ConciergeAgent, "concierge"},
 		{Kind(99), "unknown"},
 	}
 	for _, tc := range cases {
@@ -47,6 +48,7 @@ func TestKindOrdinals(t *testing.T) {
 		{WorkingmanAgent, 7},
 		{SleepyHeadAgent, 8},
 		{StepUpAgent, 9},
+		{ConciergeAgent, 10},
 	}
 	for _, tc := range cases {
 		if int(tc.kind) != tc.want {
@@ -59,7 +61,7 @@ func TestKindOrdinals(t *testing.T) {
 // the daemon recovers a session's Kind from the on-disk string it wrote, so a
 // missing case would silently drop that agent kind on restart reconciliation.
 func TestParseKindRoundTrip(t *testing.T) {
-	for _, k := range []Kind{ProjectAgent, PlanningAgent, TaskAgent, WolfAgent, CommitAgent, ArchiveAgent, ReviewAgent, WorkingmanAgent, SleepyHeadAgent, StepUpAgent} {
+	for _, k := range []Kind{ProjectAgent, PlanningAgent, TaskAgent, WolfAgent, CommitAgent, ArchiveAgent, ReviewAgent, WorkingmanAgent, SleepyHeadAgent, StepUpAgent, ConciergeAgent} {
 		got, ok := ParseKind(k.String())
 		if !ok || got != k {
 			t.Errorf("ParseKind(%q) = (%v, %v), want (%v, true)", k.String(), got, ok, k)
@@ -98,6 +100,8 @@ func TestKindInteractive(t *testing.T) {
 		// The Step-Up agent serves other agents' requests; the daemon, not a
 		// human, gives it its turns.
 		{StepUpAgent, false},
+		// The concierge interviews the user about the sandbox they want.
+		{ConciergeAgent, true},
 	}
 	for _, tc := range cases {
 		if got := tc.kind.Interactive(); got != tc.want {

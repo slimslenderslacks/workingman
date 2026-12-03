@@ -58,6 +58,15 @@ const (
 	// post-office, on a static gateway. Appended so the iota values of the
 	// existing kinds don't shift.
 	StepUpAgent
+	// ConciergeAgent is the on-demand sandbox concierge: a human summons it
+	// (`:concierge`, `orch concierge`) and it interviews them — harness, model,
+	// static and dynamic MCPs, working directories, a name — then asks the
+	// daemon, through a request file, to open the result as an interactive
+	// sandbox in a new terminal tab (built like `:session`, not an ACP tab).
+	// Like sleepy-head it is a persistent, human-driven ACP session in a
+	// sandbox of its own, with no project and no task. Appended so the iota
+	// values of the existing kinds don't shift. See docs/concierge.md.
+	ConciergeAgent
 )
 
 func (k Kind) String() string {
@@ -82,6 +91,8 @@ func (k Kind) String() string {
 		return "sleepy-head"
 	case StepUpAgent:
 		return "step-up"
+	case ConciergeAgent:
+		return "concierge"
 	}
 	return "unknown"
 }
@@ -112,13 +123,16 @@ func ParseKind(s string) (Kind, bool) {
 		return SleepyHeadAgent, true
 	case "step-up":
 		return StepUpAgent, true
+	case "concierge":
+		return ConciergeAgent, true
 	}
 	return 0, false
 }
 
 // Interactive reports whether this Kind expects a human in the loop. Exactly
-// two do: the wolf agent, which asks for guidance when a project is blocked,
-// and the sleepy-head agent, which asks which behind projects to catch up.
+// three do: the wolf agent, which asks for guidance when a project is blocked,
+// the sleepy-head agent, which asks which behind projects to catch up, and the
+// concierge, which interviews the user about the sandbox they want.
 // Every other kind is autonomous — it runs one turn and exits without
 // prompting. The project agent generates `project.yaml` from the user's seed
 // description and, when the description is insufficient, escalates by blocking
@@ -129,12 +143,12 @@ func ParseKind(s string) (Kind, bool) {
 //
 // The runner uses this to pick the right claude flags; the TUI uses it to
 // highlight sessions that won't make progress until someone attaches. It does
-// NOT decide the launch path on its own: the wolf and sleepy-head are
+// NOT decide the launch path on its own: the wolf, sleepy-head and concierge are
 // interactive but still run as persistent ACP sessions when an ACP launcher is
 // configured (the wolf unless --wolf-host selects the host escape hatch, a
 // terminal tab on the host) (see runner.Runner.UsesACP).
 func (k Kind) Interactive() bool {
-	return k == WolfAgent || k == SleepyHeadAgent
+	return k == WolfAgent || k == SleepyHeadAgent || k == ConciergeAgent
 }
 
 // Spec is the minimum a Launcher needs to start a session. Command is
