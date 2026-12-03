@@ -6,7 +6,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/project"
 )
 
@@ -33,7 +32,6 @@ var projectCommands = []projectCommand{
 	{"workspace", "workspace", "open a terminal at this work stream's wsp workspace root (from Tasks: the task's worktree)"},
 	{"review", "review", "watch this work stream's PR (or poll it now)"},
 	{"cleanup", "cleanup", "prepare this work stream for archiving"},
-	{"archive", "archive", "archive this work stream"},
 	{"stop", "stop", "pause this work stream and kill its agents"},
 	{"start", "start", "resume a stopped work stream"},
 	{"hide", "hide", "hide this work stream (tp shows hidden)"},
@@ -90,7 +88,7 @@ func (m model) handleCommandPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // dispatchProjectCommand runs one work-stream command, chosen from the picker.
 // It leaves the picker (mode back to normal) and then performs the command:
-// archive opens its own modal, wolf/cleanup act immediately, and dir/session
+// wolf/cleanup act immediately, and dir/session
 // launch an interactive window off the UI goroutine. Commands that operate on
 // a specific work stream require one to be selected. A new work stream is
 // created by dropping a project.md file under the orch root — see the
@@ -115,23 +113,6 @@ func (m model) dispatchProjectCommand(cmd string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.statusMsg = "requested cleanup of " + name
-	case "archive":
-		// `archive` moves the selected work stream's tree into the sibling
-		// backup dir and removes its wsp workspace. It's destructive, so it
-		// goes through a yes/no confirm.
-		if m.projSel == "" {
-			m.statusMsg = "no work stream selected"
-			return m, nil
-		}
-		// Only a cleaned-up work stream can be archived. Check before opening
-		// the confirm modal: a dialog whose only possible answer is "no" is a
-		// poor affordance, so the refusal lands directly on the status line.
-		if _, err := control.LoadArchivable(m.projSel); err != nil {
-			m.statusMsg = "archive: " + err.Error()
-			return m, nil
-		}
-		m.archiveTarget = m.projSel
-		m.mode = modeConfirmArchive
 	case "wolf":
 		// `wolf` flips the work stream to status:blocked; the daemon launches
 		// the wolf agent in response. Immediate — no modal.
@@ -248,7 +229,7 @@ func (m model) renderCommandPickerModal() string {
 	for i, c := range projectCommands {
 		descs[i] = c.desc
 		if merged && c.key == "cleanup" {
-			descs[i] = "merged — ready to :cleanup/archive"
+			descs[i] = "merged — ready to :cleanup"
 		}
 		labelWidth = max(labelWidth, lipgloss.Width(c.label))
 	}

@@ -28,8 +28,8 @@
 //     dashboard of the selected project: status, badges, repos and task graph.
 //
 // Overlays sit on top of the columns: "z" zooms the focused pane, ":" opens
-// the command picker (dir, session, wolf, orch, workspace, review, cleanup, archive, stop,
-// start, hide, show), :archive asks for confirmation in a modal, and "a"
+// the command picker (dir, session, wolf, orch, workspace, review, cleanup, stop,
+// start, hide, show), and "a"
 // opens the full-window ACP tab view, one tab per live ACP session with its
 // transcript (prompts, streamed text, tool calls, plans). Conversational
 // sessions such as the wolf accept typed messages there.
@@ -58,10 +58,7 @@
 //   - command_picker.go — the ":" menu and dispatch of each command.
 //   - control.go — thin wrappers over internal/control, which holds the
 //     project-file writes behind :wolf, :review, :cleanup, :stop/:start,
-//     :hide/:show and :archive, with their preconditions and refusal text.
-//   - archive.go — the :archive confirm modal; the teardown itself (task
-//     worktrees and wm/ refs, then the wsp workspace, then the move to the
-//     sibling <root>.backup directory as <name>-<YYYYMMDD-HHMMSS>) is control.Archive.
+//     :hide/:show, with their preconditions and refusal text.
 //   - interactive.go — :session, :orch and :workspace through [InteractiveLauncher];
 //     from the Tasks pane, :session and :workspace open the selected task's worktree.
 //     Also :concierge, through [ConciergeSummoner]: it summons (or focuses) the
@@ -90,8 +87,7 @@
 //     for project.yaml and tasks/*.yaml every second and sends a snapshot
 //     when something changed. Files that fail to parse are shown as error
 //     cards rather than dropped.
-//   - Project files, written. Every command except :archive,
-//     :session, :orch and :workspace works by editing the selected project.yaml through
+//   - Project files, written. Every command except :session, :orch and :workspace works by editing the selected project.yaml through
 //     internal/project and letting the daemon's fsnotify watch react: :wolf
 //     sets status blocked, :cleanup sets cleanup, :review sets review or
 //     review_now, :stop/:start set status stopped and back. These are saved
@@ -151,7 +147,7 @@
 // internal/control to write them, internal/policy for task policy rules, internal/session,
 // internal/acpclient and internal/sbx for ACP sessions, internal/postoffice
 // for the inbox, internal/terminal
-// for tab focus, and internal/workspace (wsp) for :archive. Used only by
+// for tab focus. Used only by
 // cmd/orch. See docs/terminal-tabs.md and docs/state-snapshot.md;
 // docs/tui-survey.md is the original design survey and is now partly out of
 // date.

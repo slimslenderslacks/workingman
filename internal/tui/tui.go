@@ -14,13 +14,11 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/postoffice"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/session"
 	"github.com/slimslenderslacks/work/internal/task"
 	"github.com/slimslenderslacks/work/internal/taskgraph"
-	"github.com/slimslenderslacks/work/internal/workspace"
 )
 
 type pane int
@@ -41,16 +39,11 @@ type uiMode int
 const (
 	modeNormal uiMode = iota
 	// modeCommandPicker is the menu shown after `:` on the work-streams pane.
-	// It lists the project commands (dir/session/wolf/orch/workspace/review/cleanup/archive/
+	// It lists the project commands (dir/session/wolf/orch/workspace/review/cleanup/
 	// stop/start); the user moves with j/k, runs the highlighted one with
 	// enter, and cancels with esc. It replaces the old free-form `:command`
 	// line so the commands are discoverable rather than memorised.
 	modeCommandPicker
-	// modeConfirmArchive is the yes/no confirmation shown after `:archive`.
-	// On confirm it moves the selected project's tree out of the workspace
-	// root into the sibling ~/<root>.backup dir as <name>-<YYYYMMDD-HHMMSS> (UTC); the project then disappears
-	// from the gallery on the next scan.
-	modeConfirmArchive
 	// modeConfirmDeleteAgent is the yes/no confirmation shown by `d` on an
 	// exited interactive agent: on confirm its sandbox is removed (sbx rm)
 	// and the agent leaves the list (interactive_manage.go).
@@ -118,29 +111,16 @@ type model struct {
 	// than exiting — so the user can page through panes full-screen.
 	zoomed bool
 
-	// projectRoot is the first --root the caller passed in, used by `:archive`
-	// to compute the sibling backup directory. Empty in standalone test models.
-	projectRoot string
-
 	// Input-mode state. mode gates which key handler the Update loop hands
 	// the next keystroke to. cmdPickerIdx is the highlighted row of the
 	// command-picker menu (modeCommandPicker).
 	mode         uiMode
 	cmdPickerIdx int
-	// archiveTarget is the project.yaml path captured when `:archive` opens
-	// the confirm modal, so the move acts on the project that was selected at
-	// the time even if a background scan reconciles projSel meanwhile.
-	archiveTarget string
 	// deleteTarget is the agent row `d` opened the delete confirmation for.
 	deleteTarget SessionView
 	// unsummonID and unsummonKind name the helper agent whose ACP tab `u`
 	// opened the un-summon confirmation for; unsummonID is "" when none is open.
 	unsummonID, unsummonKind string
-	// wspRemover tears down a work stream's wsp workspace as part of
-	// `:archive`. Defaulted to the real wsp manager by newModel; tests swap in
-	// a fake. A nil remover means "no workspace manager wired in" and archive
-	// skips the removal.
-	wspRemover control.WorkspaceRemover
 
 	// acp holds the ACP-session tab view: one tab per live non-interactive ACP
 	// session, fed by acpCh. showACP toggles the full-window tab view on top of
@@ -251,7 +231,6 @@ func newModel(projCh <-chan []ProjectView, sessCh <-chan []SessionView, attacher
 		sessCh:          sessCh,
 		sessLoaded:      sessCh == nil,
 		attacher:        attacher,
-		wspRemover:      workspace.NewWsp(),
 		leftVisible:     true,
 		rightVisible:    false,
 		lastCenterFocus: paneProjects,
@@ -402,8 +381,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch m.mode {
 		case modeCommandPicker:
 			return m.handleCommandPickerKey(msg)
-		case modeConfirmArchive:
-			return m.handleConfirmArchiveKey(msg)
 		case modeConfirmDeleteAgent:
 			return m.handleConfirmDeleteKey(msg)
 		}
@@ -1129,8 +1106,8 @@ var (
 	// showing anything.
 	cardRingSpacer = lipgloss.NewStyle().Border(lipgloss.HiddenBorder())
 	// cardArchivedBorder marks a project whose cleanup agent has finished
-	// (`archive: true` in the project file), i.e. one that `:archive` will
-	// accept. Blue "39" — the same colour as statusReady — reads as calm and
+	// (`archive: true` in the project file), i.e. one ready to be archived.
+	// Blue "39" — the same colour as statusReady — reads as calm and
 	// finished, and is clearly distinct from both the "212" selection accent
 	// and the "240" default border.
 	cardArchivedBorder = lipgloss.NewStyle().
@@ -1712,7 +1689,7 @@ func renderProjectGrid(views []ProjectView, selPath string, innerWidth, rowBudge
 // projectCardRing), so the cursor no longer hides the state colour underneath.
 //
 // Archive sits above cron-active because the blue border is what tells a human
-// `:archive` will now be accepted, and a cleaned-up project is effectively
+// the work stream is cleaned up, and a cleaned-up project is effectively
 // finished even if a schedule is still registered against it.
 //
 // Split out from renderProjectCard so tests can assert the choice: lipgloss
@@ -2147,9 +2124,6 @@ func (m model) View() string {
 	// esc/enter and the regular UI returns intact.
 	if m.mode == modeCommandPicker {
 		return m.renderCommandPickerModal()
-	}
-	if m.mode == modeConfirmArchive {
-		return m.renderConfirmArchiveModal()
 	}
 	if m.mode == modeConfirmDeleteAgent {
 		return m.renderConfirmDeleteModal()
@@ -3020,11 +2994,6 @@ func Run(ctx context.Context, roots []string, sessCh <-chan []SessionView, sessi
 			m.inboxCh = WatchInbox(tuiCtx, store, time.Second)
 			m.inboxBell = os.Getenv(EnvInboxBell) != "0"
 		}
-	}
-	// projectRoot backs `:archive`'s backup-directory computation. Standalone
-	// tui mode without any --root leaves it empty.
-	if len(roots) > 0 {
-		m.projectRoot = roots[0]
 	}
 
 	p := tea.NewProgram(

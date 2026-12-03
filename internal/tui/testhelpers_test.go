@@ -103,7 +103,6 @@ func selectProject(t *testing.T, root, name string) (model, string) {
 		t.Fatal(err)
 	}
 	m := newModel(nil, make(<-chan []SessionView), &fakeAttacher{})
-	m.projectRoot = root
 	m.projects = []ProjectView{{Name: name, Path: path, Status: project.StatusIdle}}
 	m.projSel = path
 	m = focusProjectsPane(t, m)

@@ -29,7 +29,7 @@ func TestCommandPickerHighlightsCleanupWhenMerged(t *testing.T) {
 	if want := projectCommandIndex("cleanup"); m.cmdPickerIdx != want {
 		t.Errorf("idx = %d, want cleanup row %d", m.cmdPickerIdx, want)
 	}
-	if !strings.Contains(m.renderCommandPickerModal(), "ready to :cleanup/archive") {
+	if !strings.Contains(m.renderCommandPickerModal(), "ready to :cleanup") {
 		t.Error("picker should show the merged cleanup hint")
 	}
 }
@@ -39,7 +39,7 @@ func TestCommandPickerNoCleanupHintForOtherStatuses(t *testing.T) {
 	if m.cmdPickerIdx != 0 {
 		t.Errorf("idx = %d, want 0", m.cmdPickerIdx)
 	}
-	if strings.Contains(m.renderCommandPickerModal(), "ready to :cleanup/archive") {
+	if strings.Contains(m.renderCommandPickerModal(), "ready to :cleanup") {
 		t.Error("hint should only appear for merged projects")
 	}
 }

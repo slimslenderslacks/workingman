@@ -20,7 +20,7 @@ func TestCommandPickerRowsFitOnOneLine(t *testing.T) {
 		for _, c := range projectCommands {
 			desc := c.desc
 			if status == project.StatusMerged && c.key == "cleanup" {
-				desc = "merged — ready to :cleanup/archive"
+				desc = "merged — ready to :cleanup"
 			}
 			var rows []string
 			for _, l := range lines {

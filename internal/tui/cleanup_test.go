@@ -119,7 +119,7 @@ func TestRequestCleanupWithoutProjectErrors(t *testing.T) {
 	}
 }
 
-func TestCommandPickerListsCleanupNextToArchive(t *testing.T) {
+func TestCommandPickerListsCleanup(t *testing.T) {
 	idx := func(key string) int {
 		for i, c := range projectCommands {
 			if c.key == key {
@@ -128,15 +128,12 @@ func TestCommandPickerListsCleanupNextToArchive(t *testing.T) {
 		}
 		return -1
 	}
-	cleanup, archive := idx("cleanup"), idx("archive")
+	cleanup := idx("cleanup")
 	if cleanup < 0 {
 		t.Fatalf("projectCommands is missing a `cleanup` entry")
 	}
-	if archive < 0 {
-		t.Fatalf("projectCommands is missing an `archive` entry")
-	}
-	if archive-cleanup != 1 {
-		t.Errorf("cleanup at %d, archive at %d; the pair should be adjacent", cleanup, archive)
+	if idx("archive") >= 0 {
+		t.Errorf("projectCommands still has an `archive` entry")
 	}
 	if projectCommands[cleanup].desc == "" {
 		t.Errorf("cleanup entry has no description; the menu would show a bare label")
