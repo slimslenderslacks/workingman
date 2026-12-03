@@ -208,10 +208,10 @@ func TestPlannedSnapshotMaxParallelTasks(t *testing.T) {
 		t.Errorf("Describe() missing limit change; got:\n%s", joined)
 	}
 
-	// An older snapshot without the field against a project setting 0 or 1:
-	// the effective limit is 1 both ways, so nothing changed.
+	// An older snapshot without the field against a project setting 0 or the
+	// default: the effective limit is the same both ways, so nothing changed.
 	old := &PlannedSnapshot{Description: "x", Branch: "b"}
-	for _, n := range []int{0, 1} {
+	for _, n := range []int{0, DefaultMaxParallel} {
 		if changes := old.Describe(&Project{Description: "x", Branch: "b", MaxParallelTasks: n}); len(changes) != 0 {
 			t.Errorf("max_parallel_tasks %d vs absent: Describe() = %v, want none", n, changes)
 		}

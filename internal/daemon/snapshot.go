@@ -125,7 +125,7 @@ type ProjectSnapshot struct {
 	PullRequests []PullRequestSummary `json:"pull_requests"`
 
 	// MaxParallelTasks is the effective per-project task limit
-	// (project.MaxParallel): 1 unless max_parallel_tasks raises it.
+	// (project.MaxParallel): 5 unless max_parallel_tasks sets it.
 	MaxParallelTasks int `json:"max_parallel_tasks"`
 	// Parallelism explains, for display, how many tasks may run at once and
 	// why it may be fewer (taskgraph.ParallelismNote), e.g.

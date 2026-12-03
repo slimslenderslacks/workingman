@@ -125,8 +125,8 @@ Optional fields are omitted when empty.
 | `pull_requests[]` | `{repo, number, url, state}` — `state` is `open`/`merged`/`closed` |
 | `task_counts` | object with a count for **every** task status (`ready`, `running`, `success`, `failed`, `blocked`, `committed`), zeros included. `running` may exceed 1 once a project runs tasks in parallel |
 | `task_total` | sum of `task_counts` |
-| `max_parallel_tasks` | effective task limit (`max_parallel_tasks`, default 1). Always present |
-| `parallelism` | human-readable note on why tasks may not run in parallel (`taskgraph.ParallelismNote`): `"max_parallel_tasks=1 (default): tasks run one at a time"`, `"max_parallel_tasks=1: …"` when set explicitly, or, above 1, how many unfinished tasks are exclusive (`"max_parallel_tasks=3: every pending task is exclusive (no usable touches/areas hints), so they run one at a time"`). Display only; omitted when `project.yaml` doesn't load |
+| `max_parallel_tasks` | effective task limit (`max_parallel_tasks`, default 5). Always present |
+| `parallelism` | human-readable note on why tasks may not run in parallel (`taskgraph.ParallelismNote`): `"max_parallel_tasks=5 (default)"` (plus the exclusive-task note below when it applies), `"max_parallel_tasks=1: tasks run one at a time"` when set explicitly to 1, or, above 1, how many unfinished tasks are exclusive (`"max_parallel_tasks=3: every pending task is exclusive (no usable touches/areas hints), so they run one at a time"`). Display only; omitted when `project.yaml` doesn't load |
 | `commit_queue` | names of the tasks waiting to be integrated onto the shared branch, head first: every non-push task at `success`, plus every push task at `ready` whose deps are all committed, ordered by `succeeded_at` (unstamped first, then name). Derived from the task files, so offline snapshots have it too. Always present (`[]` when empty) |
 | `verify_checks` | `{run, failed, skipped}`: the pre-integration build check (`verify:`) since the daemon started. `run` counts every check that ran, `failed` those of them that failed, `skipped` integrations that skipped it (fast path or docs-only). Daemon snapshots only, and only for a project that sets `verify:` |
 | `tasks[]` | one per task, sorted by name, below. A not-yet-named planning seed appears under its filename stem |
@@ -257,8 +257,8 @@ The full contract, including events of later phases, is D3 in
     "review": false, "review_now": false, "cleanup": false, "archive": false,
     "replan": false, "hidden": false, "watching_pr": false, "cron_active": false,
     "pull_requests": [],
-    "max_parallel_tasks": 1,
-    "parallelism": "max_parallel_tasks=1 (default): tasks run one at a time",
+    "max_parallel_tasks": 5,
+    "parallelism": "max_parallel_tasks=5 (default): every pending task is exclusive (no usable touches/areas hints), so they run one at a time",
     "commit_queue": ["lint"],
     "task_counts": {"ready": 0, "running": 1, "success": 1, "failed": 0, "blocked": 0, "committed": 2},
     "task_total": 4,

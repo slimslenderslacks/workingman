@@ -76,6 +76,7 @@ func newWtEnv(t *testing.T) *wtEnv {
 		scripts:  map[agent.Kind][]string{},
 		starts:   map[agent.Kind]int{},
 		repos:    []string{"gateway"},
+		limit:    1, // tests opt in to parallelism; the default is project.DefaultMaxParallel
 	}
 	if err := os.MkdirAll(e.tasksDir, 0o755); err != nil {
 		t.Fatal(err)

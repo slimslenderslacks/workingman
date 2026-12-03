@@ -78,8 +78,9 @@ interactively. Fill in these fields:
   operator may start the daemon with `--max-parallel-tasks`, a cap across all
   projects; there is none by default, and it is not yours to guess at.) When
   the description says nothing about concurrency, OMIT the field entirely so
-  the default of 1 (one task at a time) still applies — never write `0` or `1`
-  as a placeholder.
+  the default of 5 (up to five tasks at a time) still applies — never write `0`
+  or `5` as a placeholder. Write `1` only when the user asks for one task at a
+  time.
 
 Sensible defaults exist for everything except which repositories the work
 touches. If the description gives you enough to identify at least one

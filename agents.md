@@ -230,7 +230,7 @@ project comes to rest.
 **Trigger.** A scheduling pass (`schedule`, `internal/daemon/schedule.go`)
 on a project that is `status: working` (or `idle` with pending manual tasks)
 admits tasks from `Ready()` in the DAG built by `internal/taskgraph` —
-`Graph.Runnable`, up to `max_parallel_tasks` (default 1) minus the tasks
+`Graph.Runnable`, up to `max_parallel_tasks` (default 5) minus the tasks
 already in flight, within the global `--max-parallel-tasks` cap, skipping
 tasks whose hints overlap one in flight — marks each running, and calls
 `launchTaskAgent` for it. Every task agent has a session slot of its own,

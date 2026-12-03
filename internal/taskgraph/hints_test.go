@@ -262,7 +262,7 @@ func TestParallelismNote(t *testing.T) {
 		tasks      []*task.Task
 		want       string
 	}{
-		{"default", 0, []*task.Task{bare(task.StatusReady)}, "max_parallel_tasks=1 (default): tasks run one at a time"},
+		{"default", 0, []*task.Task{bare(task.StatusReady)}, "max_parallel_tasks=5 (default): 1 pending task is exclusive and runs alone"},
 		{"explicit 1", 1, nil, "max_parallel_tasks=1: tasks run one at a time"},
 		{"all exclusive", 3, []*task.Task{bare(task.StatusReady), bare(task.StatusRunning), bare(task.StatusCommitted)},
 			"max_parallel_tasks=3: every pending task is exclusive (no usable touches/areas hints), so they run one at a time"},

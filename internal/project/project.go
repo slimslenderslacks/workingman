@@ -286,8 +286,9 @@ type Project struct {
 	StoppedFrom Status `yaml:"stopped_from,omitempty"`
 	// MaxParallelTasks is the per-project concurrency limit: how many tasks
 	// may be in flight (running, or at success waiting to integrate) at once
-	// (docs/parallel-task-worktrees.md S3). Absent, 0 or 1 all mean 1, which
-	// is today's one-at-a-time pipeline; read it through MaxParallel. Written
+	// (docs/parallel-task-worktrees.md S3). Absent or 0 means
+	// DefaultMaxParallel; 1 is the one-at-a-time pipeline. Read it through
+	// MaxParallel. Written
 	// by a human (or the TUI/workingman agent on request), never by the daemon
 	// or the planner.
 	MaxParallelTasks int `yaml:"max_parallel_tasks,omitempty"`
@@ -310,13 +311,17 @@ const (
 	ConflictResolutionAgent = "agent"
 )
 
+// DefaultMaxParallel is the task concurrency limit of a project that does not
+// set max_parallel_tasks.
+const DefaultMaxParallel = 5
+
 // MaxParallel returns the effective per-project task concurrency limit: the
 // configured MaxParallelTasks, with anything below 1 (absent, 0, negative)
-// clamped to 1. Every reader of the limit goes through here so the "0 means
-// 1" rule lives in one place.
+// defaulting to DefaultMaxParallel. Every reader of the limit goes through
+// here so the "0 means the default" rule lives in one place.
 func (p *Project) MaxParallel() int {
 	if p.MaxParallelTasks < 1 {
-		return 1
+		return DefaultMaxParallel
 	}
 	return p.MaxParallelTasks
 }

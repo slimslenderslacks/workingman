@@ -310,8 +310,8 @@ object without `tasks[]`. The detail form adds `repos`, `new_repos`, the full
     "replan": false, "hidden": false, "watching_pr": false
   },
   "cron": "", "cron_active": false, "cron_until": null, "cron_max_runs": 0, "cron_runs": 0,
-  "max_parallel_tasks": 1,
-  "parallelism": "max_parallel_tasks=1 (default): tasks run one at a time",
+  "max_parallel_tasks": 5,
+  "parallelism": "max_parallel_tasks=5 (default): every pending task is exclusive (no usable touches/areas hints), so they run one at a time",
   "verify": "",
   "pull_requests": [],
   "task_counts": {"ready": 2, "running": 1, "success": 0, "failed": 0, "blocked": 0, "committed": 1},

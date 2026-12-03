@@ -1519,10 +1519,10 @@ Other planning-template changes:
   limit) and exposes `Repos` (already on the plan) with `DirName` to the
   template. `setup.Context` writes `max_parallel_tasks` into
   `.orch/context.yaml` for the planner.
-- **The block is rendered only when `MaxParallelTasks > 1`.** At the default
-  limit, hints have no effect (H3), so the planning prompt stays as it is
+- **The block is rendered only when `MaxParallelTasks > 1`.** At limit 1,
+  hints have no effect (H3), so the planning prompt stays as it is
   today, and existing tests on the template output (`internal/prompts`) keep
-  passing for the default case. A planner that writes hints anyway is
+  passing for the limit-1 case. A planner that writes hints anyway is
   harmless.
 
 **`task.tmpl`** (worktree wording, owned by
@@ -1652,7 +1652,7 @@ them are persisted:
 
 | Field | Type | Writer | Meaning | Section |
 |---|---|---|---|---|
-| `max_parallel_tasks` | `int`, `omitempty` | human / TUI / workingman agent | Per-project concurrency limit. `0`/absent/`1` → 1. Never written by the daemon or the planner. | S3 |
+| `max_parallel_tasks` | `int`, `omitempty` | human / TUI / workingman agent | Per-project concurrency limit. `0`/absent → 5 (`project.DefaultMaxParallel`); `1` is the one-at-a-time pipeline. Never written by the daemon or the planner. | S3 |
 | `verify` | `string`, `omitempty` | human | Pre-integration build check command (for example `go build ./... && go test ./internal/...`), run by the commit agent in the task worktree after a rebase. Empty means no check. Shipped in phase 2 (R1). | I3, R1 |
 | `conflict_resolution` | `string`, `omitempty` | human | Reserved. Empty or `rerun` is the v1 behavior. `agent` is the opt-in later mode from I4. An unknown value loads with a warning and falls back to `rerun`. | I4 |
 
@@ -1670,9 +1670,9 @@ What is deliberately **not** added to `project.yaml`:
   `TaskPath` (X7).
 
 `project.Project` gets a method `p.MaxParallel() int` that returns the
-effective limit (the clamp in S3; negative values clamp to 1 as well). The
+effective limit (the default in S3: absent, 0 and negative values give 5). The
 snapshot, the TUI, `prompts.Data` and `schedule` all call it, so the "0 means
-1" rule lives in one place. `conflict_resolution` gets the same treatment:
+the default" rule lives in one place. `conflict_resolution` gets the same treatment:
 `p.EffectiveConflictResolution()` returns the mode to apply, and
 `p.Warnings()` lists settings that loaded but were not understood. Load never
 fails on them; `dispatchProject` logs each one as `project_config_warning`
@@ -1769,7 +1769,7 @@ shape: `sessions[].key` gains new markers. That is covered below.
 
 | field | notes |
 |---|---|
-| `max_parallel_tasks` | effective limit (`p.MaxParallel()`), always present (1 for legacy projects) |
+| `max_parallel_tasks` | effective limit (`p.MaxParallel()`), always present (5 for projects that do not set it) |
 | `commit_queue` | task names in integration order (S5), head first, derived from disk via `taskgraph.Queued`. Present in offline snapshots too. |
 | `verify_checks` | `{run, failed, skipped}` counts of the pre-integration build check (R1) since the daemon started, from the `integration_verify_check_*` events. Omitted when the project sets no `verify:`. The number to watch for R1's planner follow-up. |
 
@@ -1779,7 +1779,7 @@ shape: `sessions[].key` gains new markers. That is covered below.
 |---|---|
 | `touches`, `areas` | as on disk. `touches` is omitted when absent and `[]` when empty, keeping the H1 distinction. |
 | `exclusive` | `t.Exclusive()`; lets a reader see why tasks didn't run together |
-| `exclusive_reason` | `taskgraph.ExclusiveReason(t)`: `no touches or areas hints`, or `invalid hint: …`; omitted when not exclusive. The project's `parallelism` note (`taskgraph.ParallelismNote`) says the same at project level, e.g. `max_parallel_tasks=1 (default)` |
+| `exclusive_reason` | `taskgraph.ExclusiveReason(t)`: `no touches or areas hints`, or `invalid hint: …`; omitted when not exclusive. The project's `parallelism` note (`taskgraph.ParallelismNote`) says the same at project level, e.g. `max_parallel_tasks=5 (default)` |
 | `worktree`, `task_branch` | when set |
 | `base` | `[{repo, hash}]` when set |
 | `succeeded_at`, `completed_at` | RFC3339. `completed_at` is already on disk but missing from the snapshot today. |
@@ -1883,7 +1883,7 @@ snapshot (`ProjectView`/`TaskView` in `projects.go`). It needs these changes:
 | Situation | Behavior |
 |---|---|
 | Existing task files (no hints, no worktree fields) | Load unchanged. Exclusive by H1. Dispatch creates a worktree on their next run. A task already at `committed` is never touched. |
-| Existing `project.yaml` (no `max_parallel_tasks`) | Limit 1, so the pipeline behaves as today (S1). Worktree isolation still applies. |
+| Existing `project.yaml` (no `max_parallel_tasks`) | Limit 5 (the default), so independent tasks with hints may now run side by side; set `max_parallel_tasks: 1` for the old one-at-a-time behavior. Tasks without hints are still exclusive (H1). Worktree isolation still applies. |
 | A project **mid-run** when the new daemon first starts | A task at `running` with no `worktree:` was started by the old daemon in the shared tree. Reconcile adopts its session as today (`#task:<name>`, X7), and it finishes in the shared tree. Its commit then goes through the **legacy commit path**: `commit.tmpl` without the worktree branch, committing the shared tree directly, which is exactly today's behavior. `afterCommitSession` skips the worktree cleanup and ancestor check for a task with no `task_branch`. A task at `success` with no `task_branch` integrates the same way. One code path, keyed on "does this task have a `task_branch`?", keeps every in-flight project on the old daemon finishing correctly. |
 | Shared tree dirty when the first worktree task is dispatched (left over from a legacy task) | `schedule` refuses to cut a worktree while any legacy task (no `task_branch`) is `running` or `success`. Those must drain first, which is automatic at `limit: 1`. Otherwise the integration's clean-tree check (I3) would block on files that belong to the legacy task. |
 | Downgrade: old daemon reads new files | Every new field is ignored. The old daemon commits the shared tree, which no longer holds the task's work, because that is in the worktree. **A downgrade with tasks at `running`/`success` loses track of their work.** The commits are still on `wm/…` branches and nothing is deleted, but the old daemon won't integrate them. The rollout ships the reader side (fields parsed, legacy path kept) first, in [phase 0](#phase-0-schema-readers-and-the-legacy-path-no-behavior-change), and documents "drain to idle before downgrading". |
@@ -2500,7 +2500,7 @@ Sandboxes isolate processes, not everything a task agent touches:
 Each in-flight task is a sandbox (a microVM), a model session and a
 worktree checkout. `limit × projects` of those can run at once.
 
-- **Bounds:** the per-project `max_parallel_tasks` defaults to 1, and the
+- **Bounds:** the per-project `max_parallel_tasks` defaults to 5, and the
   global `--max-parallel-tasks` caps task agents across projects (S3). A
   restart burst is bounded by the same cap (S6). The power gate still stops
   new launches on battery (S6).
