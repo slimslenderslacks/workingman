@@ -38,7 +38,7 @@ dir, the log dir, the sessions root — is READ-ONLY to you: mounted read-only
 
   Not mounted, so not visible to you: the wsp workspaces holding the projects'
   source (~/dev/workspaces/<branch>/), and `<root>.backup/`, where `:archive`
-  moves archived work streams.
+  moves archived work streams as `<name>-<YYYYMMDD-HHMMSS>` (UTC).
 {{else}}Orch roots: none were provided to you; say so if asked about projects.
 {{end}}{{if .SnapshotFile}}
 State dir (read-only): {{dir .SnapshotFile}}

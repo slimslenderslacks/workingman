@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/project"
 )
 
@@ -83,7 +85,7 @@ func TestArchiveProjectMovesTree(t *testing.T) {
 	}
 	wsp := &fakeWspRemover{}
 
-	if err := archiveProject(root, projPath, wsp); err != nil {
+	if _, err := archiveProject(root, projPath, wsp); err != nil {
 		t.Fatalf("archiveProject: %v", err)
 	}
 
@@ -91,8 +93,8 @@ func TestArchiveProjectMovesTree(t *testing.T) {
 	if _, err := os.Stat(projDir); !os.IsNotExist(err) {
 		t.Errorf("original project dir still present (err=%v)", err)
 	}
-	// The whole tree landed under <root>.backup/<name>.
-	dest := filepath.Join(root+".backup", "weather-tui")
+	// The whole tree landed under <root>.backup/<name>-<timestamp>.
+	dest := archivedDir(t, root, "weather-tui")
 	if _, err := os.Stat(filepath.Join(dest, "project.yaml")); err != nil {
 		t.Errorf("archived project.yaml missing: %v", err)
 	}
@@ -141,7 +143,7 @@ func TestArchiveProjectRemovesOrchBeforeWorkspaceRemoval(t *testing.T) {
 		repoAtRemoval = repoErr == nil
 	}
 
-	if err := archiveProject(root, projPath, wsp); err != nil {
+	if _, err := archiveProject(root, projPath, wsp); err != nil {
 		t.Fatalf("archiveProject: %v", err)
 	}
 
@@ -162,7 +164,7 @@ func TestArchiveProjectRemovesOrchBeforeWorkspaceRemoval(t *testing.T) {
 	if len(wsp.forced) != 1 || !wsp.forced[0] {
 		t.Errorf("wsp force flags = %v, want [true]", wsp.forced)
 	}
-	if _, err := os.Stat(filepath.Join(root+".backup", "weather-tui", "project.yaml")); err != nil {
+	if _, err := os.Stat(filepath.Join(archivedDir(t, root, "weather-tui"), "project.yaml")); err != nil {
 		t.Errorf("archived project missing: %v", err)
 	}
 }
@@ -178,13 +180,13 @@ func TestArchiveProjectSkipsOrchRemovalWhenAbsent(t *testing.T) {
 	}
 	wsp := &fakeWspRemover{root: stubRoot}
 
-	if err := archiveProject(root, projPath, wsp); err != nil {
+	if _, err := archiveProject(root, projPath, wsp); err != nil {
 		t.Fatalf("archiveProject: %v", err)
 	}
 	if len(wsp.branches) != 1 || wsp.branches[0] != "bare" {
 		t.Errorf("wsp removals = %v, want [bare]", wsp.branches)
 	}
-	if _, err := os.Stat(filepath.Join(root+".backup", "bare", "project.yaml")); err != nil {
+	if _, err := os.Stat(filepath.Join(archivedDir(t, root, "bare"), "project.yaml")); err != nil {
 		t.Errorf("archived project missing: %v", err)
 	}
 }
@@ -197,13 +199,13 @@ func TestArchiveProjectProceedsWhenWorkspacePathUnresolved(t *testing.T) {
 	projPath := writeProject(t, root, "unknown", "unknown", true)
 	wsp := &fakeWspRemover{} // no root: Path fails
 
-	if err := archiveProject(root, projPath, wsp); err != nil {
+	if _, err := archiveProject(root, projPath, wsp); err != nil {
 		t.Fatalf("archiveProject: %v", err)
 	}
 	if len(wsp.branches) != 1 || wsp.branches[0] != "unknown" {
 		t.Errorf("wsp removals = %v, want [unknown]", wsp.branches)
 	}
-	if _, err := os.Stat(filepath.Join(root+".backup", "unknown", "project.yaml")); err != nil {
+	if _, err := os.Stat(filepath.Join(archivedDir(t, root, "unknown"), "project.yaml")); err != nil {
 		t.Errorf("archived project missing: %v", err)
 	}
 }
@@ -220,7 +222,7 @@ func TestArchiveProjectRefusesOrchAtFilesystemRoot(t *testing.T) {
 	projPath := writeProject(t, root, "absurd", "absurd", true)
 	wsp := &rootPathRemover{}
 
-	err := archiveProject(root, projPath, wsp)
+	_, err := archiveProject(root, projPath, wsp)
 	if err == nil {
 		t.Fatal("expected archiveProject to refuse a workspace root of /")
 	}
@@ -243,7 +245,7 @@ func TestArchiveProjectRefusesWithoutArchiveFlag(t *testing.T) {
 	projPath := writeProject(t, root, "messy", "messy", false)
 	wsp := &fakeWspRemover{}
 
-	err := archiveProject(root, projPath, wsp)
+	_, err := archiveProject(root, projPath, wsp)
 	if err == nil {
 		t.Fatal("expected archiveProject to refuse a project without archive: true")
 	}
@@ -274,7 +276,7 @@ func TestArchiveProjectRefusesUnloadableProject(t *testing.T) {
 	}
 	wsp := &fakeWspRemover{}
 
-	if err := archiveProject(root, projPath, wsp); err == nil {
+	if _, err := archiveProject(root, projPath, wsp); err == nil {
 		t.Error("expected archiveProject to refuse a project file it cannot load")
 	}
 	if _, err := os.Stat(projPath); err != nil {
@@ -290,13 +292,13 @@ func TestArchiveProjectSkipsWorkspaceRemovalWithoutBranch(t *testing.T) {
 	projPath := writeProject(t, root, "no-branch", "", true)
 	wsp := &fakeWspRemover{}
 
-	if err := archiveProject(root, projPath, wsp); err != nil {
+	if _, err := archiveProject(root, projPath, wsp); err != nil {
 		t.Fatalf("archiveProject: %v", err)
 	}
 	if len(wsp.branches) != 0 {
 		t.Errorf("branchless project asked wsp to remove %v, want none", wsp.branches)
 	}
-	if _, err := os.Stat(filepath.Join(root+".backup", "no-branch", "project.yaml")); err != nil {
+	if _, err := os.Stat(filepath.Join(archivedDir(t, root, "no-branch"), "project.yaml")); err != nil {
 		t.Errorf("project should still have been archived: %v", err)
 	}
 }
@@ -308,7 +310,7 @@ func TestArchiveProjectAbortsWhenWorkspaceRemovalFails(t *testing.T) {
 	projPath := writeProject(t, root, "stuck", "stuck", true)
 	wsp := &fakeWspRemover{err: errors.New("wsp rm: boom")}
 
-	err := archiveProject(root, projPath, wsp)
+	_, err := archiveProject(root, projPath, wsp)
 	if err == nil {
 		t.Fatal("expected archiveProject to fail when workspace removal fails")
 	}
@@ -323,7 +325,7 @@ func TestArchiveProjectAbortsWhenWorkspaceRemovalFails(t *testing.T) {
 	}
 }
 
-func TestArchiveProjectRefusesExistingArchive(t *testing.T) {
+func TestArchiveProjectKeepsExistingArchive(t *testing.T) {
 	root := t.TempDir()
 	projPath := writeProject(t, root, "dup", "dup", true)
 	// A prior archive of the same name already exists.
@@ -333,16 +335,18 @@ func TestArchiveProjectRefusesExistingArchive(t *testing.T) {
 	}
 	wsp := &fakeWspRemover{}
 
-	if err := archiveProject(root, projPath, wsp); err == nil {
-		t.Errorf("expected archiveProject to refuse clobbering an existing backup")
+	dest, err := archiveProject(root, projPath, wsp)
+	if err != nil {
+		t.Fatalf("archiveProject: %v", err)
 	}
-	// Original must be left intact when the archive is refused.
-	if _, err := os.Stat(projPath); err != nil {
-		t.Errorf("original should be intact after refused archive: %v", err)
+	if dest == prior || !strings.HasPrefix(filepath.Base(dest), "dup-") {
+		t.Errorf("dest = %s, want a timestamp-suffixed dup-* distinct from %s", dest, prior)
 	}
-	// The clobber check runs before the workspace is torn down.
-	if len(wsp.branches) != 0 {
-		t.Errorf("refused archive removed workspaces %v, want none", wsp.branches)
+	if _, err := os.Stat(filepath.Join(dest, "project.yaml")); err != nil {
+		t.Errorf("archived project.yaml missing: %v", err)
+	}
+	if _, err := os.Stat(prior); err != nil {
+		t.Errorf("prior archive should be untouched: %v", err)
 	}
 }
 
@@ -356,7 +360,7 @@ func TestArchiveProjectRejectsOutsideRoot(t *testing.T) {
 	projPath := writeProject(t, elsewhere, "outside", "outside", true)
 	wsp := &fakeWspRemover{}
 
-	if err := archiveProject(root, projPath, wsp); err == nil {
+	if _, err := archiveProject(root, projPath, wsp); err == nil {
 		t.Errorf("expected archiveProject to reject a path outside the root")
 	}
 	if len(wsp.branches) != 0 {
@@ -452,7 +456,7 @@ func TestArchiveConfirmArchivesAndRemovesWorkspace(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "beta")); !os.IsNotExist(err) {
 		t.Errorf("project dir still in the workspace root (err=%v)", err)
 	}
-	if _, err := os.Stat(filepath.Join(root+".backup", "beta", "project.yaml")); err != nil {
+	if _, err := os.Stat(filepath.Join(archivedDir(t, root, "beta"), "project.yaml")); err != nil {
 		t.Errorf("archived project missing: %v", err)
 	}
 	if len(wsp.branches) != 1 || wsp.branches[0] != "beta-branch" {
@@ -532,5 +536,72 @@ func TestArchiveRemovesTaskWorktreesAndRefsBeforeWorkspace(t *testing.T) {
 	}
 	if got := gitArchive(t, repo, "worktree", "list", "--porcelain"); strings.Contains(got, ".worktrees") {
 		t.Errorf("task worktree still registered:\n%s", got)
+	}
+}
+
+// archivedDir returns the single timestamp-suffixed archive of name under
+// root's backup root, failing the test if there is not exactly one.
+func archivedDir(t *testing.T, root, name string) string {
+	t.Helper()
+	m, err := filepath.Glob(filepath.Join(root+".backup", name+"-*"))
+	if err != nil || len(m) != 1 {
+		t.Fatalf("archives of %s = %v (err=%v), want exactly one", name, m, err)
+	}
+	return m[0]
+}
+
+// The status line names the real, timestamp-suffixed destination.
+func TestArchiveConfirmStatusUsesSuffixedName(t *testing.T) {
+	t.Cleanup(control.SetClock(func() time.Time {
+		return time.Date(2026, 12, 2, 11, 3, 30, 0, time.FixedZone("PST", -8*3600))
+	}))
+	root := t.TempDir()
+	m := newModel(nil, make(<-chan []SessionView), &fakeAttacher{})
+	m.projectRoot = root
+	m.wspRemover = &fakeWspRemover{}
+	m.projSel = writeProject(t, root, "temp", "temp-branch", true)
+	m = focusProjectsPane(t, m)
+
+	m, _ = runProjectCommand(t, m, "archive")
+	if view := m.renderConfirmArchiveModal(); !strings.Contains(view, "temp-20261202-190330") {
+		t.Errorf("confirm modal does not preview the suffixed name:\n%s", view)
+	}
+	step, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	m = step.(model)
+
+	want := "archived temp to " + filepath.Join(root+".backup", "temp-20261202-190330")
+	if m.statusMsg != want {
+		t.Errorf("statusMsg = %q, want %q", m.statusMsg, want)
+	}
+}
+
+// Archiving the same name twice succeeds and keeps both archives apart.
+func TestArchiveProjectSameNameTwice(t *testing.T) {
+	clock := time.Date(2026, 12, 2, 19, 3, 30, 0, time.UTC)
+	t.Cleanup(control.SetClock(func() time.Time { return clock }))
+	root := t.TempDir()
+
+	p1 := writeProject(t, root, "again", "again", true)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(p1), "marker"), []byte("first"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first, err := archiveProject(root, p1, &fakeWspRemover{})
+	if err != nil {
+		t.Fatalf("first archive: %v", err)
+	}
+	// Same second: collision suffix keeps them distinct.
+	p2 := writeProject(t, root, "again", "again", true)
+	second, err := archiveProject(root, p2, &fakeWspRemover{})
+	if err != nil {
+		t.Fatalf("second archive: %v", err)
+	}
+	if first == second {
+		t.Fatalf("both archives landed in %s", first)
+	}
+	if filepath.Base(first) != "again-20261202-190330" || filepath.Base(second) != "again-20261202-190330-2" {
+		t.Errorf("archives = %s, %s", filepath.Base(first), filepath.Base(second))
+	}
+	if b, err := os.ReadFile(filepath.Join(first, "marker")); err != nil || string(b) != "first" {
+		t.Errorf("first archive contents disturbed: %q, %v", b, err)
 	}
 }

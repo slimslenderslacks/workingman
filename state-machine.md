@@ -857,7 +857,7 @@ agent is trying to leave clean.
 **"Archived" is not a project status, on purpose.** `:archive`
 (`internal/control/archive.go: Archive`, called by the TUI) only ever runs once `archive:
 true` is set, and what it does is `os.Rename` the whole project directory out
-of the watched `--root` into a sibling `<root>.backup/` tree. There is no
+of the watched `--root` into a sibling `<root>.backup/` tree as `<name>-<YYYYMMDD-HHMMSS>` (UTC). There is no
 resting "archived" state to represent in the enum because an archived project
 doesn't keep existing in the daemon's view at all — it physically leaves the
 tree the daemon watches, the same way a project.md-bootstrapped project

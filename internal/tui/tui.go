@@ -48,7 +48,7 @@ const (
 	modeCommandPicker
 	// modeConfirmArchive is the yes/no confirmation shown after `:archive`.
 	// On confirm it moves the selected project's tree out of the workspace
-	// root into the sibling ~/<root>.backup dir; the project then disappears
+	// root into the sibling ~/<root>.backup dir as <name>-<YYYYMMDD-HHMMSS> (UTC); the project then disappears
 	// from the gallery on the next scan.
 	modeConfirmArchive
 	// modeInbox is the full-screen post-office inbox (inbox.go), opened with

@@ -15,7 +15,7 @@
 // writes and must see the request. Hide and Show write as project.WriterDaemon
 // on purpose, so a display toggle is never routed. [Archive] is not a file
 // write: it tears down the work stream's worktrees and wsp workspace and moves
-// its directory to the sibling <root>.backup.
+// its directory to the sibling <root>.backup as <name>-<YYYYMMDD-HHMMSS> (UTC).
 //
 // The create-only actions add a file the daemon reacts to, as a human dropping
 // it would: [NewProject] writes <root>/<name>/project.md, [QueueIntake] writes
@@ -70,7 +70,7 @@
 //     task retry R1 (§A.4.4); [SaveSandbox]; [EditTask], [TaskEdit],
 //     [EditableStatus] — the task edit, checked with taskgraph.Load.
 //   - [WorkspaceRemover] — the part of workspace.Manager that [Archive] needs.
-//   - [DisplayName], [BackupRoot] — the names used in confirmations.
+//   - [DisplayName], [BackupRoot], [ArchiveDest] — the names used in confirmations.
 //
 // # Collaborators
 //

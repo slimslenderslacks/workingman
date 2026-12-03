@@ -37,6 +37,47 @@ func BackupRoot(root string) string {
 	return filepath.Clean(root) + ".backup"
 }
 
+// now is the clock [ArchiveDirName] stamps archives with; tests replace it to
+// make the suffix deterministic.
+var now = time.Now
+
+// SetClock replaces the clock archives are stamped with and returns a function
+// that restores the previous one. It exists so tests (here and in the TUI) can
+// make the suffix deterministic.
+func SetClock(clock func() time.Time) (restore func()) {
+	prev := now
+	now = clock
+	return func() { now = prev }
+}
+
+// archiveTimeLayout is the UTC timestamp appended to an archived directory
+// name: sortable and filesystem-safe (e.g. 20261202-190330).
+const archiveTimeLayout = "20060102-150405"
+
+// ArchiveDirName is the directory name an archive of the project called name
+// gets: "<name>-<YYYYMMDD-HHMMSS>" in UTC (e.g. temp -> temp-20261202-190330).
+func ArchiveDirName(name string) string {
+	return name + "-" + now().UTC().Format(archiveTimeLayout)
+}
+
+// ArchiveDest is the path Archive moves the project called name to under
+// root's backup root: <root>.backup/<name>-<YYYYMMDD-HHMMSS>. If that path
+// already exists (two archives within the same second), "-2", "-3", ... is
+// appended until the path is free, so an earlier archive is never overwritten
+// or merged into.
+func ArchiveDest(root, name string) (string, error) {
+	base := filepath.Join(BackupRoot(root), ArchiveDirName(name))
+	dest := base
+	for i := 2; ; i++ {
+		if _, err := os.Lstat(dest); os.IsNotExist(err) {
+			return dest, nil
+		} else if err != nil {
+			return "", err
+		}
+		dest = fmt.Sprintf("%s-%d", base, i)
+	}
+}
+
 // LoadArchivable loads the project at projectPath and reports whether it may be
 // archived at all. Only a work stream the cleanup agent has already finished —
 // `archive: true` in its project.yaml — is eligible; anything else is a
@@ -58,16 +99,19 @@ func LoadArchivable(projectPath string) (*project.Project, error) {
 }
 
 // Archive moves the project whose project.yaml is at projectPath out of the
-// workspace root and into the sibling backup root, keeping its directory name
-// (e.g. ~/orch/weather-tui -> ~/orch.backup/weather-tui), and removes the
+// workspace root and into the sibling backup root, renaming its directory
+// with a UTC timestamp suffix (e.g. ~/orch/weather-tui ->
+// ~/orch.backup/weather-tui-20261202-190330; see [ArchiveDest]), and removes the
 // project's wsp workspace along the way. Because it's a move, the project
 // leaves the workspace root immediately and the daemon's project scan drops the
 // entry on its next pass — no explicit cleanup needed.
 //
 // Only a cleaned-up project (`archive: true`) is archivable; see LoadArchivable.
 //
-// Refuses to overwrite an existing archive of the same name so a prior backup
-// is never clobbered, and only archives a direct child of the configured root
+// Archiving a name that was archived before succeeds: the timestamp (plus a
+// numeric suffix on a same-second collision) keeps every archive distinct, so a
+// prior backup is never clobbered. Archive returns the final destination path;
+// callers must report that, not a name derived from the project. It only archives a direct child of the configured root
 // so a bad selection can't move an arbitrary directory.
 //
 // Ordering and failure policy: every validation runs first, then the workspace
@@ -80,38 +124,36 @@ func LoadArchivable(projectPath string) (*project.Project, error) {
 // still exists. Removal errors are returned rather than swallowed. wsp is nil
 // when no workspace manager is wired in (standalone `orch tui`); both removals
 // are skipped then, as they are for a project with no `branch`.
-func Archive(root, projectPath string, wsp WorkspaceRemover) error {
+func Archive(root, projectPath string, wsp WorkspaceRemover) (string, error) {
 	if root == "" {
-		return errors.New("no orch root configured")
+		return "", errors.New("no orch root configured")
 	}
 	if projectPath == "" {
-		return errors.New("no project selected")
+		return "", errors.New("no project selected")
 	}
 	p, err := LoadArchivable(projectPath)
 	if err != nil {
-		return err
+		return "", err
 	}
 	projectDir := filepath.Dir(projectPath)
 	name := filepath.Base(projectDir)
 	if name == "" || name == "." || name == ".." {
-		return fmt.Errorf("refusing to archive %q", projectDir)
+		return "", fmt.Errorf("refusing to archive %q", projectDir)
 	}
 	if filepath.Dir(projectDir) != filepath.Clean(root) {
-		return fmt.Errorf("%s is not a project under %s", projectDir, root)
+		return "", fmt.Errorf("%s is not a project under %s", projectDir, root)
 	}
 	backupRoot := BackupRoot(root)
-	dest := filepath.Join(backupRoot, name)
-	if _, err := os.Stat(dest); err == nil {
-		return fmt.Errorf("already archived at %s", dest)
-	} else if !os.IsNotExist(err) {
-		return err
+	dest, err := ArchiveDest(root, name)
+	if err != nil {
+		return "", err
 	}
 	if wsp != nil && p.Branch != "" {
 		if err := removeTaskWorktrees(wsp, p.Branch); err != nil {
-			return fmt.Errorf("workspace %s: task worktrees not removed (%v); %s left in place", p.Branch, err, name)
+			return "", fmt.Errorf("workspace %s: task worktrees not removed (%v); %s left in place", p.Branch, err, name)
 		}
 		if err := removeWorkspaceOrch(wsp, p.Branch); err != nil {
-			return fmt.Errorf("workspace %s: .orch not removed (%v); %s left in place", p.Branch, err, name)
+			return "", fmt.Errorf("workspace %s: .orch not removed (%v); %s left in place", p.Branch, err, name)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), archiveWorkspaceTimeout)
 		defer cancel()
@@ -119,13 +161,16 @@ func Archive(root, projectPath string, wsp WorkspaceRemover) error {
 		// workspace is ready to be removed, so bypass wsp's unmerged/pending-changes
 		// guard rather than have it block the archive.
 		if err := wsp.Remove(ctx, p.Branch, true); err != nil {
-			return fmt.Errorf("workspace %s not removed (%v); %s left in place", p.Branch, err, name)
+			return "", fmt.Errorf("workspace %s not removed (%v); %s left in place", p.Branch, err, name)
 		}
 	}
 	if err := os.MkdirAll(backupRoot, 0o755); err != nil {
-		return err
+		return "", err
 	}
-	return os.Rename(projectDir, dest)
+	if err := os.Rename(projectDir, dest); err != nil {
+		return "", err
+	}
+	return dest, nil
 }
 
 // removeTaskWorktrees deletes the project's per-task worktrees and refs from
