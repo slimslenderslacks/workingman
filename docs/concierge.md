@@ -1,0 +1,589 @@
+# The sandbox-concierge agent
+
+Design for a helper agent that is summoned on demand, comes up as an **ACP tab**,
+and helps the user build **interactive sandboxes**: pick a harness, a model, the
+static MCP servers, whether dynamic MCPs (`mcp-find`/`mcp-add`) are on, the
+working directories and a sandbox name. The sandboxes it creates are **not ACP
+tabs**. Each is a new terminal (ghostty) tab running the sandbox's own
+interactive claude, built the way `:session` builds its sandbox
+(`Daemon.OpenInteractiveSession` → `Runner.LaunchInteractive` →
+`ensureSessionSandbox`).
+
+This document is the contract for the implementation tasks. File and symbol
+names below were checked against the tree at the time of writing.
+
+## 1. Summary
+
+| Question | Answer |
+|---|---|
+| Agent kind | new `agent.ConciergeAgent` (`String()` = `"concierge"`), appended to the iota block |
+| Template | `internal/prompts/templates/concierge.tmpl` |
+| Session / sandbox name | `sandbox-concierge` (`runner.ConciergeSession`, `runner.ConciergeSandbox`) |
+| Lifetime | on demand, one instance, persistent ACP session (like sleepy-head; not supervised like workingman/step-up) |
+| Summoned by | TUI `:concierge` (any pane) and `orch concierge` |
+| Discovery | the daemon writes `choices.json` into a read-only mount; `mcp-find` covers the live MCP catalog |
+| Launch request | the agent writes `requests/<id>.yaml` into a request directory; a daemon executor validates it and calls `LaunchInteractive` (the Step-Up pattern) |
+| Result | `results/<id>.yaml`, first `pending`, then `opened` / `already_open` / `rejected` / `failed` |
+| Spawned sandbox | `sbx` sandbox `ix-<name>`, tab `ix-<name>`, per-sandbox MCP gateway, claude conversation id derived from the name |
+
+## 2. Background: what exists today
+
+**Interactive sandboxes (`:session`).** `Daemon.OpenInteractiveSession`
+(`internal/daemon/interactive.go`) resolves mounts and calls `launchSession`,
+which builds a `runner.InteractiveSpec` (`SandboxName`, `Workspaces`, `Cwd`,
+`ClaudeSessionID`, `Name`, `Title`, git identity, signing key, `Banner`) and
+calls `Runner.LaunchInteractive` (`internal/runner/runner.go`). That function:
+
+1. gets the gateway manager `sessionGateway()` = `mcpGateway(nonBlank(r.SessionMCPServers), !r.MCPGatewayStatic)`;
+2. `ensureSessionSandbox` (`internal/runner/session.go`): waits for the gateway,
+   lists sandboxes with `sbx ls`, **removes and recreates** a sandbox of the same
+   name whose mounts differ, else reuses it; on create runs
+   `sbx create claude --name N -e MCP_URL=… -e <ClaudeEnv> [--kit K] [-t IMAGE --pull missing] <workspaces…>`,
+   applies the gateway's network policy, installs the extra CA, records the gateway;
+3. preflights SSH signing, then builds
+   `sbx run --name N -e … [-- --resume|--session-id <id>]` (`sessionAgentArgs`);
+4. opens it with `terminal.TabLauncher.Open` (ghostty tab). A tab with the same
+   `Name` that is still open is focused and reported as `*terminal.AlreadyOpenError`.
+
+Nothing removes these sandboxes. The claude conversation id is a UUIDv5 of the
+name (`sessionUUID`), so re-opening resumes the conversation.
+
+**ACP agents.** `workingman`, `sleepy-head` and `step-up` are `agent.Kind`s with
+a prompt template, a fixed session/sandbox name (`WorkingmanAgentSandbox`,
+`SleepyHeadSandbox`, `StepUpSandbox`; `ACPSandboxNameFor`) and a
+`runner.Plan` started with `Daemon.startSessionTracked(key, plan, onEnd)`.
+`Runner.startACP` launches an `acp-wrapper` process, which creates the sandbox,
+mints the per-sandbox MCP gateway and writes
+`<sessions-root>/<id>/session.json`. The TUI's `acpwatch.go` discovers sessions
+from that store, so **any ACP session is automatically an ACP tab**; the TUI
+sends the kind's rendered prompt as the opening prompt once
+(`session.Store.ClaimOpeningPrompt`). Mounts for these three kinds come from
+`workingmanWorkspaces(scratch, writable, readOnly)`.
+
+Differences that matter:
+
+- sleepy-head is **on demand** (`launchSleepyHead`: skip if `hasSession`), is
+  `Interactive()`, and its ACP session is `Persistent`.
+- step-up has the **request-directory executor** (`step_up_exec.go`): the
+  agent writes `requests/<op-id>.yaml` into a writable mount, the daemon
+  validates strictly (unknown fields rejected, allowlisted ops, rate limits,
+  a `disabled` kill file), acts, and writes `results/<op-id>.yaml` into a
+  directory the agent sees read-only. Every limit is enforced in the daemon,
+  not in the prompt.
+- sleepy-head's catch-up uses a marker file (`control.CatchupMarker`) written
+  by `orch catchup` or by the sandboxed agent.
+
+**Choices available today.**
+
+- *Harness*: exactly one, `task.HarnessDefault` = `"claude-acp"`
+  (`Runner.resolveHarness`: the configured `Kit` on `Image`). Anything else is
+  an error. `LaunchInteractive` hard-codes `sbx create claude` plus the
+  runner's `Kit`/`Image`, i.e. the same harness.
+- *Model*: `task.ModelDefault` = `"default"`, or any value claude's `--model`
+  accepts. `sbx.ClaudeEnv` maps the aliases `opus`, `sonnet`, `haiku` to the
+  gateway model ids (`claude-opus-5-5[1m]`, `claude-sonnet-5-5[1m]`,
+  `claude-haiku-5-5`). `acpWrapperCommand` forwards `--model` for ACP sessions;
+  interactive sessions have no model option yet.
+- *MCP*: the standalone-codemode gateway (`docs/mcp-gateway.md`) serves a
+  **catalog** (`catalog.yaml`). A sandbox gets its own sub-gateway
+  (`POST /gateways {"servers":[…], "dynamic":bool}`); a **static** MCP is a
+  catalog name in `servers`; **dynamic** adds `mcp-find`/`mcp-add` over the whole
+  catalog. Unknown names make the POST fail with `mcpgateway.UnknownServersError`.
+  Defaults: `Runner.MCPGatewayServers` (`--mcp-gateway-servers`),
+  `Runner.SessionMCPServers` (empty), `MCPGatewayStatic` turns dynamic off
+  globally. The client has no "list catalog" call.
+- *Workspaces*: arbitrary absolute host paths; the first is primary
+  (`InteractiveSpec.Workspaces`, `Cwd`).
+
+## 3. Goals and non-goals
+
+Goals: summon a conversational agent; let it enumerate choices; let the user
+confirm a complete spec; open that sandbox in a terminal tab; make re-runs
+predictable (reuse, focus, never silently destroy).
+
+Non-goals: ACP tabs for the spawned sandboxes; managing/deleting sandboxes
+after creation (the user uses `sbx`); new harnesses (the schema carries a
+`harness` field and validates against the runner's known set, which today is
+`claude-acp`); channel (WhatsApp/Signal) summoning in v1.
+
+## 4. Summoning
+
+### 4.1 Agent plumbing
+
+Mirror sleepy-head:
+
+- `internal/agent/agent.go`: `ConciergeAgent` appended after `StepUpAgent`;
+  `String()` `"concierge"`, `ParseKind`, and `Interactive()` true (a human
+  drives it).
+- `internal/runner/runner.go`: constants `ConciergeSandbox = "sandbox-concierge"`,
+  `ConciergeSession = "sandbox-concierge"`; `ACPSandboxNameFor` returns the
+  sandbox for the kind; `StartConfigured` gets a block like sleepy-head's
+  (requires `UsesACP`, defaults `SessionName`, `Persistent = true`, creates the
+  scratch dir); `startACP` includes the kind in the
+  `workingmanWorkspaces(...)` condition; `acpGateway` gets the
+  workingman exception (**no servers + dynamic gateway** instead of no gateway,
+  unless `MCPGatewayStatic`); `MCPGatewayDynamic` returns true for it (it needs
+  `mcp-find` to browse the catalog); `UsesACP` as for sleepy-head.
+- `internal/prompts`: `concierge.tmpl` plus the fields it needs on
+  `prompts.Data` (see §5.3). `prompts.Render` finds the template by
+  `kind.String()+".tmpl"`.
+- `internal/daemon/concierge.go` (new): `type conciergeAgent`, option
+  `WithConcierge(ConciergeConfig)`, `Daemon.SummonConcierge(ctx) (ConciergeSession, bool, error)`
+  and `Daemon.ConciergeSession()`.
+
+### 4.2 Entry points
+
+1. **TUI**: a `:concierge` command. It is not tied to a work stream, so it is
+   offered from every pane (not only `projectCommands`). It calls
+   `SummonConcierge` through an `InteractiveLauncher`-style interface
+   (`internal/tui/interactive.go`; implemented in `cmd/orch/main.go` over the
+   daemon like `OpenInteractiveSession`). The standalone TUI (no daemon) reports
+   "concierge unavailable".
+2. **CLI**: `orch concierge` (new `cmd/orch/concierge.go`, like `catchup.go`)
+   creates `<concierge-dir>/summon` (create-only, like the catch-up marker); the
+   daemon's executor watcher (§6.5) sees it and calls `SummonConcierge`. The
+   command also works with the daemon down: it fails with the same "daemon not
+   running" message `orch catchup` gives.
+
+`SummonConcierge` semantics:
+
+- if a session is tracked under the key (`hasSession`) → return it, no second
+  launch (audit `session_skip_duplicate`); the TUI focuses the existing ACP tab;
+- else build the plan (§4.3), `startSessionTracked(conciergeSessionKey, plan, onEnd)`
+  and audit `concierge_started`. Not supervised: when it ends it stays ended
+  (`concierge_ended`) until summoned again;
+- needs `runner.UsesACP(agent.ConciergeAgent)`; otherwise audit
+  `concierge_unavailable` and the TUI shows "concierge needs --acp-kit".
+
+The conversation tab appears through the normal ACP discovery path; the opening
+prompt is the rendered `concierge.tmpl`, sent by the TUI (or the daemon if no TUI
+attaches) via the existing claim.
+
+### 4.3 Sandbox and mounts
+
+Scratch dir: `<sessions-root>/../concierge-agent` (sibling of `workingman-agent`,
+outside every watched root; `New` rejects an overlap like
+`resolveWorkingman`). It holds `.orch/instructions.md` and `.orch/context.yaml`.
+
+Concierge dir (`ConciergeConfig.Dir`, default `<sessions-root>/../concierge`):
+
+```
+concierge/
+  requests/      agent-writable (mounted read-write)
+  results/       daemon-written, mounted read-only        ┐ both mounted as
+  choices.json   daemon-written, in a read-only mount     ┘ separate mounts
+  sandboxes/     daemon's records of what it launched (not mounted)
+  audit.jsonl    executor log (not mounted)
+  disabled       kill switch: any request is rejected
+  summon         CLI summon marker
+```
+
+Because a file bind-mount would pin an inode that the daemon replaces by
+rename, `choices.json` lives in a directory of its own, `concierge/info/`,
+mounted read-only (same reason `workingmanPlan` mounts the snapshot's
+directory). Mounts of the agent's sandbox:
+
+| Mount | Mode | Purpose |
+|---|---|---|
+| scratch dir | rw (working dir) | notes, `.orch/` handoff |
+| `concierge/requests` | rw | launch requests |
+| `concierge/results` | ro | results |
+| `concierge/info` | ro | `choices.json` |
+| each configured candidate root (§5.2) | ro | so the agent can `ls` and look at repos |
+
+No orch roots, no sessions root. The plan sets `Kind: ConciergeAgent`,
+`Persistent: true`, `WritableMounts: [requests]`, `ReadOnlyMounts: [...]`,
+no `StaticMCPs` and a dynamic gateway (so `mcp-find` is the live catalog browser).
+The concierge cannot reach the host, so it cannot launch anything without the
+daemon's validation: all the power is in the executor.
+
+Network: the usual ACP sandbox policy plus the gateway port; nothing extra.
+
+## 5. Discovery of choices
+
+### 5.1 `choices.json`
+
+Written atomically (temp file + rename) by the daemon at summon time and
+refreshed when the daemon's view changes (cheap: on every executor poll tick it
+compares a hash). The agent re-reads it per conversation turn that needs it.
+
+```json
+{
+  "version": 1,
+  "generated_at": "2026-12-03T10:00:00Z",
+  "harnesses": [
+    {"name": "claude-acp", "default": true,
+     "kit": "…", "image": "…", "description": "claude code in the acp-kit sandbox image"}
+  ],
+  "models": {
+    "default": "default",
+    "options": [
+      {"name": "default", "resolves_to": "claude's own default"},
+      {"name": "opus",   "resolves_to": "claude-opus-5-5[1m]"},
+      {"name": "sonnet", "resolves_to": "claude-sonnet-5-5[1m]"},
+      {"name": "haiku",  "resolves_to": "claude-haiku-5-5"}
+    ],
+    "free_form": true
+  },
+  "mcp": {
+    "gateway_configured": true,
+    "default_static": ["…"],
+    "session_static": [],
+    "dynamic_default": true,
+    "dynamic_allowed": true,
+    "known_servers": ["github", "…"]
+  },
+  "directories": {
+    "roots": ["/Users/me/dev"],
+    "candidates": [
+      {"path": "/Users/me/dev/workingman", "kind": "git", "source": "root"},
+      {"path": "/Users/me/dev/workspaces/foo", "kind": "wsp-workspace", "source": "workspaces"}
+    ],
+    "recent": ["/Users/me/dev/other"]
+  },
+  "sandboxes": {"existing": [{"name": "ix-foo", "workspaces": ["…"], "tab_open": true}],
+                "reserved_prefixes": ["session-", "acp-", "workingman-", "sleepy-", "step-up"]},
+  "limits": {"max_workspaces": 8, "name_max": 59}
+}
+```
+
+Sources:
+
+- **harnesses**: a new `Runner.Harnesses() []Harness` listing the table
+  `resolveHarness` already switches over (one entry today). The executor
+  validates `harness` against the same function, so adding a harness later
+  changes one place.
+- **models**: the alias table is `sbx.ClaudeEnv` (parse the
+  `ANTHROPIC_DEFAULT_*_MODEL` entries) plus `task.ModelDefault`; any other string
+  is passed through to claude's `--model` (`free_form: true`).
+- **MCP**: `default_static` = `Runner.MCPGatewayServers`, `session_static` =
+  `Runner.SessionMCPServers`, `dynamic_default` = `!Runner.MCPGatewayStatic`,
+  `dynamic_allowed` the same. **`known_servers` is best effort**: today
+  the gateway client cannot list its catalog. The preferred fix is a
+  `mcpgateway.Client.Catalog(ctx)` method over standalone-codemode's catalog
+  endpoint (needs an endpoint there if none exists; a prerequisite task should
+  check). Until then `known_servers` is the union of the configured defaults and
+  the `static_mcps` of tasks the daemon has seen, and the agent is told to use
+  `mcp-find` for the rest. Validation never relies on this list: an unknown name
+  fails the real `POST /gateways` with `UnknownServersError`, which the executor
+  reports verbatim in the result.
+- **directories**: `roots` come from `ConciergeConfig.DirRoots` (flag
+  `--concierge-dir-root`, repeatable; default the parent of the primary orch
+  workspaces, i.e. `~/dev` when it exists); `candidates` are the immediate
+  children of each root that contain `.git` (file or dir), plus the wsp
+  workspaces from `Runner.Workspaces` (the directories under the wsp root) and
+  the work streams' workspace paths; `recent` comes from the `sandboxes/`
+  records. Scanning is shallow (depth 1, ≤ 200 entries per root) and runs in the
+  daemon, never in the sandbox.
+- **sandboxes.existing**: `sbx ls` via `Runner.sbxClient().List` filtered to the
+  `ix-` prefix, joined with the daemon's records, plus whether a tab is open.
+
+### 5.2 Why files rather than tools
+
+The agent already has `mcp-find`/`mcp-add` for the live catalog and plain file
+reads for everything else. A static JSON file needs no new server, is easy to
+test and is the same shape as the state snapshot the workingman agent reads.
+
+### 5.3 Prompt (`concierge.tmpl`)
+
+Rendered with: scratch path, request/result/info paths, root list, the
+`choices.json` schema summary, the request schema (§6.2), and these rules:
+
+1. Introduce yourself in one line and ask what the user wants to build.
+2. Read `choices.json`; offer defaults and ask only for what is not obvious.
+   Fields to settle: name, harness, model, static MCPs, dynamic MCPs on/off,
+   directories (primary first), optional note.
+3. Before launching, print the **full spec** as a short table and ask for an
+   explicit yes. Never launch without it.
+4. Write exactly one request file per approved spec; poll `results/<id>.yaml`
+   every few seconds; relay `pending` once and the final status; on `rejected`
+   explain and offer a fix; on `already_open` say the tab was focused.
+5. Never invent catalog names: use `mcp-find`, and treat a `failed` result
+   naming unknown servers as the authority.
+6. Never claim a sandbox exists until a result says `opened` or `already_open`.
+
+## 6. Launching an interactive sandbox from the concierge
+
+### 6.1 Mechanism: request directory + daemon executor
+
+Decision: **file requests, the Step-Up pattern**, not a new MCP server and not a
+host CLI.
+
+- *Host CLI* is impossible: the sandbox has no `orch`/`sbx`.
+- *An MCP tool* (a `concierge` server on the gateway, like `post-office`) would
+  give typed schemas and synchronous results but needs a new standalone-codemode
+  catalog entry and gateway-side code that can reach back into the daemon. It is
+  a possible later upgrade; the request/result schema below maps one-to-one onto
+  a tool's input/output.
+- *Request directory* reuses mounts, strict decoding, rate limiting, audit and
+  the kill switch that `step_up_exec.go` already has and tests.
+
+Implementation: `internal/daemon/concierge_exec.go`, structured like
+`stepUpExecutor`: an fsnotify watch on `requests/` (with a 2 s fallback poll), one
+request at a time (a mutex, since two launches both run `sbx create`), strict
+YAML (`KnownFields(true)`), size cap 64 KiB, op-id regexp
+`^req_[A-Za-z0-9_-]{1,64}$`, request file removed after its result is written.
+
+### 6.2 Request (`requests/<id>.yaml`)
+
+```yaml
+version: 1
+id: req_20261203_1
+op: launch_interactive_sandbox
+spec:
+  name: foo                      # required; becomes ix-foo
+  harness: claude-acp            # optional, default claude-acp
+  model: sonnet                  # optional, default "default"
+  static_mcps: [github]          # optional, catalog names
+  dynamic_mcps: true             # optional, default per choices.json
+  workspaces:                    # required, 1..8, first is primary and the cwd
+    - /Users/me/dev/workingman
+    - /Users/me/dev/other
+  cwd: ""                        # optional, must be one of workspaces; default workspaces[0]
+  replace: false                 # optional: allow removing a conflicting sandbox (§7)
+reason: "user asked for a sonnet sandbox on workingman"
+```
+
+Ops (allowlist, like `stepUpOps`): `launch_interactive_sandbox`,
+`describe_sandbox` (returns the daemon's record and the `sbx ls` view of one
+`ix-` sandbox, for the agent to explain a conflict). No delete op in v1.
+
+### 6.3 Result (`results/<id>.yaml`)
+
+```yaml
+id: req_20261203_1
+status: opened          # pending | opened | already_open | rejected | failed
+detail: "opened tab ix-foo"
+sandbox: ix-foo
+tab: ix-foo
+reused: false           # existing sandbox reused unchanged
+warnings: []            # e.g. "no MCP gateway configured: MCP_URL not set"
+at: 2026-12-03T10:02:11Z
+```
+
+`pending` is written right after validation and before `sbx create`, because
+the first launch can pull an image and wait on the gateway for minutes
+(`MCPGatewayReadyTimeout`). The final write replaces it atomically. The agent
+polls for a non-`pending` status for up to 10 minutes, then tells the user it is
+still working.
+
+### 6.4 Executor checks (in order; all enforced in the daemon)
+
+1. file size, strict YAML, `version == 1`, op allowlisted, id shape;
+2. `disabled` file absent;
+3. `name` matches `^[a-z0-9][a-z0-9-]{0,40}$` (lowercase only; no underscore, so
+   sbx's rejection never fires), the derived `ix-<name>` passes
+   `sbx.SanitizeName` unchanged (63-char budget), and does not collide with a
+   reserved name (`sandbox-concierge`, `workingman-agent`, `sleepy-head`,
+   `step-up-agent`, anything starting `session-`, `acp-`, `ix-` for the prefix
+   itself) or with any sandbox that is not an `ix-` sandbox (so it can never
+   adopt or replace a task, wolf or `:session` sandbox);
+4. `harness` is known to `Runner.resolveHarness`; `model` is `default`, an alias,
+   or a string matching `^[A-Za-z0-9._\[\]-]{1,64}$` (it is passed to claude as
+   one argv element, never through a shell);
+5. `static_mcps`: ≤ 16 names matching `^[A-Za-z0-9._-]{1,64}$`;
+   `dynamic_mcps: true` is downgraded to false (with a warning in the result)
+   when `MCPGatewayStatic` is set; unknown names are caught at gateway
+   creation, not here;
+6. each workspace: absolute, `filepath.Clean`ed, `EvalSymlinks` resolved, exists
+   and is a directory, de-duplicated, ≤ 8, and **inside an allowed root**:
+   `ConciergeConfig.DirRoots`, the wsp workspaces root, or an orch root.
+   Never the home directory itself, `~/.ssh`, `~/.config`, the sessions root, the
+   concierge dir, or any ancestor of those. `cwd` must be one of the workspaces;
+7. rate limit: at most 6 launches per hour (configurable), counted from
+   `sandboxes/` records;
+8. `Daemon.runner != nil` and `runner.Launcher` configured, otherwise `failed`
+   with "terminal tabs need a runner".
+
+The operator's approval is the conversation: the agent must have shown the spec
+and got a yes. The executor does not try to verify that (it cannot), so the
+allowed-root rule in 6 is the real guard on what gets mounted; the audit records
+the full request.
+
+### 6.5 Execution
+
+```go
+func (d *Daemon) OpenConciergeSandbox(ctx context.Context, spec ConciergeSpec) (target string, reused bool, err error)
+```
+
+`ConciergeSpec` is validated into a `runner.InteractiveSpec` built exactly like
+`launchSession` does (git identity from `gitsign.Identity()`, signing key from
+`gitsign.Resolve().Key()`, `ClaudeSessionID = sessionUUID("concierge/"+name)`,
+`Name = Title = "ix-"+name`, `SandboxName = sbx.SanitizeName("ix-"+name)`), with
+the new fields below. Banner: a short one stating harness, model, MCP set and
+mounts (helps when the tab is reopened later).
+
+New `runner.InteractiveSpec` fields (all optional; zero value = today's
+`:session` behaviour, so existing callers and tests are unchanged):
+
+| Field | Meaning | Where it takes effect |
+|---|---|---|
+| `Harness string` | harness name | `resolveHarness` → `Kit`/`Image` used instead of `r.Kit`/`r.Image` in `ensureSessionSandbox` |
+| `Model string` | claude model | appended to the post-`--` agent args: `--model <m>` unless `default`/empty |
+| `StaticMCPs []string` | gateway servers | gateway = `mcpGateway(nonBlank(StaticMCPs), dynamic)` instead of `sessionGateway()` |
+| `DynamicMCPs *bool` | nil = `!MCPGatewayStatic` | same call; `MCPGatewayStatic` still wins (forces false) |
+| `NoRecreate bool` | do not `sbx rm` on a mount mismatch | `ensureSessionSandbox` returns `*SandboxConflictError{Name, Existing, Wanted}` instead of removing |
+| `Marker string` | opaque spec hash | see §7 |
+
+`sessionAgentArgs` becomes `sessionAgentArgs(ctx, name, id, model)`. Order:
+`[--resume|--session-id <id>] [--model <m>]`.
+
+Steps in `OpenConciergeSandbox`:
+
+1. if the tab `ix-<name>` is open, `LaunchInteractive` focuses it and returns
+   `*terminal.AlreadyOpenError` → result `already_open`;
+2. otherwise `LaunchInteractive(ctx, spec)` → on success write the
+   `sandboxes/<name>.yaml` record (spec, spec hash, created/last-opened) and
+   return `opened`;
+3. `*SandboxConflictError` → `rejected` with the existing mounts (§7);
+4. `UnknownServersError`, gateway not ready, `sbx create` failure → `failed` with
+   the error text (trimmed to 16 KiB, as the Step-Up executor does).
+
+Audit events: `concierge_request`, `concierge_pending`, `concierge_opened`,
+`concierge_already_open`, `concierge_rejected`, `concierge_failed`, plus the
+existing `interactive_open` line with `kind=concierge`.
+
+## 7. Name collisions and reuse
+
+Names are deterministic, as everywhere else: `ix-<name>`. The concierge never
+generates a name for the user without asking; it proposes one from the primary
+directory's basename.
+
+| Situation | Behaviour |
+|---|---|
+| name unused, tab not open | create sandbox, open tab → `opened` |
+| sandbox exists with the same spec hash (workspaces as a set, harness, model, MCPs, dynamic) | reuse; `sbx run` re-attaches and resumes the conversation → `opened`, `reused: true` |
+| tab already open | focused → `already_open` |
+| sandbox exists, **same mounts**, different model/MCPs/dynamic/harness | model is a per-run flag, so it is simply applied on this attach (reuse). MCP set, dynamic flag and harness are baked at `sbx create`/gateway time, so a change is a **conflict** (next row) |
+| sandbox exists, different mounts or MCP/dynamic/harness | `rejected`, `detail` lists existing vs requested; **nothing is removed** (`NoRecreate`). The agent explains and offers: pick another name, or reuse as is, or resend with `replace: true` after the user explicitly agrees |
+| `replace: true` and the sandbox is an `ix-` sandbox the daemon created | `sbx rm --force`, `gw.Release`, recreate; the conversation cannot resume because its transcript lived in the removed sandbox. The prompt requires a second confirmation that names the data loss |
+| name collides with a non-`ix-` sandbox or a reserved name | `rejected` always, even with `replace` |
+| two concurrent requests for the same name | serialized by the executor mutex; the second sees the first's record and takes the reuse/conflict row |
+
+Why `NoRecreate`: `ensureSessionSandbox` removes a sandbox whose mounts differ,
+which is right for `:session` (the daemon owns the mounts) and wrong for a user's
+hand-built sandbox that may hold uncommitted work. The spec hash lives in
+`sandboxes/<name>.yaml`; for a sandbox with no record (daemon state lost) the
+executor falls back to `sbx ls` mounts and treats MCP/dynamic/harness as
+unknown, i.e. conflict unless the user passes `replace`.
+
+## 8. Configuration and wiring
+
+- `cmd/orch/main.go`: `--concierge` (auto/on/off, same tri-state parsing as
+  `workingmanFlag`; auto = on whenever `--acp-kit` is set), `--concierge-dir`,
+  `--concierge-dir-root` (repeatable), `--concierge-max-per-hour`. Audit
+  `concierge_enabled` / `concierge_unavailable`.
+- The executor runs whenever the daemon runs with the feature on (it is cheap:
+  an fsnotify watch), not only while the agent is live, so a late result is
+  still written and the CLI summon marker is honoured.
+- `Daemon.New` resolves the concierge dir and rejects overlap with watched roots
+  (as `resolveWorkingman` does) because the agent writes there.
+- Snapshot/`ListSessions`: the session key `"sandbox-concierge"` is added to the
+  project-less keys that `splitSessionKey` special-cases, so the row is labelled
+  `concierge`, not a work stream. `reconcile` recovers it via `ParseKind`.
+
+## 9. Security notes
+
+- The agent runs in its own sandbox with only the mounts in §4.3. Every host
+  effect goes through the executor, which re-validates everything.
+- The strongest capability is "mount host directory X into a new sandbox with
+  network and git identity". It is bounded by allowed roots, a workspace
+  count, a launch rate limit and an audit record of every request (full
+  request JSON), plus the `disabled` kill file. The launched sandbox carries
+  the user's git identity and SSH signing like `:session` does; this is the same
+  trust as the user opening `:session` themselves.
+- Argument injection: model and names are regexp-checked and passed as argv
+  elements; the agent's text never reaches a shell. `reason` is stored in the
+  audit, capped at 500 characters.
+- A prompt-injected concierge can at worst create sandboxes inside the allowed
+  roots, up to the rate limit. v1 has no way to delete or modify existing ones
+  without `replace` on `ix-` sandboxes it launched.
+
+## 10. Testing plan
+
+Unit (no sbx, no terminal; use the existing seams `Runner.sbxRun`,
+`Runner.preflightRun`, a fake `Launcher`/`tabOpener`, and `StepUpAgentConfig`-style
+`Sbx`/`Now`/`ExecPoll` seams on `ConciergeConfig`):
+
+- `internal/agent`: `ParseKind("concierge")`, `String()`, `Interactive()`.
+- `internal/runner` (`concierge_test.go`, alongside `interactive_test.go`,
+  `stepup_test.go`):
+  - `ACPSandboxNameFor(ConciergeAgent, …)` = `sandbox-concierge`;
+  - `acpGateway` gives the concierge a dynamic, server-less gateway and `MCPGatewayStatic` removes it;
+  - `StartConfigured` for the kind: needs ACP, sets persistent, scratch dir created;
+  - `InteractiveSpec` extensions: `--model` only for non-default models;
+    `sessionAgentArgs` order with resume; custom `StaticMCPs`/`DynamicMCPs`
+    reach `Create` (assert on the fake gateway server's POST body), a nil spec
+    still equals the old `:session` argv byte for byte (regression);
+    `NoRecreate` returns `SandboxConflictError` and issues no `sbx rm`;
+    `Harness` selects kit/image, unknown harness errors.
+- `internal/daemon` (`concierge_test.go`, `concierge_exec_test.go`):
+  - `SummonConcierge`: starts once, second call returns the tracked session,
+    ended session can be summoned again, no ACP launcher → unavailable audit;
+  - `choices.json`: content from a configured runner (harness, aliases from
+    `ClaudeEnv`, MCP defaults, dir candidates from a temp tree with `.git`
+    entries and a symlink, `ix-` sandboxes from a fake `sbx ls`), atomic rewrite;
+  - executor table tests, one case per check in §6.4 (bad YAML field, wrong
+    version, bad name, reserved name, non-`ix-` collision, outside-root path,
+    symlink escaping a root, relative path, missing dir, >8 workspaces, bad
+    model, rate limit, `disabled` file), each asserting a `rejected` result and
+    that **no sbx call and no launch happened**;
+  - happy path with a fake runner: result goes `pending` → `opened`, record
+    written, tab name and `InteractiveSpec` as in §6.5, git identity present;
+  - `already_open` via a fake `tabOpener` returning `*terminal.AlreadyOpenError`;
+  - reuse / conflict / `replace` matrix from §7, including the concurrent
+    same-name pair;
+  - `UnknownServersError` surfaces in a `failed` result;
+  - request file removed after the result; restart with a request left behind is
+    processed once.
+- `internal/prompts`: `concierge.tmpl` renders with and without roots and
+  contains the confirmation rule and the request schema (golden test like the
+  existing `testdata`).
+- `internal/tui` and `cmd/orch`: `:concierge` appears in the picker on every
+  pane, calls the summon seam, focuses the ACP tab, reports "unavailable"
+  without a daemon (`interactive_test.go`, `command_picker_*_test.go` patterns);
+  `orch concierge` writes the marker and fails cleanly with no daemon
+  (`catchup_test.go` pattern).
+
+Integration (`-tags` or the existing e2e style in `internal/daemon` /
+`cmd/orch/channels_e2e_test.go`): start a daemon with a fake ACP launcher and a
+fake terminal launcher, summon, drop a request file into `requests/`, and assert
+the fake launcher saw the expected `sbx create`/`sbx run` argv and the result
+file.
+
+Manual (needs `sbx`, ghostty and a gateway; record in the PR):
+
+1. `:concierge` opens an ACP tab and the agent greets and lists choices.
+2. Ask for a haiku sandbox on one repo with `github` and dynamic on → new
+   ghostty tab `ix-<name>` with claude, `mcp-find` works, `/model` shows haiku.
+3. Repeat the request → focuses the open tab. Close the tab, repeat → same
+   sandbox, conversation resumed.
+4. Change the mounts under the same name → rejected, nothing removed.
+5. Ask for `~/.ssh` or `/` → rejected.
+6. `touch concierge/disabled` → everything rejected.
+
+`go build ./... && go test ./...` must pass at each step.
+
+## 11. Implementation order (suggested tasks)
+
+1. `runner.InteractiveSpec` extensions (`Harness`, `Model`, `StaticMCPs`,
+   `DynamicMCPs`, `NoRecreate`), `Runner.Harnesses()`, tests. Pure runner change;
+   `:session` behaviour is pinned by a regression test.
+2. `agent.ConciergeAgent`, runner plumbing (§4.1), `concierge.tmpl`.
+3. `daemon/concierge.go`: config, scratch/dir resolution, `SummonConcierge`,
+   `choices.json`.
+4. `daemon/concierge_exec.go`: executor, `OpenConciergeSandbox`, records,
+   results, audit.
+5. `cmd/orch` flags + `orch concierge`, TUI `:concierge`, session-key labelling.
+6. `mcpgateway.Client.Catalog` (if the gateway exposes one) to fill
+   `known_servers`; docs (`agents.md`, `docs/mcp-gateway.md`) cross-references.
+
+## 12. Open questions
+
+- Does standalone-codemode expose the catalog over HTTP? If not, the
+  `known_servers` list stays best-effort (§5.1) and `mcp-find` is the browser.
+- Default `DirRoots`: `~/dev` is a guess from the wsp layout
+  (`~/dev/workspaces/…`); it should come from config the user already has.
+- Whether v1 should let the concierge pass extra `-e` environment variables or
+  network policy rules to the new sandbox. Left out: those widen what a
+  sandbox can reach and belong to the Step-Up flow.
