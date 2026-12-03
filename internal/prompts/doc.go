@@ -19,6 +19,14 @@
 // a few helpers, most importantly nameBudget (sbx.NameBudget), which gives the
 // task-name length limit for a work stream so that prompts never hardcode it.
 //
+// The ephemeral agents (project, planning, task, commit, wolf, review and
+// archive) also include one shared snippet, the "escalation" template defined
+// in templates/escalation.tmpl via {{template "escalation" .}}. It tells them
+// to report trouble they cannot resolve to the human operator through the
+// post-office MCP server (what they were doing, what failed, what they tried)
+// rather than fail silently. The interactive helpers (workingman, sleepy-head,
+// step-up, concierge) do not include it.
+//
 // # Key types
 //
 //   - [Data] — the template input shared by every kind. Each template uses

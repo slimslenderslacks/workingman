@@ -342,7 +342,8 @@ func TestRenderArchive(t *testing.T) {
 		"notification",
 		"switch to this terminal tab",
 	} {
-		if strings.Contains(out, unwanted) {
+		// The shared escalation snippet legitimately names send_notification.
+		if strings.Contains(strings.ReplaceAll(out, escalationText(t), ""), unwanted) {
 			t.Errorf("archive template still waits on a human (%q) in:\n%s", unwanted, out)
 		}
 	}
