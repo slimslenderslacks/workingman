@@ -854,25 +854,46 @@ These replace Ghostty's own ⌘k (clear screen) and ⌘j (scroll to selection)
 and take ⌘h from the macOS "Hide Ghostty" menu item while a terminal is
 focused.
 
-**Rex** — add to `init.lua` and run `rex config reload`:
+**Rex** — add to `~/.config/rex/init.lua` and run `rex config reload`:
 
 ```lua
 -- workingman TUI: send ⌘h/⌘j/⌘k/⌘l to the program as kitty CSI u.
 for key, code in pairs({ h = 104, j = 106, k = 107, l = 108 }) do
-  rex.bind("cmd+" .. key, function(ctx, ev)
-    rex.block.call("com.superlogical.terminal", "write", {
-      block_id = ctx.block_id,
-      data = "\27[" .. code .. ";9u",
-    })
-    return true
-  end)
+  rex.bind("cmd+" .. key, "com.superlogical.terminal.write", {
+    data = "\27[" .. code .. ";9u",
+  })
 end
 ```
 
-This writes the sequence to the focused terminal as if it had been typed.
-It replaces Rex's default ⌘k (Change Session…); bind `session.switch` to
-another key if you use it, e.g. `rex.bind("shift+cmd+k", "session.switch")`.
-`rex keymap` shows the result.
+This binds each key straight to the terminal block's `write` method, which
+writes the sequence to the focused terminal as if it had been typed. It is an
+ordinary action binding, which the Rex docs recommend for writing from a key
+because it runs in order with the keys typed before it. An earlier version of
+this README bound a Lua function that called `rex.block.call` instead, and
+that did not work in practice (⌘h still hid the window, ⌘l did nothing), so
+replace it if you have it. The binding replaces Rex's default ⌘k (Change
+Session…). If you use that, bind `session.switch` to another key, e.g.
+`rex.bind("shift+cmd+k", "session.switch")`.
+
+Check that it took effect:
+
+1. `rex config check` must report no errors, and `rex keymap` must list
+   `cmd+h` … `cmd+l` with the action `com.superlogical.terminal.write` and
+   the source `init.lua`. A shortcut recorded in the app (**Change
+   Shortcut…**) overrides the file, so remove any such shortcut for these
+   keys.
+2. Run `cat -v` in a Rex pane and press ⌘h ⌘j ⌘k ⌘l. You should see
+   `^[[104;9u^[[106;9u^[[107;9u^[[108;9u`. Press ctrl+c to quit. If nothing
+   appears, Rex isn't sending the keys, and the TUI can't see them either.
+
+Without this config ⌘h reaches macOS's **Hide** menu item, ⌘l and ⌘j
+type nothing, and ⌘k opens Change Session. If ⌘h still hides the window
+after `cat -v` shows the other three keys, the app menu is taking ⌘h before
+the keymap sees it. In System Settings → Keyboard → Keyboard Shortcuts… →
+App Shortcuts, add a shortcut for the application Rex with the menu title
+`Hide Rex` (exactly as the Rex menu spells it), set it to another key such as
+⌃⌥⌘H, and restart Rex. The same trick works for Ghostty (`Hide Ghostty`).
+⌥h still moves one column left in the meantime.
 
 In both terminals the bindings apply to every program, not just the TUI.
 Programs that understand the kitty protocol read them as ⌘h/⌘j/⌘k/⌘l. Others
