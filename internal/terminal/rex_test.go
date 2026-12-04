@@ -1,0 +1,105 @@
+package terminal
+
+import (
+	"context"
+	"errors"
+	"os/exec"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestRexOpenTab(t *testing.T) {
+	rec := &recorder{out: []string{`{"window_id":"window:01a10dd6-ce31-760a-a9e5-c273c73fdd7e","block_ids":["block:01a1"]}` + "\n"}}
+	r := &Rex{Run: rec.run, Getenv: envOf(map[string]string{"REX_BLOCK": "block:01a1-self"})}
+	id, err := r.OpenTab(context.Background(), sampleTab)
+	if err != nil || id != "window:01a10dd6-ce31-760a-a9e5-c273c73fdd7e" {
+		t.Fatalf("id=%q err=%v", id, err)
+	}
+	want := append([]string{"rex", "window", "new", "-s", "block:01a1-self", "--cwd", "/ws/widget", "--json", "widget", "--"}, sampleTab.Command...)
+	if !reflect.DeepEqual(rec.calls, [][]string{want}) {
+		t.Errorf("calls = %q\nwant    %q", rec.calls, [][]string{want})
+	}
+}
+
+func TestRexOpenTabOutsideRex(t *testing.T) {
+	// Started outside Rex (`terminal: rex`): no -s, the CLI picks the session;
+	// no title or dir means neither flag.
+	rec := &recorder{out: []string{"not json"}}
+	r := &Rex{Run: rec.run, Getenv: envOf(nil)}
+	id, err := r.OpenTab(context.Background(), Tab{Command: []string{"bash"}})
+	if err != nil || id != "" {
+		t.Fatalf("id=%q err=%v; want no id, no error", id, err)
+	}
+	if want := []string{"rex", "window", "new", "--json", "--", "bash"}; !reflect.DeepEqual(rec.calls[0], want) {
+		t.Errorf("argv = %q\nwant   %q", rec.calls[0], want)
+	}
+}
+
+func TestRexBinaryFromRexBinDir(t *testing.T) {
+	rec := &recorder{}
+	r := &Rex{Run: rec.run, Getenv: envOf(map[string]string{"REX_BIN_DIR": "/opt/rex/bin"})}
+	_, _ = r.OpenTab(context.Background(), sampleTab)
+	if rec.calls[0][0] != "/opt/rex/bin/rex" {
+		t.Errorf("binary = %q, want /opt/rex/bin/rex", rec.calls[0][0])
+	}
+	r.Binary = "/custom/rex"
+	_ = r.FocusTab(context.Background(), TabRef{ID: "w"})
+	if rec.calls[1][0] != "/custom/rex" {
+		t.Errorf("explicit Binary ignored: %q", rec.calls[1][0])
+	}
+}
+
+func TestRexOpenTabError(t *testing.T) {
+	r := &Rex{Getenv: envOf(nil), Run: func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("Error: server could not be reached"), errors.New("exit status 4")
+	}}
+	_, err := r.OpenTab(context.Background(), sampleTab)
+	if err == nil || !strings.Contains(err.Error(), "could not be reached") || !strings.Contains(err.Error(), "widget") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestRexFocusTab(t *testing.T) {
+	rec := &recorder{}
+	r := &Rex{Run: rec.run, Getenv: envOf(map[string]string{"REX_BLOCK": "block:self"})}
+	if err := r.FocusTab(context.Background(), TabRef{ID: "window:abc", Title: "widget"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.FocusTab(context.Background(), TabRef{Title: "widget"}); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{
+		{"rex", "window", "focus", "-s", "block:self", "window:abc"},
+		{"rex", "window", "focus", "-s", "block:self", "widget"},
+	}
+	if !reflect.DeepEqual(rec.calls, want) {
+		t.Errorf("calls = %q\nwant    %q", rec.calls, want)
+	}
+
+	if err := r.FocusTab(context.Background(), TabRef{}); !errors.Is(err, ErrTabNotFound) {
+		t.Errorf("empty ref: err = %v, want ErrTabNotFound", err)
+	}
+	if len(rec.calls) != 2 {
+		t.Errorf("empty ref must not shell out: %q", rec.calls[2:])
+	}
+}
+
+func TestRexFocusTabNotFound(t *testing.T) {
+	// rex exits 3 when the target window no longer exists.
+	exit3 := exec.Command("sh", "-c", "exit 3").Run()
+	r := &Rex{Getenv: envOf(nil), Run: func(context.Context, string, ...string) ([]byte, error) {
+		return []byte(`Error: window target "window:gone" not found`), exit3
+	}}
+	err := r.FocusTab(context.Background(), TabRef{ID: "window:gone", Title: "widget"})
+	if !errors.Is(err, ErrTabNotFound) {
+		t.Errorf("err = %v, want ErrTabNotFound", err)
+	}
+
+	other := exec.Command("sh", "-c", "exit 4").Run()
+	r.Run = func(context.Context, string, ...string) ([]byte, error) { return nil, other }
+	err = r.FocusTab(context.Background(), TabRef{ID: "window:x"})
+	if err == nil || errors.Is(err, ErrTabNotFound) {
+		t.Errorf("exit 4: err = %v, want a plain failure", err)
+	}
+}

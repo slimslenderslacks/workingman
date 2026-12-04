@@ -1,5 +1,5 @@
 // Package terminal opens sessions in new tabs of the user's terminal emulator
-// (Ghostty, WezTerm or kitty) and tracks those tabs across orch restarts.
+// (Ghostty, WezTerm, kitty or Rex) and tracks those tabs across orch restarts.
 //
 // Role: shared (daemon and TUI)
 //
@@ -9,10 +9,12 @@
 // --acp-kit. ACP agents never get a tab.
 //
 // [Launcher] is the small interface the rest of orch uses ("open a tab titled X
-// running Y", "focus tab X"). [Ghostty], [WezTerm] and [Kitty] implement it by
-// shelling out (AppleScript, `wezterm cli`, `kitty @`) through a [Runner], so
-// tests can capture the argv. [Resolve] picks the implementation: the terminal
-// orch is running in, if [Detect] recognizes it; otherwise the `terminal:`
+// running Y", "focus tab X"). [Ghostty], [WezTerm], [Kitty] and [Rex] implement
+// it by shelling out (AppleScript, `wezterm cli`, `kitty @`, `rex window`)
+// through a [Runner], so tests can capture the argv. In Rex a tab is a window of
+// the Rex session orch runs in. [Resolve] picks the implementation: the terminal
+// orch is running in, if [Detect] recognizes it (Rex first, since its
+// terminals may inherit Ghostty's variables); otherwise the `terminal:`
 // setting in ~/.config/workingman/settings.yaml ([Settings]); otherwise an
 // error that explains how to set it.
 //
