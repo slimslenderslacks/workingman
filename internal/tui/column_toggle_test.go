@@ -126,8 +126,8 @@ func TestFooterAdvertisesColumnToggle(t *testing.T) {
 	if !strings.Contains(view, "sessions/detail") {
 		t.Errorf("footer should describe tl/tr as toggling sessions/detail columns; got:\n%s", view)
 	}
-	if !strings.Contains(view, "⌘h/⌘l") {
-		t.Errorf("footer should advertise the ⌘h/⌘l column-switch keys; got:\n%s", view)
+	if !strings.Contains(view, "^h/^l") {
+		t.Errorf("footer should advertise the ^h/^l column-switch keys; got:\n%s", view)
 	}
 }
 

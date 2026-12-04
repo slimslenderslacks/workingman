@@ -557,54 +557,29 @@ func TestRenderArchivedProjectCardStaysIntact(t *testing.T) {
 	}
 }
 
-// TestOptionGlyphSwitchesPane covers the macOS Option-key fallback for the
-// ⌘j/⌘k pane switch: a default macOS terminal emits "∆"/"˚" for ⌥j/⌥k (no
-// Meta), so those glyphs must switch panes just like ⌘j/⌘k and
-// "alt+j"/"alt+k". The pane switch only toggles within the
-// center column (see cycleCenterFocus), so the model must already be
-// focused there for the glyphs to have any effect.
-func TestOptionGlyphSwitchesPane(t *testing.T) {
+// TestOptionKeysNoLongerMovePanes pins that pane movement is ctrl+h/j/k/l
+// only: the old Option bindings — Meta ("alt+j") and the glyphs a default
+// macOS terminal types for Option-h/j/k/l ("˙ ∆ ˚ ¬") — were dropped rather
+// than kept as a fallback, so none of them moves focus any more.
+func TestOptionKeysNoLongerMovePanes(t *testing.T) {
 	m := newModel(nil, make(<-chan []SessionView), &fakeAttacher{})
+	m.rightVisible = true
 	m.focus = paneProjects
-	start := m.focus
-	// "˚" (⌥k) advances focus like alt+k.
-	step, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'˚'}})
-	m = step.(model)
-	if m.focus == start {
-		t.Fatalf("⌥k glyph did not switch pane: focus still %v", m.focus)
-	}
-	// "∆" (⌥j) moves back to where we started.
-	step, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'∆'}})
-	m = step.(model)
-	if m.focus != start {
-		t.Errorf("⌥j glyph should invert ⌥k: focus = %v, want %v", m.focus, start)
-	}
-}
-
-// TestOptionGlyphSwitchesColumn covers the same macOS Option-key fallback
-// for the ⌘h/⌘l column-switch keys: a default macOS terminal emits "˙"/"¬"
-// for ⌥h/⌥l (no Meta), so those glyphs must switch columns just like ⌘h/⌘l
-// and "alt+h"/"alt+l".
-func TestOptionGlyphSwitchesColumn(t *testing.T) {
-	m := newModel(nil, make(<-chan []SessionView), &fakeAttacher{})
-	m.rightVisible = true // right column is hidden by default; show it so ¬ has somewhere to land
-
-	step, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'˙'}})
-	m = step.(model)
-	if m.focus != paneSessions {
-		t.Fatalf("˙ glyph did not switch to sessions column: focus = %v", m.focus)
-	}
-	// ¬ (⌥l) steps back through the center column first, not straight to the
-	// yaml column — the fixed alt-h/alt-l never skip center.
-	step, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'¬'}})
-	m = step.(model)
-	if m.focus != paneProjects {
-		t.Fatalf("¬ glyph from the left column: focus = %v, want paneProjects (center)", m.focus)
-	}
-	step, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'¬'}})
-	m = step.(model)
-	if m.focus != paneProjectDetail {
-		t.Fatalf("¬ glyph did not switch to yaml column: focus = %v", m.focus)
+	for _, k := range []tea.KeyMsg{
+		{Type: tea.KeyRunes, Runes: []rune{'h'}, Alt: true},
+		{Type: tea.KeyRunes, Runes: []rune{'j'}, Alt: true},
+		{Type: tea.KeyRunes, Runes: []rune{'k'}, Alt: true},
+		{Type: tea.KeyRunes, Runes: []rune{'l'}, Alt: true},
+		{Type: tea.KeyRunes, Runes: []rune{'˙'}},
+		{Type: tea.KeyRunes, Runes: []rune{'∆'}},
+		{Type: tea.KeyRunes, Runes: []rune{'˚'}},
+		{Type: tea.KeyRunes, Runes: []rune{'¬'}},
+	} {
+		step, _ := m.Update(k)
+		m = step.(model)
+		if m.focus != paneProjects {
+			t.Fatalf("%q moved focus to %v; only ctrl+h/j/k/l should", k.String(), m.focus)
+		}
 	}
 }
 

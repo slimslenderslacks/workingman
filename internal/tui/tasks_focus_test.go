@@ -82,8 +82,8 @@ func withTaskFixtures(t *testing.T) (m model, firstRowPath, secondRowPath string
 
 // focusPane focuses the given pane directly. Pane focus is a pure model
 // field with no side effects of its own, so tests that only need a
-// particular pane focused as setup can skip simulating the alt-h/alt-j/
-// alt-k/alt-l navigation keys entirely.
+// particular pane focused as setup can skip simulating the ctrl+h/ctrl+j/
+// ctrl+k/ctrl+l navigation keys entirely.
 func focusPane(t *testing.T, m model, target pane) model {
 	t.Helper()
 	m.focus = target
@@ -107,142 +107,142 @@ func TestTaskViewCarriesPathFromDisk(t *testing.T) {
 	}
 }
 
-// TestAltJKCyclesCenterColumnPanes covers the alt-j/alt-k scope: it cycles
+// TestCtrlJKCyclesCenterColumnPanes covers the ctrl+j/ctrl+k scope: it cycles
 // through the center column's two panes — Projects, Tasks — wrapping at
 // either end. It doesn't reach the side columns (Sessions, the detail
-// dashboard) — alt-h/alt-l own those.
-func TestAltJKCyclesCenterColumnPanes(t *testing.T) {
+// dashboard) — ctrl+h/ctrl+l own those.
+func TestCtrlJKCyclesCenterColumnPanes(t *testing.T) {
 	m, _, _ := withTaskFixtures(t)
 	m = focusPane(t, m, paneProjects)
 
-	altJ := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}, Alt: true}
-	altK := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}, Alt: true}
+	ctrlJ := tea.KeyMsg{Type: tea.KeyCtrlJ}
+	ctrlK := tea.KeyMsg{Type: tea.KeyCtrlK}
 
-	step, _ := m.Update(altJ)
+	step, _ := m.Update(ctrlJ)
 	m = step.(model)
 	if m.focus != paneTasks {
-		t.Fatalf("alt-j from projects: focus = %v, want paneTasks", m.focus)
+		t.Fatalf("ctrl+j from projects: focus = %v, want paneTasks", m.focus)
 	}
 
-	step, _ = m.Update(altJ)
+	step, _ = m.Update(ctrlJ)
 	m = step.(model)
 	if m.focus != paneProjects {
-		t.Fatalf("alt-j from tasks: focus = %v, want paneProjects (wraps)", m.focus)
+		t.Fatalf("ctrl+j from tasks: focus = %v, want paneProjects (wraps)", m.focus)
 	}
 
-	// alt-k walks the same cycle in reverse.
-	step, _ = m.Update(altK)
+	// ctrl+k walks the same cycle in reverse.
+	step, _ = m.Update(ctrlK)
 	m = step.(model)
 	if m.focus != paneTasks {
-		t.Fatalf("alt-k from projects: focus = %v, want paneTasks (wraps back)", m.focus)
+		t.Fatalf("ctrl+k from projects: focus = %v, want paneTasks (wraps back)", m.focus)
 	}
-	step, _ = m.Update(altK)
+	step, _ = m.Update(ctrlK)
 	m = step.(model)
 	if m.focus != paneProjects {
-		t.Fatalf("alt-k from tasks: focus = %v, want paneProjects", m.focus)
+		t.Fatalf("ctrl+k from tasks: focus = %v, want paneProjects", m.focus)
 	}
 
 	// A no-op on the side columns.
 	for _, p := range []pane{paneSessions, paneProjectDetail} {
 		m = focusPane(t, m, p)
-		step, _ := m.Update(altJ)
+		step, _ := m.Update(ctrlJ)
 		m = step.(model)
 		if m.focus != p {
-			t.Errorf("alt-j from %v: focus = %v, want it to stay put", p, m.focus)
+			t.Errorf("ctrl+j from %v: focus = %v, want it to stay put", p, m.focus)
 		}
 	}
 }
 
-// TestAltHAltLStepOneColumnAtATime covers the fixed column-switch keys: they
-// must always move focus exactly one column over — alt-h to the left, alt-l
+// TestCtrlHCtrlLStepOneColumnAtATime covers the fixed column-switch keys: they
+// must always move focus exactly one column over — ctrl+h to the left, ctrl+l
 // to the right — passing through the center column rather than jumping
 // straight between the two side columns, and stopping (never wrapping) once
 // focus reaches whichever end column is visible. Returning to the center
 // column restores whichever of Projects/Tasks was last focused there.
-func TestAltHAltLStepOneColumnAtATime(t *testing.T) {
+func TestCtrlHCtrlLStepOneColumnAtATime(t *testing.T) {
 	m, _, _ := withTaskFixtures(t)
 	m.rightVisible = true
 	m = focusPane(t, m, paneTasks)
 
-	altH := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}, Alt: true}
-	altL := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}, Alt: true}
+	ctrlH := tea.KeyMsg{Type: tea.KeyCtrlH}
+	ctrlL := tea.KeyMsg{Type: tea.KeyCtrlL}
 
-	// alt-h from center steps onto the left column.
-	step, _ := m.Update(altH)
+	// ctrl+h from center steps onto the left column.
+	step, _ := m.Update(ctrlH)
 	m = step.(model)
 	if m.focus != paneSessions {
-		t.Fatalf("alt-h from tasks: focus = %v, want paneSessions", m.focus)
+		t.Fatalf("ctrl+h from tasks: focus = %v, want paneSessions", m.focus)
 	}
-	// Already at the left end: alt-h stays put instead of wrapping.
-	step, _ = m.Update(altH)
+	// Already at the left end: ctrl+h stays put instead of wrapping.
+	step, _ = m.Update(ctrlH)
 	m = step.(model)
 	if m.focus != paneSessions {
-		t.Fatalf("alt-h at left end: focus = %v, want it to stay paneSessions (no wrap)", m.focus)
+		t.Fatalf("ctrl+h at left end: focus = %v, want it to stay paneSessions (no wrap)", m.focus)
 	}
 
-	// alt-l steps back to center, remembering Tasks...
-	step, _ = m.Update(altL)
+	// ctrl+l steps back to center, remembering Tasks...
+	step, _ = m.Update(ctrlL)
 	m = step.(model)
 	if m.focus != paneTasks {
-		t.Fatalf("alt-l from sessions: focus = %v, want paneTasks (lastCenterFocus)", m.focus)
+		t.Fatalf("ctrl+l from sessions: focus = %v, want paneTasks (lastCenterFocus)", m.focus)
 	}
-	// ...and a second alt-l is needed to reach the right column — proving the
+	// ...and a second ctrl+l is needed to reach the right column — proving the
 	// old bug (jumping straight from one side column to the other) is fixed.
-	step, _ = m.Update(altL)
+	step, _ = m.Update(ctrlL)
 	m = step.(model)
 	if m.focus != paneProjectDetail {
-		t.Fatalf("alt-l from tasks: focus = %v, want paneProjectDetail", m.focus)
+		t.Fatalf("ctrl+l from tasks: focus = %v, want paneProjectDetail", m.focus)
 	}
-	// Already at the right end: alt-l stays put instead of wrapping.
-	step, _ = m.Update(altL)
+	// Already at the right end: ctrl+l stays put instead of wrapping.
+	step, _ = m.Update(ctrlL)
 	m = step.(model)
 	if m.focus != paneProjectDetail {
-		t.Fatalf("alt-l at right end: focus = %v, want it to stay paneProjectDetail (no wrap)", m.focus)
+		t.Fatalf("ctrl+l at right end: focus = %v, want it to stay paneProjectDetail (no wrap)", m.focus)
 	}
 
-	// alt-h steps back to center, remembering Tasks.
-	step, _ = m.Update(altH)
+	// ctrl+h steps back to center, remembering Tasks.
+	step, _ = m.Update(ctrlH)
 	m = step.(model)
 	if m.focus != paneTasks {
-		t.Fatalf("alt-h from detail pane: focus = %v, want paneTasks (lastCenterFocus)", m.focus)
+		t.Fatalf("ctrl+h from detail pane: focus = %v, want paneTasks (lastCenterFocus)", m.focus)
 	}
 
 	// Toggled-off side columns make the step towards them a no-op from center.
 	m.leftVisible = false
 	m.rightVisible = false
-	step, _ = m.Update(altH)
+	step, _ = m.Update(ctrlH)
 	m = step.(model)
 	if m.focus != paneTasks {
-		t.Errorf("alt-h with left column hidden: focus = %v, want it to stay paneTasks", m.focus)
+		t.Errorf("ctrl+h with left column hidden: focus = %v, want it to stay paneTasks", m.focus)
 	}
-	step, _ = m.Update(altL)
+	step, _ = m.Update(ctrlL)
 	m = step.(model)
 	if m.focus != paneTasks {
-		t.Errorf("alt-l with right column hidden: focus = %v, want it to stay paneTasks", m.focus)
+		t.Errorf("ctrl+l with right column hidden: focus = %v, want it to stay paneTasks", m.focus)
 	}
 }
 
-// TestAltHFromRightColumnStepsToCenterNotLeft is a regression test for the
-// reported bug: alt-h from the right (detail) column used to jump straight
+// TestCtrlHFromRightColumnStepsToCenterNotLeft is a regression test for the
+// reported bug: ctrl+h from the right (detail) column used to jump straight
 // to the left (sessions) column because the old handler only checked
-// whether focus was already on the sessions pane. One alt-h press must land
+// whether focus was already on the sessions pane. One ctrl+h press must land
 // on center; a second is required to reach the left column.
-func TestAltHFromRightColumnStepsToCenterNotLeft(t *testing.T) {
+func TestCtrlHFromRightColumnStepsToCenterNotLeft(t *testing.T) {
 	m, _, _ := withTaskFixtures(t)
 	m.rightVisible = true
 	m = focusPane(t, m, paneProjects)
 	m = focusPane(t, m, paneProjectDetail) // arrive on the right column with Projects as lastCenterFocus
 
-	altH := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}, Alt: true}
-	step, _ := m.Update(altH)
+	ctrlH := tea.KeyMsg{Type: tea.KeyCtrlH}
+	step, _ := m.Update(ctrlH)
 	m = step.(model)
 	if m.focus != paneProjects {
-		t.Fatalf("alt-h from detail pane: focus = %v, want paneProjects (center) rather than skipping straight to sessions", m.focus)
+		t.Fatalf("ctrl+h from detail pane: focus = %v, want paneProjects (center) rather than skipping straight to sessions", m.focus)
 	}
-	step, _ = m.Update(altH)
+	step, _ = m.Update(ctrlH)
 	m = step.(model)
 	if m.focus != paneSessions {
-		t.Fatalf("second alt-h: focus = %v, want paneSessions", m.focus)
+		t.Fatalf("second ctrl+h: focus = %v, want paneSessions", m.focus)
 	}
 }
 

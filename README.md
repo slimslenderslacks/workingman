@@ -815,90 +815,25 @@ moved the project off `ready`. Agents should not write it.
 See `examples/project.yaml` and `examples/tasks/*.yaml` for the full
 schemas.
 
-## Moving between panes: ⌘h/⌘j/⌘k/⌘l
+## Moving between panes: ctrl+h/ctrl+j/ctrl+k/ctrl+l
 
-On the main screen, Command moves focus between panes:
+On the main screen (and in a maximized pane), Control moves focus between
+panes:
 
 | Key | Effect |
 |-----|--------|
-| `⌘j` / `⌘k` | next / previous pane in the center column (Work streams ↔ Tasks) |
-| `⌘h` / `⌘l` | one column left / right (sessions ← center → detail) |
+| `ctrl-j` / `ctrl-k` | next / previous pane in the center column (Work streams ↔ Tasks) |
+| `ctrl-h` / `ctrl-l` | one column left / right (sessions ← center → detail) |
 
-In the [ACP view](#acp-view-keys), `⌘j`/`⌘k` switch tabs. The old Option
-keys (`⌥h`/`⌥j`/`⌥k`/`⌥l`) still work as a fallback, both as Meta (`alt+j`)
-and as the glyphs macOS types for them (`∆ ˚ ˙ ¬`).
-
-### Terminal setup for ⌘ keys
-
-A terminal normally sends nothing to the program for ⌘+letter: Ghostty and
-Rex (which is built on libghostty) drop the text of Command keys on macOS and
-use some of them themselves (⌘h hides the app, ⌘k clears the screen in
-Ghostty and opens Change Session in Rex). So each terminal needs four
-bindings that send the key to the TUI instead. The TUI reads the [kitty
-keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/)
-encoding of super+letter, `ESC [ <codepoint> ; 9 u` (it also accepts xterm's
-`ESC [ 27 ; 9 ; <codepoint> ~`). Without this config the ⌘ keys do nothing
-and only the Option keys move focus.
-
-**Ghostty** — add to `~/.config/ghostty/config` and reload the config
-(⌘⇧, or restart):
-
-```
-keybind = cmd+h=csi:104;9u
-keybind = cmd+j=csi:106;9u
-keybind = cmd+k=csi:107;9u
-keybind = cmd+l=csi:108;9u
-```
-
-These replace Ghostty's own ⌘k (clear screen) and ⌘j (scroll to selection)
-and take ⌘h from the macOS "Hide Ghostty" menu item while a terminal is
-focused.
-
-**Rex** — add to `~/.config/rex/init.lua` and run `rex config reload`:
-
-```lua
--- workingman TUI: send ⌘h/⌘j/⌘k/⌘l to the program as kitty CSI u.
-for key, code in pairs({ h = 104, j = 106, k = 107, l = 108 }) do
-  rex.bind("cmd+" .. key, "com.superlogical.terminal.write", {
-    data = "\27[" .. code .. ";9u",
-  })
-end
-```
-
-This binds each key straight to the terminal block's `write` method, which
-writes the sequence to the focused terminal as if it had been typed. It is an
-ordinary action binding, which the Rex docs recommend for writing from a key
-because it runs in order with the keys typed before it. An earlier version of
-this README bound a Lua function that called `rex.block.call` instead, and
-that did not work in practice (⌘h still hid the window, ⌘l did nothing), so
-replace it if you have it. The binding replaces Rex's default ⌘k (Change
-Session…). If you use that, bind `session.switch` to another key, e.g.
-`rex.bind("shift+cmd+k", "session.switch")`.
-
-Check that it took effect:
-
-1. `rex config check` must report no errors, and `rex keymap` must list
-   `cmd+h` … `cmd+l` with the action `com.superlogical.terminal.write` and
-   the source `init.lua`. A shortcut recorded in the app (**Change
-   Shortcut…**) overrides the file, so remove any such shortcut for these
-   keys.
-2. Run `cat -v` in a Rex pane and press ⌘h ⌘j ⌘k ⌘l. You should see
-   `^[[104;9u^[[106;9u^[[107;9u^[[108;9u`. Press ctrl+c to quit. If nothing
-   appears, Rex isn't sending the keys, and the TUI can't see them either.
-
-Without this config ⌘h reaches macOS's **Hide** menu item, ⌘l and ⌘j
-type nothing, and ⌘k opens Change Session. If ⌘h still hides the window
-after `cat -v` shows the other three keys, the app menu is taking ⌘h before
-the keymap sees it. In System Settings → Keyboard → Keyboard Shortcuts… →
-App Shortcuts, add a shortcut for the application Rex with the menu title
-`Hide Rex` (exactly as the Rex menu spells it), set it to another key such as
-⌃⌥⌘H, and restart Rex. The same trick works for Ghostty (`Hide Ghostty`).
-⌥h still moves one column left in the meantime.
-
-In both terminals the bindings apply to every program, not just the TUI.
-Programs that understand the kitty protocol read them as ⌘h/⌘j/⌘k/⌘l. Others
-ignore them or, like a shell prompt, may type a few stray characters
-(`;9u`).
+In the [ACP view](#acp-view-keys), `ctrl-j`/`ctrl-k` switch tabs, also while
+typing a message. Terminals send these as plain control characters, so no
+terminal configuration is needed; Ghostty and Rex pass them through by
+default. If a terminal, multiplexer or shell plugin of your own binds one of
+them (for example tmux with vim-tmux-navigator), unbind it there or the TUI
+never sees the key; in Rex, `rex keymap` lists what is bound. ctrl-h is the
+same byte (BS) some terminals send for Backspace: in that case Backspace also
+moves one column left on the main screen, while in text fields it still
+deletes. Enter (CR) and ctrl-j (LF) are distinct.
 
 ## ACP view keys
 
@@ -917,7 +852,7 @@ the tab's status line:
 | `j` / `k` | scroll down / up one line |
 | `ctrl-f` / `ctrl-b` | scroll down / up a page |
 | `G` | jump to the newest output and return to live |
-| `⌘j` / `⌘k` (or `l` / `h`; `⌥j` / `⌥k` as a fallback) | next / previous tab |
+| `ctrl-j` / `ctrl-k` (or `l` / `h`) | next / previous tab |
 | `z` | expand / collapse tool-call output |
 | `x` | dismiss a dead session's tab |
 | `y` | copy the selected tab's whole transcript (plain text) to the clipboard |
@@ -927,7 +862,7 @@ the tab's status line:
 | `I` | open the [inbox](docs/messaging.md#the-tui-inbox) (not while typing a message) |
 | `q` | quit |
 
-`j`/`k` here are scroll keys, not tab switches — tabs move with `⌘j`/`⌘k`
+`j`/`k` here are scroll keys, not tab switches — tabs move with `ctrl-j`/`ctrl-k`
 (as on the main screen) or `h`/`l`. While typing a message, letters are text,
 so only `ctrl-f`/`ctrl-b` scroll; sending a message (`enter`) or `esc` stops typing and gives `j`/`k`/`G` back; press `enter` again to type another.
 Each tab keeps its own scroll position.

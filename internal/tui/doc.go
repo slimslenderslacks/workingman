@@ -12,8 +12,8 @@
 //
 // # Screens
 //
-// The body has three columns, each made of bordered panes that ⌘h/⌘j/⌘k/⌘l
-// (Command; ⌥ as a fallback) move focus between:
+// The body has three columns, each made of bordered panes that ctrl+h/ctrl+j/
+// ctrl+k/ctrl+l move focus between:
 //
 //   - Sessions (left, toggled by "tl") — live agent sessions from the
 //     daemon's feed. Enter or a click attaches: an ACP session opens its tab
@@ -77,10 +77,6 @@
 //   - lineinput.go — the single-line text field shared by the ACP message
 //     line and the inbox reply line.
 //   - clipboard.go — "m" mouse-capture toggle and "y" OSC 52 copy.
-//   - commandkey.go — decodes ⌘h/⌘j/⌘k/⌘l, sent by the terminal as kitty
-//     CSI u sequences that bubbletea v1 doesn't parse, into the Option keys
-//     the handlers bind. The terminal has to be configured to send them
-//     (README "Terminal setup for ⌘ keys").
 //   - filetime_*.go — file birth time per platform, for task ages.
 //
 // # Talking to the daemon

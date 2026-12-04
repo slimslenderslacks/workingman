@@ -943,7 +943,7 @@ func (m model) renderACPView() string {
 	if m.mouseCapture {
 		mouseHint = "m: select text"
 	}
-	hintText := "⌘j/⌘k: switch tab  •  j/k ^f/^b: scroll  •  G: follow  •  " + toolHint + "  •  y: copy transcript  •  " + mouseHint + "  •  esc: back  •  q: quit"
+	hintText := "^j/^k: switch tab  •  j/k ^f/^b: scroll  •  G: follow  •  " + toolHint + "  •  y: copy transcript  •  " + mouseHint + "  •  esc: back  •  q: quit"
 	hint := hintStyle.Render(truncate(hintText, width))
 
 	if len(m.acp.tabs) == 0 {
@@ -969,7 +969,7 @@ func (m model) renderACPView() string {
 	// the composed view's height is unchanged.
 	if t.interactive {
 		if m.acpComposing {
-			hintText = "enter: send  •  esc: stop typing  •  ctrl+u: clear  •  ^f/^b: scroll  •  ⌘j/⌘k: switch tab"
+			hintText = "enter: send  •  esc: stop typing  •  ctrl+u: clear  •  ^f/^b: scroll  •  ^j/^k: switch tab"
 		} else {
 			hintText = "enter: type a message  •  " + hintText
 		}
