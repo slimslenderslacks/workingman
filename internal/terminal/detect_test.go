@@ -26,6 +26,14 @@ func TestDetect(t *testing.T) {
 		{"kitty TERM", map[string]string{"TERM": "xterm-kitty"}, "kitty"},
 		// TERM_PROGRAM wins over a leftover variable from another terminal.
 		{"TERM_PROGRAM wins", map[string]string{"TERM_PROGRAM": "ghostty", "KITTY_WINDOW_ID": "1"}, "ghostty"},
+		{"rex block", map[string]string{"REX_BLOCK": "block:01a10d99-0c06-7795-bf67-798ce4c36a33"}, "rex"},
+		{"rex TERM only", map[string]string{"TERM": "xterm-rex"}, "rex"},
+		{"rex TERM_PROGRAM", map[string]string{"TERM_PROGRAM": "rex"}, "rex"},
+		// Rex launched from Ghostty inherits Ghostty's variables; Rex wins.
+		{"rex over inherited ghostty", map[string]string{
+			"REX_BLOCK": "block:01a1", "TERM_PROGRAM": "ghostty", "TERM": "xterm-256color",
+			"GHOSTTY_RESOURCES_DIR": "/Applications/Ghostty.app/Contents/Resources/ghostty", "GHOSTTY_BIN_DIR": "/Applications/Ghostty.app/Contents/MacOS",
+		}, "rex"},
 		{"Apple Terminal unsupported", map[string]string{"TERM_PROGRAM": "Apple_Terminal"}, ""},
 		{"iTerm unsupported", map[string]string{"TERM_PROGRAM": "iTerm.app"}, ""},
 		{"nothing", nil, ""},
@@ -113,5 +121,20 @@ func TestResolveSurfacesBadSettings(t *testing.T) {
 	_, err := Resolve(envOf(nil), writeSettings(t, "terminal: xterm\n"))
 	if err == nil || !strings.Contains(err.Error(), "unsupported terminal") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestResolveRexSetting(t *testing.T) {
+	// orch started outside a terminal (launchd) with `terminal: rex`.
+	l, err := Resolve(envOf(nil), writeSettings(t, "terminal: Rex\n"))
+	if err != nil || l.Name() != "rex" {
+		t.Fatalf("got %v, %v; want rex from settings", l, err)
+	}
+}
+
+func TestResolveRexOverGhosttySetting(t *testing.T) {
+	l, err := Resolve(envOf(map[string]string{"REX_BLOCK": "block:01a1", "GHOSTTY_BIN_DIR": "/x"}), writeSettings(t, "terminal: ghostty\n"))
+	if err != nil || l.Name() != "rex" {
+		t.Fatalf("got %v, %v; want rex", l, err)
 	}
 }

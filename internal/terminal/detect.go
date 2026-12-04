@@ -11,7 +11,7 @@ import (
 )
 
 // Supported lists the terminals orch can open tabs in, by settings name.
-var Supported = []string{"ghostty", "wezterm", "kitty"}
+var Supported = []string{"ghostty", "wezterm", "kitty", "rex"}
 
 // Settings is ~/.config/workingman/settings.yaml.
 type Settings struct {
@@ -63,7 +63,15 @@ func LoadSettings(path string) (Settings, error) {
 // one orch knows. TERM_PROGRAM is the primary signal; terminal-specific
 // variables back it up for when TERM_PROGRAM was not exported or was
 // overwritten (e.g. by a multiplexer).
+//
+// Rex is checked first. It is built on libghostty and is often started from
+// another terminal, so its terminals can carry Ghostty's (or another
+// terminal's) variables; REX_BLOCK, which Rex sets in every terminal it opens,
+// is the reliable signal that orch runs in Rex.
 func Detect(getenv func(string) string) string {
+	if getenv("REX_BLOCK") != "" || strings.EqualFold(getenv("TERM_PROGRAM"), "rex") || getenv("TERM") == "xterm-rex" {
+		return "rex"
+	}
 	switch strings.ToLower(getenv("TERM_PROGRAM")) {
 	case "ghostty":
 		return "ghostty"
@@ -96,6 +104,8 @@ func ForName(name string) Launcher {
 		return &WezTerm{}
 	case "kitty":
 		return &Kitty{}
+	case "rex":
+		return &Rex{}
 	}
 	return nil
 }

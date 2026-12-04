@@ -93,12 +93,12 @@ func TestZoomFollowsFocus(t *testing.T) {
 	if !m.zoomed || m.focus != paneSessions {
 		t.Fatalf("precondition: want zoomed sessions, got zoomed=%v focus=%v", m.zoomed, m.focus)
 	}
-	// alt-l moves focus off the sessions column onto center; zoom stays on
-	// and now maximizes the newly focused pane. (alt-h is a no-op here since
-	// sessions is already the leftmost column — alt-h/alt-l step one column
-	// at a time and never wrap. alt-j/alt-k don't apply either — they only
+	// ctrl+l moves focus off the sessions column onto center; zoom stays on
+	// and now maximizes the newly focused pane. (ctrl+h is a no-op here since
+	// sessions is already the leftmost column — ctrl+h/ctrl+l step one column
+	// at a time and never wrap. ctrl+j/ctrl+k don't apply either — they only
 	// cycle within the center column's Projects/Tasks stack.)
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}, Alt: true})
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlL})
 	m = next.(model)
 	if !m.zoomed {
 		t.Error("moving focus should not exit zoom")

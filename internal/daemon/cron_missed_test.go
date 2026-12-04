@@ -217,8 +217,12 @@ func TestSleepWatchLoopDetectsJump(t *testing.T) {
 		return start.Add(5*time.Hour + time.Minute)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go f.d.sleepWatchLoop(ctx)
+	done := make(chan struct{})
+	go func() { f.d.sleepWatchLoop(ctx); close(done) }()
+	// The catch-up's run is counted before runCron goes on to dispatch the
+	// project, which still writes under the root: wait for the loop to
+	// return, and any handler it started, before TempDir's cleanup removes it.
+	defer func() { cancel(); <-done; f.d.endHandlers() }()
 
 	// The headless daemon (no runner) catches up directly: one run, charged
 	// once, and the missed record is claimed.

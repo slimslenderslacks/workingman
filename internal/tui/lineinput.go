@@ -16,7 +16,8 @@ type lineInput struct {
 
 // update applies one keystroke to the draft and reports whether it was enter,
 // which the caller treats as submit (see value). Printable keys are text,
-// backspace deletes a rune, ctrl+u clears the draft, and a paste's newlines
+// backspace deletes a rune (as does ctrl+h, BS, which some terminals send for
+// Backspace instead of DEL), ctrl+u clears the draft, and a paste's newlines
 // are folded to spaces because the field is a single line. Alt-modified runes
 // are ignored so a stray meta chord never lands in the text.
 func (l *lineInput) update(msg tea.KeyMsg) (submit bool) {
@@ -27,7 +28,7 @@ func (l *lineInput) update(msg tea.KeyMsg) (submit bool) {
 	switch msg.Type {
 	case tea.KeyEnter:
 		return true
-	case tea.KeyBackspace:
+	case tea.KeyBackspace, tea.KeyCtrlH:
 		if r := []rune(l.draft); len(r) > 0 {
 			l.draft = string(r[:len(r)-1])
 		}

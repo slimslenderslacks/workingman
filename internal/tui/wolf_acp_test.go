@@ -177,7 +177,7 @@ func TestWolfTabSwitchingStopsComposingAndKeepsDrafts(t *testing.T) {
 
 	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	m = typeText(m, "for a")
-	m = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}, Alt: true})
+	m = key(m, tea.KeyMsg{Type: tea.KeyCtrlJ})
 	if m.acpComposing {
 		t.Error("switching tabs should stop composing")
 	}
@@ -262,5 +262,51 @@ func TestEnterOnHostWolfFocusesItsTab(t *testing.T) {
 	}
 	if m.showACP {
 		t.Error("host wolf must not open the ACP view")
+	}
+}
+
+// TestWolfComposeBackspaceEnterWithCtrlBindings pins that binding ctrl+j/ctrl+k
+// (tab switch) doesn't break editing in compose mode. Backspace arrives as DEL
+// ("backspace") from most terminals and as BS ("ctrl+h") from some; both must
+// delete. Enter is CR ("enter"), distinct from ctrl+j (LF), and must send
+// rather than switch tabs. ctrl+l is unbound while composing and types nothing.
+func TestWolfComposeBackspaceEnterWithCtrlBindings(t *testing.T) {
+	m, sent := wolfModel(t)
+	step, _ := m.Update(acpTabEvent{kind: acpTabAdded, id: "wolf-b", title: "wolf-b", interactive: true})
+	m = step.(model)
+
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !m.acpComposing {
+		t.Fatal("enter did not start composing")
+	}
+	m = typeText(m, "helloxy")
+	m = key(m, tea.KeyMsg{Type: tea.KeyBackspace})
+	m = key(m, tea.KeyMsg{Type: tea.KeyCtrlH})
+	m = key(m, tea.KeyMsg{Type: tea.KeyCtrlL})
+	if !m.acpComposing {
+		t.Fatal("backspace / ctrl+h / ctrl+l should keep composing")
+	}
+	if got := m.acp.tabs[0].input.draft; got != "hello" {
+		t.Fatalf("draft = %q, want %q (backspace and ctrl+h each delete one rune)", got, "hello")
+	}
+
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if len(*sent) != 1 || (*sent)[0] != "wolf-a:hello" {
+		t.Fatalf("sent = %v, want [wolf-a:hello]", *sent)
+	}
+	if cur, _ := m.acp.selected(); cur.id != "wolf-a" {
+		t.Errorf("enter switched tabs: selected = %q, want wolf-a", cur.id)
+	}
+
+	// ctrl+j/ctrl+k still switch tabs from compose mode.
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = key(m, tea.KeyMsg{Type: tea.KeyCtrlJ})
+	if cur, _ := m.acp.selected(); cur.id != "wolf-b" || m.acpComposing {
+		t.Fatalf("ctrl+j while composing: selected = %q, composing = %v; want wolf-b, false", cur.id, m.acpComposing)
+	}
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = key(m, tea.KeyMsg{Type: tea.KeyCtrlK})
+	if cur, _ := m.acp.selected(); cur.id != "wolf-a" || m.acpComposing {
+		t.Fatalf("ctrl+k while composing: selected = %q, composing = %v; want wolf-a, false", cur.id, m.acpComposing)
 	}
 }

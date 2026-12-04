@@ -27,7 +27,7 @@ type TabRef struct {
 
 // Launcher opens and focuses tabs in one terminal emulator.
 type Launcher interface {
-	// Name is the terminal's settings name ("ghostty", "wezterm", "kitty").
+	// Name is the terminal's settings name ("ghostty", "wezterm", "kitty", "rex").
 	Name() string
 	// OpenTab opens a new tab titled tab.Title running tab.Command and returns
 	// the terminal's id for it ("" when the terminal reports none).

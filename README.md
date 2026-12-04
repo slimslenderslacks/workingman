@@ -107,10 +107,13 @@ again focuses its tab. It needs `--acp-kit` and is on by default with it
 
 - Go 1.22+
 - A terminal orch can open tabs in — [Ghostty](https://ghostty.org) (macOS via
-  AppleScript, Linux via `ghostty +new-tab`), WezTerm or kitty. Sessions that
+  AppleScript, Linux via `ghostty +new-tab`), WezTerm, kitty or
+  [Rex](https://www.superlogical.com/rex/docs/what-is-rex) (via `rex window`). Sessions that
   need a human at a TTY (the `--wolf-host` wolf, the TUI's `:session`; `:orch`/`:workspace` open plain tabs in the orch dir / wsp workspace)
-  open in a new tab titled after the project. orch detects the terminal it runs
-  in; otherwise set `terminal: ghostty` in `~/.config/workingman/settings.yaml`.
+  open in a new tab titled after the project; in Rex that is a new window of the
+  Rex session orch runs in. orch detects the terminal it runs in (Rex before
+  Ghostty, since Rex terminals can carry Ghostty's variables); otherwise set
+  `terminal: ghostty` (or `wezterm`, `kitty`, `rex`) in `~/.config/workingman/settings.yaml`.
   See [docs/terminal-tabs.md](docs/terminal-tabs.md).
 - `claude` (claude-code CLI) — the actual agent worker
 - `wsp` — multi-repo workspace manager. Repos must be registered (`wsp registry add ...`) before the planning step finishes. If you don't have wsp set up, run with `--workspace-manager=stub` instead.
@@ -812,6 +815,26 @@ moved the project off `ready`. Agents should not write it.
 See `examples/project.yaml` and `examples/tasks/*.yaml` for the full
 schemas.
 
+## Moving between panes: ctrl+h/ctrl+j/ctrl+k/ctrl+l
+
+On the main screen (and in a maximized pane), Control moves focus between
+panes:
+
+| Key | Effect |
+|-----|--------|
+| `ctrl-j` / `ctrl-k` | next / previous pane in the center column (Work streams ↔ Tasks) |
+| `ctrl-h` / `ctrl-l` | one column left / right (sessions ← center → detail) |
+
+In the [ACP view](#acp-view-keys), `ctrl-j`/`ctrl-k` switch tabs, also while
+typing a message. Terminals send these as plain control characters, so no
+terminal configuration is needed; Ghostty and Rex pass them through by
+default. If a terminal, multiplexer or shell plugin of your own binds one of
+them (for example tmux with vim-tmux-navigator), unbind it there or the TUI
+never sees the key; in Rex, `rex keymap` lists what is bound. ctrl-h is the
+same byte (BS) some terminals send for Backspace: in that case Backspace also
+moves one column left on the main screen, while in text fields it still
+deletes. Enter (CR) and ctrl-j (LF) are distinct.
+
 ## ACP view keys
 
 The ACP view (`a` in the TUI) has two scroll modes per tab, shown at the end of
@@ -829,7 +852,7 @@ the tab's status line:
 | `j` / `k` | scroll down / up one line |
 | `ctrl-f` / `ctrl-b` | scroll down / up a page |
 | `G` | jump to the newest output and return to live |
-| `⌥j` / `⌥k` (or `l` / `h`) | next / previous tab |
+| `ctrl-j` / `ctrl-k` (or `l` / `h`) | next / previous tab |
 | `z` | expand / collapse tool-call output |
 | `x` | dismiss a dead session's tab |
 | `y` | copy the selected tab's whole transcript (plain text) to the clipboard |
@@ -839,7 +862,7 @@ the tab's status line:
 | `I` | open the [inbox](docs/messaging.md#the-tui-inbox) (not while typing a message) |
 | `q` | quit |
 
-`j`/`k` here are scroll keys, not tab switches — tabs move with `⌥j`/`⌥k`
+`j`/`k` here are scroll keys, not tab switches — tabs move with `ctrl-j`/`ctrl-k`
 (as on the main screen) or `h`/`l`. While typing a message, letters are text,
 so only `ctrl-f`/`ctrl-b` scroll; sending a message (`enter`) or `esc` stops typing and gives `j`/`k`/`G` back; press `enter` again to type another.
 Each tab keeps its own scroll position.

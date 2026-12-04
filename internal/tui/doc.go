@@ -12,8 +12,8 @@
 //
 // # Screens
 //
-// The body has three columns, each made of bordered panes that up/down and
-// alt+hjkl move focus between:
+// The body has three columns, each made of bordered panes that ctrl+h/ctrl+j/
+// ctrl+k/ctrl+l move focus between:
 //
 //   - Sessions (left, toggled by "tl") — live agent sessions from the
 //     daemon's feed. Enter or a click attaches: an ACP session opens its tab

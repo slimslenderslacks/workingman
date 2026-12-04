@@ -163,7 +163,7 @@ func TestKittyOpenAndFocus(t *testing.T) {
 }
 
 func TestOpenTabRequiresCommand(t *testing.T) {
-	for _, l := range []Launcher{&Ghostty{GOOS: "darwin"}, &Ghostty{GOOS: "linux"}, &WezTerm{}, &Kitty{}} {
+	for _, l := range []Launcher{&Ghostty{GOOS: "darwin"}, &Ghostty{GOOS: "linux"}, &WezTerm{}, &Kitty{}, &Rex{}} {
 		if _, err := l.OpenTab(context.Background(), Tab{Title: "x"}); err == nil {
 			t.Errorf("%s: expected an error for an empty command", l.Name())
 		}

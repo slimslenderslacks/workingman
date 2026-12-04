@@ -416,7 +416,7 @@ func (d *Daemon) decidePass(projectPath string, fallback *project.Project, o pas
 	// Nor does one start beside a running archive agent, which works in the
 	// same shared tree (X6).
 	if !d.commitReserved(projectPath) && d.legacyInFlightTask(projectPath, inflight, true) == "" && !(p.Cleanup && d.cleanupReserved(projectPath)) {
-		if head := queueHead(g.Queued(), len(inflight) < limit); head != nil {
+		if head := queueHead(d.integrable(projectPath, g.Queued()), len(inflight) < limit); head != nil {
 			l.commit = head
 			if d.runner != nil {
 				d.beginCommit(projectPath, head.Name)
@@ -513,6 +513,17 @@ func (d *Daemon) decidePass(projectPath string, fallback *project.Project, o pas
 	}
 	reason := stuckReason(g)
 	return &passLaunches{then: func() { d.transitionProjectBlocked(projectPath, p, reason) }}, true
+}
+
+// integrable drops from the commit queue q the tasks whose task agent is
+// still running: an agent writes success just before it exits, and a commit
+// agent started in that window would integrate the task under it, so the task
+// session's end would find it committed by no commit agent of its own. That
+// session end runs a scheduling pass, which queues the task then.
+func (d *Daemon) integrable(projectPath string, q []*task.Task) []*task.Task {
+	return slices.DeleteFunc(q, func(t *task.Task) bool {
+		return t.Status == task.StatusSuccess && d.hasSession(taskSessionKey(projectPath, t.Name))
+	})
 }
 
 // queueHead is the task the next integration is for: the head of the commit
