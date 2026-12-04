@@ -41,6 +41,48 @@ func withProjectPoll(every, stallAfter time.Duration) Option {
 	}
 }
 
+// withSessionEndDone sets the hook called once a tracked session's end
+// callback has returned.
+func withSessionEndDone(fn func(key string)) Option {
+	return func(d *Daemon) { d.sessionEndDone = fn }
+}
+
+// waitSessionEndSettled waits for ended (closed by a withSessionEndDone hook)
+// and then for the work that session end queued on pp's directory chain
+// (revisitIfUnread) to run.
+func waitSessionEndSettled(t *testing.T, d *Daemon, pp string, ended <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ended:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the task session's end callback never returned")
+	}
+	drained := make(chan struct{})
+	d.chain(filepath.Dir(pp), func() { close(drained) })
+	select {
+	case <-drained:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the project's event chain never drained")
+	}
+}
+
+// waitForAfter waits until want appears in buf past offset mark, or dur
+// elapses.
+func waitForAfter(t *testing.T, buf *safeBuf, mark int, want string, dur time.Duration) (bool, string) {
+	t.Helper()
+	deadline := time.Now().Add(dur)
+	for {
+		s := buf.String()[mark:]
+		if strings.Contains(s, want) {
+			return true, s
+		}
+		if time.Now().After(deadline) {
+			return false, s
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // writeProjectAtomic replaces project.yaml the way the workingman agent and
 // editors do: the whole file to a temp file beside it, then mv over it.
 func writeProjectAtomic(t *testing.T, path string, edit func(*project.Project)) {
@@ -101,9 +143,19 @@ func TestWolfSummonedDuringIntegrationIsDispatchedWhenItEnds(t *testing.T) {
 		return wait + e.commitWorktreeScript(name)
 	}
 	e.script(agent.WolfAgent, "sleep 60\n")
-	e.start()
+	taskEnded := make(chan struct{})
+	e.opts = append(e.opts, withSessionEndDone(func(key string) {
+		if strings.HasSuffix(key, "#task:w1") {
+			close(taskEnded)
+		}
+	}))
+	d := e.start()
 	pp := e.saveProject()
 	e.wait("integration_started")
+	// integration_started is logged from inside w1's task-session end, whose
+	// revisitIfUnread is still to run: let it, and its chained read, finish
+	// first, or it reads the :wolf below before the integration ends.
+	waitSessionEndSettled(t, d, pp, taskEnded)
 
 	drop.Store(true)
 	if _, err := control.SummonWolf(pp); err != nil {
@@ -205,7 +257,9 @@ func TestProjectWritesAfterIntegrationAreSeenWhenEventsAreLost(t *testing.T) {
 	// A further write, events still lost, is seen too.
 	mark = len(e.buf.String())
 	writeProjectAtomic(t, pp, func(p *project.Project) { p.Description = "edited again" })
-	if ok, _ := waitForCount(t, e.buf, "project_event_missed", 2, 5*time.Second); !ok || !strings.Contains(e.buf.String()[mark:], "status=working writer=agent") {
+	// The poll logs project_event_missed before the dispatch it queues logs
+	// project_updated, so wait for the latter itself.
+	if ok, _ := waitForAfter(t, e.buf, mark, "status=working writer=agent", 5*time.Second); !ok || !strings.Contains(e.buf.String()[mark:], "project_event_missed") {
 		t.Errorf("the second write was not dispatched:\n%s", e.buf.String()[mark:])
 	}
 	if err := os.WriteFile(release, nil, 0o644); err != nil {

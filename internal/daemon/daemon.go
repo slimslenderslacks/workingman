@@ -144,6 +144,10 @@ type Daemon struct {
 	projectStallAfter time.Duration
 	dropEvent         func(fsnotify.Event) bool
 
+	// sessionEndDone, when set, is called with a tracked session's key once
+	// its onEnd callback has returned (test hook).
+	sessionEndDone func(key string)
+
 	// handlers counts the asynchronous handlers still running (event
 	// dispatches, session-end callbacks), so shutdown can wait them out: one
 	// that outlived Run would keep writing to disk (a project save, an
@@ -759,6 +763,9 @@ func (d *Daemon) trackConfiguredSession(key string, sess agent.Session, kind age
 		}
 		defer d.handlers.Done()
 		onEnd(waitErr)
+		if d.sessionEndDone != nil {
+			d.sessionEndDone(key)
+		}
 	}()
 	return true
 }
