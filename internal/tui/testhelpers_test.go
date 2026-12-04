@@ -23,7 +23,7 @@ func typeChars(t *testing.T, m model, s string) model {
 }
 
 // focusProjectsPane focuses the projects pane directly. Pane focus is a pure
-// model field with no side effects of its own (⌥j/⌥k/⌥h/⌥l just reassign
+// model field with no side effects of its own (⌘j/⌘k/⌘h/⌘l just reassign
 // it), so tests that only need "projects is focused" as setup can skip
 // simulating the navigation keys entirely.
 func focusProjectsPane(t *testing.T, m model) model {

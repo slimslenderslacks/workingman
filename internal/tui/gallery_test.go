@@ -557,9 +557,10 @@ func TestRenderArchivedProjectCardStaysIntact(t *testing.T) {
 	}
 }
 
-// TestOptionGlyphSwitchesPane covers the macOS Option-key fallback: a default
-// macOS terminal emits "∆"/"˚" for ⌥j/⌥k (no Meta), so those glyphs must
-// switch panes just like "alt+j"/"alt+k". alt-j/alt-k only toggles within the
+// TestOptionGlyphSwitchesPane covers the macOS Option-key fallback for the
+// ⌘j/⌘k pane switch: a default macOS terminal emits "∆"/"˚" for ⌥j/⌥k (no
+// Meta), so those glyphs must switch panes just like ⌘j/⌘k and
+// "alt+j"/"alt+k". The pane switch only toggles within the
 // center column (see cycleCenterFocus), so the model must already be
 // focused there for the glyphs to have any effect.
 func TestOptionGlyphSwitchesPane(t *testing.T) {
@@ -581,9 +582,9 @@ func TestOptionGlyphSwitchesPane(t *testing.T) {
 }
 
 // TestOptionGlyphSwitchesColumn covers the same macOS Option-key fallback
-// for the column-switch keys: a default macOS terminal emits "˙"/"¬" for
-// ⌥h/⌥l (no Meta), so those glyphs must switch columns just like
-// "alt+h"/"alt+l".
+// for the ⌘h/⌘l column-switch keys: a default macOS terminal emits "˙"/"¬"
+// for ⌥h/⌥l (no Meta), so those glyphs must switch columns just like ⌘h/⌘l
+// and "alt+h"/"alt+l".
 func TestOptionGlyphSwitchesColumn(t *testing.T) {
 	m := newModel(nil, make(<-chan []SessionView), &fakeAttacher{})
 	m.rightVisible = true // right column is hidden by default; show it so ¬ has somewhere to land

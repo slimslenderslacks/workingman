@@ -174,7 +174,7 @@ type model struct {
 	showHidden bool
 
 	// lastCenterFocus remembers which center-column pane (Projects or Tasks)
-	// last held focus, so alt-h/alt-l can return focus there when the user
+	// last held focus, so ⌘h/⌘l can return focus there when the user
 	// leaves a side column back to the center column. Set in newModel and
 	// kept up to date wherever focus moves onto one of the two (see
 	// focusLeftColumn / focusRightColumn / cycleCenterFocus /
@@ -292,6 +292,12 @@ func waitForACP(ch <-chan acpTabEvent) tea.Cmd {
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	// ⌘h/⌘j/⌘k/⌘l arrive as CSI sequences bubbletea doesn't know; handle each
+	// as its Option form (alt+h … alt+l), which every key handler binds. See
+	// commandkey.go.
+	if k, ok := commandKeyFromMsg(msg); ok {
+		msg = k
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
@@ -445,7 +451,7 @@ func (m model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// j/k move the selection (or scroll) WITHIN the focused pane; k is the
 		// vim "up" (previous project/task/session), h is kept as a horizontal
 		// alias. Pane focus itself moves
-		// with alt-j/alt-k (see below). Cursor keys are intentionally unbound.
+		// with ⌘j/⌘k (see below). Cursor keys are intentionally unbound.
 		m = m.moveSelectionInPane(-1)
 		m.statusMsg = ""
 	case "j", "l":
@@ -463,25 +469,26 @@ func (m model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.statusMsg = ""
 		return m, waitForChordTimeout(m.pendingSeq)
 	case "alt+j", "∆":
-		// ⌥j steps focus forward through the two panes stacked in the
+		// ⌘j steps focus forward through the two panes stacked in the
 		// center column — Projects -> Tasks — wrapping back to Projects. See cycleCenterFocus for the full reasoning. A no-op
 		// while focus is already on a side column, since there's no
 		// "up/down" relationship between those and the center stack.
 		//
-		// "∆" is the glyph a default macOS terminal emits for Option-j when
-		// Option isn't configured as a Meta key — accepting it too means the
-		// binding works out of the box there, while "alt+j" covers terminals
-		// that do send Meta.
+		// ⌘j reaches here as "alt+j" (Update rewrites it; see
+		// commandkey.go), so the old Option binding is kept as a fallback
+		// for free: "alt+j" from terminals that send Option as Meta, and "∆",
+		// the glyph a default macOS terminal emits for Option-j when Option
+		// isn't configured as a Meta key.
 		m = m.cycleCenterFocus(1)
 		m.statusMsg = ""
 	case "alt+k", "˚":
-		// ⌥k is the mirror of ⌥j: Tasks -> Projects, wrapping back to
+		// ⌘k is the mirror of ⌘j: Tasks -> Projects, wrapping back to
 		// Tasks. See the "∆" note above for why "˚" (Option-k's glyph) is
 		// accepted alongside "alt+k".
 		m = m.cycleCenterFocus(-1)
 		m.statusMsg = ""
 	case "alt+h", "˙":
-		// ⌥h always steps focus one column to the left — right (detail pane)
+		// ⌘h (or ⌥h, "˙") always steps focus one column to the left — right (detail pane)
 		// -> center -> left (sessions) — never skipping the center column and
 		// never wrapping: it stops as soon as focus is on the left column, or
 		// on the center column with the left column not visible. See
@@ -493,7 +500,7 @@ func (m model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m = m.focusLeftColumn()
 		}
 	case "alt+l", "¬":
-		// ⌥l is the mirror image of ⌥h: left -> center -> right, stopping
+		// ⌘l (or ⌥l, "¬") is the mirror image of ⌘h: left -> center -> right, stopping
 		// rather than wrapping at the right end.
 		switch m.focus {
 		case paneSessions:
@@ -587,7 +594,7 @@ func (m model) moveSelectionInPane(delta int) model {
 
 // handleACPKey processes a keystroke while the full-window ACP tab view is open.
 // u asks to un-summon the selected tab's helper agent (see unsummon.go).
-// alt-j/alt-k (or h/l) switch tabs; esc (or `a`) returns to the normal two-pane
+// ⌘j/⌘k (or h/l; ⌥j/⌥k as a fallback) switch tabs; esc (or `a`) returns to the normal two-pane
 // UI; q and ctrl+c still quit the whole TUI. Cursor keys are unbound. j/k
 // scroll the transcript a line, ctrl+f/ctrl+b a page; scrolling up leaves
 // follow ("live") mode for inspection mode, and G (or scrolling back to the
@@ -611,8 +618,9 @@ func (m model) handleACPKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "esc", "a":
 		m.showACP = false
 	case "alt+j", "∆", "l":
-		// ⌥j / l → next tab, ⌥k / h → previous — same direction as the main
-		// screen's ⌥j/⌥k pane switch. "∆"/"˚" are the macOS Option-j/-k glyph
+		// ⌘j / l → next tab, ⌘k / h → previous — same direction as the main
+		// screen's ⌘j/⌘k pane switch. ⌘j/⌘k arrive as "alt+j"/"alt+k"
+		// (see commandkey.go); "∆"/"˚" are the macOS Option-j/-k glyph
 		// fallbacks (see handleNormalKey). Cursor keys unbound.
 		m.acp.next()
 	case "alt+k", "˚", "h":
@@ -670,7 +678,7 @@ func (m model) handleACPKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // handleACPComposeKey handles keys while typing a message into a conversational
 // tab: everything printable is text, enter sends (and leaves typing mode), esc stops typing (the draft is
-// kept), ctrl+u clears it, and alt-j/alt-k still switch tabs. Typing is a
+// kept), ctrl+u clears it, and ⌘j/⌘k (alt-j/alt-k) still switch tabs. Typing is a
 // separate mode so the view's single-letter commands (q, z, h, l, j, k, G) stay
 // usable on every other tab and when not composing; while composing those are
 // text, so only the ctrl+f/ctrl+b page scroll still moves the transcript.
@@ -744,7 +752,7 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 	// While a pane is maximized the column math below doesn't apply (only
 	// one pane is on screen), so click-routing is a no-op — keyboard drives
-	// the zoomed pane. `z` or alt-h/alt-j/alt-k/alt-l returns to the grid.
+	// the zoomed pane. `z` or ⌘h/⌘j/⌘k/⌘l returns to the grid.
 	if m.zoomed {
 		return m, nil
 	}
@@ -978,10 +986,10 @@ func projectCardAtPoint(xRel, yRel, innerWidth, count int) int {
 
 // cycleCenterFocus steps focus through the two panes stacked in the center
 // column — Projects, Tasks (see computeLayout/splitCenterColumn) — in the
-// direction given by delta (+1 for alt-j, -1 for alt-k), wrapping at either
-// end. Bound to alt-j/alt-k.
+// direction given by delta (+1 for ⌘j, -1 for ⌘k), wrapping at either
+// end. Bound to ⌘j/⌘k.
 //
-// A no-op when focus is on a side column; alt-h/alt-l
+// A no-op when focus is on a side column; ⌘h/⌘l
 // (focusLeftColumn/focusRightColumn/focusCenterColumn) own moving focus onto
 // and off of the center column.
 func (m model) cycleCenterFocus(delta int) model {
@@ -1002,9 +1010,9 @@ func (m model) cycleCenterFocus(delta int) model {
 	return m
 }
 
-// focusLeftColumn shifts focus onto the sessions column (alt-h), remembering
+// focusLeftColumn shifts focus onto the sessions column (⌘h), remembering
 // the center-column pane to return to (see lastCenterFocus). A no-op when
-// the left column is toggled off — alt-h then does nothing rather than
+// the left column is toggled off — ⌘h then does nothing rather than
 // focusing a pane that isn't on screen.
 func (m model) focusLeftColumn() model {
 	if !m.leftVisible {
@@ -1018,7 +1026,7 @@ func (m model) focusLeftColumn() model {
 	return m
 }
 
-// focusRightColumn shifts focus onto the project detail column (alt-l),
+// focusRightColumn shifts focus onto the project detail column (⌘l),
 // remembering the center-column pane to return to. A no-op when the right
 // column is toggled off.
 func (m model) focusRightColumn() model {
@@ -1034,7 +1042,7 @@ func (m model) focusRightColumn() model {
 }
 
 // focusCenterColumn returns focus to whichever center-column pane was last
-// focused there (see lastCenterFocus). Used when alt-h/alt-l moves away from
+// focused there (see lastCenterFocus). Used when ⌘h/⌘l moves away from
 // the side column that key just put focus on.
 func (m model) focusCenterColumn() model {
 	m.focus = m.lastCenterFocus
@@ -2909,7 +2917,7 @@ func (m model) renderFooter() string {
 		if m.mouseCapture {
 			mouseHint = "mouse mode (m: select text)"
 		}
-		base := mouseHint + "  •  y: copy selected  •  ⌥j/⌥k: switch center pane  •  ⌥h/⌥l: switch column  •  j/k: select in pane  •  " + zoomHint + "  •  tl/tr: toggle sessions/detail column  •  " + hiddenHint + "  •  enter/click: attach  •  q: quit"
+		base := mouseHint + "  •  y: copy selected  •  ⌘j/⌘k: switch center pane  •  ⌘h/⌘l: switch column  •  j/k: select in pane  •  " + zoomHint + "  •  tl/tr: toggle sessions/detail column  •  " + hiddenHint + "  •  enter/click: attach  •  q: quit"
 		// Leading, so a narrow terminal's truncation cuts the generic hints first.
 		if hint := m.manageHint(); hint != "" {
 			base = hint + "  •  " + base
