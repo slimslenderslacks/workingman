@@ -71,8 +71,12 @@ inherit orch's environment. `PATH` (augmented at startup) and `SSH_AUTH_SOCK`
 The terminal is resolved when a tab is first needed, not at startup.
 
 1. **Detected.** orch detects the terminal it's running in from its
-   environment. `TERM_PROGRAM` is checked first (`ghostty`, `WezTerm`,
-   `kitty`). After that come terminal-specific variables:
+   environment. Rex is checked before anything else: `REX_BLOCK` (which Rex
+   sets in every terminal it opens), `TERM_PROGRAM=rex` or `TERM=xterm-rex`
+   selects Rex. Rex is built on libghostty and is often started from another
+   terminal, so its terminals can also carry Ghostty's (or that terminal's)
+   variables; Rex wins over them. After that, `TERM_PROGRAM` is checked
+   (`ghostty`, `WezTerm`, `kitty`), then terminal-specific variables:
    `GHOSTTY_RESOURCES_DIR`/`GHOSTTY_BIN_DIR`,
    `WEZTERM_PANE`/`WEZTERM_UNIX_SOCKET`, `KITTY_WINDOW_ID`/`KITTY_PID`, and
    `TERM=xterm-ghostty` / `xterm-kitty`. If orch is running in one of the
@@ -83,7 +87,7 @@ The terminal is resolved when a tab is first needed, not at startup.
 
    ```yaml
    # The terminal orch opens session tabs in when it can't tell which
-   # terminal it's running in: ghostty, wezterm or kitty.
+   # terminal it's running in: ghostty, wezterm, kitty or rex.
    terminal: ghostty
    ```
 
@@ -94,7 +98,7 @@ The terminal is resolved when a tab is first needed, not at startup.
 
    ```
    don't know how to open a terminal tab here (TERM_PROGRAM=Apple_Terminal):
-   run orch from ghostty/wezterm/kitty, or set `terminal: ghostty` in
+   run orch from ghostty/wezterm/kitty/rex, or set `terminal: ghostty` in
    ~/.config/workingman/settings.yaml
    ```
 
@@ -174,6 +178,30 @@ to the open tab yourself.
 This needs remote control enabled (`allow_remote_control yes`, or a
 `listen_on` socket, in `kitty.conf`).
 
+### Rex
+
+orch drives [Rex](https://www.superlogical.com/rex/docs/what-is-rex) with its
+`rex` CLI. A Rex tab is a *window* of a Rex session, and orch adds its tabs to
+the session it is running in rather than opening a new app window.
+
+- Open: `rex window new -s $REX_BLOCK --cwd <dir> --json <project> -- <command…>`.
+  The new window is labelled with the project name and becomes the session's
+  active window. orch keeps the `window_id` from the JSON output.
+- Focus: `rex window focus -s $REX_BLOCK <window-id>`, or the window's label
+  (the project name) when no id was recorded.
+
+`REX_BLOCK` names orch's own terminal block, so `-s` targets the session that
+holds it. When orch runs outside Rex with `terminal: rex`, there is no
+`REX_BLOCK`: orch leaves out `-s`, and the CLI falls back to `REX_SESSION` or,
+failing that, the only session. orch runs `$REX_BIN_DIR/rex` when
+`REX_BIN_DIR` is set (so the CLI matches the running server), else `rex` from
+`PATH`.
+
+No Rex configuration is needed beyond a running Rex server. Focus is limited to
+the targeted session: a window that was closed, moved to another session, or
+(when falling back to the label) shares its label with another window makes
+`rex window focus` exit 3, which orch reports as tab-not-found.
+
 Adding another terminal means implementing `terminal.Launcher`
 (`Name`/`OpenTab`/`FocusTab`) and registering it in `terminal.ForName` and
 `terminal.Detect`.
@@ -182,7 +210,8 @@ Adding another terminal means implementing `terminal.Launcher`
 
 - `internal/terminal/terminal.go`: the `Launcher` interface, `Tab`/`TabRef`,
   the `ErrFocusUnsupported`/`ErrTabNotFound` sentinels, and quoting helpers.
-- `internal/terminal/ghostty.go`, `others.go`: the per-terminal launchers.
+- `internal/terminal/ghostty.go`, `others.go`, `rex.go`: the per-terminal
+  launchers.
 - `internal/terminal/detect.go`: `Detect`, `Settings`/`LoadSettings`, and
   `Resolve`.
 - `internal/terminal/tabs.go`: `TabLauncher` (the `agent.Launcher` the
@@ -229,3 +258,23 @@ Build with `go build -o orch ./cmd/orch` and start orch from Ghostty
    the `don't know how to open a terminal tab here …` error in the footer.
    Add `terminal: ghostty` to `~/.config/workingman/settings.yaml` and retry:
    the tab opens in Ghostty.
+
+### Rex
+
+Start orch from a terminal inside a Rex session (check `echo $REX_BLOCK` is
+set). The `daemon_start` audit line should show `terminal=rex`, even when Rex
+was started from Ghostty.
+
+1. **`:workspace`.** Expect a new window in the *current* Rex session,
+   labelled with the work stream's name and made active, running bash at the
+   wsp workspace root. No Ghostty tab opens.
+2. **Duplicate.** Switch back to orch's window and run `:workspace` again.
+   Expect no new window: Rex switches to the existing one, and orch's footer
+   shows the `⚠ … already open — switched to it` warning.
+3. **`:session`.** Same as steps 1–2, with the claude session in the
+   `session-<work-stream>` sandbox. Enter on its row in the sessions pane
+   switches to its window.
+4. **Concierge.** Ask the concierge for a sandbox. Expect the `ix-<name>` tab
+   to open as a window of the current Rex session, not in Ghostty.
+5. **Closed window.** Close the workspace window, then run `:workspace` again.
+   Expect a fresh window.

@@ -107,10 +107,13 @@ again focuses its tab. It needs `--acp-kit` and is on by default with it
 
 - Go 1.22+
 - A terminal orch can open tabs in — [Ghostty](https://ghostty.org) (macOS via
-  AppleScript, Linux via `ghostty +new-tab`), WezTerm or kitty. Sessions that
+  AppleScript, Linux via `ghostty +new-tab`), WezTerm, kitty or
+  [Rex](https://www.superlogical.com/rex/docs/what-is-rex) (via `rex window`). Sessions that
   need a human at a TTY (the `--wolf-host` wolf, the TUI's `:session`; `:orch`/`:workspace` open plain tabs in the orch dir / wsp workspace)
-  open in a new tab titled after the project. orch detects the terminal it runs
-  in; otherwise set `terminal: ghostty` in `~/.config/workingman/settings.yaml`.
+  open in a new tab titled after the project; in Rex that is a new window of the
+  Rex session orch runs in. orch detects the terminal it runs in (Rex before
+  Ghostty, since Rex terminals can carry Ghostty's variables); otherwise set
+  `terminal: ghostty` (or `wezterm`, `kitty`, `rex`) in `~/.config/workingman/settings.yaml`.
   See [docs/terminal-tabs.md](docs/terminal-tabs.md).
 - `claude` (claude-code CLI) — the actual agent worker
 - `wsp` — multi-repo workspace manager. Repos must be registered (`wsp registry add ...`) before the planning step finishes. If you don't have wsp set up, run with `--workspace-manager=stub` instead.

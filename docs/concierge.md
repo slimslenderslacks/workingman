@@ -4,7 +4,8 @@ Design for a helper agent that is summoned on demand, comes up as an **ACP tab**
 and helps the user build **interactive sandboxes**: pick a harness, a model, the
 static MCP servers, whether dynamic MCPs (`mcp-find`/`mcp-add`) are on, the
 working directories and a sandbox name. The sandboxes it creates are **not ACP
-tabs**. Each is a new terminal (ghostty) tab running the sandbox's own
+tabs**. Each is a new tab of the terminal orch runs in (Ghostty, or a window of
+the current Rex session in Rex) running the sandbox's own
 interactive claude, built the way `:session` builds its sandbox
 (`Daemon.OpenInteractiveSession` → `Runner.LaunchInteractive` →
 `ensureSessionSandbox`).
@@ -43,7 +44,8 @@ calls `Runner.LaunchInteractive` (`internal/runner/runner.go`). That function:
    applies the gateway's network policy, installs the extra CA, records the gateway;
 3. preflights SSH signing, then builds
    `sbx run --name N -e … [-- --resume|--session-id <id>]` (`sessionAgentArgs`);
-4. opens it with `terminal.TabLauncher.Open` (ghostty tab). A tab with the same
+4. opens it with `terminal.TabLauncher.Open` (a tab of the terminal orch runs in: Ghostty, or
+   the current Rex session). A tab with the same
    `Name` that is still open is focused and reported as `*terminal.AlreadyOpenError`.
 
 Nothing removes these sandboxes. The claude conversation id is a UUIDv5 of the
@@ -589,11 +591,11 @@ fake terminal launcher, summon, drop a request file into `requests/`, and assert
 the fake launcher saw the expected `sbx create`/`sbx run` argv and the result
 file.
 
-Manual (needs `sbx`, ghostty and a gateway; record in the PR):
+Manual (needs `sbx`, Ghostty or Rex, and a gateway; record in the PR):
 
 1. `:concierge` opens an ACP tab and the agent greets and lists choices.
 2. Ask for a haiku sandbox on one repo with `github` and dynamic on → new
-   ghostty tab `ix-<name>` with claude, `mcp-find` works, `/model` shows haiku.
+   tab `ix-<name>` (Ghostty tab, or window of the current Rex session) with claude, `mcp-find` works, `/model` shows haiku.
 3. Repeat the request → focuses the open tab. Close the tab, repeat → same
    sandbox, conversation resumed.
 4. Change the mounts under the same name → rejected, nothing removed.
