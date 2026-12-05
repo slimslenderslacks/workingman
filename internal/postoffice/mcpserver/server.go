@@ -73,8 +73,12 @@ type Config struct {
 	Version string
 }
 
-// DefaultRecipients is the v1 recipient registry: the Step-Up agent (§2.4).
-func DefaultRecipients() map[string]string { return map[string]string{"step-up": "step-up"} }
+// DefaultRecipients is the recipient registry (§2.4): the Step-Up agent and
+// the workingman agent, each keyed by its name and mapped to its fixed sandbox
+// (runner.StepUpSandbox, runner.WorkingmanAgentSandbox).
+func DefaultRecipients() map[string]string {
+	return map[string]string{"step-up": "step-up", "workingman-agent": "workingman-agent"}
+}
 
 // Server is the post-office MCP server (§4): the sender tools and the
 // message resource over a postoffice.Store, for callers identified by the
@@ -124,7 +128,7 @@ func New(cfg Config) (*Server, error) {
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: cfg.Version}, &mcp.ServerOptions{
 		Instructions: "Send notifications and requests to the human operator or to another agent. " +
 			"Requests are durable: if send_request returns status: pending, loop on wait_for_response with the request_id. " +
-			"Registered recipients (such as step-up) also receive messages with next_message and answer them with reply.",
+			"Registered recipients (such as step-up and workingman-agent) also receive messages with next_message and answer them with reply.",
 	})
 	s.mcp.AddReceivingMiddleware(s.authorize)
 	s.addTools()

@@ -10,7 +10,7 @@ const sendNotificationSchema = `{
   "properties": {
     "subject":   {"type": "string", "maxLength": 200, "description": "One-line summary shown in inbox lists and notifications."},
     "body":      {"type": "string", "maxLength": 16000, "description": "The message, in markdown."},
-    "recipient": {"type": "string", "description": "Who to notify. Omit for the human operator, or give an agent name such as \"step-up\"."}
+    "recipient": {"type": "string", "description": "Who to notify. Omit for the human operator, or give an agent name such as \"step-up\" or \"workingman-agent\"."}
   },
   "required": ["subject", "body"]
 }`
@@ -18,7 +18,7 @@ const sendNotificationSchema = `{
 const sendNotificationDesc = "Send a one-way notification. No reply is expected and this call returns " +
 	"immediately. Use it for status updates, FYIs, or to say that you took an " +
 	"action someone should know about. `recipient` defaults to the human " +
-	"operator; set it to an agent name (for example `\"step-up\"`) to notify that " +
+	"operator; set it to an agent name (for example `\"step-up\"` or `\"workingman-agent\"`) to notify that " +
 	"agent instead. Do not use this when you need an answer — use `send_request`."
 
 // sendRequestSchema takes the wait maximum and default, and extra
@@ -28,7 +28,7 @@ const sendRequestSchema = `{
   "properties": {
     "body":               {"type": "string", "maxLength": 16000, "description": "The question, with enough context for the recipient to answer without seeing your work."},
     "subject":            {"type": "string", "maxLength": 200, "description": "One-line summary. Defaults to the first line of body."},
-    "recipient":          {"type": "string", "description": "Omit for the human operator, or give an agent name such as \"step-up\"."},
+    "recipient":          {"type": "string", "description": "Omit for the human operator, or give an agent name such as \"step-up\" or \"workingman-agent\"."},
     "options":            {"type": "array", "items": {"type": "string", "maxLength": 100}, "maxItems": 10, "description": "Optional suggested answers. The recipient may still answer freely."},
     "wait_seconds":       {"type": "integer", "minimum": 0, "maximum": %[1]d, "default": %[2]d, "description": "How long this call waits for an answer before returning pending."},
     "expires_in_minutes": {"type": "integer", "minimum": 1, "maximum": 10080, "default": 1440, "description": "How long the request stays open before it expires."}%[3]s
@@ -39,7 +39,7 @@ const sendRequestSchema = `{
 // sendRequestDesc takes the wait maximum twice.
 const sendRequestDesc = "Ask a question that needs an answer before you can continue: missing " +
 	"information, an approval, or help. `recipient` defaults to the human " +
-	"operator; set it to an agent name (for example `\"step-up\"`) to ask that " +
+	"operator; set it to an agent name (for example `\"step-up\"` or `\"workingman-agent\"`) to ask that " +
 	"agent.\n\n" +
 	"This call waits up to `wait_seconds` (max %[1]d) for an answer.\n" +
 	"- If the first line of the result is `status: answered`, the reply is in\n" +
@@ -134,7 +134,7 @@ const sendRequestRecipientDesc = "\n\n" +
 // recipientsOnly starts each receiver tool's description: a gateway may list
 // them for any agent (see senderTools), but only a registered recipient may
 // call them.
-const recipientsOnly = "For agents that receive messages (such as step-up); anyone else gets status: rejected. "
+const recipientsOnly = "For agents that receive messages (such as step-up or workingman-agent); anyone else gets status: rejected. "
 
 // nextMessageSchema takes the wait maximum and default.
 const nextMessageSchema = `{

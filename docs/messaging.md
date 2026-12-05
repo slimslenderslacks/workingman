@@ -103,8 +103,9 @@ static_mcps: [post-office, github]   # replaces the default set, so list everyth
   project and task). Messages show up as `task fix-ci (workingman-messaging)`,
   `step-up` or `workingman agent`.
 
-The Step-Up agent always has `post-office` (and nothing else). No other
-daemon-owned agent has it.
+The Step-Up agent always has `post-office` (and nothing else). The workingman
+agent also always has it, on top of its dynamic gateway, so it can receive and
+answer messages. The sleepy-head agent does not.
 
 ## What the agent sees
 
@@ -117,7 +118,8 @@ daemon-owned agent has it.
 | `cancel_request(request_id, reason?)` | Withdraws the question. It leaves your inbox and the channels say "⌛ No longer needed". |
 | `list_requests(status?)` | Recovers a lost `request_id`. |
 
-`recipient` is empty (or `operator`) for you, or `step-up`. Any other name is
+`recipient` is empty (or `operator`) for you, `step-up`, or `workingman-agent` (the always-on orch observer; it reads its
+inbox with `next_message` and answers with `reply`). Any other name is
 rejected, so a typo never creates a message nobody can read. `options` are
 suggested answers. You can still answer freely, and an answer matching an
 option (by text or by number) is reported as that option. A request expires

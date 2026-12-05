@@ -88,8 +88,8 @@ func TestStartConfiguredACPReportsLaunchConfig(t *testing.T) {
 	}
 }
 
-// The workingman agent with no default servers still gets a dynamic gateway;
-// its config must say so rather than report the empty request it started from.
+// The workingman agent with no default servers still gets a dynamic gateway
+// carrying post-office (it is a post-office recipient); its config must say so.
 // Its read-only mounts keep their ":ro" suffix.
 func TestStartConfiguredWorkingmanFallbackGateway(t *testing.T) {
 	ro := t.TempDir()
@@ -108,8 +108,8 @@ func TestStartConfiguredWorkingmanFallbackGateway(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartConfigured: %v", err)
 	}
-	if !cfg.MCPDynamic || len(cfg.MCPs) != 0 {
-		t.Errorf("MCPs = %v, MCPDynamic = %v; want none, dynamic", cfg.MCPs, cfg.MCPDynamic)
+	if !cfg.MCPDynamic || !reflect.DeepEqual(cfg.MCPs, []string{PostOfficeMCP}) {
+		t.Errorf("MCPs = %v, MCPDynamic = %v; want [post-office], dynamic", cfg.MCPs, cfg.MCPDynamic)
 	}
 	if want := []string{scratch, ro + ReadOnlySuffix}; !reflect.DeepEqual(cfg.Mounts, want) {
 		t.Errorf("Mounts = %v, want %v", cfg.Mounts, want)

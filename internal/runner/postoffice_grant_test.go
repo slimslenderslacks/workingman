@@ -42,6 +42,9 @@ func TestMCPServersForPostOfficeNoOpWithoutGatewayOrOtherKinds(t *testing.T) {
 	if got := r.MCPServersFor(Plan{Kind: agent.SleepyHeadAgent}); len(got) != 0 {
 		t.Errorf("sleepy-head: got %v", got)
 	}
+	if got := r.MCPServersFor(Plan{Kind: agent.WorkingmanAgent}); !slices.Equal(got, []string{PostOfficeMCP}) {
+		t.Errorf("workingman: got %v", got)
+	}
 	if got := r.MCPServersFor(Plan{Kind: agent.StepUpAgent, StaticMCPs: StepUpMCPs}); !slices.Equal(got, StepUpMCPs) {
 		t.Errorf("step-up: got %v", got)
 	}

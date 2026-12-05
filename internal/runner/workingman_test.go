@@ -308,12 +308,12 @@ func TestWorkingmanAgentRequiresOktaGateway(t *testing.T) {
 		wantDynamic bool
 		wantServers []string
 	}{
-		{name: "default servers, dynamic", url: "http://localhost:3333", servers: []string{"github"}, wantRequire: true, wantDynamic: true, wantServers: []string{"github"}},
-		{name: "workingman dynamic off", url: "http://localhost:3333", servers: []string{"github"}, wmStatic: true, wantRequire: true, wantServers: []string{"github"}},
-		{name: "default servers and static", url: "http://localhost:3333", servers: []string{"github"}, static: true, wantRequire: true, wantServers: []string{"github"}},
-		{name: "no servers gets a dynamic gateway", url: "http://localhost:3333", wantRequire: true, wantDynamic: true},
-		{name: "no servers, workingman dynamic off: still dynamic", url: "http://localhost:3333", wmStatic: true, wantRequire: true, wantDynamic: true},
-		{name: "no servers and static: no gateway", url: "http://localhost:3333", static: true},
+		{name: "default servers, dynamic", url: "http://localhost:3333", servers: []string{"github"}, wantRequire: true, wantDynamic: true, wantServers: []string{"github", "post-office"}},
+		{name: "workingman dynamic off", url: "http://localhost:3333", servers: []string{"github"}, wmStatic: true, wantRequire: true, wantServers: []string{"github", "post-office"}},
+		{name: "default servers and static", url: "http://localhost:3333", servers: []string{"github"}, static: true, wantRequire: true, wantServers: []string{"github", "post-office"}},
+		{name: "no servers gets post-office, dynamic", url: "http://localhost:3333", wantRequire: true, wantDynamic: true, wantServers: []string{"post-office"}},
+		{name: "no servers, workingman dynamic off: post-office only", url: "http://localhost:3333", wmStatic: true, wantRequire: true, wantServers: []string{"post-office"}},
+		{name: "no servers and static: post-office only", url: "http://localhost:3333", static: true, wantRequire: true, wantServers: []string{"post-office"}},
 		{name: "no url: no gateway", servers: []string{"github"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

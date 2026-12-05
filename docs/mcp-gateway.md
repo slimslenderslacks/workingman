@@ -70,8 +70,9 @@ A sandbox's gateway is minted with `POST <gateway>/gateways` and the body
 3. The review agent always asks for `[github]`.
 3a. Whatever the list above, the review, archive, project, planning, task,
    commit, wolf and concierge agents also get `post-office` appended (when a gateway URL
-   is configured), so they can escalate trouble to the human; the workingman,
-   sleepy-head and step-up agents do not (`MCPServersFor`). The concierge
+   is configured), so they can escalate trouble to the human; the workingman agent also gets it (it is a post-office recipient), while the
+   sleepy-head and step-up agents get only what they are configured with
+   (`MCPServersFor`; step-up's static list is `post-office`). The concierge
    keeps its dynamic gateway (`mcp-find`) as well.
 4. The TUI's `:session` sandboxes ask for **no servers** and a dynamic
    gateway (`{"servers": [], "dynamic": true}`): the agent finds and attaches

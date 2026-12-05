@@ -106,10 +106,9 @@ Your gateway includes the `post-office` MCP server (alongside `mcp-find` /
 conversation, for example a request the daemon keeps failing, or a question you
 need answered by a person who is not here. `send_notification` (subject, body)
 reports a problem; `send_request` (also with `wait_seconds: 0`) asks a question.
-With no `recipient` the message goes to the human operator. Messages to
-`workingman-agent` (`recipient: "workingman-agent"`) are accepted only once that
-agent is a registered post-office recipient; if the call is rejected as an
-unknown recipient, send it to the operator instead. Say what you were trying to
+With no `recipient` the message goes to the human operator. To hand something
+to the workingman agent (the always-on orch observer) instead, set `recipient:
+"workingman-agent"`; it reads its inbox and answers requests with a reply. Say what you were trying to
 do, what failed and what you already tried. Do not use post-office to launch
 sandboxes: that is only the request file.
 

@@ -275,7 +275,7 @@ const (
 // StepUpSandbox is the sbx sandbox name — and StepUpSession the ACP session
 // id — of the Step-Up agent. There is exactly one, independent of any project
 // path. post-office identifies it by the sandbox name, so the two must stay in
-// step with mcpserver.DefaultRecipients.
+// step with mcpserver.DefaultRecipients (as must WorkingmanAgentSandbox).
 const (
 	StepUpSandbox = "step-up"
 	StepUpSession = "step-up-agent"
@@ -1573,13 +1573,15 @@ func (r *Runner) MCPGatewayDynamic(kind agent.Kind) bool {
 // The ephemeral agent kinds in EscalationKinds additionally always get
 // PostOfficeMCP (appended unless already listed) when an MCP gateway is
 // configured, so they can escalate trouble to the human: static_mcps replaces
-// the default set, and post-office cannot be attached later with mcp-add.
+// the default set, and post-office cannot be attached later with mcp-add. The
+// workingman agent gets it too: it is a post-office recipient (receives with
+// next_message, answers with reply) and its gateway stays dynamic on top.
 func (r *Runner) MCPServersFor(p Plan) []string {
 	names := nonBlank(p.StaticMCPs)
 	if len(names) == 0 {
 		names = nonBlank(r.MCPGatewayServers)
 	}
-	if strings.TrimSpace(r.MCPGatewayURL) != "" && escalates(p.Kind) && !slices.Contains(names, PostOfficeMCP) {
+	if strings.TrimSpace(r.MCPGatewayURL) != "" && (escalates(p.Kind) || p.Kind == agent.WorkingmanAgent) && !slices.Contains(names, PostOfficeMCP) {
 		names = append(slices.Clone(names), PostOfficeMCP)
 	}
 	return names

@@ -97,7 +97,7 @@ func TestReceiverToolsRefusedForOthers(t *testing.T) {
 	} {
 		text, _ := task.call(tool, args)
 		wantStatus(t, text, "rejected")
-		if !strings.Contains(field(text, "reason"), "only for registered recipients (step-up)") {
+		if !strings.Contains(field(text, "reason"), "only for registered recipients (step-up, workingman-agent)") {
 			t.Fatalf("%s: %s", tool, text)
 		}
 	}
@@ -577,4 +577,80 @@ func TestRecipientReadsAddressedResource(t *testing.T) {
 	if _, err := su.cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: ResourceScheme + field(text, "request_id")}); err == nil {
 		t.Fatal("step-up read an operator request")
 	}
+}
+
+// workingmanAgent registers the workingman agent's gateway (fixed sandbox
+// "workingman-agent", identified without a session) and returns its id.
+func (e *env) workingmanAgent() string {
+	e.t.Helper()
+	if err := e.gateways.Save(mcpgateway.Record{Sandbox: "workingman-agent", ID: "gw-wm-agent", Servers: []string{"post-office"}, CreatedAt: time.Now()}); err != nil {
+		e.t.Fatal(err)
+	}
+	return "gw-wm-agent"
+}
+
+func TestDefaultRecipientsRegistry(t *testing.T) {
+	r := DefaultRecipients()
+	if r["workingman-agent"] != "workingman-agent" || r["step-up"] != "step-up" || len(r) != 2 {
+		t.Fatalf("DefaultRecipients = %v", r)
+	}
+}
+
+func TestWorkingmanAgentIdentity(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect(e.workingmanAgent())
+	text, _ := c.call("send_notification", map[string]any{"subject": "s", "body": "b"})
+	wantStatus(t, text, "sent")
+	m, err := e.store.Get(field(text, "message_id"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.From.Agent != "workingman" || m.From.Sandbox != "workingman-agent" || m.From.Display() != "workingman agent" {
+		t.Fatalf("from = %+v", m.From)
+	}
+}
+
+func TestWorkingmanAgentRoundTrip(t *testing.T) {
+	e := newEnv(t)
+	task := e.connect(e.agent("wm-p-a", "a", "post-office"))
+	wm := e.connect(e.workingmanAgent())
+
+	names, _ := toolNames(t, wm)
+	if !slices.Contains(names, "next_message") || !slices.Contains(names, "reply") || !slices.Contains(names, "list_inbox") {
+		t.Fatalf("workingman-agent tools = %v", names)
+	}
+
+	text, _ := task.call("send_request", map[string]any{"body": "is the daemon up?", "recipient": "workingman-agent", "wait_seconds": 0})
+	wantStatus(t, text, "pending")
+	id := field(text, "request_id")
+	if m, _ := e.store.Get(id); m.Recipient != "workingman-agent" || m.ToOperator() {
+		t.Fatalf("recipient = %q, ToOperator = %v", m.Recipient, m.ToOperator())
+	}
+
+	text, _ = wm.call("next_message", map[string]any{"timeout_seconds": 0})
+	wantStatus(t, text, "message")
+	if field(text, "request_id") != id || field(text, "from_sandbox") != "wm-p-a" {
+		t.Fatalf("next_message:\n%s", text)
+	}
+	if text, _ := wm.call("list_inbox", nil); !strings.Contains(text, id) {
+		t.Fatalf("list_inbox:\n%s", text)
+	}
+
+	time.AfterFunc(200*time.Millisecond, func() {
+		if text, _ := wm.call("reply", map[string]any{"request_id": id, "response": "yes"}); field(text, "status") != "answered" {
+			t.Errorf("reply:\n%s", text)
+		}
+	})
+	text, _ = task.call("wait_for_response", map[string]any{"request_id": id, "timeout_seconds": 3})
+	wantStatus(t, text, "answered")
+	if field(text, "responder") != "agent" || field(text, "via") != "workingman-agent" || !strings.HasSuffix(text, "response:\nyes") {
+		t.Fatalf("sender sees:\n%s", text)
+	}
+
+	// Step-up's mail is not the workingman agent's, and unknown names stay rejected.
+	text, _ = task.call("send_request", map[string]any{"body": "q", "recipient": "step-up", "wait_seconds": 0})
+	text, _ = wm.call("reply", map[string]any{"request_id": field(text, "request_id"), "response": "x"})
+	wantStatus(t, text, "rejected")
+	text, _ = task.call("send_notification", map[string]any{"subject": "s", "body": "b", "recipient": "workingman"})
+	wantStatus(t, text, "rejected")
 }

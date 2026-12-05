@@ -318,10 +318,9 @@ The concierge's gateway is dynamic (`mcp-find` / `mcp-add`) and also always
 includes the `post-office` server (`runner.EscalationKinds` contains the
 concierge), so it can `send_notification` / `send_request` to the human operator
 when something is wrong that the conversation cannot fix. `recipient:
-"workingman-agent"` is documented in its prompt but is accepted only once
-`workingman-agent` is a registered post-office recipient; today the registry
-(`mcpserver.DefaultRecipients`) holds only `step-up`, so the prompt tells the
-concierge to fall back to the operator. The concierge sandbox is accepted as a
+"workingman-agent"` is accepted: `workingman-agent` is a registered post-office
+recipient (`mcpserver.DefaultRecipients` holds `step-up` and `workingman-agent`),
+so the concierge can hand it a message instead of the operator. The concierge sandbox is accepted as a
 sender: its newest live session identifies it.
 
 ## 6. Launching an interactive sandbox from the concierge
