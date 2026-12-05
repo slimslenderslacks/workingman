@@ -65,10 +65,14 @@ func TestStartConciergeAgent(t *testing.T) {
 			t.Errorf("missing %s: %v", f, cmd)
 		}
 	}
-	for _, f := range []string{"--exit-when-empty", "--mcp-server", "--project-path", "--task-path"} {
+	for _, f := range []string{"--exit-when-empty", "--project-path", "--task-path"} {
 		if hasFlag(cmd, f) {
 			t.Errorf("must not carry %s: %v", f, cmd)
 		}
+	}
+	// post-office is its only static server; the gateway stays dynamic.
+	if got := argValues(cmd, "--mcp-server"); !reflect.DeepEqual(got, []string{PostOfficeMCP}) {
+		t.Errorf("--mcp-server = %v, want [%s]", got, PostOfficeMCP)
 	}
 	want := []string{scratch, requests, results + ":ro", info + ":ro", devRoot + ":ro"}
 	if got := argValues(cmd, "--workspace"); !reflect.DeepEqual(got, want) {
@@ -110,6 +114,12 @@ func TestConciergeGatewayIsDynamicUnlessStatic(t *testing.T) {
 	with, servers, dyn := r.acpGateway("concierge", nil, false)
 	if !with || len(servers) != 0 || !dyn {
 		t.Errorf("acpGateway = (%v, %v, %v), want a server-less dynamic gateway", with, servers, dyn)
+	}
+	// With post-office granted by MCPServersFor the gateway is still dynamic.
+	servers = r.MCPServersFor(Plan{Kind: agent.ConciergeAgent})
+	with, servers, dyn = r.acpGateway("concierge", servers, r.MCPGatewayDynamic(agent.ConciergeAgent))
+	if !with || !reflect.DeepEqual(servers, []string{PostOfficeMCP}) || !dyn {
+		t.Errorf("acpGateway = (%v, %v, %v), want dynamic gateway with post-office", with, servers, dyn)
 	}
 	r.MCPGatewayStatic = true
 	if r.MCPGatewayDynamic(agent.ConciergeAgent) {

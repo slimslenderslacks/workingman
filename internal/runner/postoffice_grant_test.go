@@ -11,6 +11,7 @@ func TestMCPServersForGrantsPostOfficeToEscalationKinds(t *testing.T) {
 	kinds := map[agent.Kind]string{
 		agent.ReviewAgent: "review", agent.ArchiveAgent: "archive", agent.ProjectAgent: "project",
 		agent.PlanningAgent: "planning", agent.TaskAgent: "task", agent.CommitAgent: "commit", agent.WolfAgent: "wolf",
+		agent.ConciergeAgent: "concierge",
 	}
 	r := &Runner{MCPGatewayURL: "http://localhost:3333", MCPGatewayServers: []string{"gmail"}}
 	for k, name := range kinds {

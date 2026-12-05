@@ -312,6 +312,18 @@ Rendered with: scratch path, request/result/info paths, root list, the
    naming unknown servers as the authority.
 6. Never claim a sandbox exists until a result says `opened` or `already_open`.
 
+## 5a. Reporting problems through post-office
+
+The concierge's gateway is dynamic (`mcp-find` / `mcp-add`) and also always
+includes the `post-office` server (`runner.EscalationKinds` contains the
+concierge), so it can `send_notification` / `send_request` to the human operator
+when something is wrong that the conversation cannot fix. `recipient:
+"workingman-agent"` is documented in its prompt but is accepted only once
+`workingman-agent` is a registered post-office recipient; today the registry
+(`mcpserver.DefaultRecipients`) holds only `step-up`, so the prompt tells the
+concierge to fall back to the operator. The concierge sandbox is accepted as a
+sender: its newest live session identifies it.
+
 ## 6. Launching an interactive sandbox from the concierge
 
 ### 6.1 Mechanism: request directory + daemon executor

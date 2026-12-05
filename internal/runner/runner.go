@@ -1590,9 +1590,10 @@ const PostOfficeMCP = "post-office"
 
 // EscalationKinds are the ephemeral agent kinds whose prompts tell them to
 // message the human through post-office, and so whose gateway must include it.
+// The concierge is interactive but keeps its dynamic gateway (mcp-find) on top.
 var EscalationKinds = []agent.Kind{
 	agent.ReviewAgent, agent.ArchiveAgent, agent.ProjectAgent, agent.PlanningAgent,
-	agent.TaskAgent, agent.CommitAgent, agent.WolfAgent,
+	agent.TaskAgent, agent.CommitAgent, agent.WolfAgent, agent.ConciergeAgent,
 }
 
 func escalates(k agent.Kind) bool { return slices.Contains(EscalationKinds, k) }

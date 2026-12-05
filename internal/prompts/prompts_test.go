@@ -857,6 +857,8 @@ func TestRenderConcierge(t *testing.T) {
 		"until a result says\n    `opened` or `already_open`",
 		"opened", "already_open", "rejected", "failed", "pending",
 		"Never set `replace: true` on your own",
+		// it can message others through post-office
+		"post-office", "send_notification", "send_request", "workingman-agent", "human operator",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)

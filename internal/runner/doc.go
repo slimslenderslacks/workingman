@@ -34,7 +34,7 @@
 // over [Runner.MCPServersFor] — the plan's StaticMCPs (a task's static_mcps)
 // when it has any, else Runner.MCPGatewayServers, plus [PostOfficeMCP] for the
 // ephemeral kinds in [EscalationKinds] (review, archive, project, planning,
-// task, commit, wolf) so they can escalate to the human. The sandbox is allowed to
+// task, commit, wolf, concierge) so they can message the human. The sandbox is allowed to
 // reach the gateway's port and gets MCP_URL pointing at it; nothing is sent
 // as `sbx create --static-mcp` any more. On the ACP path the runner only
 // forwards --mcp-gateway-url / --mcp-server to acp-wrapper, which owns the
