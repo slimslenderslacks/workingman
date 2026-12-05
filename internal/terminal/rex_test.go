@@ -11,12 +11,12 @@ import (
 
 func TestRexOpenTab(t *testing.T) {
 	rec := &recorder{out: []string{`{"window_id":"window:01a10dd6-ce31-760a-a9e5-c273c73fdd7e","block_ids":["block:01a1"]}` + "\n"}}
-	r := &Rex{Run: rec.run, Getenv: envOf(map[string]string{"REX_BLOCK": "block:01a1-self"})}
+	r := &Rex{Run: rec.run, Getenv: envOf(map[string]string{"REX_SESSION": "session:01a1-self", "REX_BLOCK": "block:01a1-blk"})}
 	id, err := r.OpenTab(context.Background(), sampleTab)
 	if err != nil || id != "window:01a10dd6-ce31-760a-a9e5-c273c73fdd7e" {
 		t.Fatalf("id=%q err=%v", id, err)
 	}
-	want := append([]string{"rex", "window", "new", "-s", "block:01a1-self", "--cwd", "/ws/widget", "--json", "widget", "--"}, sampleTab.Command...)
+	want := append([]string{"rex", "window", "new", "-s", "session:01a1-self", "--cwd", "/ws/widget", "--json", "widget", "--"}, sampleTab.Command...)
 	if !reflect.DeepEqual(rec.calls, [][]string{want}) {
 		t.Errorf("calls = %q\nwant    %q", rec.calls, [][]string{want})
 	}
@@ -62,7 +62,7 @@ func TestRexOpenTabError(t *testing.T) {
 
 func TestRexFocusTab(t *testing.T) {
 	rec := &recorder{}
-	r := &Rex{Run: rec.run, Getenv: envOf(map[string]string{"REX_BLOCK": "block:self"})}
+	r := &Rex{Run: rec.run, Getenv: envOf(map[string]string{"REX_SESSION": "session:self", "REX_BLOCK": "block:self"})}
 	if err := r.FocusTab(context.Background(), TabRef{ID: "window:abc", Title: "widget"}); err != nil {
 		t.Fatal(err)
 	}
@@ -70,8 +70,8 @@ func TestRexFocusTab(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := [][]string{
-		{"rex", "window", "focus", "-s", "block:self", "window:abc"},
-		{"rex", "window", "focus", "-s", "block:self", "widget"},
+		{"rex", "window", "focus", "-s", "session:self", "window:abc"},
+		{"rex", "window", "focus", "-s", "session:self", "widget"},
 	}
 	if !reflect.DeepEqual(rec.calls, want) {
 		t.Errorf("calls = %q\nwant    %q", rec.calls, want)
@@ -101,5 +101,35 @@ func TestRexFocusTabNotFound(t *testing.T) {
 	err = r.FocusTab(context.Background(), TabRef{ID: "window:x"})
 	if err == nil || errors.Is(err, ErrTabNotFound) {
 		t.Errorf("exit 4: err = %v, want a plain failure", err)
+	}
+}
+
+func TestRexNeverPassesBlockAsSession(t *testing.T) {
+	// REX_BLOCK alone (the usual case inside Rex) and a block-valued
+	// REX_SESSION must both leave -s out for OpenTab and FocusTab.
+	for name, env := range map[string]map[string]string{
+		"block only":       {"REX_BLOCK": "block:01a1"},
+		"block as session": {"REX_BLOCK": "block:01a1", "REX_SESSION": "block:01a1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &recorder{}
+			r := &Rex{Run: rec.run, Getenv: envOf(env)}
+			if _, err := r.OpenTab(context.Background(), sampleTab); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.FocusTab(context.Background(), TabRef{ID: "window:abc"}); err != nil {
+				t.Fatal(err)
+			}
+			if len(rec.calls) != 2 {
+				t.Fatalf("calls = %q", rec.calls)
+			}
+			for _, c := range rec.calls {
+				for i, a := range c {
+					if a == "-s" || strings.HasPrefix(a, "block:") && !(i > 0 && c[i-1] == "--") {
+						t.Errorf("block passed as session target: %q", c)
+					}
+				}
+			}
+		})
 	}
 }

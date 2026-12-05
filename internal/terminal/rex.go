@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // Rex opens tabs with the `rex` CLI (https://www.superlogical.com/rex/docs/automate/cli).
@@ -15,9 +16,10 @@ import (
 // the tab's title, to the session orch runs in and makes it active. A tab is
 // referenced by the window id `--json` prints, and focused with `rex window focus`.
 //
-// Inside a Rex terminal, REX_BLOCK names the terminal's own block; passing it as
-// `-s` targets the session that holds it. Without it (orch started outside Rex
-// with `terminal: rex`), the CLI falls back to REX_SESSION or the only session.
+// `-s` takes a session target. REX_BLOCK names a block, not a session, so it is
+// never passed as one. Inside a Rex terminal orch passes REX_SESSION when it is
+// set; otherwise it leaves `-s` out and the CLI falls back to REX_SESSION or the
+// only session.
 type Rex struct {
 	// Binary is the rex binary. Defaults to $REX_BIN_DIR/rex when REX_BIN_DIR
 	// is set (it matches the server), else "rex".
@@ -47,15 +49,17 @@ func (r *Rex) binary() string {
 	return "rex"
 }
 
-// sessionArgs targets the session holding orch's own terminal, when known.
+// sessionArgs targets orch's Rex session when REX_SESSION names one. A value
+// that is a block ID is ignored, as is an unset REX_SESSION: without -s the
+// CLI picks the session itself.
 func (r *Rex) sessionArgs() []string {
-	if b := r.getenv("REX_BLOCK"); b != "" {
-		return []string{"-s", b}
+	if s := r.getenv("REX_SESSION"); s != "" && !strings.HasPrefix(s, "block:") {
+		return []string{"-s", s}
 	}
 	return nil
 }
 
-// newWindowArgs builds `rex window new [-s BLOCK] [--cwd DIR] --json [TITLE] -- <command>`.
+// newWindowArgs builds `rex window new [-s SESSION] [--cwd DIR] --json [TITLE] -- <command>`.
 func (r *Rex) newWindowArgs(tab Tab) []string {
 	args := append([]string{"window", "new"}, r.sessionArgs()...)
 	if tab.Dir != "" {

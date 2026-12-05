@@ -184,16 +184,17 @@ orch drives [Rex](https://www.superlogical.com/rex/docs/what-is-rex) with its
 `rex` CLI. A Rex tab is a *window* of a Rex session, and orch adds its tabs to
 the session it is running in rather than opening a new app window.
 
-- Open: `rex window new -s $REX_BLOCK --cwd <dir> --json <project> -- <command…>`.
+- Open: `rex window new [-s $REX_SESSION] --cwd <dir> --json <project> -- <command…>`.
   The new window is labelled with the project name and becomes the session's
   active window. orch keeps the `window_id` from the JSON output.
-- Focus: `rex window focus -s $REX_BLOCK <window-id>`, or the window's label
+- Focus: `rex window focus [-s $REX_SESSION] <window-id>`, or the window's label
   (the project name) when no id was recorded.
 
-`REX_BLOCK` names orch's own terminal block, so `-s` targets the session that
-holds it. When orch runs outside Rex with `terminal: rex`, there is no
-`REX_BLOCK`: orch leaves out `-s`, and the CLI falls back to `REX_SESSION` or,
-failing that, the only session. orch runs `$REX_BIN_DIR/rex` when
+`-s` takes a session target, and `REX_BLOCK` is a block ID, so orch never passes
+it (Rex rejects it with `"block:…" is a block ID, not a session`). orch passes
+`-s $REX_SESSION` when that is set to a session; otherwise (including when
+orch runs outside Rex with `terminal: rex`) it leaves out `-s`, and the CLI
+falls back to `REX_SESSION` or, failing that, the only session. orch runs `$REX_BIN_DIR/rex` when
 `REX_BIN_DIR` is set (so the CLI matches the running server), else `rex` from
 `PATH`.
 
