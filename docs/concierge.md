@@ -346,6 +346,11 @@ request at a time (a mutex, since two launches both run `sbx create`), strict
 YAML (`KnownFields(true)`), size cap 64 KiB, op-id regexp
 `^req_[A-Za-z0-9_-]{1,64}$`, request file removed after its result is written.
 
+Reading is defensive against a request still being written: an empty file, or
+one that fails YAML syntax parsing (truncated), is left in place and retried on
+later scans. If it stays that way for 10 s it is rejected, so requests never
+hang. A complete file with a bad field, version, id or op is rejected at once.
+
 ### 6.2 Request (`requests/<id>.yaml`)
 
 ```yaml

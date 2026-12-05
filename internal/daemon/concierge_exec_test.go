@@ -192,3 +192,79 @@ func TestParseConciergeRequestIDMismatch(t *testing.T) {
 		t.Fatal("expected id mismatch error")
 	}
 }
+
+func writeReq(t *testing.T, e *conciergeExecutor, id, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(e.requests(), id+".yaml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func resultPath(e *conciergeExecutor, id string) string {
+	return filepath.Join(e.results(), id+".yaml")
+}
+
+func TestConciergeExecutorEmptyFileWaits(t *testing.T) {
+	e, launcher, root, _ := newConciergeExec(t)
+	ws := filepath.Join(root, "proj")
+	_ = os.Mkdir(ws, 0o755)
+	writeReq(t, e, "req_1", "")
+	e.drain(context.Background())
+	if _, err := os.Stat(resultPath(e, "req_1")); err == nil {
+		t.Fatal("empty file was answered")
+	}
+	if _, err := os.Stat(filepath.Join(e.requests(), "req_1.yaml")); err != nil {
+		t.Fatal("empty file was removed")
+	}
+	// Once written it is processed.
+	if res := submit(t, e, "req_1", reqYAML("req_1", "demo", ws)); res.Status != conciergeOpened || len(launcher.specs) != 1 {
+		t.Fatalf("result = %+v", res)
+	}
+}
+
+func TestConciergeExecutorTruncatedThenCompleted(t *testing.T) {
+	e, launcher, root, _ := newConciergeExec(t)
+	ws := filepath.Join(root, "proj")
+	_ = os.Mkdir(ws, 0o755)
+	full := reqYAML("req_1", "demo", ws)
+	writeReq(t, e, "req_1", "version: 1\nid: req_1\nop: launch_interactive_sandbox\nspec: {name: dem")
+	for i := 0; i < 3; i++ {
+		e.drain(context.Background())
+	}
+	if _, err := os.Stat(resultPath(e, "req_1")); err == nil {
+		t.Fatal("truncated file was answered")
+	}
+	writeReq(t, e, "req_1", full)
+	e.drain(context.Background())
+	e.drain(context.Background())
+	data, err := os.ReadFile(resultPath(e, "req_1"))
+	if err != nil || !strings.Contains(string(data), conciergeOpened) {
+		t.Fatalf("result = %s, %v", data, err)
+	}
+	if len(launcher.specs) != 1 {
+		t.Fatalf("launched %d times, want 1", len(launcher.specs))
+	}
+}
+
+func TestConciergeExecutorPersistentlyInvalidRejected(t *testing.T) {
+	e, launcher, _, _ := newConciergeExec(t)
+	clock := time.Now()
+	e.now = func() time.Time { return clock }
+	writeReq(t, e, "req_1", "version: 1\nspec: {name: dem")
+	e.drain(context.Background())
+	if _, err := os.Stat(resultPath(e, "req_1")); err == nil {
+		t.Fatal("rejected before the settle time")
+	}
+	clock = clock.Add(defaultConciergeSettle + time.Second)
+	e.drain(context.Background())
+	data, err := os.ReadFile(resultPath(e, "req_1"))
+	if err != nil || !strings.Contains(string(data), conciergeRejected) {
+		t.Fatalf("result = %s, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(e.requests(), "req_1.yaml")); err == nil {
+		t.Error("request not removed")
+	}
+	if len(launcher.specs) != 0 {
+		t.Error("launched for an invalid request")
+	}
+}
