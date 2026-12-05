@@ -257,6 +257,9 @@ echo "start: acp-kit=$ACP_KIT acp-image=${ACP_IMAGE:-<stock claude template>} mc
   --acp-image "$ACP_IMAGE" \
   --acp-wrapper "$HERE/acp-wrapper" \
   --api=loopback \
+  --concierge-dir-root ~/Desktop \
+  --concierge-dir-root ~/dev \
+  --concierge-dir-root ~/Documents \
   "$@" <&0 &
 ORCH_PID=$!
 trap 'kill -TERM "$ORCH_PID" 2>/dev/null || true' INT TERM

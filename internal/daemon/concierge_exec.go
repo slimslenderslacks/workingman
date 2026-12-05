@@ -52,6 +52,9 @@ const (
 	defaultConciergePoll  = 2 * time.Second
 	defaultConciergeLimit = 6
 	conciergeRateWindow   = time.Hour
+	// defaultConciergeSettle is how long a request file may stay empty or
+	// unparseable (a write in progress) before it is rejected.
+	defaultConciergeSettle = 10 * time.Second
 )
 
 var conciergeID = regexp.MustCompile(`^req_[A-Za-z0-9_-]{1,64}$`)
@@ -96,6 +99,10 @@ type conciergeExecutor struct {
 	mu       sync.Mutex // one launch at a time: two would both run `sbx create`
 	launches []time.Time
 	lastHash [32]byte
+	// notReady records when each request file was first seen empty or
+	// syntactically unparseable. Only the drain goroutine touches it.
+	notReady map[string]time.Time
+	settle   time.Duration // zero means defaultConciergeSettle
 }
 
 func (e *conciergeExecutor) requests() string { return filepath.Join(e.dir, ConciergeRequestsDir) }
@@ -191,6 +198,9 @@ func (e *conciergeExecutor) handle(ctx context.Context, name string) {
 		_ = os.Remove(path)
 		return
 	}
+	if e.stillWriting(id, path) {
+		return
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	res := e.process(ctx, id, path, resultPath)
@@ -206,6 +216,46 @@ func (e *conciergeExecutor) handle(ctx context.Context, name string) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		e.log.Log("concierge_exec_error", "id", id, "err", err.Error())
 	}
+}
+
+// stillWriting reports whether the request file looks mid-write: empty, or
+// failing to parse as YAML (truncated). Such a file is left for a later scan
+// until it has stayed that way for the settle time; after that it falls
+// through to process, which rejects it. A complete file with a bad field
+// (a type error) is not mid-write and is never held back.
+func (e *conciergeExecutor) stillWriting(id, path string) bool {
+	data, err := readCapped(path, conciergeMaxRequest)
+	if err != nil {
+		return false
+	}
+	var probe conciergeRequest
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	err = dec.Decode(&probe)
+	var typeErr *yaml.TypeError
+	if err == nil || errors.As(err, &typeErr) {
+		delete(e.notReady, id)
+		return false
+	}
+	now := e.now()
+	first, seen := e.notReady[id]
+	if !seen {
+		if e.notReady == nil {
+			e.notReady = map[string]time.Time{}
+		}
+		e.notReady[id] = now
+		first = now
+	}
+	settle := e.settle
+	if settle <= 0 {
+		settle = defaultConciergeSettle
+	}
+	if now.Sub(first) < settle {
+		return true
+	}
+	delete(e.notReady, id)
+	e.log.Log("concierge_exec_error", "id", id, "err", "request file still unparseable after "+settle.String())
+	return false
 }
 
 func reject(id, format string, args ...any) conciergeResult {

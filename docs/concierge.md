@@ -312,6 +312,17 @@ Rendered with: scratch path, request/result/info paths, root list, the
    naming unknown servers as the authority.
 6. Never claim a sandbox exists until a result says `opened` or `already_open`.
 
+## 5a. Reporting problems through post-office
+
+The concierge's gateway is dynamic (`mcp-find` / `mcp-add`) and also always
+includes the `post-office` server (`runner.EscalationKinds` contains the
+concierge), so it can `send_notification` / `send_request` to the human operator
+when something is wrong that the conversation cannot fix. `recipient:
+"workingman-agent"` is accepted: `workingman-agent` is a registered post-office
+recipient (`mcpserver.DefaultRecipients` holds `step-up` and `workingman-agent`),
+so the concierge can hand it a message instead of the operator. The concierge sandbox is accepted as a
+sender: its newest live session identifies it.
+
 ## 6. Launching an interactive sandbox from the concierge
 
 ### 6.1 Mechanism: request directory + daemon executor
@@ -333,6 +344,16 @@ Implementation: `internal/daemon/concierge_exec.go`, structured like
 request at a time (a mutex, since two launches both run `sbx create`), strict
 YAML (`KnownFields(true)`), size cap 64 KiB, op-id regexp
 `^req_[A-Za-z0-9_-]{1,64}$`, request file removed after its result is written.
+
+Reading is defensive against a request still being written: an empty file, or
+one that fails YAML syntax parsing (truncated), is left in place and retried on
+later scans. If it stays that way for 10 s it is rejected, so requests never
+hang. A complete file with a bad field, version, id or op is rejected at once.
+
+Request writers should still write atomically: write the YAML to a temp file in
+the same directory whose name starts with `.` (the executor ignores dotfiles
+and anything not ending in `.yaml`), then `mv` it to `requests/<id>.yaml`. A
+plain in-place write can be seen half-written; a rename never is.
 
 ### 6.2 Request (`requests/<id>.yaml`)
 

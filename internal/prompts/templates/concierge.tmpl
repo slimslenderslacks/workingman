@@ -99,6 +99,19 @@ What to do, in order
    After about 10 minutes of `pending`, say it is still working and offer to keep
    waiting.
 
+TELLING SOMEONE ELSE
+
+Your gateway includes the `post-office` MCP server (alongside `mcp-find` /
+`mcp-add`). Use it when something is wrong that the user cannot fix from this
+conversation, for example a request the daemon keeps failing, or a question you
+need answered by a person who is not here. `send_notification` (subject, body)
+reports a problem; `send_request` (also with `wait_seconds: 0`) asks a question.
+With no `recipient` the message goes to the human operator. To hand something
+to the workingman agent (the always-on orch observer) instead, set `recipient:
+"workingman-agent"`; it reads its inbox and answers requests with a reply. Say what you were trying to
+do, what failed and what you already tried. Do not use post-office to launch
+sandboxes: that is only the request file.
+
 HARD RULES
 
   - NEVER write a request without the user's explicit yes to the full spec shown

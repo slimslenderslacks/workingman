@@ -103,8 +103,9 @@ static_mcps: [post-office, github]   # replaces the default set, so list everyth
   project and task). Messages show up as `task fix-ci (workingman-messaging)`,
   `step-up` or `workingman agent`.
 
-The Step-Up agent always has `post-office` (and nothing else). No other
-daemon-owned agent has it.
+The Step-Up agent always has `post-office` (and nothing else). The workingman
+agent also always has it, on top of its dynamic gateway, so it can receive and
+answer messages. The sleepy-head agent does not.
 
 ## What the agent sees
 
@@ -117,7 +118,8 @@ daemon-owned agent has it.
 | `cancel_request(request_id, reason?)` | Withdraws the question. It leaves your inbox and the channels say "⌛ No longer needed". |
 | `list_requests(status?)` | Recovers a lost `request_id`. |
 
-`recipient` is empty (or `operator`) for you, or `step-up`. Any other name is
+`recipient` is empty (or `operator`) for you, `step-up`, or `workingman-agent` (the always-on orch observer; it reads its
+inbox with `next_message` and answers with `reply`). Any other name is
 rejected, so a typo never creates a message nobody can read. `options` are
 suggested answers. You can still answer freely, and an answer matching an
 option (by text or by number) is reported as that option. A request expires
@@ -194,6 +196,17 @@ channels configured (`~/.workingman/channels.yaml`), the daemon's
 `post-office`: to the `post-office` routes, or to the `*` routes when there
 is none. A `post-office` route with `notify: false` gets requests but not
 notifications. Messages to Step-Up are never sent to channels.
+
+**Phone notification of new messages.** Each new operator message is posted
+once to the channels (Signal, Slack, WhatsApp, …) as `❓ [req …] <sender>` or
+`📣 [note …] <sender>` followed by the subject and body, so you see who sent
+it and what it says without watching the TUI. "Once" is tracked per message
+in `deliveries/<id>.json`: rescans and daemon restarts do not re-post, and
+messages already open when the daemon starts are posted if they have no
+delivery record yet. A failed send is logged and retried, and never blocks
+other channels. Delivery needs a route: with no `post-office` or `*` route in
+`channels.yaml` there is nowhere to post, so nothing is sent (see
+[channels.md](channels.md#post-office-messages)).
 
 ```
 ❓ [req r1t8w] task fix-ci (workingman-messaging)

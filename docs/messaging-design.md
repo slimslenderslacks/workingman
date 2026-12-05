@@ -133,11 +133,11 @@ Rendered for humans as `task design-messaging-plan (workingman-messaging)`, or
 
 - Empty, omitted, or `"operator"` means the **human operator**. The message
   goes to the TUI inbox and every active channel (§5).
-- Anything else must name a **registered agent recipient**. v1 has exactly
-  one: `"step-up"`. The registry is a small static map in post-office
+- Anything else must name a **registered agent recipient**. There are
+  two: `"step-up"` and `"workingman-agent"`. The registry is a small static map in post-office
   (`recipient name → sandbox name`), not a free-form address, so a typo
   is rejected (`status: rejected`, `reason: unknown recipient "stepup"; known:
-  operator, step-up`) instead of creating an unreadable message.
+  operator, step-up, workingman-agent`) instead of creating an unreadable message.
 - Agent recipients receive messages through `next_message` (§4.5). They do
   **not** go to channels. They do appear in the TUI inbox as read-only rows
   under a "To agents" heading, so the operator can see agent-to-agent traffic
@@ -565,10 +565,10 @@ agent's id gives `status: rejected`, `reason: not your request`.
 ### 4.5 Receiver tools (agent recipients)
 
 These are listed by `tools/list` **only** for callers whose sandbox is a
-registered recipient (v1: Step-Up). Other callers do not see them.
+registered recipient (Step-Up and the workingman agent). Other callers do not see them.
 
 **As built** (`internal/postoffice/mcpserver/receiver.go`): the registry is
-`Config.Recipients` (`DefaultRecipients`: `step-up` → sandbox `step-up`).
+`Config.Recipients` (`DefaultRecipients`: `step-up` → sandbox `step-up`, `workingman-agent` → sandbox `workingman-agent`). Messages to either are never `ToOperator()`, so they never reach channels.
 Every receiver call is checked against it, and a non-recipient gets `status:
 rejected`. `tools/list` hides the receiver tools and `send_request`'s
 `in_reply_to` from callers post-office has **identified** as non-recipients.

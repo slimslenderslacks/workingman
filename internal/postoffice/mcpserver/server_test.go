@@ -353,7 +353,7 @@ func TestSendNotification(t *testing.T) {
 
 	text, _ = c.call("send_notification", map[string]any{"subject": "x", "body": "y", "recipient": "stepup"})
 	wantStatus(t, text, "rejected")
-	if got := field(text, "reason"); got != `unknown recipient "stepup"; known: operator, step-up` {
+	if got := field(text, "reason"); got != `unknown recipient "stepup"; known: operator, step-up, workingman-agent` {
 		t.Fatalf("reason = %q", got)
 	}
 	text, _ = c.call("send_notification", map[string]any{"subject": strings.Repeat("x", 201), "body": "y"})

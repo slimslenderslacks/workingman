@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // Rex opens tabs with the `rex` CLI (https://www.superlogical.com/rex/docs/automate/cli).
@@ -15,9 +16,10 @@ import (
 // the tab's title, to the session orch runs in and makes it active. A tab is
 // referenced by the window id `--json` prints, and focused with `rex window focus`.
 //
-// Inside a Rex terminal, REX_BLOCK names the terminal's own block; passing it as
-// `-s` targets the session that holds it. Without it (orch started outside Rex
-// with `terminal: rex`), the CLI falls back to REX_SESSION or the only session.
+// `-s` takes a session target. REX_BLOCK names a block, not a session, so it is
+// never passed as one. Inside a Rex terminal orch passes REX_SESSION when it is
+// set; otherwise it leaves `-s` out and the CLI falls back to REX_SESSION or the
+// only session.
 type Rex struct {
 	// Binary is the rex binary. Defaults to $REX_BIN_DIR/rex when REX_BIN_DIR
 	// is set (it matches the server), else "rex".
@@ -47,15 +49,43 @@ func (r *Rex) binary() string {
 	return "rex"
 }
 
-// sessionArgs targets the session holding orch's own terminal, when known.
+// rexCommand returns the program and argv to run for rex args. The rex CLI
+// reads REX_SESSION (and, without a session, REX_BLOCK) itself when `-s` is
+// absent, so a block ID in either would still reach it as a session target
+// ("session target "block:..." not found: ... is a block ID, not a session")
+// even though orch never passes it with -s. When the environment holds one,
+// the call runs under `env -u` to strip it from the child's environment.
+func (r *Rex) rexCommand(args []string) (string, []string) {
+	bin := r.binary()
+	var unset []string
+	if s := r.getenv("REX_SESSION"); strings.HasPrefix(s, "block:") {
+		unset = append(unset, "-u", "REX_SESSION")
+	}
+	if len(r.sessionArgs()) == 0 && r.getenv("REX_BLOCK") != "" {
+		unset = append(unset, "-u", "REX_BLOCK")
+	}
+	if len(unset) == 0 {
+		return bin, args
+	}
+	return "env", append(append(unset, bin), args...)
+}
+
+func (r *Rex) runRex(ctx context.Context, args []string) ([]byte, error) {
+	name, argv := r.rexCommand(args)
+	return run(ctx, r.Run, name, argv...)
+}
+
+// sessionArgs targets orch's Rex session when REX_SESSION names one. A value
+// that is a block ID is ignored, as is an unset REX_SESSION: without -s the
+// CLI picks the session itself.
 func (r *Rex) sessionArgs() []string {
-	if b := r.getenv("REX_BLOCK"); b != "" {
-		return []string{"-s", b}
+	if s := r.getenv("REX_SESSION"); s != "" && !strings.HasPrefix(s, "block:") {
+		return []string{"-s", s}
 	}
 	return nil
 }
 
-// newWindowArgs builds `rex window new [-s BLOCK] [--cwd DIR] --json [TITLE] -- <command>`.
+// newWindowArgs builds `rex window new [-s SESSION] [--cwd DIR] --json [TITLE] -- <command>`.
 func (r *Rex) newWindowArgs(tab Tab) []string {
 	args := append([]string{"window", "new"}, r.sessionArgs()...)
 	if tab.Dir != "" {
@@ -73,9 +103,10 @@ func (r *Rex) OpenTab(ctx context.Context, tab Tab) (string, error) {
 	if len(tab.Command) == 0 {
 		return "", fmt.Errorf("rex: tab %q has no command", tab.Title)
 	}
-	out, err := run(ctx, r.Run, r.binary(), r.newWindowArgs(tab)...)
+	args := r.newWindowArgs(tab)
+	out, err := r.runRex(ctx, args)
 	if err != nil {
-		return "", fmt.Errorf("rex: open tab %q: %w", tab.Title, err)
+		return "", fmt.Errorf("rex: open tab %q: %w\n(ran: %s)", tab.Title, err, r.describe(args))
 	}
 	// The window is open either way; without an id FocusTab falls back to
 	// the window's label.
@@ -84,6 +115,12 @@ func (r *Rex) OpenTab(ctx context.Context, tab Tab) (string, error) {
 	}
 	_ = json.Unmarshal(out, &res)
 	return res.WindowID, nil
+}
+
+// describe renders the command a failure ran, for error messages.
+func (r *Rex) describe(args []string) string {
+	name, argv := r.rexCommand(args)
+	return shellJoin(append([]string{name}, argv...))
 }
 
 func (r *Rex) FocusTab(ctx context.Context, ref TabRef) error {
@@ -95,7 +132,8 @@ func (r *Rex) FocusTab(ctx context.Context, ref TabRef) error {
 		return fmt.Errorf("rex: no window id or title to focus: %w", ErrTabNotFound)
 	}
 	args := append([]string{"window", "focus"}, r.sessionArgs()...)
-	if _, err := run(ctx, r.Run, r.binary(), append(args, target)...); err != nil {
+	args = append(args, target)
+	if _, err := r.runRex(ctx, args); err != nil {
 		// rex exits 3 when a target is not found (or is ambiguous).
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 3 {
