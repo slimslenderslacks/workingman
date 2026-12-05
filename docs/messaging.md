@@ -195,6 +195,17 @@ channels configured (`~/.workingman/channels.yaml`), the daemon's
 is none. A `post-office` route with `notify: false` gets requests but not
 notifications. Messages to Step-Up are never sent to channels.
 
+**Phone notification of new messages.** Each new operator message is posted
+once to the channels (Signal, Slack, WhatsApp, …) as `❓ [req …] <sender>` or
+`📣 [note …] <sender>` followed by the subject and body, so you see who sent
+it and what it says without watching the TUI. "Once" is tracked per message
+in `deliveries/<id>.json`: rescans and daemon restarts do not re-post, and
+messages already open when the daemon starts are posted if they have no
+delivery record yet. A failed send is logged and retried, and never blocks
+other channels. Delivery needs a route: with no `post-office` or `*` route in
+`channels.yaml` there is nowhere to post, so nothing is sent (see
+[channels.md](channels.md#post-office-messages)).
+
 ```
 ❓ [req r1t8w] task fix-ci (workingman-messaging)
 Which bucket for the export?
