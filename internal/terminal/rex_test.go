@@ -133,3 +133,39 @@ func TestRexNeverPassesBlockAsSession(t *testing.T) {
 		})
 	}
 }
+
+func TestRexStripsBlockFromChildEnv(t *testing.T) {
+	// The CLI reads REX_SESSION/REX_BLOCK itself when -s is absent, so a
+	// block ID there must not reach it: the call runs under `env -u`.
+	cases := map[string]struct {
+		env  map[string]string
+		want []string
+	}{
+		"block only":       {map[string]string{"REX_BLOCK": "block:01a1"}, []string{"env", "-u", "REX_BLOCK", "rex", "window", "new", "--json", "--", "bash"}},
+		"block as session": {map[string]string{"REX_BLOCK": "block:01a1", "REX_SESSION": "block:01a1"}, []string{"env", "-u", "REX_SESSION", "-u", "REX_BLOCK", "rex", "window", "new", "--json", "--", "bash"}},
+		"real session":     {map[string]string{"REX_BLOCK": "block:01a1", "REX_SESSION": "session:s"}, []string{"rex", "window", "new", "-s", "session:s", "--json", "--", "bash"}},
+		"no rex env":       {nil, []string{"rex", "window", "new", "--json", "--", "bash"}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			rec := &recorder{}
+			r := &Rex{Run: rec.run, Getenv: envOf(c.env)}
+			if _, err := r.OpenTab(context.Background(), Tab{Command: []string{"bash"}}); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(rec.calls[0], c.want) {
+				t.Errorf("argv = %q\nwant   %q", rec.calls[0], c.want)
+			}
+		})
+	}
+}
+
+func TestRexOpenTabErrorNamesCommand(t *testing.T) {
+	r := &Rex{Getenv: envOf(map[string]string{"REX_SESSION": "block:x"}), Run: func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("Error: session target not found"), errors.New("exit status 3")
+	}}
+	_, err := r.OpenTab(context.Background(), sampleTab)
+	if err == nil || !strings.Contains(err.Error(), "ran: env -u REX_SESSION rex window new") {
+		t.Errorf("err = %v; want it to report the rex command run", err)
+	}
+}

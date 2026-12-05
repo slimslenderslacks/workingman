@@ -194,7 +194,10 @@ the session it is running in rather than opening a new app window.
 it (Rex rejects it with `"block:…" is a block ID, not a session`). orch passes
 `-s $REX_SESSION` when that is set to a session; otherwise (including when
 orch runs outside Rex with `terminal: rex`) it leaves out `-s`, and the CLI
-falls back to `REX_SESSION` or, failing that, the only session. orch runs `$REX_BIN_DIR/rex` when
+falls back to `REX_SESSION` or, failing that, the only session. Because the CLI
+reads those variables itself, a block ID in `REX_SESSION` (and `REX_BLOCK`, when
+no session is passed) is stripped from the child's environment by running rex
+under `env -u`. A failed open reports the rex command that was run. orch runs `$REX_BIN_DIR/rex` when
 `REX_BIN_DIR` is set (so the CLI matches the running server), else `rex` from
 `PATH`.
 

@@ -351,6 +351,11 @@ one that fails YAML syntax parsing (truncated), is left in place and retried on
 later scans. If it stays that way for 10 s it is rejected, so requests never
 hang. A complete file with a bad field, version, id or op is rejected at once.
 
+Request writers should still write atomically: write the YAML to a temp file in
+the same directory whose name starts with `.` (the executor ignores dotfiles
+and anything not ending in `.yaml`), then `mv` it to `requests/<id>.yaml`. A
+plain in-place write can be seen half-written; a rename never is.
+
 ### 6.2 Request (`requests/<id>.yaml`)
 
 ```yaml

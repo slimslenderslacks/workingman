@@ -268,3 +268,28 @@ func TestConciergeExecutorPersistentlyInvalidRejected(t *testing.T) {
 		t.Error("launched for an invalid request")
 	}
 }
+
+// The sandbox and tab are named "ix-<requested name>", whatever other requests
+// came before (the same executor handles several, as the operator's did).
+func TestConciergeExecutorUsesRequestedName(t *testing.T) {
+	e, launcher, root, _ := newConciergeExec(t)
+	ws := filepath.Join(root, "proj")
+	if err := os.Mkdir(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"research", "post-quantum-cryptography"} {
+		id := "req_20261205_" + string(rune('1'+i))
+		res := submit(t, e, id, reqYAML(id, name, ws))
+		want := "ix-" + name
+		if res.Status != conciergeOpened || res.Sandbox != want || res.Detail != "opened tab "+want {
+			t.Fatalf("%s: result = %+v", name, res)
+		}
+		got := launcher.specs[len(launcher.specs)-1]
+		if got.Name != want || got.Title != want {
+			t.Errorf("%s: tab name/title = %q/%q, want %q", name, got.Name, got.Title, want)
+		}
+		if !strings.Contains(strings.Join(got.Command, " "), "--name "+want) {
+			t.Errorf("%s: command %q does not run sandbox %q", name, got.Command, want)
+		}
+	}
+}
