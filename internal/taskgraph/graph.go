@@ -377,10 +377,12 @@ func (g *Graph) InFlight() []*task.Task { return InFlight(g.Tasks()) }
 // Deferred is a Ready task that Runnable held back because it overlaps
 // another task (H3). Overlaps names the in-flight tasks, the tasks admitted
 // earlier in the same pass and the earlier deferred tasks (the barrier) that
-// it overlaps, in that order.
+// it overlaps, in that order. Reasons[i] says why Task overlaps Overlaps[i]
+// (Graph.OverlapReason).
 type Deferred struct {
 	Task     *task.Task
 	Overlaps []string
+	Reasons  []string
 }
 
 // Admission is the result of one Runnable pass: the tasks to start, in
@@ -423,12 +425,12 @@ func (g *Graph) Runnable(inflight []*task.Task, slots int) Admission {
 		if t.IsPushTask() {
 			continue
 		}
-		var over []string
-		over = append(over, g.overlapping(t, inflight)...)
-		over = append(over, g.overlapping(t, adm.Admit)...)
-		over = append(over, g.overlapping(t, barrier)...)
+		var over, why []string
+		over, why = g.overlapping(t, inflight, over, why)
+		over, why = g.overlapping(t, adm.Admit, over, why)
+		over, why = g.overlapping(t, barrier, over, why)
 		if len(over) > 0 {
-			adm.Deferred = append(adm.Deferred, Deferred{Task: t, Overlaps: over})
+			adm.Deferred = append(adm.Deferred, Deferred{Task: t, Overlaps: over, Reasons: why})
 			barrier = append(barrier, t)
 			continue
 		}

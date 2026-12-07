@@ -195,8 +195,10 @@ type schedNote struct {
 	waiting map[string]bool   // "task>dep" pairs logged as task_waiting_integration
 	overlap map[string]string // task → overlaps logged as task_deferred_overlap
 	capped  bool              // task_deferred_cap logged for the current deferral
-	// deferred is the last pass's overlap-deferred tasks, sorted.
+	// deferred is the last pass's overlap-deferred tasks, sorted; detail is
+	// what each is held back behind, in the same order.
 	deferred []string
+	detail   []OverlapDetail
 }
 
 // DeferredInfo is why ready tasks were not started on the project's last
@@ -205,10 +207,26 @@ type DeferredInfo struct {
 	// Overlap names the ready tasks held back because they overlap a task in
 	// flight (or one admitted or deferred ahead of them).
 	Overlap []string `json:"overlap,omitempty"`
+	// OverlapDetail says what each task in Overlap is held back behind: one
+	// entry per (deferred task, blocking task), grouped by task in Overlap's
+	// order, blocking tasks in taskgraph's order (in flight, admitted ahead,
+	// deferred ahead).
+	OverlapDetail []OverlapDetail `json:"overlap_detail,omitempty"`
 	// Cap is true while the project waits for a global task token.
 	Cap bool `json:"cap,omitempty"`
 	// Power is true while the project waits for AC power.
 	Power bool `json:"power,omitempty"`
+}
+
+// OverlapDetail is one reason a ready task was deferred for overlap: Task
+// overlaps Behind, a task in flight or admitted or deferred ahead of it.
+// Reason is what they share (taskgraph.OverlapReason): a touches glob (or
+// "<glob> & <glob>" when the two differ), "area:<tag>", or "exclusive" when
+// either declares no hints.
+type OverlapDetail struct {
+	Task   string `json:"task"`
+	Behind string `json:"behind"`
+	Reason string `json:"reason"`
 }
 
 // deferredInfo returns the project's live.deferred, nil when nothing is
@@ -218,6 +236,7 @@ func (d *Daemon) deferredInfo(projectPath string) *DeferredInfo {
 	d.tokenMu.Lock()
 	if n := d.schedNotes[projectPath]; n != nil {
 		info.Overlap = slices.Clone(n.deferred)
+		info.OverlapDetail = slices.Clone(n.detail)
 	}
 	info.Cap = slices.Contains(d.capDeferred, projectPath)
 	d.tokenMu.Unlock()
@@ -611,16 +630,24 @@ func (d *Daemon) noteDeferrals(projectPath string, g *taskgraph.Graph, adm taskg
 			overlap[name] = v
 		}
 	}
-	n.deferred = nil
-	for _, df := range adm.Deferred {
+	n.deferred, n.detail = nil, nil
+	dfs := slices.Clone(adm.Deferred)
+	slices.SortFunc(dfs, func(a, b taskgraph.Deferred) int { return strings.Compare(a.Task.Name, b.Task.Name) })
+	for _, df := range dfs {
 		v := strings.Join(df.Overlaps, ",")
 		overlap[df.Task.Name] = v
 		n.deferred = append(n.deferred, df.Task.Name)
+		for i, behind := range df.Overlaps {
+			od := OverlapDetail{Task: df.Task.Name, Behind: behind}
+			if i < len(df.Reasons) {
+				od.Reason = df.Reasons[i]
+			}
+			n.detail = append(n.detail, od)
+		}
 		if n.overlap[df.Task.Name] != v {
 			lines = append(lines, line{"task_deferred_overlap", df.Task.Name, "overlaps", v})
 		}
 	}
-	sort.Strings(n.deferred)
 	n.overlap = overlap
 	inUse := len(d.taskTokens)
 	if capped && !n.capped {

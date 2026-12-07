@@ -2,10 +2,12 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -401,6 +403,8 @@ func TestScheduleExclusiveTasksSerialize(t *testing.T) {
 	}
 	if info := e.d.deferredInfo(e.projectPath); info == nil || !eqStrings(info.Overlap, "b") {
 		t.Errorf("live.deferred = %+v, want overlap [b]", info)
+	} else if want := []OverlapDetail{{Task: "b", Behind: "a", Reason: "exclusive"}}; !slices.Equal(info.OverlapDetail, want) {
+		t.Errorf("live.deferred.overlap_detail = %+v, want %+v", info.OverlapDetail, want)
 	}
 }
 
@@ -886,6 +890,17 @@ func TestScheduleConflictReRunSerializedAgainstConflictingFile(t *testing.T) {
 	}
 	if info := e.d.deferredInfo(e.projectPath); info == nil || !eqStrings(info.Overlap, "aaa", "api") {
 		t.Errorf("live.deferred = %+v, want overlap [aaa api]", info)
+	} else {
+		// api, the re-run, is walked first, so it is the barrier aaa is also
+		// held behind; the detail is grouped by task in Overlap's order.
+		want := []OverlapDetail{
+			{Task: "aaa", Behind: "router", Reason: "gateway/internal/router.go"},
+			{Task: "aaa", Behind: "api", Reason: "gateway/internal/router.go"},
+			{Task: "api", Behind: "router", Reason: "gateway/internal/router.go"},
+		}
+		if !slices.Equal(info.OverlapDetail, want) {
+			t.Errorf("live.deferred.overlap_detail = %+v, want %+v", info.OverlapDetail, want)
+		}
 	}
 	if !strings.Contains(e.buf.String(), "task=api overlaps=router\n") {
 		t.Errorf("no deferral naming router:\n%s", e.buf.String())
@@ -901,5 +916,22 @@ func TestScheduleConflictReRunSerializedAgainstConflictingFile(t *testing.T) {
 	e.eventually("api running", func() bool { return eqStrings(e.running(), "api") })
 	if tk := e.task("aaa"); tk.Status != task.StatusReady {
 		t.Errorf("aaa = %s, want ready behind the re-run", tk.Status)
+	}
+}
+
+// live.deferred keeps overlap as a list of names and adds overlap_detail
+// beside it, one entry per deferred task and blocking task.
+func TestDeferredInfoJSON(t *testing.T) {
+	info := DeferredInfo{
+		Overlap:       []string{"b"},
+		OverlapDetail: []OverlapDetail{{Task: "b", Behind: "a", Reason: "wm/internal/tui/**"}},
+	}
+	got, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"overlap":["b"],"overlap_detail":[{"task":"b","behind":"a","reason":"wm/internal/tui/**"}]}`
+	if string(got) != want {
+		t.Errorf("json = %s, want %s", got, want)
 	}
 }
