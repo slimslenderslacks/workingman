@@ -52,6 +52,10 @@ const (
 	// `I` from every mode that isn't typing text and closed with `I` or esc,
 	// which return to the mode it was opened from (inboxPrevMode).
 	modeInbox
+	// modeTaskView is the full-screen task.yaml viewer (task_viewer.go),
+	// opened with enter on the Tasks pane and closed with esc or enter, which
+	// return to the mode it was opened from (taskViewPrevMode).
+	modeTaskView
 )
 
 type projectsMsg struct {
@@ -219,6 +223,20 @@ type model struct {
 	inboxErr      string
 	inboxPrevMode uiMode
 	inboxBell     bool
+
+	// The task viewer (task_viewer.go). taskViewPath is the viewed task's
+	// file, taskViewScroll the body's scroll offset and taskViewRaw whether
+	// it shows the raw file (taskViewRawText, or the read error
+	// taskViewRawErr) instead of the formatted fields. taskViewMsg and
+	// taskViewErr are the last action's result and error.
+	taskViewPath     string
+	taskViewPrevMode uiMode
+	taskViewScroll   int
+	taskViewRaw      bool
+	taskViewRawText  string
+	taskViewRawErr   string
+	taskViewMsg      string
+	taskViewErr      string
 }
 
 func newModel(projCh <-chan []ProjectView, sessCh <-chan []SessionView, attacher tabAttacher) model {
@@ -302,6 +320,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.projSel = reconcileProjectSelection(m.visibleProjects(), m.projSel)
 		m.taskSel = reconcileTaskSelection(m.selectedProjectTasks(), m.taskSel)
 		m.sessSel = reconcileSelection(m.sessions, m.sessSel)
+		if m.taskViewPath != "" {
+			m = m.reloadTaskViewRaw()
+		}
 		return m, waitForProjects(m.projCh)
 	case sessionsMsg:
 		m.sessions = msg.views
@@ -338,6 +359,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.statusMsg = ""
 		}
 		return m, nil
+	case taskEditorDoneMsg:
+		return m.handleTaskEditorDone(msg), nil
 	case interactiveLaunchedMsg:
 		return m.handleInteractiveLaunched(msg)
 	case interactiveDeletedMsg:
@@ -383,6 +406,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleCommandPickerKey(msg)
 		case modeConfirmDeleteAgent:
 			return m.handleConfirmDeleteKey(msg)
+		case modeTaskView:
+			return m.handleTaskViewKey(msg)
 		}
 		return m.handleNormalKey(msg)
 	}
@@ -510,8 +535,11 @@ func (m model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "y":
 		return m.copySelection()
 	case "enter":
-		if m.focus == paneSessions {
+		switch m.focus {
+		case paneSessions:
 			return m.attachSelected()
+		case paneTasks:
+			return m.openTaskViewer(), nil
 		}
 	case "r":
 		// Restart an exited interactive agent in the agents pane.
@@ -2133,6 +2161,9 @@ func (m model) View() string {
 	if m.mode == modeInbox {
 		return m.renderInboxView()
 	}
+	if m.mode == modeTaskView {
+		return m.renderTaskView()
+	}
 
 	// The ACP tab view takes over the whole window when open.
 	if m.showACP {
@@ -2924,6 +2955,10 @@ func (m model) renderFooter() string {
 		}
 		if m.focus == paneProjects {
 			base += "  •  :"
+		}
+		if m.focus == paneTasks {
+			// Leading, like manageHint, so it survives truncation.
+			base = "enter: view task  •  " + base
 		}
 		text = base + "  •  focus: " + paneName(m.focus)
 		style = hintStyle

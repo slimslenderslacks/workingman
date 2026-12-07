@@ -180,6 +180,32 @@ type TaskView struct {
 	// task alone ("no touches or areas hints", or an invalid hint), "" when
 	// it need not.
 	ExclusiveReason string
+	// The fields below are only shown by the full-screen task viewer
+	// (task_viewer.go), which renders from this snapshot so it refreshes live
+	// with the rest of the TUI.
+	//
+	// RequestedModel / ResolvedModel and RequestedHarness / ResolvedHarness
+	// split what Model and Harness collapse into one display value: the
+	// task file's `model` / `harness` and `resolved_model` /
+	// `resolved_harness`. RequestedHarness is "" when the task names none.
+	RequestedModel   string
+	ResolvedModel    string
+	RequestedHarness string
+	ResolvedHarness  string
+	// Description, FailureReason, BlockedReason and Summary mirror the task
+	// file's long text fields.
+	Description   string
+	FailureReason string
+	BlockedReason string
+	Summary       string
+	// TaskBranch mirrors `task_branch`: wm/<project-branch>/<task>, empty on
+	// the legacy path.
+	TaskBranch string
+	// CreatedFiles mirrors `created_files`.
+	CreatedFiles []string
+	// Touches mirrors `touches`: nil when the task declares no hint, non-nil
+	// (possibly empty) when it does.
+	Touches []string
 }
 
 // TaskIntegration is the part of a task's `integration:` block the Tasks pane
@@ -441,10 +467,24 @@ func tasksFor(tasksDir string) (map[task.Status]int, []TaskView, []string) {
 			Worktree:        t.Worktree,
 			Exclusive:       t.Exclusive(),
 			ExclusiveReason: taskgraph.ExclusiveReason(t),
+
+			RequestedModel:   t.Model,
+			ResolvedModel:    t.ResolvedModel,
+			RequestedHarness: t.Harness,
+			ResolvedHarness:  t.ResolvedHarness,
+			Description:      t.Description,
+			FailureReason:    t.FailureReason,
+			BlockedReason:    t.BlockedReason,
+			Summary:          t.Summary,
+			TaskBranch:       t.TaskBranch,
+			CreatedFiles:     append([]string(nil), t.CreatedFiles...),
 		})
 		v := &tasks[len(tasks)-1]
 		if t.SucceededAt != nil {
 			v.SucceededAt = *t.SucceededAt
+		}
+		if t.Touches != nil {
+			v.Touches = append([]string{}, (*t.Touches)...)
 		}
 		if in := t.Integration; in != nil {
 			v.Integration = &TaskIntegration{Result: in.Result, Repo: in.Repo, Files: append([]string(nil), in.Files...), Attempts: in.Attempts}
@@ -710,6 +750,14 @@ func taskViewEqual(a, b TaskView) bool {
 		a.Worktree != b.Worktree || a.QueuePos != b.QueuePos || a.Exclusive != b.Exclusive ||
 		a.ExclusiveReason != b.ExclusiveReason ||
 		!slices.Equal(a.WaitingOn, b.WaitingOn) || !a.Integration.equal(b.Integration) {
+		return false
+	}
+	if a.RequestedModel != b.RequestedModel || a.ResolvedModel != b.ResolvedModel ||
+		a.RequestedHarness != b.RequestedHarness || a.ResolvedHarness != b.ResolvedHarness ||
+		a.Description != b.Description || a.FailureReason != b.FailureReason ||
+		a.BlockedReason != b.BlockedReason || a.Summary != b.Summary || a.TaskBranch != b.TaskBranch ||
+		!slices.Equal(a.CreatedFiles, b.CreatedFiles) ||
+		(a.Touches == nil) != (b.Touches == nil) || !slices.Equal(a.Touches, b.Touches) {
 		return false
 	}
 	if len(a.StaticMCPs) != len(b.StaticMCPs) {
