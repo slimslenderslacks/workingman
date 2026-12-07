@@ -68,6 +68,36 @@ message, letters are text, so only `ctrl-f`/`ctrl-b` scroll. Sending a message
 scrollback of its session's output: the most recent ~5000 lines. Older output
 is dropped, with a marker saying how much.
 
+## Task viewer keys
+
+`enter` on the Tasks pane opens the selected task's `tasks/<name>.yaml` full
+screen. The formatted view (the default) shows the short fields first: name,
+status, attempts, model and harness (requested → resolved), `depends_on` (each
+dependency with its current status), worktree, task branch, completion time
+and file path. Then come sections for the description, failure and blocked
+reasons, summary, commits, created files, static MCPs, policies and
+`touches`. `r` switches to the raw YAML. The title shows the task's position in the list (for example
+`3/7`).
+
+The viewer updates live: while an agent rewrites the file, the formatted view
+follows the TUI's once-a-second project refresh, and the raw view re-reads the
+file on each refresh. If the task leaves the project (archived, renamed or
+deleted), the viewer says so; `n`/`p` move to another task.
+
+| Key | Effect |
+|-----|--------|
+| `j` / `k` | scroll down / up one line |
+| `ctrl-f` / `ctrl-b` | scroll down / up a page |
+| `n` / `p` | next / previous task in the Tasks pane's order (the Tasks pane selection follows) |
+| `r` | toggle formatted / raw YAML |
+| `y` | copy the task file's raw YAML to the clipboard (on the Tasks pane itself, `y` copies the file's path) |
+| `e` | open the file in `$EDITOR`, falling back to `$PAGER` and then `less`. The TUI resumes when it exits |
+| `esc` / `enter` | close the viewer and return to the main screen |
+
+`y` copies via OSC 52, like the main screen's `y` (see
+[Selecting and copying text](#selecting-and-copying-text)). `$EDITOR` and
+`$PAGER` may include arguments, such as `code -w`.
+
 ## Selecting and copying text
 
 The TUI starts in **select mode**. It does not capture the mouse, so the
@@ -79,7 +109,7 @@ action has a key equivalent, so you lose nothing without the mouse.
 | Key | Effect |
 |-----|--------|
 | `m` | toggle **mouse mode**: clicks focus panes, select cards and task rows, and attach sessions. Press `m` again for select mode |
-| `y` | copy the focused pane's selection to the clipboard: a session's tab name, a work stream's directory, a task's file path, or the detail pane's text. In the ACP view, the selected tab's transcript |
+| `y` | copy the focused pane's selection to the clipboard: a session's tab name, a work stream's directory, a task's file path, or the detail pane's text. In the ACP view, the selected tab's transcript; in the [task viewer](#task-viewer-keys), the task's raw YAML |
 
 The footer shows the current mode. In mouse mode, most terminals still let you
 select text by holding a modifier while dragging: Shift in most terminals

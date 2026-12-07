@@ -34,6 +34,15 @@
 // transcript (prompts, streamed text, tool calls, plans). Conversational
 // sessions such as the wolf accept typed messages there.
 //
+// Enter on the Tasks pane opens the full-screen task viewer (task_viewer.go)
+// on the selected task's tasks/<name>.yaml: a formatted view of its fields,
+// or the raw YAML ("r"). It follows the file live as an agent rewrites it
+// (the formatted view from the refreshed [TaskView], the raw view re-read on
+// each refresh). j/k and ctrl+f/ctrl+b scroll, n/p step to the next/previous
+// task, "y" copies the raw YAML (the Tasks pane's own "y" copies the path),
+// "e" opens the file in $EDITOR (else $PAGER, else less) through
+// tea.ExecProcess, and esc or enter close it. See docs/reference/tui.md.
+//
 // "I" opens the post-office inbox (inbox.go) from every mode that isn't
 // typing text: the messages agents sent the operator, which can be answered
 // (typed, or 1-9 for an option) or dismissed there, plus read-only rows for
@@ -74,6 +83,8 @@
 //     dials their sockets, sends the opening prompt and streams events.
 //   - acptabs.go — the ACP tab view's pure state and rendering.
 //   - inbox.go — [WatchInbox], the inbox badge, view and keys.
+//   - task_viewer.go — the full-screen task.yaml viewer: formatted and raw
+//     views, keys, and the $EDITOR/$PAGER/less command behind "e".
 //   - lineinput.go — the single-line text field shared by the ACP message
 //     line and the inbox reply line.
 //   - clipboard.go — "m" mouse-capture toggle and "y" OSC 52 copy.
