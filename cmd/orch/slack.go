@@ -578,8 +578,8 @@ func runSlackStatus(args []string, stdout, stderr io.Writer) int {
 	if cur.OptionErr == nil && len(cur.Config.AllowFrom) == 0 {
 		fmt.Fprintln(stdout, "! allow_from is empty: every inbound message (including your answers) will be dropped.")
 	}
-	if !slackRoutesPostOffice(store, cur) {
-		fmt.Fprintln(stdout, "! No post-office route delivers to this channel: agents' requests will not be sent on it.")
+	if !slackRoutesPostOffice(store) && cur.OptionErr == nil {
+		fmt.Fprintf(stdout, "- No post-office route to this channel: agents' messages go to the configured conversation %s.\n", cur.Config.Channel)
 	}
 
 	home, err := slackHome(*sessionsRoot)
@@ -616,26 +616,21 @@ func runSlackStatus(args []string, stdout, stderr io.Writer) int {
 	return exitCode(problems)
 }
 
-// slackRoutesPostOffice reports whether post-office traffic reaches the
-// channel: a post-office route to it, or (with no post-office route at all)
-// a wildcard route to it.
-func slackRoutesPostOffice(store *slacksetup.Store, cur slacksetup.Current) bool {
+// slackRoutesPostOffice reports whether a route picks the chat post-office
+// traffic takes on the channel: a post-office or wildcard route to it.
+// Without one the daemon still sends there, to options.channel
+// (channels.Registry.BroadcastRoutes).
+func slackRoutesPostOffice(store *slacksetup.Store) bool {
 	cfg, err := channels.LoadOptional(store.ConfigPath)
 	if err != nil {
 		return false
 	}
-	var exact, wild bool
-	anyExact := false
 	for _, r := range cfg.Routes {
-		switch r.Topic {
-		case "post-office":
-			anyExact = true
-			exact = exact || r.Channel == store.Channel
-		case channels.WildcardTopic:
-			wild = wild || r.Channel == store.Channel
+		if r.Channel == store.Channel && (r.Topic == "post-office" || r.Topic == channels.WildcardTopic) {
+			return true
 		}
 	}
-	return exact || (!anyExact && wild)
+	return false
 }
 
 // reportSlackGateway mints a temporary gateway on url, checks it serves the

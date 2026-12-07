@@ -91,3 +91,12 @@ type Resolution struct {
 type Resolver interface {
 	Resolve(ctx context.Context, chatID, messageID string, r Resolution) error
 }
+
+// HomeChatter is implemented by channels that know, from their own options,
+// the chat their owner is reached at (Slack: options.channel; Signal: the
+// first allow_from number, or the account for note-to-self; WhatsApp: the
+// first self_ids / allow_from entry). The Registry falls back to it when a
+// broadcast has no route to the channel (see Registry.BroadcastRoutes).
+type HomeChatter interface {
+	HomeChat() string
+}

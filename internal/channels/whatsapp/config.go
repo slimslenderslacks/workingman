@@ -107,6 +107,7 @@ type compiled struct {
 	denyReply      string
 	denyInterval   time.Duration
 	replyPrefix    string
+	home           string // HomeChat: the owner's chat, as written in the config
 }
 
 // compile validates cfg. Every problem is reported at once, prefixed with its
@@ -135,6 +136,17 @@ func (cfg AccessConfig) compile() (*compiled, error) {
 
 	c.allow = userEntries("allow_from", cfg.AllowFrom, add)
 	c.self = userEntries("self_ids", cfg.SelfIDs, add)
+
+	homeFrom := cfg.AllowFrom
+	if c.mode == ModeSelfChat {
+		homeFrom = cfg.SelfIDs
+	}
+	for _, e := range homeFrom {
+		if e = strings.TrimSpace(e); e != "" && e != "*" {
+			c.home = e
+			break
+		}
+	}
 
 	c.groupAllow = map[string]struct{}{}
 	for i, e := range cfg.GroupAllowFrom {

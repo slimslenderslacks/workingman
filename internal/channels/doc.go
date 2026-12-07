@@ -17,7 +17,8 @@
 //     values that redact themselves in fmt, JSON and slog;
 //   - a [Registry] that builds, starts and closes the channels, delivers
 //     inbound messages to one [InboundHandler], and fans topic messages out to
-//     every matching route concurrently;
+//     every matching route concurrently — or, with [Registry.Broadcast] and
+//     [Registry.BroadcastRoutes], to every open channel (post-office mail);
 //   - a [Notifier] that adapts the Registry to notify.Sender, so the daemon's
 //     existing notification plumbing reaches chats;
 //   - a [ConversationIndex] that remembers which wolf session a sent
@@ -43,6 +44,8 @@
 //   - [ConversationIndex] / [FileConversationIndex] / [ConversationTarget] —
 //     maps a channel message ID to the wolf session it came from, or (kind
 //     [ConversationKindPostOffice]) to the post-office request it carried.
+//   - [HomeChatter] — optional: the owner's chat a channel knows from its own
+//     options, used by BroadcastRoutes when the channel has no route.
 //   - [Resolver] / [Resolution] — optional: mark a sent post-office request
 //     closed in a channel-specific way instead of a plain reply.
 //

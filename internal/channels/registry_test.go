@@ -442,3 +442,69 @@ func TestNotifierAdapter(t *testing.T) {
 		t.Errorf("wa should not receive topic-less send")
 	}
 }
+
+// homeFake adds channels.HomeChatter to the channeltest fake.
+type homeFake struct {
+	*channeltest.Fake
+	home string
+}
+
+func (h *homeFake) HomeChat() string { return h.home }
+
+func TestBroadcastRoutesReachesEveryOpenChannel(t *testing.T) {
+	off := false
+	exact := channeltest.New("exact") // a post-office route (and a wolf one, ignored)
+	wild := channeltest.New("wild")   // only a wildcard route
+	other := channeltest.New("other") // only routes for other topics
+	home := &homeFake{channeltest.New("home"), "U1"}
+	heard := channeltest.New("heard")   // no routes, no home: chats heard from
+	silent := channeltest.New("silent") // nothing known: skipped
+	down := channeltest.New("down")     // routed but failed to start: kept
+	down.StartErr = errors.New("no")
+	downOther := channeltest.New("down-other") // unrouted for the topic and not running: skipped
+	downOther.StartErr = errors.New("no")
+	r := newReg(t, exact, wild, other, home, heard, silent, down, downOther)
+	r.SetRoutes([]channels.Route{
+		{Topic: "post-office", Channel: "exact", Chat: "e1", Notify: &off},
+		{Topic: "wolf", Channel: "exact", Chat: "e-wolf"},
+		{Topic: "*", Channel: "wild", Chat: "w1"},
+		{Topic: "wolf", Channel: "other", Chat: "o1"},
+		{Topic: "workingman", Channel: "other", Chat: "o1"},
+		{Topic: "daemon", Channel: "other", Chat: "o2"},
+		{Topic: "post-office", Channel: "down", Chat: "d1"},
+		{Topic: "wolf", Channel: "down-other", Chat: "x"},
+	})
+	_ = r.Start(context.Background(), nil)
+	defer r.Close()
+	for _, chat := range []string{"h1", "h2", "h1"} {
+		if err := heard.Inject(channels.InboundMessage{ChatID: chat}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want := []channels.Route{
+		{Topic: "post-office", Channel: "exact", Chat: "e1", Notify: &off},
+		{Topic: "*", Channel: "wild", Chat: "w1"},
+		{Topic: "post-office", Channel: "other", Chat: "o1"},
+		{Topic: "post-office", Channel: "other", Chat: "o2"},
+		{Topic: "post-office", Channel: "home", Chat: "U1"},
+		{Topic: "post-office", Channel: "heard", Chat: "h1"},
+		{Topic: "post-office", Channel: "heard", Chat: "h2"},
+		{Topic: "post-office", Channel: "down", Chat: "d1"},
+	}
+	if got := r.BroadcastRoutes("post-office"); !reflect.DeepEqual(got, want) {
+		t.Errorf("BroadcastRoutes =\n%v\nwant\n%v", got, want)
+	}
+	// RoutesFor is unchanged: exact routes win everywhere.
+	if got := r.RoutesFor("post-office"); len(got) != 2 {
+		t.Errorf("RoutesFor = %v", got)
+	}
+
+	results, err := r.Broadcast(context.Background(), "post-office", "hello")
+	if len(results) != len(want) || err == nil || !errors.Is(err, channels.ErrNotRunning) {
+		t.Fatalf("Broadcast = %d results, err %v", len(results), err)
+	}
+	if len(heard.Sent()) != 2 || len(silent.Sent()) != 0 || len(other.Sent()) != 2 {
+		t.Errorf("heard %d, silent %d, other %d", len(heard.Sent()), len(silent.Sent()), len(other.Sent()))
+	}
+}

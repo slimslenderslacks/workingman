@@ -123,6 +123,10 @@ func newBridgeFromSpec(name string, spec channels.ChannelConfig, deps FactoryDep
 // Name implements channels.Channel.
 func (c *BridgeChannel) Name() string { return c.name }
 
+// HomeChat implements channels.HomeChatter: the owner's chat from the access
+// policy, so post-office messages reach the channel without a route.
+func (c *BridgeChannel) HomeChat() string { return c.policy.HomeChat() }
+
 // Policy exposes the access policy (for status reporting and tests).
 func (c *BridgeChannel) Policy() *AccessPolicy { return c.policy }
 

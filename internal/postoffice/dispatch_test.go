@@ -184,14 +184,107 @@ func TestDispatchSendsRequestToEveryRouteAndIndexesIt(t *testing.T) {
 // post-office route goes to the "*" routes.
 const WildcardForTest = channels.WildcardTopic
 
-func TestDispatchPrefersPostOfficeRoutes(t *testing.T) {
+func TestDispatchPrefersPostOfficeRoutesPerChannel(t *testing.T) {
 	sig, wa := channeltest.New("signal"), channeltest.New("wa")
-	rts := append(routes(WildcardForTest, "signal"), routes(Topic, "wa")...)
+	rts := append(routes(WildcardForTest, "signal", "wa"), routes(Topic, "wa")...)
+	rts = append(rts, channels.Route{Topic: "wolf", Channel: "wa", Chat: "wolf-chat"})
 	e := newDispatchEnv(t, rts, sig, wa)
 	putRequest(t, e.s)
 	e.sync()
-	if len(sig.Sent()) != 0 || len(wa.Sent()) != 1 {
-		t.Fatalf("signal %d, wa %d; want only the post-office route", len(sig.Sent()), len(wa.Sent()))
+	// wa has a post-office route, so its wildcard and wolf chats are not used;
+	// signal has none, and still gets the message on its wildcard route.
+	if len(sig.Sent()) != 1 || len(wa.Sent()) != 1 {
+		t.Fatalf("signal %d, wa %d; want one each", len(sig.Sent()), len(wa.Sent()))
+	}
+}
+
+// homeChannel adds channels.HomeChatter to the channeltest fake.
+type homeChannel struct {
+	*channeltest.Fake
+	home string
+}
+
+func (c *homeChannel) HomeChat() string { return c.home }
+
+// TestDispatchReachesOpenChannelsWithoutPostOfficeRoutes is the regression
+// test for operator mail never reaching open channels: channels.yaml as the
+// setup commands write it (WhatsApp and Signal routed only for wolf and
+// workingman, Slack routed nowhere) used to give the post-office topic no
+// route at all, so nothing was sent.
+func TestDispatchReachesOpenChannelsWithoutPostOfficeRoutes(t *testing.T) {
+	sig, wa := channeltest.New("signal"), channeltest.New("wa")
+	sl := &homeChannel{Fake: channeltest.New("slack"), home: "U0SELF"}
+	rts := []channels.Route{
+		{Topic: "wolf", Channel: "signal", Chat: "+15551234567"},
+		{Topic: "workingman", Channel: "signal", Chat: "+15551234567"},
+		{Topic: "wolf", Channel: "wa", Chat: "15557654321"},
+	}
+	e := newDispatchEnv(t, rts, sig, wa, sl)
+	n := putNotification(t, e.s)
+	r := putRequest(t, e.s)
+	e.sync()
+
+	for _, c := range []struct {
+		f    *channeltest.Fake
+		chat string
+	}{{sig, "+15551234567"}, {wa, "15557654321"}, {sl.Fake, "U0SELF"}} {
+		sent := c.f.Sent()
+		if len(sent) != 2 {
+			t.Fatalf("%s sent %d messages, want the notification and the request (once per chat)", c.f.Name(), len(sent))
+		}
+		for _, m := range sent {
+			if m.ChatID != c.chat || m.Topic != Topic {
+				t.Errorf("%s: sent to chat %q topic %q, want %q", c.f.Name(), m.ChatID, m.Topic, c.chat)
+			}
+		}
+	}
+	for _, id := range []string{n.ID, r.ID} {
+		if got := e.record(id).DeliveredTo(); strings.Join(got, ",") != "signal,wa,slack" {
+			t.Errorf("%s DeliveredTo = %v", id, got)
+		}
+	}
+	// The request is indexed on every channel, so a reply anywhere answers it.
+	if ct, ok := e.index.Lookup("slack", "slack-2"); !ok || ct.SessionKey != r.ID {
+		t.Errorf("slack index = %+v, %v", ct, ok)
+	}
+}
+
+func TestDispatchUsesChatsHeardFrom(t *testing.T) {
+	sig := channeltest.New("signal")
+	e := newDispatchEnv(t, nil, sig)
+	m := putNotification(t, e.s)
+	e.sync()
+	if len(sig.Sent()) != 0 {
+		t.Fatalf("sent with no known chat: %+v", sig.Sent())
+	}
+	if _, ok, _ := e.s.Deliveries(m.ID); ok {
+		t.Fatal("a delivery record was written with no routes")
+	}
+	if !e.audit.has("postoffice_no_route") {
+		t.Error("no postoffice_no_route audit event")
+	}
+
+	// The operator talks to the daemon on Signal: that chat is now open.
+	if err := sig.Inject(channels.InboundMessage{ChatID: "+15550001111", Text: "status"}); err != nil {
+		t.Fatal(err)
+	}
+	e.sync()
+	if sent := sig.Sent(); len(sent) != 1 || sent[0].ChatID != "+15550001111" {
+		t.Fatalf("sent = %+v, want the notification in the chat heard from", sent)
+	}
+	if got := e.record(m.ID).DeliveredTo(); strings.Join(got, ",") != "signal" {
+		t.Errorf("DeliveredTo = %v", got)
+	}
+}
+
+func TestDispatchNotifyFalseHoldsOnFallbackChannels(t *testing.T) {
+	sig := &homeChannel{Fake: channeltest.New("signal"), home: "+15551234567"}
+	off := false
+	e := newDispatchEnv(t, []channels.Route{{Topic: Topic, Channel: "signal", Chat: "+15551234567", Notify: &off}}, sig)
+	putNotification(t, e.s)
+	e.sync()
+	if len(sig.Sent()) != 0 {
+		t.Fatalf("notify: false route got a notification through a fallback: %+v", sig.Sent())
 	}
 }
 

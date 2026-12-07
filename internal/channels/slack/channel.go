@@ -217,6 +217,10 @@ func Factory(deps FactoryDeps) channels.Factory {
 // Name implements channels.Channel.
 func (c *Channel) Name() string { return c.name }
 
+// HomeChat implements channels.HomeChatter: options.channel, where Send posts
+// when given no chat, so post-office messages reach Slack without a route.
+func (c *Channel) HomeChat() string { return c.cfg.Channel }
+
 // Config is the channel's validated configuration.
 func (c *Channel) Config() Config { return c.cfg }
 

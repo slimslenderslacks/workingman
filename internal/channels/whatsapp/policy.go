@@ -166,6 +166,10 @@ func NewAccessPolicy(cfg AccessConfig, opts ...Option) (*AccessPolicy, error) {
 	return p, nil
 }
 
+// HomeChat is the owner's chat: in self-chat mode the first self_ids entry,
+// in bot mode the first allow_from entry; "" when there is none.
+func (p *AccessPolicy) HomeChat() string { return p.c.home }
+
 // RecordSent remembers the id of a message we sent so its echo (a fromMe event
 // carrying the same id) is dropped instead of being read as the owner typing.
 // Call it with the id Channel.Send returns.

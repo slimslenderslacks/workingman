@@ -558,3 +558,27 @@ func TestConcurrentUse(t *testing.T) {
 		<-done
 	}
 }
+
+func TestAccessPolicyHomeChat(t *testing.T) {
+	for _, tt := range []struct {
+		cfg  AccessConfig
+		want string
+	}{
+		{AccessConfig{AllowFrom: []string{" +1 555 123 4567", "15550000000"}}, "+1 555 123 4567"},
+		{AccessConfig{Mode: ModeSelfChat, SelfIDs: []string{"15557654321", "123@lid"}, AllowFrom: []string{"15550000000"}}, "15557654321"},
+		{AccessConfig{AllowAll: true}, ""},
+	} {
+		p, err := NewAccessPolicy(tt.cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.HomeChat(); got != tt.want {
+			t.Errorf("HomeChat(%+v) = %q, want %q", tt.cfg, got, tt.want)
+		}
+	}
+	var _ channels.HomeChatter = (*BridgeChannel)(nil)
+	var _ channels.HomeChatter = (*Channel)(nil)
+	if got := NewChannel("w", nil, nil).HomeChat(); got != "" {
+		t.Errorf("send-only cloud channel HomeChat = %q", got)
+	}
+}

@@ -6,12 +6,14 @@ import (
 	"strings"
 
 	"github.com/slimslenderslacks/work/internal/audit"
+	"github.com/slimslenderslacks/work/internal/channels"
 	"github.com/slimslenderslacks/work/internal/postoffice"
 )
 
 // Inbox arrival notices: when channels are enabled the daemon watches the
-// post-office inbox and tells the channels (topic postoffice.Topic) about each
-// message that arrives after startup.
+// post-office inbox and tells every open channel (topic postoffice.Topic,
+// through ChannelBroadcaster when the sender has it) about each message that
+// arrives after startup.
 //
 // Messages addressed to the operator are skipped: the post-office Dispatcher
 // already sends those, with reply routing. What this adds is a heads-up for
@@ -88,13 +90,35 @@ func (d *Daemon) notifyNewInbox(store *postoffice.Store, seen map[string]bool) {
 		if m.ToOperator() {
 			continue
 		}
-		d.sendChannelTopic(postoffice.Topic, inboxArrivalText(m), "inbox_arrival", m.ID)
+		d.broadcastChannelTopic(postoffice.Topic, inboxArrivalText(m), "inbox_arrival", m.ID)
 	}
 	for id := range seen {
 		if !present[id] {
 			delete(seen, id)
 		}
 	}
+}
+
+// ChannelBroadcaster is the optional ChannelSender capability that reaches
+// every open channel, not only the topic's routes (see
+// channels.Registry.Broadcast). *channels.Registry implements it.
+type ChannelBroadcaster interface {
+	Broadcast(ctx context.Context, topic, text string) ([]channels.SendResult, error)
+}
+
+// broadcastChannelTopic is sendChannelTopic to every open channel when the
+// sender is a ChannelBroadcaster.
+func (d *Daemon) broadcastChannelTopic(topic, text, event, id string) {
+	c := d.channels
+	b, ok := c.sender.(ChannelBroadcaster)
+	if !ok {
+		d.sendChannelTopic(topic, text, event, id)
+		return
+	}
+	ctx, cancel := context.WithTimeout(d.ctx, c.sendTimeout)
+	defer cancel()
+	results, err := safeSend(func() ([]channels.SendResult, error) { return b.Broadcast(ctx, topic, text) })
+	d.logSendResults(results, err, event, id)
 }
 
 // inboxArrivalText renders the plain-text notice: kind, sender, subject and a

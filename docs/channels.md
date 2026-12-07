@@ -205,7 +205,7 @@ whatsapp_verify_token: a-long-random-string
 | `…options.access.self_ids`, `reply_prefix`, `forward_owner_messages` | self-chat / owner-message handling (bridge) |
 | `…options.bridge.*` | Baileys bridge supervision: see [whatsapp-bridge.md](whatsapp-bridge.md) |
 | Signal: `…options.http_url`, `account`, `plain_text`, `access.allow_from` / `note_to_self` / `groups` / `group_allow_from` / `allow_all`; `credentials.account` | see [signal.md](signal.md#configuration) |
-| `routes[]` | `{topic, channel, chat}`, plus `notify: false` on a `post-office` route to keep notifications off it; see below |
+| `routes[]` | `{topic, channel, chat}`, plus `notify: false` on a `post-office` route to keep notifications off it; see below. Post-office messages need no route: they reach every open channel |
 | `notify.wolf_start_interval` | rate limit for wolf-start messages |
 | `router.*` | inbound router timeouts and queue |
 
@@ -375,9 +375,9 @@ they work whether or not the daemon is running and never touch the daemon's
   required), and `--list`, which only prints the conversations and their ids.
   `--channel <name>` manages another instance (its daemon gateway is then
   `orch-slack-<name>`).
-- **`status`** prints the config and warns about an empty `allow_from` or a
-  missing post-office route (a `*` route counts when there is no post-office
-  route at all). Online, it checks the gateway mints with `slack` serving and
+- **`status`** prints the config, warns about an empty `allow_from`, and notes
+  when no `post-office` or `*` route points at the channel (post-office
+  messages then go to `options.channel`). Online, it checks the gateway mints with `slack` serving and
   serves every tool the channel calls (`slack_send_message`,
   `slack_add_reaction`, `slack_read_channel`, `slack_read_thread`), shows the
   daemon's own gateway record (`~/.workingman/gateways/daemon/orch-slack.json`)
@@ -443,10 +443,11 @@ this topic go to this chat on this channel":
 - `workingman` — reserved for the workingman agent's own messages. Replies to a
   question go back to the chat that asked it, so a route is optional.
 - `post-office` — operator requests and notifications from agents
-  ([Post-office messages](#post-office-messages)). With no `post-office`
-  route they go to the `*` routes, which is what "send to every channel"
-  means in practice. A `post-office` route may set `notify: false` to receive
-  requests but not notifications.
+  ([Post-office messages](#post-office-messages)). These go to **every open
+  channel**, whether or not it has a `post-office` route; see
+  [Which chats get post-office messages](#which-chats-get-post-office-messages).
+  A `post-office` route may set `notify: false` to receive requests but not
+  notifications.
 - `*` — wildcard: receives a message only when its topic has **no** exact route.
   Plain notifications (e.g. "Project blocked")
   have no topic and so reach only wildcard routes.
@@ -515,7 +516,8 @@ reads them directly; when channels are configured, the daemon's
 `daemonChannels.start`) also sends them to the phone.
 
 **Outbound.** Every operator message in `inbox/` without a
-`deliveries/<id>.json` is rendered and sent on topic `post-office`:
+`deliveries/<id>.json` is rendered and sent on topic `post-office` to every
+open channel (see below):
 
 ```
 ❓ [req r1t8w] task fix-ci (workingman-messaging)
@@ -537,6 +539,31 @@ daemon restart mid-send can cause at most one duplicate post per channel. The
 Dispatcher passes over the whole store on startup, and on every change (with
 a 5 s poll as fallback), so nothing sent or closed while it was down is
 missed.
+
+### Which chats get post-office messages
+
+Every new operator message — request or notification — goes to every channel
+the daemon started, once per chat. Precedence is per channel, so a
+`post-office` route on one channel never silences another. For each channel the
+first of these that names a chat is used:
+
+1. its `post-office` routes (a route that is configured but whose channel did
+   not start is still tried, so the failure is recorded and retried);
+2. its `*` routes;
+3. the chats of its routes for other topics (`wolf`, `workingman`, …) — what
+   `orch signal setup` and the WhatsApp guide write;
+4. the chat the channel's own options name: Slack's `options.channel`;
+   Signal's first `access.allow_from` number, or the account with
+   `note_to_self`; WhatsApp's first `access.self_ids` (self-chat) or
+   `access.allow_from` (bot) entry;
+5. the chats the channel has received an admitted message from since the
+   daemon started.
+
+A `notify: false` route still keeps notifications off its chat: they do not
+fall through to steps 2–5. A message no open channel has a chat for yet is
+audit-logged once as `postoffice_no_route` and sent on a later pass, for
+example once the operator messages the daemon. The daemon's inbox arrival
+notices for agent mail (`📬 new request from …`) follow the same rules.
 
 **Answering.** Reply to the request's message, or send `#<short id> <answer>`
 from anywhere in the chat. The router claims the request (`Store.Claim`,

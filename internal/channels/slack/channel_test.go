@@ -501,3 +501,10 @@ func TestEchoKey(t *testing.T) {
 		t.Error("different texts share a key")
 	}
 }
+
+func TestHomeChatIsTheConfiguredConversation(t *testing.T) {
+	var c channels.HomeChatter = New("slack", testConfig(), noTools{newFakeSlack()}, "", nil)
+	if got := c.HomeChat(); got == "" || got != testConfig().Channel {
+		t.Errorf("HomeChat = %q, want %q", got, testConfig().Channel)
+	}
+}
