@@ -482,8 +482,8 @@ project's files; "you run on the host" vs "you run inside a sandbox …"), the
 blocked reason and failed-task list, and any inherited prior summary/attempted
 list so a second wolf run doesn't re-derive diagnosis from scratch. Sandboxed
 wolves then get an ENVIRONMENT paragraph (what they can't do). Then:
-"investigate…". When it needs the user, the *host* wolf is told to send a macOS
-notification and wait for them to switch to its terminal tab; the *sandboxed* wolf is told
+"investigate…". When it needs the user, the *host* wolf is told to send a post-office
+notification (`send_notification`) and wait for them to switch to its terminal tab; the *sandboxed* wolf is told
 to ask in the conversation and stop — the message appears in the TUI's wolf tab
 and is relayed to whatever messaging channel is configured (the template stays
 channel-agnostic), and the answer arrives as its next prompt — and to make the

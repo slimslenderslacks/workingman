@@ -448,7 +448,7 @@ this topic go to this chat on this channel":
   means in practice. A `post-office` route may set `notify: false` to receive
   requests but not notifications.
 - `*` — wildcard: receives a message only when its topic has **no** exact route.
-  Plain notifications (e.g. "Project blocked", sent alongside the macOS pop-up)
+  Plain notifications (e.g. "Project blocked")
   have no topic and so reach only wildcard routes.
 
 A topic may have several routes; each receives the message, concurrently, and one

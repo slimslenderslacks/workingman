@@ -489,7 +489,7 @@ func TestRenderAllKinds(t *testing.T) {
 }
 
 // TestRenderWolfHostVsSandboxed: the wolf's instructions differ by where it
-// runs. A host wolf keeps the macOS-notification-and-attach guidance; a
+// runs. A host wolf keeps the notify-via-post-office-and-attach guidance; a
 // sandboxed (ACP) wolf is told what it can't do and to ask in the conversation,
 // which is shown in the TUI and relayed to any configured channel (named
 // generically — no channel-specific wording).
@@ -500,7 +500,7 @@ func TestRenderWolfHostVsSandboxed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Render host: %v", err)
 	}
-	for _, want := range []string{"you run on the host", "send a macOS notification", "switch to this terminal tab"} {
+	for _, want := range []string{"you run on the host", "post-office MCP server (`send_notification`", "switch to this terminal tab"} {
 		if !strings.Contains(host, want) {
 			t.Errorf("host wolf missing %q in:\n%s", want, host)
 		}
@@ -533,7 +533,7 @@ func TestRenderWolfHostVsSandboxed(t *testing.T) {
 			t.Errorf("sandboxed wolf missing %q in:\n%s", want, boxed)
 		}
 	}
-	for _, bad := range []string{"you run on the host", "send a macOS notification", "switch to this terminal tab", "WhatsApp"} {
+	for _, bad := range []string{"you run on the host", "macOS", "switch to this terminal tab", "WhatsApp"} {
 		if strings.Contains(boxed, bad) {
 			t.Errorf("sandboxed wolf should not say %q:\n%s", bad, boxed)
 		}

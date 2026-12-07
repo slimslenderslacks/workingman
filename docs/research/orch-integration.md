@@ -168,7 +168,7 @@ type InboundHandler func(ctx context.Context, msg InboundMessage) // :28
   `notify.Sender`/`TopicSender`. It **discards message IDs**, so plain
   notifications cannot be replied to.
 - **Wiring** (`cmd/orch/channels.go:105-117`):
-  `notify.Multi(Osascript, Async(channels.NewNotifier(reg)))` plus
+  `notify.Async(channels.NewNotifier(reg))` (formerly wrapped in `notify.Multi` with a macOS Osascript sender, since removed) plus
   `daemon.WithChannels(reg, index, …)`.
   - `notify.Multi` (`internal/notify/multi.go:18-76`) is plain concurrent
     fan-out with no correlation.

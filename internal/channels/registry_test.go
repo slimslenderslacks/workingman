@@ -415,17 +415,12 @@ func TestNotifierAdapter(t *testing.T) {
 	defer r.Close()
 
 	n := channels.NewNotifier(r).WithTimeout(time.Second)
-	osa := &notify.Recorder{} // stands in for the macOS sender
-	multi := notify.NewMulti(osa, n)
 
 	// Topic-aware: reaches both wolf routes; the failing one is reported but
-	// the mac sender and healthy channel still got it.
-	err := notify.SendTopic(multi, "wolf", "Wolf started", "project p")
+	// the healthy channel still got it.
+	err := notify.SendTopic(n, "wolf", "Wolf started", "project p")
 	if err == nil || !strings.Contains(err.Error(), "down") {
 		t.Errorf("err = %v, want failing channel surfaced", err)
-	}
-	if got := osa.Calls(); len(got) != 1 || got[0].Topic != "wolf" {
-		t.Errorf("mac calls = %+v", got)
 	}
 	sent := wa.Sent()
 	if len(sent) != 1 || sent[0].Text != "Wolf started\nproject p" || sent[0].Topic != "wolf" || sent[0].ChatID != "me" {
@@ -437,7 +432,7 @@ func TestNotifierAdapter(t *testing.T) {
 
 	// Plain Send (existing callers, e.g. "Project blocked") has no topic and
 	// reaches wildcard routes only.
-	if err := multi.Send("Project blocked", "needs input"); err != nil {
+	if err := n.Send("Project blocked", "needs input"); err != nil {
 		t.Errorf("plain send: %v", err)
 	}
 	if got := other.Sent(); len(got) != 1 || got[0].Text != "Project blocked\nneeds input" || got[0].Topic != "" {

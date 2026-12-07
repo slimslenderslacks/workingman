@@ -2,8 +2,9 @@
 
 `orch` watches one or more directories for `project.yaml` files and runs
 claude-code agents (project, planning, task, commit, wolf, archive) through a
-state machine until the project is done — or blocked, in which case you get a
-macOS notification and a wolf-agent session to drop into.
+state machine until the project is done — or blocked, in which case you get an
+Inbox notification (and a message on any configured channel) and a wolf-agent
+session to drop into.
 
 > **Package map:** [docs/packages.md](docs/packages.md) is the generated index of
 > every `internal/` package — its role (daemon / tui / shared / wrapper),
@@ -24,7 +25,7 @@ macOS notification and a wolf-agent session to drop into.
 ```
 status: ready    → planning agent (writes tasks/*.yaml, sets status: working)
 status: working  → task agent → commit agent → next task → ... → status: done
-status: blocked  → wolf agent + osascript notification
+status: blocked  → wolf agent + Inbox/channel notification
 status: done     → terminal
 
 cleanup: true    → archive agent (checked ahead of the status routing;
@@ -117,7 +118,6 @@ again focuses its tab. It needs `--acp-kit` and is on by default with it
   See [docs/terminal-tabs.md](docs/terminal-tabs.md).
 - `claude` (claude-code CLI) — the actual agent worker
 - `wsp` — multi-repo workspace manager. Repos must be registered (`wsp registry add ...`) before the planning step finishes. If you don't have wsp set up, run with `--workspace-manager=stub` instead.
-- macOS for `osascript` notifications (optional; wolf still launches without them)
 
 ## SSH agent: commit signing and push (private ssh-agent)
 
@@ -501,8 +501,8 @@ launches the **planning agent** in the same directory. It writes
    `status: done`.
 
 Task agents retry up to 3 times on `status: failed`. After the 3rd failure
-the project goes `status: blocked`, you get an osascript notification, and
-a wolf agent launches.
+the project goes `status: blocked`, a "Project blocked" notification goes to
+the configured messaging channels, and a wolf agent launches.
 
 #### Model and harness
 

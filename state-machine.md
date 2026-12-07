@@ -446,8 +446,8 @@ the wolf session ends — the same `onEnd` that triggers `revisitProject` — it
 sends `🐺 wolf finished for <work-stream>: project now <status>` (status re-read
 from `project.yaml`), but only if the start message went out. At most one start
 message goes out per work stream per `notify.wolf_start_interval` (default 10m),
-so a block → wolf → re-block loop cannot spam the chat. The existing macOS
-"Project blocked" notification is unchanged.
+so a block → wolf → re-block loop cannot spam the chat. The plain "Project
+blocked" notification (wildcard routes) is unchanged.
 
 `launchWolfAgent` reads back a durable `blocked-session.yaml` record
 (`project.BlockedSessionPath`, `internal/project/blocked_session.go`) if a

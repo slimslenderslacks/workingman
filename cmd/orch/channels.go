@@ -122,25 +122,19 @@ func slackDeps(stateDir string, logger *slog.Logger, a *audit.Logger) slack.Fact
 	}
 }
 
-// options returns the daemon options that wire channels in: the notifier
-// becomes Multi(macOS, channels) — the channel half async so a slow network
-// never stalls dispatch — and WithChannels carries the wolf lifecycle
-// messages. Disabled channels keep the plain macOS notifier.
+// options returns the daemon options that wire channels in: the notifier is
+// the channel notifier, async so a slow network never stalls dispatch, and
+// WithChannels carries the wolf lifecycle messages. Disabled channels add no
+// options, leaving the daemon's Noop notifier.
 func (c *daemonChannels) options(a *audit.Logger) []daemon.Option {
-	return c.optionsWithLocal(a, &notify.Osascript{})
-}
-
-// optionsWithLocal is options with the local (macOS) half of the notifier
-// replaced, so a test can run the production wiring without pop-ups.
-func (c *daemonChannels) optionsWithLocal(a *audit.Logger, local notify.Sender) []daemon.Option {
 	if !c.enabled() {
-		return []daemon.Option{daemon.WithNotifier(local)}
+		return nil
 	}
 	chNotifier := notify.NewAsync(channels.NewNotifier(c.reg), func(err error) {
 		a.Log("channel_send_error", "event", "notify", "err", err.Error())
 	})
 	return []daemon.Option{
-		daemon.WithNotifier(notify.NewMulti(local, chNotifier)),
+		daemon.WithNotifier(chNotifier),
 		daemon.WithChannels(c.reg, c.index,
 			daemon.WithWolfStartInterval(c.cfg.Notify.WolfStartIntervalDuration())),
 	}

@@ -859,8 +859,8 @@ func TestACPLaunchWolfPersistent(t *testing.T) {
 	if !strings.Contains(out, "you are sandboxed") || !strings.Contains(out, wantWorktree) {
 		t.Errorf("sandboxed wolf instructions should say so and name the worktree:\n%s", out)
 	}
-	if strings.Contains(out, "send a macOS") {
-		t.Errorf("sandboxed wolf can't osascript; instructions still say to:\n%s", out)
+	if strings.Contains(out, "macOS") || strings.Contains(out, "switch to this terminal tab") {
+		t.Errorf("sandboxed wolf should not get the host notify-and-attach guidance:\n%s", out)
 	}
 	ctxYAML, err := os.ReadFile(filepath.Join(orchDir, ".orch", "context.yaml"))
 	if err != nil {

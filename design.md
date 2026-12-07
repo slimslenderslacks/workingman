@@ -42,7 +42,7 @@ A task agent is started in a workspace that has been setup by the deamon.  It ha
 
 # wolf agent
 
-The wolf agent should look at failed or blocked tasks, and project.yaml status to try to determine what is causing an issue. The wolf agent does not block on a terminal for input — instead it sends a notification out to the user (via macOS `osascript` for now) when it needs human input, and the user can switch to the wolf's terminal tab (titled after the project) to respond.
+The wolf agent should look at failed or blocked tasks, and project.yaml status to try to determine what is causing an issue. The wolf agent does not block on a terminal for input — instead it sends a notification out to the user (via the post-office Inbox and any configured messaging channels) when it needs human input, and the user can switch to the wolf's terminal tab (titled after the project) to respond.
 
 # commit agent
 

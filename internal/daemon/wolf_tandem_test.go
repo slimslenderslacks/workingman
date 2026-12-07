@@ -165,7 +165,7 @@ func TestLaunchWolfAgentOnHostUsesTerminalTab(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read instructions.md: %v", err)
 	}
-	if strings.Contains(string(instructions), "you are sandboxed") || !strings.Contains(string(instructions), "macOS notification") {
+	if strings.Contains(string(instructions), "you are sandboxed") || !strings.Contains(string(instructions), "switch to this terminal tab") {
 		t.Errorf("host wolf instructions should keep the host guidance:\n%s", instructions)
 	}
 }

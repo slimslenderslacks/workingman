@@ -6,10 +6,9 @@ import (
 	"sync"
 )
 
-// Multi fans a notification out to several senders — typically the macOS
-// Osascript sender plus the messaging-channel notifier — so the daemon can
-// notify every destination through a single notify.Sender without changing
-// existing callers.
+// Multi fans a notification out to several senders so the daemon can notify
+// every destination through a single notify.Sender without changing existing
+// callers.
 //
 // Delivery is isolated: every sender is invoked regardless of whether
 // another fails or panics, senders run concurrently so a slow destination

@@ -227,7 +227,7 @@ The rules that make this work are set out in §A.0, §A.4.1 and §A.7. In short:
    (§A.4.1).
 5. **Nothing depends on the GUI.** The API is optional and off by default.
    If it fails to bind, the daemon keeps running (§A.6.4). A closed browser tab
-   changes nothing, because notifications still fan out through osascript and
+   changes nothing, because notifications still fan out through the Inbox and
    the channels (§G.5).
 
 ---
@@ -1726,7 +1726,7 @@ design.
   calls GitHub itself; it links out.
 - **Notifications.** Optional browser notifications for an operator request,
   `project_blocked`, and PR merged. They add to the existing channel fan-out
-  (osascript, WhatsApp, Signal, Slack) and do not replace it. The GUI is a
+  (WhatsApp, Signal, Slack) and do not replace it. The GUI is a
   tab that may be closed, so it must not become the only place a request
   shows up.
 
@@ -1791,7 +1791,7 @@ destructive action, and the TUI's y/n flow is adequate for it.
   with tokens, CSRF, DNS-rebinding and Origin checks (§A.6), this is new
   attack surface on a process that holds the orch roots writable.
 - **It can duplicate the channels.** The inbox and notifications overlap with
-  WhatsApp, Signal, Slack and osascript. The GUI must stay additive (§G.5).
+  WhatsApp, Signal and Slack. The GUI must stay additive (§G.5).
 - **The TUI is already good.** For its main user the TUI may simply be
   enough, and the GUI then serves a smaller audience.
 

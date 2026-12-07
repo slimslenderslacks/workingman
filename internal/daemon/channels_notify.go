@@ -79,8 +79,8 @@ func WithChannelSendTimeout(d time.Duration) ChannelOption {
 // inbound reply-to can later be mapped back to the wolf session. A nil sender
 // leaves channels disabled.
 //
-// This is separate from WithNotifier, which still carries the macOS (and
-// wildcard-topic) notifications unchanged.
+// This is separate from WithNotifier, which carries the plain (wildcard-topic)
+// notifications such as "Project blocked".
 func WithChannels(sender ChannelSender, index channels.ConversationIndex, opts ...ChannelOption) Option {
 	return func(d *Daemon) {
 		if sender == nil {

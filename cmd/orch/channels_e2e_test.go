@@ -42,19 +42,6 @@ const (
 	e2ePhoneID   = "1098765"
 )
 
-// recordingNotifier is the local (macOS) half of the daemon's notifier.
-type recordingNotifier struct {
-	mu   sync.Mutex
-	sent []string
-}
-
-func (n *recordingNotifier) Send(title, message string) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.sent = append(n.sent, title+": "+message)
-	return nil
-}
-
 // e2eEnv is one running daemon with channels, plus the fakes around it.
 type e2eEnv struct {
 	t        *testing.T
@@ -174,7 +161,7 @@ func newE2EEnvWith(t *testing.T, config func(env *e2eEnv) string) *e2eEnv {
 		daemon.WithRuntimeInfo(daemon.RuntimeInfo{SessionsRoot: sessionsRoot, AuditLog: filepath.Join(logDir, "audit.log"), Headless: true}),
 		daemon.WithWorkingmanAgent(daemon.WorkingmanAgentConfig{Dir: filepath.Join(base, "workingman-agent")}),
 	}
-	opts = append(opts, env.dc.optionsWithLocal(env.a, &recordingNotifier{})...)
+	opts = append(opts, env.dc.options(env.a)...)
 	env.d, err = daemon.New([]string{env.root}, env.a, opts...)
 	if err != nil {
 		t.Fatalf("daemon.New: %v", err)
