@@ -331,3 +331,78 @@ func TestMouseClickBelowTallTreeSelectsRow(t *testing.T) {
 		t.Errorf("click on %s's row (pane y %d, tree %d lines) selected %q, want %q", target.Name, rowY, treeRows, m.taskSel, target.Path)
 	}
 }
+
+// A task with several dependencies is drawn exactly once, under the one that
+// comes latest in topological order, with the rest named in an "also needs"
+// note — never repeated under each parent.
+func TestTaskDepTreeMultiParentDrawsEachTaskOnce(t *testing.T) {
+	tasks := []TaskView{
+		{Name: "a", Path: "/t/a.yaml", Status: task.StatusCommitted},
+		{Name: "b", Path: "/t/b.yaml", Status: task.StatusReady, DependsOn: []string{"a"}},
+		{Name: "c", Path: "/t/c.yaml", Status: task.StatusReady, DependsOn: []string{"a"}},
+		{Name: "d", Path: "/t/d.yaml", Status: task.StatusReady, DependsOn: []string{"b", "c"},
+			DependsOnReasons: map[string]string{"c": "extends c's parser"}},
+		// e's dependencies are listed shallowest first; it still hangs under
+		// d, its deepest prerequisite.
+		{Name: "e", Path: "/t/e.yaml", Status: task.StatusReady, DependsOn: []string{"a", "d", "b"}},
+		{Name: "f", Path: "/t/f.yaml", Status: task.StatusReady},
+	}
+	got := plainLines(taskDepTree(tasks, "/t/d.yaml", "", 200, 20))
+	want := []string{
+		"├── ✓ a",
+		"│   ├── ○ b · builds on",
+		"│   └── ○ c · builds on",
+		"│       └── ○ d · extends c's parser · also needs: b",
+		"│           └── ○ e · builds on · also needs: a, b",
+		"└── ○ f",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("tree =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if len(got) != len(tasks) {
+		t.Errorf("tree drew %d lines for %d tasks", len(got), len(tasks))
+	}
+}
+
+// A wide fan-in project (every task depending on all earlier ones) still
+// gets one line per task, so the line count equals the task count.
+func TestTaskDepTreeLineCountEqualsTaskCount(t *testing.T) {
+	const n = 15
+	tasks := make([]TaskView, n)
+	for i := range tasks {
+		tasks[i] = TaskView{Name: fmt.Sprintf("t%02d", i), Path: fmt.Sprintf("/t/%02d.yaml", i), Status: task.StatusReady}
+		for j := 0; j < i; j++ {
+			tasks[i].DependsOn = append(tasks[i].DependsOn, tasks[j].Name)
+		}
+	}
+	got := plainLines(taskDepTree(tasks, "", "", 200, 100))
+	if len(got) != n {
+		t.Fatalf("tree drew %d lines for %d tasks:\n%s", len(got), n, strings.Join(got, "\n"))
+	}
+	for i, l := range got {
+		if strings.Count(l, tasks[i].Name) != 1 {
+			t.Errorf("line %d = %q, want task %s on it", i, l, tasks[i].Name)
+		}
+	}
+}
+
+// A dependency cycle has no root, but every member is still listed once:
+// the earliest is drawn as a root noting what it needs, the rest below it.
+func TestTaskDepTreeCycleListsEveryTask(t *testing.T) {
+	tasks := []TaskView{
+		{Name: "x", Path: "/t/x.yaml", Status: task.StatusReady, DependsOn: []string{"y"}},
+		{Name: "y", Path: "/t/y.yaml", Status: task.StatusReady, DependsOn: []string{"x"}},
+		{Name: "z", Path: "/t/z.yaml", Status: task.StatusReady, DependsOn: []string{"x", "z"}},
+		{Name: "w", Path: "/t/w.yaml", Status: task.StatusReady},
+	}
+	got := plainLines(taskDepTree(tasks, "/t/y.yaml", "", 200, 20))
+	want := []string{
+		"├── ○ x · needs: y",
+		"│   ├── ○ y · builds on",
+		"│   └── ○ z · builds on · also needs: z",
+		"└── ○ w",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("tree =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

@@ -3,7 +3,6 @@ package tui
 import (
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -36,72 +35,111 @@ func taskTableRows(tasks []TaskView, selPath string, paneHeight int) int {
 	return max(listMaxRows(paneHeight)-treeRows, 0)
 }
 
-// taskDepTree renders every task of the project as a dependency tree, one
-// line per task: the roots (tasks with no dependency among tasks) start each
-// branch, and each branch descends through "depends on me" edges the way a
-// build order would unfold. A task with no edges at all is a root with no
+// taskDepTree renders every task of the project as a dependency tree, exactly
+// one line per task: the roots (tasks with no dependency among tasks) start
+// each branch, and each branch descends through "depends on me" edges the way
+// a build order would unfold. A task with no edges at all is a root with no
 // children, so it still gets its own line. The task at selPath renders bold
 // so it's easy to spot; selPath matching nothing just means nothing is bold.
 //
+// A task that depends on several tasks is drawn once, under its primary
+// parent: of its dependencies, the one that comes latest in a topological
+// order of the project (ties broken by task order), i.e. its deepest
+// prerequisite, so it never sits above something it waits on. Its other
+// dependencies are named in a dim "also needs: …" note instead of repeating
+// the task under each of them. A dependency cycle has no topological order,
+// so the earliest remaining task of a cycle is taken as if its dependencies
+// were met; it becomes a root (its unmet dependencies noted as "needs: …")
+// and the tree still lists every task once.
+//
 // After the name, dim, each line carries why the edge into it exists
 // (edgeReason: the child's recorded depends_on_reasons entry for its parent,
-// else what the two share) and, for a ready task scheduling holds back behind
-// a task in flight, a "deferred: overlaps …" note (deferredNote).
+// else what the two share), the "also needs" note, and, for a ready task
+// scheduling holds back behind a task in flight, a "deferred: overlaps …"
+// note (deferredNote).
 //
 // Line count, not just content, is capped at maxLines, because renderTasks
 // and handleCenterClick both rely on len() of the result to keep the table's
 // row math and the tree in lockstep (see taskTreeMaxLines); width only
 // truncates each line's text, and selPath only moves the window, so neither
 // ever affects that count. When the tree doesn't fit, the window follows the
-// selected task's (first) line the same way the table follows the selected
-// row (centerWindow), and a dim "… N more" line at the bottom — "… N more
-// above" at the top — stands in for what scrolled out of view, so every
-// task's line is reachable by moving the selection onto it.
+// selected task's line the same way the table follows the selected row
+// (centerWindow), and a dim "… N more" line at the bottom — "… N more above"
+// at the top — stands in for what scrolled out of view, so every task's line
+// is reachable by moving the selection onto it.
 func taskDepTree(tasks []TaskView, selPath, integrating string, width, maxLines int) []string {
 	if maxLines <= 0 || len(tasks) == 0 {
 		return nil
 	}
 
-	order := make(map[string]int, len(tasks))
 	viewOf := make(map[string]TaskView, len(tasks))
-	for i, t := range tasks {
-		order[t.Name] = i
+	for _, t := range tasks {
 		viewOf[t.Name] = t
 	}
+	// depsOf is each task's in-project dependencies, deduplicated, in
+	// depends_on order; a self-dependency is a one-task cycle and is kept.
+	depsOf := make(map[string][]string, len(tasks))
+	for _, t := range tasks {
+		for _, dep := range t.DependsOn {
+			if _, ok := viewOf[dep]; ok && !slices.Contains(depsOf[t.Name], dep) {
+				depsOf[t.Name] = append(depsOf[t.Name], dep)
+			}
+		}
+	}
+
+	// rank is each task's position in a topological order: repeatedly take
+	// the earliest (by task order) task whose dependencies are all ranked.
+	// When none is, the rest are stuck behind a cycle, so the earliest of
+	// them is ranked anyway to break it.
+	rank := make(map[string]int, len(tasks))
+	for len(rank) < len(tasks) {
+		next := -1
+		for i, t := range tasks {
+			if _, done := rank[t.Name]; done {
+				continue
+			}
+			if next < 0 {
+				next = i
+			}
+			ready := true
+			for _, dep := range depsOf[t.Name] {
+				if _, ok := rank[dep]; !ok {
+					ready = false
+					break
+				}
+			}
+			if ready {
+				next = i
+				break
+			}
+		}
+		rank[tasks[next].Name] = len(rank)
+	}
+
+	// Each task hangs under the latest-ranked dependency ranked before it;
+	// parents always rank before their children, so the result is a forest.
+	parentOf := make(map[string]string, len(tasks))
 	dependentsOf := make(map[string][]string, len(tasks))
 	var roots []string
 	for _, t := range tasks {
-		root := true
-		for _, dep := range t.DependsOn {
-			if _, ok := viewOf[dep]; ok {
-				root = false
-				dependentsOf[dep] = append(dependentsOf[dep], t.Name)
+		parent := ""
+		for _, dep := range depsOf[t.Name] {
+			if rank[dep] < rank[t.Name] && (parent == "" || rank[dep] > rank[parent]) {
+				parent = dep
 			}
 		}
-		if root {
+		if parent == "" {
 			roots = append(roots, t.Name)
+			continue
 		}
-	}
-	for name := range dependentsOf {
-		children := dependentsOf[name]
-		sort.SliceStable(children, func(i, j int) bool { return order[children[i]] < order[children[j]] })
+		parentOf[t.Name] = parent
+		dependentsOf[parent] = append(dependentsOf[parent], t.Name)
 	}
 
-	// A task can have more than one dependency, so a DFS from every root can
-	// legitimately render it more than once (once per parent branch) — the
-	// same convention dependency-tree tools like `npm ls`/`mvn
-	// dependency:tree` use. safetyCap just guards against unbounded output on
-	// a pathological graph; it is not the display cap.
-	safetyCap := max(len(tasks)*4, maxLines+1)
 	var lines []string
 	selLine := -1
-	seen := make(map[string]bool, len(tasks))
-	var walk func(name, parent, prefix string, isLast bool, path map[string]bool)
-	walk = func(name, parent, prefix string, isLast bool, path map[string]bool) {
-		if len(lines) >= safetyCap || path[name] {
-			return
-		}
-		seen[name] = true
+	var walk func(name, prefix string, isLast bool)
+	walk = func(name, prefix string, isLast bool) {
 		branch, childPrefix := "├── ", prefix+"│   "
 		if isLast {
 			branch, childPrefix = "└── ", prefix+"    "
@@ -110,13 +148,24 @@ func taskDepTree(tasks []TaskView, selPath, integrating string, width, maxLines 
 		style := taskViewStyle(t)
 		if t.Path == selPath {
 			style = style.Bold(true)
-			if selLine < 0 {
-				selLine = len(lines)
-			}
+			selLine = len(lines)
 		}
-		var notes []string
+		parent := parentOf[name]
+		var notes, others []string
 		if parent != "" {
 			notes = append(notes, edgeReason(t, viewOf[parent]))
+		}
+		for _, dep := range depsOf[name] {
+			if dep != parent {
+				others = append(others, dep)
+			}
+		}
+		if len(others) > 0 {
+			needs := "also needs: "
+			if parent == "" {
+				needs = "needs: "
+			}
+			notes = append(notes, needs+strings.Join(others, ", "))
 		}
 		if d := deferredNote(t); d != "" {
 			notes = append(notes, d)
@@ -124,33 +173,13 @@ func taskDepTree(tasks []TaskView, selPath, integrating string, width, maxLines 
 		label := fmt.Sprintf("%s%s%s %s", prefix, branch, taskViewGlyph(t, integrating), name)
 		lines = append(lines, renderTreeLine(label, style, notes, width))
 
-		path[name] = true
-		defer delete(path, name)
-
 		children := dependentsOf[name]
 		for i, child := range children {
-			if len(lines) >= safetyCap {
-				return
-			}
-			walk(child, name, childPrefix, i == len(children)-1, path)
+			walk(child, childPrefix, i == len(children)-1)
 		}
 	}
 	for i, root := range roots {
-		if len(lines) >= safetyCap {
-			break
-		}
-		walk(root, "", "", i == len(roots)-1, map[string]bool{})
-	}
-	// A dependency cycle has no root, so none of its members were reached
-	// above; draw each such leftover as a root of its own so the tree still
-	// lists every task.
-	for _, t := range tasks {
-		if len(lines) >= safetyCap {
-			break
-		}
-		if !seen[t.Name] {
-			walk(t.Name, "", "", true, map[string]bool{})
-		}
+		walk(root, "", i == len(roots)-1)
 	}
 
 	if len(lines) <= maxLines {
