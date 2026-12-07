@@ -12,20 +12,28 @@ import (
 )
 
 // taskTreeMaxLines caps how many lines the dependency-graph tree above the
-// Tasks table may use for a pane of paneHeight total rows: the same chrome
-// budget (border + column header) as the table itself, minus room for at
-// least one visible data row. There is no fixed ceiling past that — the tree
-// shows the whole project's graph and may use the rest of the pane, falling
-// back to taskDepTree's "… N more" line only when even that is too little.
-// renderTasks and handleCenterClick both call this with the same l.tasksH so
-// the rendered tree and the mouse click-router's row math never disagree
-// about how many lines the tree consumed — see taskRowAtY.
+// Tasks table may use for a pane of paneHeight total rows: half of the data
+// rows the pane has once its chrome (border + column header) is paid for,
+// rounded down, so the table keeps the other half — never less than one row
+// — for the task list itself. A tree taller than that is windowed around the
+// selected task (see taskDepTree) rather than allowed to crowd the table down
+// to a single row, which would leave every task but the newest unreachable
+// on screen. renderTasks, taskTableRows and handleCenterClick all call this
+// with the same pane height so the rendered tree and the mouse click-router's
+// row math never disagree about how many lines the tree consumed — see
+// taskRowAtY.
 func taskTreeMaxLines(paneHeight int) int {
-	budget := paneHeight - listPaneChromeRows - 1
-	if budget <= 0 {
-		return 0
-	}
-	return budget
+	return listMaxRows(paneHeight) / 2
+}
+
+// taskTableRows is how many task rows the Tasks table shows in a pane of
+// paneHeight total rows once the dependency-graph tree above it has taken
+// its share: the row-list data rows (listMaxRows) less the tree's line
+// count. It is the viewport the table's centerWindow scrolls through and the
+// page ctrl+f/ctrl+b step by.
+func taskTableRows(tasks []TaskView, selPath string, paneHeight int) int {
+	treeRows := len(taskDepTree(tasks, selPath, "", 0, taskTreeMaxLines(paneHeight)))
+	return max(listMaxRows(paneHeight)-treeRows, 0)
 }
 
 // taskDepTree renders every task of the project as a dependency tree, one
@@ -40,11 +48,15 @@ func taskTreeMaxLines(paneHeight int) int {
 // else what the two share) and, for a ready task scheduling holds back behind
 // a task in flight, a "deferred: overlaps …" note (deferredNote).
 //
-// Line count, not just content, is capped at maxLines — a trailing dim
-// "… N more" line replaces whatever didn't fit — because renderTasks and
-// handleCenterClick both rely on len() of the result to keep the table's
+// Line count, not just content, is capped at maxLines, because renderTasks
+// and handleCenterClick both rely on len() of the result to keep the table's
 // row math and the tree in lockstep (see taskTreeMaxLines); width only
-// truncates each line's text, so it never affects that count.
+// truncates each line's text, and selPath only moves the window, so neither
+// ever affects that count. When the tree doesn't fit, the window follows the
+// selected task's (first) line the same way the table follows the selected
+// row (centerWindow), and a dim "… N more" line at the bottom — "… N more
+// above" at the top — stands in for what scrolled out of view, so every
+// task's line is reachable by moving the selection onto it.
 func taskDepTree(tasks []TaskView, selPath, integrating string, width, maxLines int) []string {
 	if maxLines <= 0 || len(tasks) == 0 {
 		return nil
@@ -82,6 +94,7 @@ func taskDepTree(tasks []TaskView, selPath, integrating string, width, maxLines 
 	// a pathological graph; it is not the display cap.
 	safetyCap := max(len(tasks)*4, maxLines+1)
 	var lines []string
+	selLine := -1
 	seen := make(map[string]bool, len(tasks))
 	var walk func(name, parent, prefix string, isLast bool, path map[string]bool)
 	walk = func(name, parent, prefix string, isLast bool, path map[string]bool) {
@@ -97,6 +110,9 @@ func taskDepTree(tasks []TaskView, selPath, integrating string, width, maxLines 
 		style := taskViewStyle(t)
 		if t.Path == selPath {
 			style = style.Bold(true)
+			if selLine < 0 {
+				selLine = len(lines)
+			}
 		}
 		var notes []string
 		if parent != "" {
@@ -140,8 +156,17 @@ func taskDepTree(tasks []TaskView, selPath, integrating string, width, maxLines 
 	if len(lines) <= maxLines {
 		return lines
 	}
-	shown := lines[:maxLines-1]
-	shown = append(shown, dimStyle.Render(truncate(fmt.Sprintf("… %d more", len(lines)-(maxLines-1)), width)))
+	start, end := centerWindow(len(lines), selLine, maxLines)
+	shown := append([]string(nil), lines[start:end]...)
+	// The markers replace the window's edge lines, so they never cover the
+	// selected task's line: centerWindow keeps it off both edges unless the
+	// window is pinned against that end of the tree, where there's no marker.
+	if start > 0 && selLine != start {
+		shown[0] = dimStyle.Render(truncate(fmt.Sprintf("… %d more above", start+1), width))
+	}
+	if end < len(lines) && selLine != end-1 {
+		shown[len(shown)-1] = dimStyle.Render(truncate(fmt.Sprintf("… %d more", len(lines)-end+1), width))
+	}
 	return shown
 }
 

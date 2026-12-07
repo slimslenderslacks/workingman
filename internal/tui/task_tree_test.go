@@ -41,16 +41,16 @@ func TestTaskDepTreeShowsWholeGraphIncludingIsolatedTasks(t *testing.T) {
 	}
 }
 
-// With no fixed ceiling the tree uses all the pane can spare: everything but
-// the border, column header and one visible table row.
-func TestTaskTreeMaxLinesHasNoHardCap(t *testing.T) {
+// The tree gets half the pane's data rows, rounded down; the table keeps the
+// rest (never less than one row) so the task list itself stays scrollable.
+func TestTaskTreeMaxLinesLeavesTheTableHalfThePane(t *testing.T) {
 	for _, h := range []int{0, 3, 4, 5, 10, 40} {
-		want := h - listPaneChromeRows - 1
-		if want < 0 {
-			want = 0
-		}
+		want := listMaxRows(h) / 2
 		if got := taskTreeMaxLines(h); got != want {
 			t.Errorf("taskTreeMaxLines(%d) = %d, want %d", h, got, want)
+		}
+		if h > listPaneChromeRows && listMaxRows(h)-taskTreeMaxLines(h) < 1 {
+			t.Errorf("taskTreeMaxLines(%d) leaves no table row", h)
 		}
 	}
 
@@ -65,17 +65,46 @@ func TestTaskTreeMaxLinesHasNoHardCap(t *testing.T) {
 	if got := taskDepTree(tasks, "", "", 200, 20); len(got) != n {
 		t.Errorf("12-task chain with room for 20 lines drew %d lines, want %d (no 6-line cap)", len(got), n)
 	}
-	// Short of room, the last line becomes "… N more" and the count still
-	// matches maxLines exactly.
+	// Short of room with nothing selected, the window pins to the top and
+	// the last line becomes "… N more"; the count still matches maxLines.
 	got := plainLines(taskDepTree(tasks, "", "", 200, 5))
 	if len(got) != 5 || got[4] != "… 8 more" {
 		t.Errorf("tree capped at 5 = %q, want 5 lines ending in \"… 8 more\"", got)
 	}
 }
 
-// renderTasks keeps at least the header and one table row visible whatever
-// the tree's size, and the tree is not limited to six lines in a tall pane.
-func TestRenderTasksTallTreeKeepsOneVisibleRow(t *testing.T) {
+// A tree taller than its budget is windowed around the selected task, so the
+// selection's line is always drawn and markers stand in for both cut ends.
+func TestTaskDepTreeWindowFollowsSelection(t *testing.T) {
+	const n = 20
+	tasks := make([]TaskView, n)
+	for i := range tasks {
+		tasks[i] = TaskView{Name: fmt.Sprintf("t%02d", i), Path: fmt.Sprintf("/t/%02d.yaml", i), Status: task.StatusReady}
+	}
+	for _, sel := range []int{0, 1, 5, 10, 18, 19} {
+		got := plainLines(taskDepTree(tasks, tasks[sel].Path, "", 200, 5))
+		if len(got) != 5 {
+			t.Fatalf("sel %d: tree drew %d lines, want 5", sel, len(got))
+		}
+		if !strings.Contains(strings.Join(got, "\n"), tasks[sel].Name) {
+			t.Errorf("sel %d: selected task's line missing from %q", sel, got)
+		}
+	}
+	mid := plainLines(taskDepTree(tasks, tasks[10].Path, "", 200, 5))
+	// centerWindow(20, 10, 5) = [8, 13): lines 8 and 12 become the markers.
+	want := []string{"… 9 more above", "├── ○ t09", "├── ○ t10", "├── ○ t11", "… 8 more"}
+	if strings.Join(mid, "\n") != strings.Join(want, "\n") {
+		t.Errorf("sel 10 tree = %q, want %q", mid, want)
+	}
+	last := plainLines(taskDepTree(tasks, tasks[19].Path, "", 200, 5))
+	if last[0] != "… 16 more above" || !strings.Contains(last[4], "t19") {
+		t.Errorf("sel 19 tree = %q, want a top marker and t19 last", last)
+	}
+}
+
+// renderTasks keeps the table at least half the pane whatever the tree's
+// size, so a long project's rows are still there to scroll through.
+func TestRenderTasksTallTreeKeepsTableRows(t *testing.T) {
 	const n = 30
 	tasks := make([]TaskView, n)
 	for i := range tasks {
@@ -95,14 +124,17 @@ func TestRenderTasksTallTreeKeepsOneVisibleRow(t *testing.T) {
 	if !strings.Contains(table, "task-20") {
 		t.Errorf("selected row should stay visible below a tall tree; got:\n%s", out)
 	}
-	// 20 rows - 2 border - 1 header - 1 row = 16 tree lines, the last "… N more".
-	if !strings.Contains(out, "… 15 more") {
-		t.Errorf("tree should use 16 lines (15 tasks + \"… 15 more\"); got:\n%s", out)
+	// 20 rows - 2 border - 1 header = 17 data rows: 8 tree lines, 9 table rows.
+	if rows := strings.Count(table, "task-"); rows != 9 {
+		t.Errorf("table shows %d rows, want 9; got:\n%s", rows, out)
+	}
+	if !strings.Contains(out, "… 17 more above") || !strings.Contains(out, "… 7 more") {
+		t.Errorf("tree should be windowed around task-20 with markers on both ends; got:\n%s", out)
 	}
 
-	out = ansi.Strip(m.renderTasks(m.width, 40))
+	out = ansi.Strip(m.renderTasks(m.width, 70))
 	if strings.Contains(out, "more") {
-		t.Errorf("a 40-row pane fits all 30 tree lines; got:\n%s", out)
+		t.Errorf("a 70-row pane fits all 30 tree lines; got:\n%s", out)
 	}
 }
 

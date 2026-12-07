@@ -476,6 +476,18 @@ func (m model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Next item within the focused pane (j is the vim "down").
 		m = m.moveSelectionInPane(1)
 		m.statusMsg = ""
+	case "ctrl+f", "ctrl+b":
+		// Page the Tasks pane's selection down/up; the table's window follows
+		// it (centerWindow), so the selected task stays on screen. The other
+		// panes have no page motion here.
+		if m.focus == paneTasks {
+			page := m.tasksPage()
+			if key == "ctrl+b" {
+				page = -page
+			}
+			m = m.moveSelectionInPane(page)
+			m.statusMsg = ""
+		}
 	case "t":
 		// Might be the start of a "tl"/"tr" chord (toggle the sessions/detail
 		// column) or "tp" (toggle hidden work streams) — deferred until the
@@ -609,6 +621,23 @@ func (m model) moveSelectionInPane(delta int) model {
 		m.taskSel = moveTaskSelection(m.selectedProjectTasks(), m.taskSel, delta)
 	}
 	return m
+}
+
+// tasksPaneHeight is the total height the Tasks pane is drawn at right now:
+// the whole body above the footer while it's maximized (see View), else its
+// slot in the center column.
+func (m model) tasksPaneHeight() int {
+	if m.zoomed {
+		return max(m.height-1, 1)
+	}
+	return m.computeLayout().tasksH
+}
+
+// tasksPage is one ctrl+f / ctrl+b step in the Tasks pane: a page of the
+// table's visible rows less two of overlap, as acpPageRows has it for the
+// other scrollable panes.
+func (m model) tasksPage() int {
+	return acpPageRows(taskTableRows(m.selectedProjectTasks(), m.taskSel, m.tasksPaneHeight()))
 }
 
 // handleACPKey processes a keystroke while the full-window ACP tab view is open.
@@ -851,15 +880,15 @@ func (m model) handleCenterClick(xRel, y int, l uiLayout) (tea.Model, tea.Cmd) {
 		m.statusMsg = ""
 		tasks := m.selectedProjectTasks()
 		// The dependency-graph tree sits above the header and eats into the
-		// same row budget the table's data rows use — width is irrelevant to
-		// how many lines it produces, so 0 is fine here; see taskDepTree and
-		// taskTreeMaxLines for why this must match renderTasks' call.
-		treeRows := len(taskDepTree(tasks, m.taskSel, "", 0, taskTreeMaxLines(l.tasksH)))
+		// same row budget the table's data rows use — see taskTableRows and
+		// taskTreeMaxLines for why this must match renderTasks' math.
+		tableRows := taskTableRows(tasks, m.taskSel, l.tasksH)
+		treeRows := listMaxRows(l.tasksH) - tableRows
 		// The pane may be scrolled (centered on the selection), so map the
 		// clicked visible row through the same window the renderer used. y is
 		// relative to the center column's top, so shift it down by
 		// projectsEnd to make it relative to the tasks pane's own top.
-		start, end := centerWindow(len(tasks), taskIndex(tasks, m.taskSel), listMaxRows(l.tasksH)-treeRows)
+		start, end := centerWindow(len(tasks), taskIndex(tasks, m.taskSel), tableRows)
 		if rel := taskRowAtY(y-projectsEnd, 0, end-start, treeRows); rel >= 0 {
 			m.taskSel = tasks[start+rel].Path
 		}
@@ -2276,8 +2305,9 @@ func (m model) renderTasks(width, height int) string {
 
 	// 1 chrome row above (the column header) which we just wrote, plus
 	// whatever the tree above it used — so task data rows fit in
-	// innerHeight-1-len(treeLines). Scroll the window so the selected row
-	// stays centered when the list outgrows the pane.
+	// innerHeight-1-len(treeLines), which is taskTableRows. Every task is in
+	// the list; scroll the window so the selected row stays centered when
+	// the list outgrows the pane.
 	maxRows := innerHeight - 1 - len(treeLines)
 	if maxRows < 0 {
 		maxRows = 0
@@ -2794,7 +2824,7 @@ func (m model) renderFooter() string {
 		}
 		if m.focus == paneTasks {
 			// Leading, like manageHint, so it survives truncation.
-			base = "enter: view task  •  " + base
+			base = "enter: view task  •  ^f/^b: page tasks  •  " + base
 		}
 		text = base + "  •  focus: " + paneName(m.focus)
 		style = hintStyle
