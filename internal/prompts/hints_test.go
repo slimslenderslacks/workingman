@@ -65,8 +65,9 @@ func TestRenderPlanningLimitOneUnchanged(t *testing.T) {
 	}
 }
 
-// Above limit 1 the planner is asked for touches/areas hints, with the
-// project's repo dir names, the standard area tags, the extra result fields
+// Above limit 1 the planner is asked for touches/areas hints aimed at real
+// conflicts rather than every textual overlap, with the project's repo dir
+// names, the standard area tags, the extra result fields
 // to clear on a re-plan, and the rule against editing in-flight hints.
 func TestRenderPlanningLimitTwoHasHints(t *testing.T) {
 	d := planningData(Data{})
@@ -81,7 +82,14 @@ func TestRenderPlanningLimitTwoHasHints(t *testing.T) {
 		"directory name (`workingman`, `docs`)",
 		"`touches: []` means the task changes no files",
 		"leave both `touches:` and\n    `areas:` out",
-		"`go-deps`, `npm-deps`, `db-schema`, `ci`, `generated-docs`, `changelog`,\n    `release-version`",
+		"`go-deps`, `npm-deps`, `db-schema`, `ci`, `generated-docs`,\n    `changelog`, `release-version`",
+		"files and directories the task\n    substantially changes",
+		"the commit agent merges those incidental edits",
+		"rather than broad globs such as `repo/**`,\n    `repo/internal/**` or `repo/cmd/**`",
+		"Editing docs by hand is not `generated-docs`",
+		"An occasional integration conflict and re-run is an\nacceptable price",
+		"That is the\n    exception",
+		"If B builds on A's changes, B depends on A",
 		"    - workingman/internal/api/router.go",
 		"Do not change `max_parallel_tasks`",
 		"Never change the `touches:`, `areas:` or\n`depends_on` of a task that is `running` or `success`",
@@ -89,6 +97,9 @@ func TestRenderPlanningLimitTwoHasHints(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("planning prompt missing %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "Be complete rather than tight") {
+		t.Errorf("the old over-declaring guidance is back:\n%s", out)
 	}
 	// The hints block sits after the name rules and before static_mcps (H4).
 	hints, names, mcps := strings.Index(out, "parallelism hints"), strings.Index(out, "Get it\nright the first time"), strings.Index(out, "`static_mcps:` — a YAML list")

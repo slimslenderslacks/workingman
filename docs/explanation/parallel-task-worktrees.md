@@ -1477,35 +1477,54 @@ before `static_mcps`. In substance:
 > **Parallelism hints.** The daemon may run several of this project's tasks
 > at the same time (up to `{{.MaxParallelTasks}}` for this project). Each task
 > works in its own git worktree, and the work is integrated onto the shared
-> branch one task at a time. Two tasks run together only when the daemon can
-> tell they don't touch the same code, so for each task declare:
+> branch one task at a time by the commit agent, which rebases each task onto
+> what landed before it and merges small non-colliding edits. Two tasks run
+> together only when their hints don't overlap, so the hints decide how much
+> of the plan runs in parallel. Aim them at work that would conflict badly
+> (the same functions or structs, large moves or renames, regenerated files),
+> not at every possible textual overlap. An occasional integration conflict
+> and re-run is an acceptable price; a plan that runs one task at a time
+> because every task claims the whole tree is not. For each task declare:
 >
 > - `depends_on`: a task whose code or output this task needs. This is the
 >   ordering edge, as before. If B builds on A's changes, B depends on A. Do
 >   not use hints for that.
-> - `touches`: globs for every file the task will create, edit or delete.
->   Each starts with the repo directory name (`{{range .Repos}}{{.DirName}}
->   {{end}}`). Be complete rather than tight: a missed file risks an
->   integration conflict and a re-run, and an extra file only costs some
->   parallelism. Use a directory (`repo/internal/api/`) when you can't name
->   the files.
-> - `areas`: tags for shared hotspots the task changes. Use these names when
->   they fit: `go-deps`, `npm-deps`, `db-schema`, `ci`, `generated-docs`,
->   `changelog`, `release-version`. Any task that adds a dependency,
->   regenerates a generated file, or bumps a version must list the matching
->   area.
+> - `touches`: globs for the files and directories the task substantially
+>   changes, where its real work is. Each starts with the repo directory name
+>   (`{{range .Repos}}{{.DirName}} {{end}}`). Leave out files the task only
+>   brushes in passing (a comment fix, a link or doc-path update, a small
+>   call-site tweak): the commit agent merges those incidental edits at
+>   integration time. Name the specific packages or directories
+>   (`repo/internal/api/`) rather than broad globs such as `repo/**`,
+>   `repo/internal/**` or `repo/cmd/**`, unless the task genuinely rewrites
+>   most of that tree.
+> - `areas`: tags for genuinely unmergeable shared hotspots. Use these names
+>   when they fit: `go-deps`, `npm-deps`, `db-schema`, `ci`,
+>   `generated-docs`, `changelog`, `release-version`. Tag a task only if it
+>   actually changes that hotspot: adds or upgrades a dependency (lockfiles,
+>   `go.sum`), regenerates a generated file, bumps a version, or changes the
+>   db schema. Editing docs by hand is not `generated-docs`.
 > - If you can't predict what a task will touch (exploratory work, broad
 >   refactors, "fix whatever is failing"), **leave both fields out**. The task
->   then runs alone, which is always safe.
+>   then runs alone, which is always safe. That is the exception: most tasks
+>   have a known center and should declare it.
 > - `touches: []` means the task changes no files in any repo (for example it
 >   only calls an external API).
 >
 > Do not split or merge tasks just to make them parallel. Plan the work the
 > way it should be done, then describe it accurately. Where two tasks would
-> edit the same file, prefer `depends_on` between them, so the second builds
-> on the first instead of conflicting with it. Do not change
-> `max_parallel_tasks` in `project.yaml`. If the plan has a lot of
+> make substantial changes to the same code, prefer `depends_on` between
+> them, so the second builds on the first instead of conflicting with it. Do
+> not change `max_parallel_tasks` in `project.yaml`. If the plan has a lot of
 > independent work, say so in your final message.
+
+The prompt deliberately asks for tight hints, although H2's overlap check is
+conservative. An earlier wording ("be complete rather than tight: … an extra
+file only costs some parallelism") led planners to emit `repo/internal/**`
+style globs and tag docs-adjacent tasks `generated-docs`, which serialized
+almost every plan. Small incidental edits outside a task's hints are left to
+the commit agent's rebase (I2) and show up in the `touches_exceeded` audit
+(H3); a real collision costs one conflict and re-run (I4).
 
 Other planning-template changes:
 
