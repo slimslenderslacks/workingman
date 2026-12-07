@@ -56,14 +56,30 @@ func TestTasksPaneScrollsToSelection(t *testing.T) {
 	m.projSel = "/p"
 	m.taskSel = tasks[15].Path // far past the first window
 
-	// height 10 -> innerHeight 8 -> maxRows 5, so only 5 of 20 rows show.
+	// height 10 -> innerHeight 8; the tree above the table lists all 20
+	// tasks, so it takes all but the one-visible-row floor and only one of 20
+	// rows shows. Look only at the table below the header, since the tree
+	// names every task whether its row is scrolled into view or not.
 	out := m.renderTasks(m.width, 10)
-	if !strings.Contains(out, "task-15") {
+	table := taskTableSection(out)
+	if !strings.Contains(table, "task-15") {
 		t.Errorf("selected row task-15 should be visible after scrolling; got:\n%s", out)
 	}
-	if strings.Contains(out, "task-00") {
+	if strings.Contains(table, "task-00") {
 		t.Errorf("top row task-00 should have scrolled out of view; got:\n%s", out)
 	}
+}
+
+// taskTableSection returns the part of a rendered Tasks pane below its column
+// header — the table's data rows, without the dependency-graph tree above it.
+func taskTableSection(out string) string {
+	lines := strings.Split(out, "\n")
+	for i, l := range lines {
+		if strings.Contains(l, "name ") && strings.Contains(l, "status") {
+			return strings.Join(lines[i+1:], "\n")
+		}
+	}
+	return ""
 }
 
 func TestSessionsPaneScrollsToSelection(t *testing.T) {
