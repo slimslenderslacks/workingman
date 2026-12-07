@@ -23,12 +23,17 @@
 //   - Work streams and Tasks (center) — the project gallery as a grid of
 //     cards (border colour shows cleaned-up (archive: true), live cron, PR watch, load
 //     errors; hidden streams appear only with "tp"), and the selected
-//     project's tasks, most recent first. Above the Tasks table, a tree
+//     project's tasks, most recent first. The Tasks table lists every task,
+//     with no cap on its length; j/k move the selection a row, ctrl+f/ctrl+b
+//     a page (the table's visible rows less two), and the window scrolls to
+//     keep the selection on screen, so enter, "y" and the viewer's n/p reach
+//     every task. Above the table, a tree
 //     (task_tree.go) draws every task of the project: tasks with no
 //     dependency among the project's tasks, isolated ones included, are
 //     roots, and each branch descends through "depends on me" edges. It may
-//     use the pane's height, always leaving room for the table's header and
-//     one row, and ends in a "… N more" line when it does not fit. After each
+//     use half the pane's data rows, leaving the rest to the table; when it
+//     does not fit, it is windowed around the selected task's line, with
+//     "… N more above" / "… N more" lines marking the cut ends. After each
 //     name, dim, comes why the edge into it exists — the task's recorded
 //     depends_on_reasons entry for its parent, else the touches globs and
 //     areas the two share ("shares area:go-deps"), else "builds on" — and,

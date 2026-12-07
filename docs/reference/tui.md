@@ -68,6 +68,27 @@ message, letters are text, so only `ctrl-f`/`ctrl-b` scroll. Sending a message
 scrollback of its session's output: the most recent ~5000 lines. Older output
 is dropped, with a marker saying how much.
 
+## Tasks pane keys
+
+The Tasks pane lists every task of the selected project, most recent first.
+No task is dropped to keep the list short: when the list is longer than the
+pane, it scrolls, and the visible window follows the selection so the
+selected row stays on screen.
+
+| Key | Effect |
+|-----|--------|
+| `j` / `k` | select the next / previous task, one row at a time |
+| `ctrl-f` / `ctrl-b` | page down / up: move the selection by the table's visible rows, less two rows of overlap |
+| `enter` | open the selected task in the [task viewer](#task-viewer-keys) |
+| `y` | copy the selected task's file path to the clipboard |
+
+`j`/`k` and `ctrl-f`/`ctrl-b` stop at the first and last task. Every task in
+the list is reachable this way, and `enter`, `y` and the viewer's `n`/`p` work
+on any of them, not only the ones that fit on screen. `ctrl-f`/`ctrl-b` page
+only the Tasks pane; with another pane focused they do nothing. While the
+Tasks pane has focus, the footer shows `^f/^b: page tasks`. Zoom the pane
+(`z`) to see more rows at once; paging then steps by the taller table.
+
 ## Tasks pane dependency tree
 
 Above the Tasks table, the pane draws the selected project's whole task graph
@@ -102,9 +123,13 @@ Dim notes after a task's name say:
   [state-snapshot.md](state-snapshot.md#projectslive-daemon-snapshots-only)),
   not tasks held back behind others admitted or deferred in the same pass.
 
-The tree may use the pane's height, but always leaves room for the table's
-header and at least one row. When the graph does not fit, its last line reads
-`… N more`. Lines are cut at the pane's width. Zoom the pane (`z`) to see
+The tree may use up to half of the pane's rows (after the border and the
+table's header), so the table always keeps the other half for the task list.
+When the graph does not fit, the tree scrolls with the selection: it shows a
+window around the selected task's line, with `… N more above` as its first
+line and `… N more` as its last when lines are cut off at that end. Moving
+the selection with `j`/`k` or `ctrl-f`/`ctrl-b` therefore brings every task's
+line into view. Lines are cut at the pane's width. Zoom the pane (`z`) to see
 more of a large graph.
 
 ## Task viewer keys
