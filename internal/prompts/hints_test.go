@@ -193,3 +193,41 @@ func TestRenderWolfHintTightening(t *testing.T) {
 		t.Errorf("wolf prompt missing the hint-tightening sentence:\n%s", out)
 	}
 }
+
+// Every planning path asks for a few-word reason per dependency in
+// `depends_on_reasons`, with an example, and the intake and seed paths repeat
+// it where they tell the planner to write `depends_on`. It sits outside the
+// parallelism-hints block, so it is there at every limit.
+func TestRenderPlanningAsksForDependsOnReasons(t *testing.T) {
+	for _, tc := range planningGoldenCases {
+		for _, limit := range []int{1, 2} {
+			d := planningData(tc.data)
+			d.MaxParallelTasks = limit
+			out, err := Render(agent.PlanningAgent, d)
+			if err != nil {
+				t.Fatalf("%s: Render: %v", tc.name, err)
+			}
+			for _, want := range []string{
+				"record a short reason (a few\nwords",
+				"  depends_on_reasons:\n    add-healthz-handler: wires the new handler\n",
+				"Keep `depends_on` itself a plain list of names",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s at limit %d missing %q", tc.name, limit, want)
+				}
+			}
+			var path string
+			switch {
+			case tc.data.Replan:
+				path = "`depends_on` (and its `depends_on_reasons` entry)"
+			case len(tc.data.IntakeFiles) > 0:
+				path = "each with its few-word\n    reason in `depends_on_reasons`"
+			default:
+				path = "`depends_on` (and a\n`depends_on_reasons` entry for each)"
+			}
+			if !strings.Contains(out, path) {
+				t.Errorf("%s at limit %d missing %q", tc.name, limit, path)
+			}
+		}
+	}
+}

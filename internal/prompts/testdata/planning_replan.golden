@@ -11,6 +11,16 @@ file must include: name, description, depends_on (list of task names), status
 (start at `ready`), attempts (0), failure_reason (""), blocked_reason (""),
 model ("default").
 
+For every entry in a task's `depends_on`, also record a short reason (a few
+words: what this task needs from that one) in `depends_on_reasons`, a map keyed
+by the dependency's name. Keep `depends_on` itself a plain list of names. For
+example:
+
+  depends_on:
+    - add-healthz-handler
+  depends_on_reasons:
+    add-healthz-handler: wires the new handler
+
 IMPORTANT — every task's `name` is load-bearing: it is the task's id, the
 value other tasks reference in their `depends_on`, and it flows into the
 task's sandbox name (`<work-stream>-<task-name>`), which becomes a Docker
@@ -63,7 +73,7 @@ For each existing task, choose one:
 
   - Delete it — the work was one-off, or no longer relevant. Remove the file.
     If you delete a task, remove its name from every remaining task's
-    `depends_on`. A dependency naming a task that no longer exists fails the
+    `depends_on` (and its `depends_on_reasons` entry). A dependency naming a task that no longer exists fails the
     whole graph load, which strands the project.
   - Run it again — the work needs redoing this cycle. Reset it to a clean
     ready state: `status: ready`, `attempts: 0`, `failure_reason: ""`,

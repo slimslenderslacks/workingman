@@ -169,13 +169,23 @@ func (s *Status) UnmarshalYAML(unmarshal func(any) error) error {
 // lands. A blank Name with a description is a pending seed waiting for the
 // planning agent to name it (see taskgraph.Load).
 type Task struct {
-	Name          string   `yaml:"name"`
-	Description   string   `yaml:"description"`
-	DependsOn     []string `yaml:"depends_on"`
-	Status        Status   `yaml:"status"`
-	Attempts      int      `yaml:"attempts"`
-	FailureReason string   `yaml:"failure_reason"`
-	BlockedReason string   `yaml:"blocked_reason"`
+	Name        string   `yaml:"name"`
+	Description string   `yaml:"description"`
+	DependsOn   []string `yaml:"depends_on"`
+
+	// DependsOnReasons optionally records why each dependency exists: a short
+	// (few words) reason keyed by the dependency's task name, written by the
+	// planning agent and shown by the TUI on the edge. Informational only —
+	// scheduling reads DependsOn alone, which stays a plain list so older
+	// task files parse unchanged. A reason for a name not in DependsOn is kept
+	// as written rather than rejected. omitempty so a task without reasons
+	// writes no key.
+	DependsOnReasons map[string]string `yaml:"depends_on_reasons,omitempty"`
+
+	Status        Status `yaml:"status"`
+	Attempts      int    `yaml:"attempts"`
+	FailureReason string `yaml:"failure_reason"`
+	BlockedReason string `yaml:"blocked_reason"`
 
 	// Summary is a short prose record of what was done, written by the
 	// commit agent when it transitions the task to `committed`. Empty on a
