@@ -144,6 +144,25 @@ circuit breaker:
 writes `tasks/*.yaml` and is expected to flip the project to `status:
 working` when done.
 
+The planning prompt (`internal/prompts/templates/planning.tmpl`) asks for each
+task's `depends_on` as a plain list of names and, beside it, a few-word reason
+for every entry in `depends_on_reasons`, a map keyed by the dependency's name:
+
+```yaml
+depends_on:
+  - add-healthz-handler
+depends_on_reasons:
+  add-healthz-handler: wires the new handler
+```
+
+The intake and seed paths repeat the request where they tell the planner to
+write `depends_on`, and a re-plan that deletes a task removes its
+`depends_on_reasons` entries along with its `depends_on` ones. The reasons are
+informational: scheduling reads only `depends_on`, and the TUI shows the
+reason on the edge of the [Tasks pane tree](../reference/tui.md#tasks-pane-dependency-tree).
+A task file without the map is valid, and one naming a task that is not in
+`depends_on` is kept as written.
+
 Before that launch, `syncPlannedRepos` (`internal/daemon/repo_sync.go`) runs
 once: it loads `last-planned.yaml` (`project.PlannedSnapshot`, a sidecar file
 next to `project.yaml` — see `internal/project/planned_snapshot.go`), the

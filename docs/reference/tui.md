@@ -68,6 +68,45 @@ message, letters are text, so only `ctrl-f`/`ctrl-b` scroll. Sending a message
 scrollback of its session's output: the most recent ~5000 lines. Older output
 is dropped, with a marker saying how much.
 
+## Tasks pane dependency tree
+
+Above the Tasks table, the pane draws the selected project's whole task graph
+as a tree, one line per task. Tasks with no dependency among the project's
+tasks are roots. That includes isolated tasks with no edges at all, which get
+a line of their own. Each branch then descends through "depends on me" edges,
+in the order a build would run them. A task with two dependencies appears
+once under each, as in `npm ls`. The selected task's line is bold, and each
+line has the same status glyph and colour as the task's row.
+
+```
+├── ✓ task-depends-on-reasons
+│   └── ● tui-task-graph-reasons · draws the reasons
+│       └── ○ tui-task-graph-docs · documents the tree · deferred: overlaps readme-rewrite (area:generated-docs)
+└── ✓ snapshot-deferred-overlap-detail
+```
+
+Dim notes after a task's name say:
+
+- **why the edge into it exists.** This is the task's
+  [`depends_on_reasons`](project-yaml.md#task-fields-shown-in-the-tui)
+  entry for its parent when the planner recorded one. Otherwise it is what
+  the two tasks' hints have in common (`shares area:go-deps`,
+  `shares internal/tui/**`, or `shares <glob> & <glob>` for two globs that
+  could match the same path). Failing both, it is `builds on`.
+- **`deferred: overlaps <task> (<glob/area>)`**, on a ready task whose
+  dependencies have all committed but whose hints overlap a task in flight,
+  so scheduling will not start it yet. The reason in brackets is what they
+  share, or `exclusive` when either task declares no hints. The TUI works
+  this out from the task files. It shows only the in-flight half of the
+  daemon's `live.deferred.overlap_detail` (see
+  [state-snapshot.md](state-snapshot.md#projectslive-daemon-snapshots-only)),
+  not tasks held back behind others admitted or deferred in the same pass.
+
+The tree may use the pane's height, but always leaves room for the table's
+header and at least one row. When the graph does not fit, its last line reads
+`… N more`. Lines are cut at the pane's width. Zoom the pane (`z`) to see
+more of a large graph.
+
 ## Task viewer keys
 
 `enter` on the Tasks pane opens the selected task's `tasks/<name>.yaml` full

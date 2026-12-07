@@ -1813,7 +1813,7 @@ shape: `sessions[].key` gains new markers. That is covered below.
 | `running_tasks` | names of tasks holding a `#task:<name>` slot, sorted |
 | `integrating` | name of the task holding `#commit`, or absent |
 | `commit_reserved` | `commitBusy[path]`: true from commit launch until `afterCommitSession` finishes, wider than the session (S4) |
-| `deferred` | `{overlap: [names], cap: bool, power: bool}`: why ready tasks were not started on the last pass. Kept in memory by `schedule`. |
+| `deferred` | `{overlap: [names], overlap_detail: [{task, behind, reason}], cap: bool, power: bool}`: why ready tasks were not started on the last pass, and for each overlap-deferred task what it is held behind and why (`taskgraph.OverlapReason`). Kept in memory by `schedule`. |
 
 `live.sessions` stays a list of kind strings, so it now repeats a kind:
 `["task","task","commit"]` for two running tasks and an integration. That is
@@ -3216,7 +3216,10 @@ above. The code forced or suggested these differences:
   the notes `schedule` keeps per project. The same notes make
   `task_deferred_overlap`, `task_deferred_cap` and `task_waiting_integration`
   log once per situation rather than on every pass. The TUI's `deferred:`
-  row hint is still not shipped.
+  row hint is still not shipped. (Both landed later: `live.deferred` gained
+  `overlap_detail`, `[{task, behind, reason}]`, and the Tasks pane's
+  dependency tree shows `deferred: overlaps <task> (<glob/area>)`; see
+  [reference/tui.md](../reference/tui.md#tasks-pane-dependency-tree).)
 - **The wolf's in-flight list** is `prompts.Data.InFlightTasks` /
   `setup.Context.InFlightTasks` (`in_flight_tasks` in `.orch/context.yaml`):
   running tasks by name, then the queue head first, with the task holding

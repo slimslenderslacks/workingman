@@ -107,6 +107,7 @@ commands write `updated_by: agent`, so the daemon acts on them.
 
 | Field | Meaning |
 |---|---|
+| `depends_on_reasons:` | Optional map from each `depends_on` name to a few-word reason for the edge (`add-healthz-handler: wires the new handler`), written by the planning agent. The [Tasks pane tree](tui.md#tasks-pane-dependency-tree) shows it on the edge. Informational only: scheduling reads `depends_on`, which stays a plain list of names. |
 | `model:` | Requested model: `default` (claude picks), an alias like `opus`, or a full id. |
 | `resolved_model:` | The concrete model the session reported, recorded by acp-wrapper, e.g. `claude-opus-5-5`. |
 | `harness:` | Requested agent harness. Empty means `claude-acp` (the `--acp-kit` kit on the `--acp-image` template), the only one today. |

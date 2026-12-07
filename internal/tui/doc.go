@@ -23,7 +23,17 @@
 //   - Work streams and Tasks (center) — the project gallery as a grid of
 //     cards (border colour shows cleaned-up (archive: true), live cron, PR watch, load
 //     errors; hidden streams appear only with "tp"), and the selected
-//     project's tasks, most recent first.
+//     project's tasks, most recent first. Above the Tasks table, a tree
+//     (task_tree.go) draws every task of the project: tasks with no
+//     dependency among the project's tasks, isolated ones included, are
+//     roots, and each branch descends through "depends on me" edges. It may
+//     use the pane's height, always leaving room for the table's header and
+//     one row, and ends in a "… N more" line when it does not fit. After each
+//     name, dim, comes why the edge into it exists — the task's recorded
+//     depends_on_reasons entry for its parent, else the touches globs and
+//     areas the two share ("shares area:go-deps"), else "builds on" — and,
+//     for a ready task whose dependencies have committed but which overlaps
+//     a task in flight, "deferred: overlaps <task> (<glob/area>)".
 //   - Project detail (right, toggled by "tr", hidden by default) — a
 //     dashboard of the selected project: status, badges, repos and task graph.
 //
@@ -83,6 +93,8 @@
 //     dials their sockets, sends the opening prompt and streams events.
 //   - acptabs.go — the ACP tab view's pure state and rendering.
 //   - inbox.go — [WatchInbox], the inbox badge, view and keys.
+//   - task_tree.go — the Tasks pane's dependency-graph tree, with edge
+//     reasons and deferred-for-overlap notes.
 //   - task_viewer.go — the full-screen task.yaml viewer: formatted and raw
 //     views, keys, and the $EDITOR/$PAGER/less command behind "e".
 //   - lineinput.go — the single-line text field shared by the ACP message
