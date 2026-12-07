@@ -17,7 +17,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/worktree"
 )
 
-// The tests in this file run phase 2 of docs/parallel-task-worktrees.md: the
+// The tests in this file run phase 2 of docs/explanation/parallel-task-worktrees.md: the
 // commit agent integrates a task branch by rebasing it onto the shared tip and
 // fast-forwarding the shared branch (I3), and the daemon routes what it
 // reports (I4). The commit agents are shell scripts following commit.tmpl's

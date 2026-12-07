@@ -5,15 +5,15 @@
 [§9](#9-implementation-task-breakdown) are being implemented; "As built"
 notes in each section record where the code differs from the plan. The
 user-facing guide, with the end-to-end smoke test, is
-[messaging.md](messaging.md).
+[messaging.md](../how-to/messaging.md).
 
 This document turns the project brief and three research notes into one plan:
 
-- [research/mcp-async-requests.md](research/mcp-async-requests.md): the MCP
+- [research/mcp-async-requests.md](../research/mcp-async-requests.md): the MCP
   spec, Claude Code, the Go SDKs, the tool surface, hosting and identity.
-- [research/orch-integration.md](research/orch-integration.md): where each
+- [research/orch-integration.md](../research/orch-integration.md): where each
   piece lands in orch, with `file:line` references.
-- [research/slack-mcp.md](research/slack-mcp.md): what the Slack MCP behind
+- [research/slack-mcp.md](../research/slack-mcp.md): what the Slack MCP behind
   the standalone-codemode gateway can and cannot do.
 
 Where this document makes a decision, it gives the reason in one line and
@@ -932,7 +932,7 @@ samples in slack-mcp.md §3.
 `allow_from` (Slack user ids) is checked but in practice admits only the
 operator. In a shared channel, messages from anyone else are dropped and
 logged, before the router sees them (the router does no authorisation,
-`docs/channels.md:91-92`).
+`docs/how-to/channels.md:91-92`).
 
 ### 6.5 "Answered elsewhere" on Slack
 
@@ -984,7 +984,7 @@ the daemon's poll skips the test post (`[orch slack test]` prefix). The
 `yaml.Node` editor moved to `internal/channels/yamledit`, shared with `orch
 signal setup`. Run live on the DM-to-self: `setup --list`, `setup`, `status`
 and a `test` round trip (post, thread reply, ✅) all passed. Usage and the
-smoke test: [channels.md § Slack](channels.md#slack).
+smoke test: [channels.md § Slack](../how-to/channels.md#slack).
 
 ### 6.7 Slack decisions for the human
 
@@ -1307,7 +1307,7 @@ Where it differs from, or adds to, the plan above:
   `ListCLIArgs`). Filesystem rules use the same shape as network ones. These
   could not be checked against a live sandbox: no `sbx` binary exists in the
   sandbox this was built in. The first live run of the smoke test
-  ([messaging.md § End-to-end smoke test](messaging.md#end-to-end-smoke-test),
+  ([messaging.md § End-to-end smoke test](../tutorials/messaging-smoke-test.md),
   step 19) must confirm them; any change is confined to those three helpers.
 - **Request handling.** Requests are taken oldest name first, one at a time,
   on fsnotify plus a 2 s poll. Names starting with `.` or not ending in
@@ -1511,7 +1511,7 @@ daemon-mcp-gateway-generalize ────────────────�
    optional `channels.Resolver` interface. Router changes (§5.4): the
    post-office reply-to branch calling `Store.Claim`, "already answered"
    replies, `#<short>` top-level answers and `/inbox`. Wire it in
-   `cmd/orch/channels.go`. Update `docs/channels.md`. Tests with channeltest
+   `cmd/orch/channels.go`. Update `docs/how-to/channels.md`. Tests with channeltest
    fakes.
 
 8. **`daemon-mcp-gateway-generalize`** — depends on: none. Extract the
@@ -1535,7 +1535,7 @@ daemon-mcp-gateway-generalize ────────────────�
 10. **`orch-slack-setup-cli`** — depends on: `slack-channel`. Add
     `orch slack setup|status|test` (§6.6), modelled on `orch signal`,
     using the `yaml.Node` editor to write the channel block and the
-    `post-office` route. Document it in `docs/channels.md` with a manual smoke
+    `post-office` route. Document it in `docs/how-to/channels.md` with a manual smoke
     test.
 
 11. **`postoffice-receiver-tools`** — depends on: `postoffice-mcp-server`.
@@ -1575,9 +1575,9 @@ daemon-mcp-gateway-generalize ────────────────�
 
 14. **`messaging-docs-and-smoke-test`** — depends on:
     `codemode-post-office-catalog`, `tui-inbox`, `orch-slack-setup-cli`,
-    `step-up-executor`. Write `docs/messaging.md` (user-facing: how to enable
+    `step-up-executor`. Write `docs/how-to/messaging.md` (user-facing: how to enable
     post-office for a task, the inbox, Slack, Step-Up and its config), update
-    `docs/packages.md`, `README.md` and `agents.md`, and add a manual
+    `docs/reference/packages.md`, `README.md` and `agents.md`, and add a manual
     end-to-end smoke test: a task asks the operator a question and gets the
     answer from the TUI, then from Slack with the TUI row disappearing and
     Slack showing "answered elsewhere", then asks Step-Up for a network route

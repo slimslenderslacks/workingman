@@ -27,5 +27,5 @@
 //
 // Has no internal dependencies. The channel that ties these together and
 // applies the AccessPolicy is whatsapp.BridgeChannel in
-// internal/channels/whatsapp, its only user. See docs/whatsapp-bridge.md.
+// internal/channels/whatsapp, its only user. See docs/how-to/whatsapp-bridge.md.
 package bridge

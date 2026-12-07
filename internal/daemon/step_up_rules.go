@@ -18,7 +18,7 @@ import (
 )
 
 // Step-Up executor checks that need no store or sandbox: the config.yaml
-// loader and resource validation (docs/messaging-design.md §8.4 rule 4, §8.5).
+// loader and resource validation (docs/explanation/messaging-design.md §8.4 rule 4, §8.5).
 
 // stepUpConfigFile is the executor's config, in the request directory. It is
 // read by the daemon only: the sandbox mounts requests/ and results/, never

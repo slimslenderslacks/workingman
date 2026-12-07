@@ -40,8 +40,8 @@ const (
 // and echo suppression) before the daemon sees it.
 //
 // Ban risk: Baileys drives an unofficial WhatsApp Web session. Use a number you
-// can afford to lose, keep volume human-like, and read hermes-agent's
-// website/docs/user-guide/messaging/whatsapp.md before pairing a primary number.
+// can afford to lose, keep volume human-like, and read the "Ban risk" section
+// of docs/how-to/whatsapp-bridge.md before pairing a primary number.
 type BridgeChannel struct {
 	name        string
 	opts        BridgeOptions

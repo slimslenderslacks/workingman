@@ -17,7 +17,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/worktree"
 )
 
-// The tests in this file are docs/parallel-task-worktrees.md phase 6's
+// The tests in this file are docs/explanation/parallel-task-worktrees.md phase 6's
 // worktree GC: the W7 sweep's decision table (one test per case, driving
 // sweepWorktrees directly over real git), its place in the startup order
 // (S6, X7), the reaper's interval, and the git-version preflight (R8).

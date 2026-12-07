@@ -142,7 +142,7 @@ func (c *daemonChannels) options(a *audit.Logger) []daemon.Option {
 
 // start brings the channels up under the daemon context; they stop when it is
 // cancelled. Inbound messages go to the router (see internal/router and
-// docs/channels.md), which talks to the workingman agent and the live wolves
+// docs/explanation/channels.md), which talks to the workingman agent and the live wolves
 // through d. A channel that fails to start is skipped and audit-logged — the
 // daemon carries on, and sends to it fail soft.
 func (c *daemonChannels) start(ctx context.Context, a *audit.Logger, d *daemon.Daemon) {
@@ -164,7 +164,7 @@ func (c *daemonChannels) start(ctx context.Context, a *audit.Logger, d *daemon.D
 	c.startDispatcher(ctx, a)
 }
 
-// startDispatcher runs the post-office Dispatcher (docs/messaging-design.md
+// startDispatcher runs the post-office Dispatcher (docs/explanation/messaging-design.md
 // §5.2) under ctx: operator messages in the store's inbox go out on the
 // post-office topic, and the other channels hear when one is answered.
 func (c *daemonChannels) startDispatcher(ctx context.Context, a *audit.Logger) {

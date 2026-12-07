@@ -743,7 +743,7 @@ func TestRenderStepUp(t *testing.T) {
 }
 
 // The archive prompt lists the task work not on the shared branch
-// (docs/parallel-task-worktrees.md X6), and leaves the list out when there is
+// (docs/explanation/parallel-task-worktrees.md X6), and leaves the list out when there is
 // none.
 func TestRenderArchiveUnintegratedWork(t *testing.T) {
 	base := Data{ProjectPath: "/orch/myproj/project.yaml", Workspace: "/ws", Branch: "feat/x"}

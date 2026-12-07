@@ -195,7 +195,7 @@ type Daemon struct {
 	// than the session itself, so it also covers the routing and the
 	// relaunch of a transient retry. The snapshot reports it as
 	// live.commit_reserved, which the wolf checks before committing on the
-	// shared branch (docs/parallel-task-worktrees.md X3). commitTask names
+	// shared branch (docs/explanation/parallel-task-worktrees.md X3). commitTask names
 	// the task the reservation is for (landingTask). verifyChecks counts the
 	// pre-integration build check outcomes since the daemon started (R1),
 	// reported as the snapshot's verify_checks. None is persisted.
@@ -207,7 +207,7 @@ type Daemon struct {
 	// schedLocks holds one mutex per project (schedMu), held by schedule for
 	// its decide-and-reserve step so two passes running on different
 	// session-end goroutines cannot both admit a task into the same free slot
-	// (docs/parallel-task-worktrees.md S4). schedLocksMu guards the map.
+	// (docs/explanation/parallel-task-worktrees.md S4). schedLocksMu guards the map.
 	schedLocksMu sync.Mutex
 	schedLocks   map[string]*sync.Mutex
 	// worktreeLocks serializes the git work of one project's launches
@@ -363,7 +363,7 @@ func WithSessionIdleTimeout(timeout time.Duration) Option {
 }
 
 // WithWorktreeSweepInterval overrides how often the reaper runs the worktree
-// sweep (docs/parallel-task-worktrees.md W7). A non-positive value leaves the
+// sweep (docs/explanation/parallel-task-worktrees.md W7). A non-positive value leaves the
 // default (defaultWorktreeSweepInterval).
 func WithWorktreeSweepInterval(every time.Duration) Option {
 	return func(d *Daemon) {
@@ -374,7 +374,7 @@ func WithWorktreeSweepInterval(every time.Duration) Option {
 }
 
 // WithMaxParallelTasks caps the task agents running at once across every
-// project (`orch --max-parallel-tasks`, docs/parallel-task-worktrees.md S3).
+// project (`orch --max-parallel-tasks`, docs/explanation/parallel-task-worktrees.md S3).
 // Commit, planning, review and wolf agents do not count. n <= 0 means no cap,
 // the default.
 func WithMaxParallelTasks(n int) Option {

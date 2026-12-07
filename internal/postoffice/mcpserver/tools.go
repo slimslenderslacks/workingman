@@ -1,7 +1,7 @@
 package mcpserver
 
 // Tool input schemas and descriptions, as specified in
-// docs/messaging-design.md §4.4. The wait maxima ("50") are filled in from
+// docs/explanation/messaging-design.md §4.4. The wait maxima ("50") are filled in from
 // Config.MaxWait (the --max-wait flag) so the schema, the description and
 // the cap agree.
 

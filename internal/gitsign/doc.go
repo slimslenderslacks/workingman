@@ -32,6 +32,6 @@
 // (identity, signing and both preflights for ACP sessions), internal/runner
 // (identity, signing and Preflight for interactive sessions) and
 // internal/daemon (resolves identity and signing key, and allows [PushHost]
-// in the network policy of pushing agents). See docs/ssh-agent.md for how
+// in the network policy of pushing agents). See docs/explanation/ssh-agent.md for how
 // the agent socket reaches the sandbox and why push can fail.
 package gitsign

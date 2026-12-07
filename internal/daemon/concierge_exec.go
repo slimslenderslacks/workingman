@@ -26,7 +26,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
-// Concierge executor (docs/concierge.md §6). Like the Step-Up executor it
+// Concierge executor (docs/explanation/concierge.md §6). Like the Step-Up executor it
 // takes one request at a time from requests/, enforces every limit itself and
 // writes results/<id>.yaml: first "pending", then the final status. The
 // request file is removed once its result is written.

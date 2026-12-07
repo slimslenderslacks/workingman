@@ -45,7 +45,7 @@ tasks:
       - op-read
 
   post-office:
-    desc: Build post-office, the agent messaging MCP server (docs/messaging-design.md §4)
+    desc: Build post-office, the agent messaging MCP server (docs/explanation/messaging-design.md §4)
     cmds:
       - go build -o post-office ./cmd/post-office
     sources:
@@ -78,15 +78,15 @@ tasks:
       - ./check-ca.sh {{.CLI_ARGS}}
 
   docs:
-    desc: Regenerate docs/packages.md from the internal packages' doc.go comments
+    desc: Regenerate docs/reference/packages.md from the internal packages' doc.go comments
     cmds:
       - go run ./internal/tools/pkgdoc
 
   docs:check:
-    desc: Fail if docs/packages.md is out of date with the package comments
+    desc: Fail if docs/reference/packages.md is out of date with the package comments
     cmds:
       - task: docs
-      - git diff --exit-code -- docs/packages.md
+      - git diff --exit-code -- docs/reference/packages.md
 
   clean:
     desc: Remove built binaries

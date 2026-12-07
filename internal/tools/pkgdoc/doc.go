@@ -1,4 +1,4 @@
-// Command pkgdoc generates docs/packages.md, the package index for this
+// Command pkgdoc generates docs/reference/packages.md, the package index for this
 // module, from the package comments in each internal package's doc.go.
 //
 // It runs 'go list -json ./...' for the import graph and file lists, parses
@@ -10,7 +10,7 @@
 //     as entry nodes and packages grouped and styled by Role.
 //
 // The Role comes from a 'Role: daemon|tui|shared|wrapper' line in the package
-// comment (see docs/package-docs.md). A package without a doc.go or a valid
+// comment (see docs/explanation/package-docs.md). A package without a doc.go or a valid
 // Role line is listed as TODO rather than failing the run, so the index can be
 // generated before every package is documented.
 //
@@ -20,7 +20,7 @@
 //
 // Usage, from the module root:
 //
-//	go run ./internal/tools/pkgdoc            # writes docs/packages.md
+//	go run ./internal/tools/pkgdoc            # writes docs/reference/packages.md
 //	go run ./internal/tools/pkgdoc -o -       # writes to stdout
 //
 // 'task docs' regenerates the file; 'task docs:check' fails if it is stale.

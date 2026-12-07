@@ -57,5 +57,6 @@
 // internal/router is the InboundHandler; internal/daemon sends topic
 // notifications through the Registry and records them in the
 // ConversationIndex; cmd/orch wires it all together and the setup
-// sub-packages edit the config. See docs/channels.md.
+// sub-packages edit the config. See docs/explanation/channels.md and
+// docs/reference/channels-config.md.
 package channels

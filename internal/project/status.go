@@ -5,7 +5,7 @@ import "fmt"
 // Status is a project's lifecycle state as written in project.yaml. The empty
 // value means the project is unpopulated (see Project.Unpopulated); any other
 // value outside the constants below is rejected on load. The transitions are
-// described in state-machine.md.
+// described in docs/explanation/state-machine.md.
 type Status string
 
 const (

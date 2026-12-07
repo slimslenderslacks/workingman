@@ -339,7 +339,7 @@ func (c *Channel) Send(ctx context.Context, msg channels.OutboundMessage) (strin
 	return id, err
 }
 
-// Resolve implements channels.Resolver (§6.5 of docs/messaging-design.md):
+// Resolve implements channels.Resolver (§6.5 of docs/explanation/messaging-design.md):
 // since Slack messages cannot be edited, the closing note is posted as a
 // thread reply and a reaction is added to the request — white_check_mark when
 // answered, hourglass when expired, no_entry_sign when cancelled. The

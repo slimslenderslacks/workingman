@@ -1,0 +1,89 @@
+# workingman documentation
+
+The docs are organised with the [Diataxis](https://diataxis.fr) framework into
+four kinds, each answering a different need:
+
+- **[Tutorials](#tutorials)**: learning by doing. Follow the steps and get a
+  working result.
+- **[How-to guides](#how-to-guides)**: steps for a specific goal, for someone
+  who already knows what they want.
+- **[Reference](#reference)**: facts to look up: flags, config keys, schemas,
+  the package index.
+- **[Explanation](#explanation)**: background, design and the reasons behind it.
+
+Two more directories hold **design history**, kept for context but not
+maintained as current docs: [proposals/](#proposals) and [research/](#research).
+
+The project overview and quick start are in the top-level
+[README.md](../README.md). The per-agent guide, written for agents working on
+this repo, is [agents.md](../agents.md) at the repo root.
+
+## Tutorials
+
+| Doc | What it covers |
+|---|---|
+| [concierge-demo.md](tutorials/concierge-demo.md) | Summon the sandbox-concierge and launch an interactive sandbox in a new terminal tab. |
+| [messaging-smoke-test.md](tutorials/messaging-smoke-test.md) | End-to-end run of a task that asks questions (answered in the TUI and in Slack) and gets a network route through Step-Up. |
+
+The walkthrough of a first project (empty `project.yaml` → planning → tasks →
+stop) is in the top-level README, under
+[Walk through a project](../README.md#walk-through-a-project).
+
+## How-to guides
+
+| Doc | What it covers |
+|---|---|
+| [setup.md](how-to/setup.md) | Local setup with `start.sh`, `sbx-create.sh` and `sbx-rm.sh`: prerequisite checks, signing key and the interactive sandbox protocol. |
+| [custom-ca.md](how-to/custom-ca.md) | Make sandboxes trust a TLS-inspecting VPN's CA: export the root, enable `--extra-ca-certs`, prove it with `check-ca.sh`. |
+| [messaging.md](how-to/messaging.md) | Set up post-office, give a task the messaging capability, use the TUI inbox, Slack and the Step-Up agent. |
+| [channels.md](how-to/channels.md) | Set up the WhatsApp, Signal and Slack channels, expose the webhook, troubleshoot and smoke-test them. |
+| [signal.md](how-to/signal.md) | Set up the Signal channel through signal-cli and bind the workingman agent and the wolf to it. |
+| [whatsapp-bridge.md](how-to/whatsapp-bridge.md) | Pair a personal WhatsApp number through the Baileys bridge backend, and what it risks. |
+
+## Reference
+
+| Doc | What it covers |
+|---|---|
+| [packages.md](reference/packages.md) | Generated index of every `internal/` package: role, synopsis, exported types, import graph. Read it first to find your way around the code. |
+| [setup-scripts.md](reference/setup-scripts.md) | Environment variables and flags of `start.sh`, `acp-wrapper` and `sbx-create.sh`. |
+| [channels-config.md](reference/channels-config.md) | `channels.yaml` keys, routes and topics, routing rules and chat commands, audit events, limits. |
+| [state-snapshot.md](reference/state-snapshot.md) | The daemon state snapshot (`--state-file`, `orch status`): schema version 1, session keys, audit events. |
+| [wolf-notify.md](reference/wolf-notify.md) | Wolf start/end messages sent over channels: format, rate limit, audit events. |
+
+## Explanation
+
+| Doc | What it covers |
+|---|---|
+| [design.md](explanation/design.md) | The original spec for the orchestrator daemon. Background; the implementation has moved past it in places. |
+| [state-machine.md](explanation/state-machine.md) | The project and task status machines the daemon actually drives, plus cleanup/archive and `stopped`. |
+| [parallel-task-worktrees.md](explanation/parallel-task-worktrees.md) | Running a project's tasks in parallel in per-task git worktrees, with the commit agent serializing integration. |
+| [channels.md](explanation/channels.md) | Channel architecture: router, conversation index, post-office delivery, observe mode, robustness and the security model. |
+| [messaging-design.md](explanation/messaging-design.md) | Design of agent messaging: message model, post-office MCP, delivery and fan-out, Slack, the TUI inbox, Step-Up. |
+| [mcp-gateway.md](explanation/mcp-gateway.md) | How each sandbox reaches MCP servers through its own sub-gateway, and the daemon's own gateway. |
+| [concierge.md](explanation/concierge.md) | Design of the sandbox-concierge helper agent. |
+| [terminal-tabs.md](explanation/terminal-tabs.md) | Why and how sessions that need a TTY open in a new terminal tab (Ghostty, Rex). |
+| [sandbox-custom-ca.md](explanation/sandbox-custom-ca.md) | Design and measurements behind the optional per-laptop custom CA. |
+| [sandbox-provider-design.md](explanation/sandbox-provider-design.md) | Proposal (not implemented) for a sandbox provider interface over sbx. |
+| [ssh-agent.md](explanation/ssh-agent.md) | How `SSH_AUTH_SOCK` flows into sandboxes, and the diagnosis of the ssh push failure. |
+| [package-docs.md](explanation/package-docs.md) | How the `internal/` packages are documented (`doc.go` convention) and why. |
+
+## Proposals
+
+Design history: proposals, some partly implemented. Each states its own status.
+
+| Doc | What it covers |
+|---|---|
+| [workingman-gui.md](proposals/workingman-gui.md) | Draft design for a local web GUI next to the TUI, driven by a daemon API. |
+| [research/workingman-gui-survey.md](proposals/research/workingman-gui-survey.md) | Grounding survey of how orch worked when the GUI proposal was written. |
+
+## Research
+
+Design history: research notes written before a feature was built. They
+describe the code as it was then.
+
+| Doc | What it covers |
+|---|---|
+| [mcp-async-requests.md](research/mcp-async-requests.md) | How the post-office MCP should handle requests whose answer may take hours. |
+| [orch-integration.md](research/orch-integration.md) | Where messaging plugs into orch. |
+| [slack-mcp.md](research/slack-mcp.md) | What the Slack MCP can do, and whether it is enough for a Slack channel. |
+| [tui-survey.md](research/tui-survey.md) | Historical survey of the daemon that preceded the TUI. |

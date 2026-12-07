@@ -6,14 +6,15 @@ state machine until the project is done — or blocked, in which case you get an
 Inbox notification (and a message on any configured channel) and a wolf-agent
 session to drop into.
 
-> **Package map:** [docs/packages.md](docs/packages.md) is the generated index of
+> **Package map:** [docs/reference/packages.md](docs/reference/packages.md) is the generated index of
 > every `internal/` package — its role (daemon / tui / shared / wrapper),
 > synopsis, exported types and the import graph. Read it first to find your way
-> around the code; [docs/package-docs.md](docs/package-docs.md) explains the
+> around the code; [docs/explanation/package-docs.md](docs/explanation/package-docs.md) explains the
 > `doc.go` convention that feeds it.
 
-> **Concierge:** [docs/concierge.md](docs/concierge.md) is the design and a short
-> demo walkthrough of the sandbox-concierge helper agent (`orch concierge` /
+> **Concierge:** [docs/explanation/concierge.md](docs/explanation/concierge.md) is the design, and
+> [docs/tutorials/concierge-demo.md](docs/tutorials/concierge-demo.md) a short
+> demo walkthrough, of the sandbox-concierge helper agent (`orch concierge` /
 > TUI `:concierge`), which builds interactive sandboxes in new terminal tabs.
 
 > **Proposals:** [docs/proposals/workingman-gui.md](docs/proposals/workingman-gui.md)
@@ -102,7 +103,7 @@ again focuses its tab. It needs `--acp-kit` and is on by default with it
 (repeatable) and `--concierge-max-per-hour` tune it). `orch concierge` drops a
 `summon` marker in the concierge directory (`--concierge-dir`, default
 `~/.workingman/concierge`) and fails if the daemon is not running. See
-[docs/concierge.md](docs/concierge.md).
+[docs/explanation/concierge.md](docs/explanation/concierge.md).
 
 ## Prerequisites
 
@@ -115,7 +116,7 @@ again focuses its tab. It needs `--acp-kit` and is on by default with it
   Rex session orch runs in. orch detects the terminal it runs in (Rex before
   Ghostty, since Rex terminals can carry Ghostty's variables); otherwise set
   `terminal: ghostty` (or `wezterm`, `kitty`, `rex`) in `~/.config/workingman/settings.yaml`.
-  See [docs/terminal-tabs.md](docs/terminal-tabs.md).
+  See [docs/explanation/terminal-tabs.md](docs/explanation/terminal-tabs.md).
 - `claude` (claude-code CLI) — the actual agent worker
 - `wsp` — multi-repo workspace manager. Repos must be registered (`wsp registry add ...`) before the planning step finishes. If you don't have wsp set up, run with `--workspace-manager=stub` instead.
 
@@ -128,7 +129,7 @@ agent serves both commit signing and `git push` over ssh remotes (wsp repos use
 `git@host:org/repo.git`), so the commit agent's push depends on it too. sandboxd
 must be (re)started with that `SSH_AUTH_SOCK` in its environment — a sandboxd
 restarted without it creates sandboxes whose agent is empty and pushes fail.
-See [docs/ssh-agent.md](docs/ssh-agent.md). 1Password's
+See [docs/explanation/ssh-agent.md](docs/explanation/ssh-agent.md). 1Password's
 own agent is not used: it needs a human to approve each signing operation, so
 unattended runs would hang.
 
@@ -232,7 +233,7 @@ sandboxd bound to it, and then runs the daemon and TUI in the foreground of
 the terminal you launched it from. ACP sandboxes are created from
 `ACP_IMAGE` (default `slimslenderslacks/claude-code-acp:0.90.0`, acp-kit's
 prebuilt image), which must be loaded into sbx first (`sbx template load`, see
-[docs/mcp-gateway.md](docs/mcp-gateway.md#loading-the-image)).
+[docs/explanation/mcp-gateway.md](docs/explanation/mcp-gateway.md#loading-the-image)).
 `Ctrl-C` stops orch and tears the private agent down. Watch the audit log in another shell:
 
 ```sh
@@ -264,7 +265,7 @@ A **git TLS preflight** follows it (`git ls-remote` of github.com from inside
 the sandbox): a rejected certificate fails the launch (`git TLS preflight
 FAILED`) with a hint to set `--extra-ca-certs` / `WORKINGMAN_EXTRA_CA_CERTS`,
 or that the configured CA is wrong or expired; `./check-ca.sh` proves a CA
-end to end (setup.md, "Custom CA").
+end to end ([docs/how-to/custom-ca.md](docs/how-to/custom-ca.md)).
 Every sbx call whose output is parsed as JSON (`sbx ls --json`, which finds
 the sandbox to reuse, and `sbx secret ls --json`) is retried: with many
 sessions starting at once (`max_parallel_tasks`), concurrent sbx calls contend
@@ -293,7 +294,7 @@ optional, per-laptop setting:
 
 | orch flag | Environment variable | Meaning |
 |---|---|---|
-| `--extra-ca-certs <pem>` | `WORKINGMAN_EXTRA_CA_CERTS` | PEM bundle of extra CAs every sandbox must trust. Validated at startup: orch exits if the file is unreadable or holds no PEM `CERTIFICATE` block (a DER file gets an `openssl x509 -inform DER` hint), and warns with subject and `notAfter` about an expired cert. Handed to every sandbox-creating path (`acp-wrapper --extra-ca-certs`, which re-validates it per launch; the terminal-tab and `:session` paths). On every launch, after `sbx create` and its policies or on a reused sandbox, it is installed into the sandbox's system trust store by an idempotent `sbx exec` (`/usr/local/share/ca-certificates/workingman-extra-ca.crt` + `update-ca-certificates`; [docs/sandbox-custom-ca.md](docs/sandbox-custom-ca.md) §4.3). A failed install fails the launch. Empty (the default) changes nothing. |
+| `--extra-ca-certs <pem>` | `WORKINGMAN_EXTRA_CA_CERTS` | PEM bundle of extra CAs every sandbox must trust. Validated at startup: orch exits if the file is unreadable or holds no PEM `CERTIFICATE` block (a DER file gets an `openssl x509 -inform DER` hint), and warns with subject and `notAfter` about an expired cert. Handed to every sandbox-creating path (`acp-wrapper --extra-ca-certs`, which re-validates it per launch; the terminal-tab and `:session` paths). On every launch, after `sbx create` and its policies or on a reused sandbox, it is installed into the sandbox's system trust store by an idempotent `sbx exec` (`/usr/local/share/ca-certificates/workingman-extra-ca.crt` + `update-ca-certificates`; [docs/explanation/sandbox-custom-ca.md](docs/explanation/sandbox-custom-ca.md) §4.3). A failed install fails the launch. Empty (the default) changes nothing. |
 
 The flag wins over the environment variable; orch writes the effective value
 to the audit log as `extra_ca_config` and to the state snapshot as
@@ -301,13 +302,13 @@ to the audit log as `extra_ca_config` and to the state snapshot as
 under launchd use `orch service install --root ~/orch -- --extra-ca-certs
 ~/.workingman/extra-ca.pem`. Which cert to export, and why the sample
 `corporate-ca.cer` does not work, is in
-[docs/sandbox-custom-ca.md](docs/sandbox-custom-ca.md).
+[docs/explanation/sandbox-custom-ca.md](docs/explanation/sandbox-custom-ca.md).
 
 ## MCP gateway (per-sandbox MCP servers)
 
 Sandboxes reach MCP servers through the host's
 [standalone-codemode](https://github.com/slimslenderslacks/standalone-codemode)
-gateway, not through sbx static MCPs. [docs/mcp-gateway.md](docs/mcp-gateway.md)
+gateway, not through sbx static MCPs. [docs/explanation/mcp-gateway.md](docs/explanation/mcp-gateway.md)
 covers the whole flow end to end, with an example task and troubleshooting.
 Point orch at it:
 
@@ -335,7 +336,7 @@ from a different checkout can pick a different kit. orch warns at startup
 `--acp-image`, and the persistent workingman agent's sandbox is recreated
 whenever it was built from a different kit or image, then checked for
 `okta-gateway` before the agent starts. See
-[docs/mcp-gateway.md](docs/mcp-gateway.md#the-workingman-agents-sandbox).
+[docs/explanation/mcp-gateway.md](docs/explanation/mcp-gateway.md#the-workingman-agents-sandbox).
 
 Each time a sandbox is created (or reused):
 
@@ -372,7 +373,7 @@ Each time a sandbox is created (or reused):
    `slimslenderslacks/claude-code-acp:0.90.0` (`start.sh`'s `ACP_IMAGE`
    default). A current acp-kit checkout as `--acp-kit` covers ACP sessions
    only. See
-   [docs/mcp-gateway.md](docs/mcp-gateway.md#loading-the-image) for how to
+   [docs/explanation/mcp-gateway.md](docs/explanation/mcp-gateway.md#loading-the-image) for how to
    load the image.
 3. **The network policy allows the gateway's port**: right after `sbx create`,
    after the task's own `policies:`, and before any `sbx exec`:
@@ -428,7 +429,7 @@ Audit events: `review_gateway_*` (gateway created, create error, stale
 deleted, deleted, delete error), `review_mcp_*` (session opened, error, lost,
 recreate, recreated, closed, tool error), and `review_fingerprint_error`
 (why a poll went unverified). See
-[docs/mcp-gateway.md](docs/mcp-gateway.md#the-daemons-own-gateway-pr-fingerprint-check)
+[docs/explanation/mcp-gateway.md](docs/explanation/mcp-gateway.md#the-daemons-own-gateway-pr-fingerprint-check)
 for the full table.
 
 ### By hand: `sbx-create.sh` / `sbx-rm.sh`
@@ -572,7 +573,7 @@ daemon ignores its own fsnotify events.
 - **Terminal tabs**: agents that run on the host rather than under ACP (the wolf
   with `--wolf-host`, every agent without `--acp-kit`) each get a terminal tab
   titled after their project. Enter on the session row in the TUI switches to
-  it. See [docs/terminal-tabs.md](docs/terminal-tabs.md).
+  it. See [docs/explanation/terminal-tabs.md](docs/explanation/terminal-tabs.md).
 - **ACP sessions** (`--acp-kit`): planning/task/commit/review/archive agents
   and, by default, the wolf run as ACP sessions. Press `a` in the TUI for the tab view
   (or enter on a session row); the wolf's tab is interactive — press enter to
@@ -591,7 +592,7 @@ daemon ignores its own fsnotify events.
 - **State snapshot** (`--state-file`, `orch status`): the daemon's in-memory
   state (live sessions, wolf in flight, failure counters, review polls)
   published as JSON for external readers. See
-  [docs/state-snapshot.md](docs/state-snapshot.md).
+  [docs/reference/state-snapshot.md](docs/reference/state-snapshot.md).
 - **Inbox** (`I` in the TUI, from any mode where you are not typing):
   requests and notifications from agents with the `post-office` MCP, with the
   `✉` badge in every mode. See
@@ -601,8 +602,8 @@ daemon ignores its own fsnotify events.
 
 Agents can send you **notifications** and **requests** (questions they need
 answered) through the `post-office` MCP server. Full guide, with an
-end-to-end smoke test: [docs/messaging.md](docs/messaging.md). Design:
-[docs/messaging-design.md](docs/messaging-design.md).
+end-to-end smoke test: [docs/how-to/messaging.md](docs/how-to/messaging.md). Design:
+[docs/explanation/messaging-design.md](docs/explanation/messaging-design.md).
 
 - **Enable it per task** with `static_mcps: [post-office]`. The planning
   agent adds it when a task may need to ask you something. No agent has it by
@@ -614,13 +615,13 @@ end-to-end smoke test: [docs/messaging.md](docs/messaging.md). Design:
   message to Slack, Signal or WhatsApp (topic `post-office`). Reply to it, or
   send `#<short id> <answer>`. The first answer wins, and every other place
   shows "✅ Answered via …". `orch slack setup` configures Slack, in your
-  DM-to-self by default ([docs/channels.md § Slack](docs/channels.md#slack)).
+  DM-to-self by default ([docs/how-to/channels.md § Slack](docs/how-to/channels.md#slack)).
 - **Step-Up** (`--step-up-agent`, on by default when `--acp-kit` is set and
   post-office is running) handles other agents' requests for more sandbox
   access, such as a network route. Each allow asks you to **approve** one
   exact `CHANGE:` line. The daemon then applies the change and records it in
   the task's `policies:`. Limits, the deny list and the kill switch are in
-  [docs/messaging.md § Step-Up](docs/messaging.md#step-up), and the agent is
+  [docs/how-to/messaging.md § Step-Up](docs/how-to/messaging.md#step-up), and the agent is
   described in [agents.md §9](agents.md#9-step-up-agent).
 
 ## Channels / WhatsApp
@@ -633,7 +634,7 @@ that wolf's conversation, and routes any other message to the always-on
 running tasks and the daemon state, and makes changes to projects and tasks on
 request. Details, configuration reference,
 security model, troubleshooting and a manual smoke-test checklist:
-[docs/channels.md](docs/channels.md).
+[docs/how-to/channels.md](docs/how-to/channels.md).
 
 ```sh
 orch whatsapp setup     # Cloud API: credentials, owner allowlist, webhook (prints what to paste into Meta)
@@ -696,8 +697,8 @@ WhatsApp does not: a running [signal-cli](https://github.com/AsamK/signal-cli)
 daemon (`signal-cli -a +15551234567 daemon --http 127.0.0.1:8080`) that is
 registered or linked to a Signal account. Step-by-step binding of the workingman
 agent and the wolf, the configuration reference, security notes,
-troubleshooting and a smoke-test checklist: [docs/signal.md](docs/signal.md)
-(shared concepts: [docs/channels.md](docs/channels.md)).
+troubleshooting and a smoke-test checklist: [docs/how-to/signal.md](docs/how-to/signal.md)
+(shared concepts: [docs/how-to/channels.md](docs/how-to/channels.md)).
 
 ```sh
 orch signal setup       # signal-cli URL, account, owner allowlist; writes the channel and the wolf/workingman routes
@@ -859,7 +860,7 @@ the tab's status line:
 | `m` | toggle mouse capture (see [Selecting and copying text](#selecting-and-copying-text)) |
 | `enter` (or `i`) | type a message to a conversational tab (the wolf) |
 | `esc` (or `a`) | back to the main view |
-| `I` | open the [inbox](docs/messaging.md#the-tui-inbox) (not while typing a message) |
+| `I` | open the [inbox](docs/how-to/messaging.md#the-tui-inbox) (not while typing a message) |
 | `q` | quit |
 
 `j`/`k` here are scroll keys, not tab switches — tabs move with `ctrl-j`/`ctrl-k`

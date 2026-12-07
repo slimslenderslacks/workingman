@@ -19,7 +19,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/session"
 )
 
-// Step-Up agent (docs/messaging-design.md §8).
+// Step-Up agent (docs/explanation/messaging-design.md §8).
 //
 // Step-Up is the always-on receiver of other agents' step-up requests ("I need
 // network access to proxy.golang.org"). It is a post-office recipient: it takes

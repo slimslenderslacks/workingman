@@ -64,7 +64,7 @@ Requirement → section map:
 ## Current behavior
 
 Everything in this section was checked against the code. Where `agents.md`,
-`design.md`, `state-machine.md` or `docs/state-snapshot.md` say something
+`docs/explanation/design.md`, `docs/explanation/state-machine.md` or `docs/reference/state-snapshot.md` say something
 different, the code wins and the difference is noted. References are
 `file:function` and are relative to the repo root.
 
@@ -341,7 +341,7 @@ A parallel design has to re-key all of them.
 
 ### 7. Where the docs differ from the code
 
-- `docs/state-snapshot.md` lists session keys as "the `project.yaml` path,
+- `docs/reference/state-snapshot.md` lists session keys as "the `project.yaml` path,
   plus `#wolf` / `#archive`". The code also uses `#planning`
   (`planningSessionKey`), and planning is tracked outside the main slot.
 - `agents.md`, task agent: "`dispatchNextTask` … has a task in `Ready()`" is
@@ -1233,7 +1233,7 @@ show "waiting on integration of X" ([Schema/state changes](#schemastate-changes)
 
 The task status enum does not change (`internal/task/task.go`). What changes
 is when edges fire, and that `success` now means "queued for integration".
-The diagram below is the task machine from `state-machine.md` §2. It keeps
+The diagram below is the task machine from `docs/explanation/state-machine.md` §2. It keeps
 every existing edge and adds the guard on `ready → running` and the two new
 `success` edges.
 
@@ -1275,7 +1275,7 @@ stateDiagram-v2
     end note
 ```
 
-Two notes on how this lines up with `state-machine.md`:
+Two notes on how this lines up with `docs/explanation/state-machine.md`:
 
 - **Project status is unchanged.** `working` still covers "tasks are being
   dispatched". The `working → working` "task dispatch loop" edge now stands
@@ -1355,7 +1355,7 @@ areas:              # coarse, named shared resources
 - **`areas:`** is a list of free-form kebab-case tags for shared hotspots
   that globs describe badly or that cut across repos. Examples: `go-deps`
   (`go.mod`/`go.sum`), `npm-deps`, `db-schema`, `ci`, `generated-docs`
-  (`docs/packages.md`), `changelog`, `release-version`. Two tasks with a tag
+  (`docs/reference/packages.md`), `changelog`, `release-version`. Two tasks with a tag
   in common conflict, whatever their globs say. Tags are compared as exact
   strings. There is no registry, and the planning prompt suggests a short
   standard list (H4) so that independent planning runs (intake, re-plan)
@@ -1585,7 +1585,7 @@ rewriting the task file therefore cannot clobber them for long.
 
 ```go
 // Integration is the commit agent's report of its latest attempt to land
-// this task on the shared branch (see docs/parallel-task-worktrees.md I4).
+// this task on the shared branch (see docs/explanation/parallel-task-worktrees.md I4).
 type Integration struct {
 	Result    string   `yaml:"result"`              // conflict | verify_failed | error | partial
 	Repo      string   `yaml:"repo,omitempty"`      // repo that failed
@@ -1693,7 +1693,7 @@ The other project-control files are unchanged in shape:
 
 `audit.Logger.Log` takes a free-form event name, so no change is needed in
 `internal/audit` itself. The events below are a naming contract, written down
-here and in `docs/state-snapshot.md`. All of them carry `path` (the
+here and in `docs/reference/state-snapshot.md`. All of them carry `path` (the
 `project.yaml`) and `task` (the task name), matching how `task_running` and
 `task_retry` identify a task today.
 
@@ -1759,7 +1759,7 @@ It is driven by `transitionProjectBlocked`/wolf calls, so it needs no change.
 An integration block reaches it through the ordinary block path, with the
 `blocked_reason` from I6.
 
-### D4. State snapshot (`internal/daemon/snapshot*.go`, `docs/state-snapshot.md`)
+### D4. State snapshot (`internal/daemon/snapshot*.go`, `docs/reference/state-snapshot.md`)
 
 Everything here is additive, so per the schema's own rule (`version` bumps
 only for breaking changes) **`version` stays `1`**. One existing value changes
@@ -2014,7 +2014,7 @@ follow:
    launch-time copy, so the wolf also needs a live answer. Today it does not
    read the state snapshot. From phase 3 (when D4 ships `live.integrating`
    and `live.commit_reserved`), the wolf sandbox gets the state directory
-   (`~/.workingman/state`) as a read-only mount, as `docs/state-snapshot.md`
+   (`~/.workingman/state`) as a read-only mount, as `docs/reference/state-snapshot.md`
    already describes for the workingman agent, and `wolf.tmpl` points it at
    those two fields. Until then, the live answer comes from the task files:
    a task at `success` on a project whose queue is moving, or the
@@ -2551,7 +2551,7 @@ shared tip between steps 1 and 3. That case blocks with `result: partial`.
 
 Every rebased commit is re-signed in the commit agent's sandbox through the
 forwarded ssh-agent (I2), and all sandboxes proxy to the one private agent
-that `start.sh` loads (docs/ssh-agent.md).
+that `start.sh` loads (docs/explanation/ssh-agent.md).
 
 - **Throughput:** the commit queue serializes integrations, so at most one
   integration signs at a time per project. Task agents that commit themselves
@@ -2934,7 +2934,7 @@ parallel runs can be watched.
     shared-branch check reads). `internal/runner/runner.go`: mount the state
     directory read-only into the wolf sandbox, and `wolf.tmpl`: switch the
     shared-branch check to those snapshot fields (X3).
-  - `docs/state-snapshot.md`: new fields and every session-key marker,
+  - `docs/reference/state-snapshot.md`: new fields and every session-key marker,
     including the missing `#planning` (§7).
   - `internal/tui` (`projects.go`, `project_detail.go`, `tui.go`): `TaskView`
     fields, the `success` glyph split, `Q:` count, row hints, opening a
@@ -2954,7 +2954,7 @@ differences:
 
 - **Session keys are unchanged.** `#task:<name>` and `#commit` arrive with
   the slot split in phase 4 (S2), so task, commit, project and review agents
-  still share the bare `project.yaml` path. `docs/state-snapshot.md` now lists
+  still share the bare `project.yaml` path. `docs/reference/state-snapshot.md` now lists
   every marker that exists (`#planning`, `#wolf`, `#archive`, and the
   daemon-owned `workingman-agent` / `sleepy-head` keys), names the two that
   are coming, and tells readers to match the path as a prefix.
@@ -3345,7 +3345,7 @@ and the hint audit. The code forced or suggested these differences:
   area tags of H4 through a fixed file map (`go-deps` is `go.mod`, `go.sum`,
   `go.work*`; `npm-deps` the package manifests and lock files; `ci`
   `.github/`, `.circleci/`, `.gitlab-ci.yml`, `Jenkinsfile`; `db-schema`
-  `*.sql` and `migrations/`; `generated-docs` `docs/packages.md`;
+  `*.sql` and `migrations/`; `generated-docs` `docs/reference/packages.md`;
   `changelog` `CHANGELOG*`; `release-version` `VERSION`, `version.txt`).
   Any other tag covers nothing in the audit. An exclusive task is not
   audited, since it declared nothing and ran alone. `touches_actual` is

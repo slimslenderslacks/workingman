@@ -65,7 +65,7 @@ const (
 	// sandbox in a new terminal tab (built like `:session`, not an ACP tab).
 	// Like sleepy-head it is a persistent, human-driven ACP session in a
 	// sandbox of its own, with no project and no task. Appended so the iota
-	// values of the existing kinds don't shift. See docs/concierge.md.
+	// values of the existing kinds don't shift. See docs/explanation/concierge.md.
 	ConciergeAgent
 )
 

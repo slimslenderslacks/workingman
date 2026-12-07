@@ -14,7 +14,7 @@ var updateGolden = flag.Bool("update", false, "rewrite the golden files under te
 
 // planningGoldenCases cover each branch of planning.tmpl. Their output at the
 // default limit is pinned by testdata/planning_*.golden, captured before the
-// parallelism hints were added (docs/parallel-task-worktrees.md H4: at limit
+// parallelism hints were added (docs/explanation/parallel-task-worktrees.md H4: at limit
 // 1 the planning prompt stays exactly as it was).
 var planningGoldenCases = []struct {
 	name string

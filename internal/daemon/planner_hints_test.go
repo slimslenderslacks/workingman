@@ -10,7 +10,7 @@ import (
 
 // The limit the planning prompt quotes is the project's, lowered to the
 // global cap, and 1 when tasks can't get worktrees of their own: at 1 the
-// prompt leaves the parallelism hints out (docs/parallel-task-worktrees.md
+// prompt leaves the parallelism hints out (docs/explanation/parallel-task-worktrees.md
 // H4).
 func TestPlannerParallelism(t *testing.T) {
 	git := &runner.Runner{Workspaces: workspace.NewGitStub(t.TempDir())}

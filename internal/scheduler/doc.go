@@ -17,7 +17,7 @@
 // The library keeps no history and fires at most one late tick after a sleep,
 // so [TicksBetween] lets the daemon count the ticks of a spec in a time window.
 // It uses them to report schedules missed while the host slept or the daemon
-// was down; see the missed-schedule part of the cron section of state-machine.md.
+// was down; see the missed-schedule part of the cron section of docs/explanation/state-machine.md.
 //
 // # Key types
 //
@@ -30,5 +30,5 @@
 // No internal imports. cmd/orch creates the Scheduler and passes it to
 // internal/daemon with daemon.WithScheduler. The daemon registers each
 // project's cron field under the project path, and its adaptive #review poll
-// under "<path>#review". See the cron section of state-machine.md.
+// under "<path>#review". See the cron section of docs/explanation/state-machine.md.
 package scheduler

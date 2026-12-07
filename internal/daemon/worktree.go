@@ -17,7 +17,7 @@ import (
 )
 
 // worktreesEnabled reports whether this daemon gives tasks their own git
-// worktrees (docs/parallel-task-worktrees.md W2–W6). It needs a workspace
+// worktrees (docs/explanation/parallel-task-worktrees.md W2–W6). It needs a workspace
 // manager whose workspaces are real git repos: wsp always, the stub only when
 // it was built with Git set. Without one every task runs in the shared tree,
 // as it did before worktrees existed.
@@ -29,7 +29,7 @@ func (d *Daemon) worktreesEnabled() bool {
 // quotes (prompts.Data.MaxParallelTasks): the project's max_parallel_tasks,
 // lowered to the daemon's global cap when one is set, and 1 without
 // git-backed workspaces, where schedule never runs two tasks at once. At 1
-// the prompt leaves the parallelism hints out (docs/parallel-task-worktrees.md
+// the prompt leaves the parallelism hints out (docs/explanation/parallel-task-worktrees.md
 // H4).
 func (d *Daemon) plannerParallelism(p *project.Project) int {
 	limit := p.MaxParallel()
@@ -460,7 +460,7 @@ func (d *Daemon) projectPathOf(t *task.Task) string {
 	return filepath.Join(filepath.Dir(filepath.Dir(t.Path)), project.FileName)
 }
 
-// gitPreflight is the startup check of docs/parallel-task-worktrees.md R8:
+// gitPreflight is the startup check of docs/explanation/parallel-task-worktrees.md R8:
 // with per-task worktrees enabled, the host's git must exist and be at least
 // worktree.MinGitVersion, or Run refuses to start. Falling back to the shared
 // tree instead would strand any task an earlier daemon already gave a

@@ -99,7 +99,7 @@ func (d *Daemon) afterTaskSession(projectPath, taskPath string, p *project.Proje
 // slot its failed run just freed), or — if the retry budget is exhausted —
 // leaves the task as failed and blocks the project. Either way a worktree task keeps its worktree
 // and branch exactly as the failed attempt left them, dirty or not
-// (docs/parallel-task-worktrees.md W6): the retry runs in the same worktree,
+// (docs/explanation/parallel-task-worktrees.md W6): the retry runs in the same worktree,
 // and a blocked task's worktree is there for the wolf to inspect. The task file is written by the daemon, but
 // task-file events are observation-only (handleTask), so no fsnotify loop is
 // created. The relaunch moves the task straight on to running again.
@@ -203,7 +203,7 @@ func (d *Daemon) retainSandbox(taskPath string, t *task.Task) {
 // done if every task is committed.
 //
 // For a worktree task (il set) any other outcome is routed on the commit
-// agent's integration report (docs/parallel-task-worktrees.md I4,
+// agent's integration report (docs/explanation/parallel-task-worktrees.md I4,
 // routeIntegrationFailure): a conflict or failed build check re-runs the task,
 // a transient failure relaunches the commit agent, a partial publish or a
 // broken invariant blocks. For a legacy or push task any other terminal state
@@ -285,7 +285,7 @@ func (d *Daemon) afterCommitSession(projectPath, taskPath string, p *project.Pro
 }
 
 // finishCommittedTask is the one place that tells a worktree task from a
-// legacy one at `committed` (docs/parallel-task-worktrees.md D7), keyed on
+// legacy one at `committed` (docs/explanation/parallel-task-worktrees.md D7), keyed on
 // "does this task have a task_branch?". A legacy task — every task today, and
 // any task an older daemon started — was committed straight onto the shared
 // tree by the commit agent, so there is nothing to verify or clean up. It

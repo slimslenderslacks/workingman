@@ -40,7 +40,7 @@
 // messages to other agents. A badge ("✉ 2 ?" while operator requests wait)
 // leads the footer and ends the ACP header and modal hints, and a new
 // operator request rings the terminal bell ($WORKINGMAN_TUI_BELL=0 turns it
-// off). See docs/messaging-design.md §7; for users, docs/messaging.md.
+// off). See docs/explanation/messaging-design.md §7; for users, docs/how-to/messaging.md.
 //
 // The mouse is not captured by default, so the terminal's native click-drag
 // selection can highlight and copy any text. "m" toggles mouse capture (click
@@ -148,7 +148,7 @@
 // internal/acpclient and internal/sbx for ACP sessions, internal/postoffice
 // for the inbox, internal/terminal
 // for tab focus. Used only by
-// cmd/orch. See docs/terminal-tabs.md and docs/state-snapshot.md;
-// docs/tui-survey.md is the original design survey and is now partly out of
+// cmd/orch. See docs/explanation/terminal-tabs.md and docs/reference/state-snapshot.md;
+// docs/research/tui-survey.md is the original design survey and is now partly out of
 // date.
 package tui

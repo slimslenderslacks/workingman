@@ -116,7 +116,7 @@ func (d *Daemon) reconcileSessions() {
 		sess := newReconciledSession(rec.ID, store, nil)
 		onEnd := func(error) { d.revisitProject(projectPath) }
 		// Every agent but the project and review agents lives in a slot of its
-		// own (docs/parallel-task-worktrees.md S2, X7): each task agent in
+		// own (docs/explanation/parallel-task-worktrees.md S2, X7): each task agent in
 		// #task:<name>, the commit agent in #commit, and the planner, the wolf
 		// and the archive agent in theirs. Adopting one under the bare project
 		// path would both occupy that slot and let a second one launch beside
@@ -403,7 +403,7 @@ func (s *reconciledSession) Close() error { return nil }
 
 // resumeOrphanedOutcomes replays, once per project at startup, what the
 // session-end callbacks of sessions that ended while no daemon was watching
-// would have done (docs/parallel-task-worktrees.md X7 part 3). It runs after
+// would have done (docs/explanation/parallel-task-worktrees.md X7 part 3). It runs after
 // releaseOrphanedTasks and only touches tasks no adopted session is working:
 //
 //   - success with no succeeded_at and a task branch: stamped from the task

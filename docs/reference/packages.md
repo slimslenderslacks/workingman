@@ -6,7 +6,7 @@ Generated from the package comments (doc.go) of every package under
 `internal/` and from `go list -json ./...`. Do not edit by hand: change
 the package's doc.go and run `task docs` (or `go run ./internal/tools/pkgdoc`).
 `task docs:check` fails if this file is out of date. The conventions are in
-[package-docs.md](package-docs.md).
+[package-docs.md](../explanation/package-docs.md).
 
 Roles: **daemon** — the orch daemon process; **tui** — the TUI; **shared** —
 used by both; **wrapper** — the acp-wrapper host. **TODO** means the package has

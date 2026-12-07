@@ -52,7 +52,7 @@ func (d *Daemon) OpenWorkspaceDirTab(ctx context.Context, projectPath string) (s
 
 // OpenTaskWorktreeDirTab opens a host shell in a new terminal tab whose working
 // directory is the task's own worktree (its `worktree:` field,
-// docs/parallel-task-worktrees.md D5). Backs `:workspace` when the TUI's Tasks
+// docs/explanation/parallel-task-worktrees.md D5). Backs `:workspace` when the TUI's Tasks
 // pane has a task with a worktree selected. It fails, without opening a tab,
 // when the task has no worktree or the directory is gone.
 func (d *Daemon) OpenTaskWorktreeDirTab(ctx context.Context, projectPath, taskPath string) (string, error) {
@@ -115,7 +115,7 @@ func (d *Daemon) openDirTabNamed(ctx context.Context, kind, orchDir, dir, suffix
 // stream name, so closing the tab and re-running the command resumes the same
 // conversation. The tab first prints sharedSessionBanner: with per-task
 // worktrees, edits left in the shared tree block integration
-// (docs/parallel-task-worktrees.md X3).
+// (docs/explanation/parallel-task-worktrees.md X3).
 // It returns the session name the TUI can focus the tab by. Backs the TUI's
 // `:session` command. If the work stream's session tab is already open it is
 // focused instead, and a *terminal.AlreadyOpenError is returned with the name.
@@ -144,7 +144,7 @@ func (d *Daemon) OpenInteractiveSession(ctx context.Context, projectPath string)
 // OpenTaskSession is `:session` for a task that has its own worktree (its
 // `worktree:` field), opened from the TUI's Tasks pane: the interactive claude
 // session runs in that worktree, the useful place to poke at a failed or
-// blocked task (docs/parallel-task-worktrees.md X3). It gets a sandbox, tab
+// blocked task (docs/explanation/parallel-task-worktrees.md X3). It gets a sandbox, tab
 // and conversation of its own (`session-<work-stream>-<task>`), mounted the
 // way the task agent's is (W5): the worktree first (the cwd), every repo's
 // git common dir, and the orch control dir. The shared tree is not mounted,
@@ -259,7 +259,7 @@ func (d *Daemon) launchSession(ctx context.Context, workStream, suffix string, w
 }
 
 // sharedSessionBanner is what a `:session` tab on the shared workspace prints
-// before claude starts (docs/parallel-task-worktrees.md X3, R4, R8). With
+// before claude starts (docs/explanation/parallel-task-worktrees.md X3, R4, R8). With
 // per-task worktrees, the shared tree belongs to the commit queue: uncommitted
 // edits left in it block the next integration, and a commit on the shared
 // branch while one is running races it. Without worktrees there is no queue
@@ -333,7 +333,7 @@ func sessionUUID(workStream string) string {
 
 // conciergeSandboxPrefix starts the name of every sandbox, and tab, the
 // concierge opens, so they can never collide with a `:session`, task or
-// agent sandbox (docs/concierge.md §6.4).
+// agent sandbox (docs/explanation/concierge.md §6.4).
 const conciergeSandboxPrefix = "ix-"
 
 var (

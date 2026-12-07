@@ -15,10 +15,10 @@ for.
 > --static-mcp` is accepted only for compatibility. It is ignored, with a
 > warning.
 
-Code: [`internal/mcpgateway`](../internal/mcpgateway/doc.go) (the
+Code: [`internal/mcpgateway`](../../internal/mcpgateway/doc.go) (the
 `/gateways` client, the per-sandbox lifecycle and the state store),
-[`internal/acpwrapper`](../internal/acpwrapper/doc.go) (ACP sessions) and
-[`internal/runner`](../internal/runner/doc.go) (terminal-tab and `:session`
+[`internal/acpwrapper`](../../internal/acpwrapper/doc.go) (ACP sessions) and
+[`internal/runner`](../../internal/runner/doc.go) (terminal-tab and `:session`
 sandboxes).
 
 ## Who holds what
@@ -532,7 +532,7 @@ The `#review` poll moves along `2m → 4m → 8m → 16m → 32m → 1h`:
 
 The snapshot's `review_poll` shows the step (`backoff_index`), whether a
 baseline exists (`has_baseline`) and where it came from (`baseline_source`).
-See [state-snapshot.md](state-snapshot.md).
+See [state-snapshot.md](../reference/state-snapshot.md).
 
 ### Log and audit events
 

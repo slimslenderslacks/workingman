@@ -49,9 +49,9 @@ const (
 // heard from in a day (a wolf agent starting overnight, say) will hit this.
 // This client does not send templates; it reports the condition as a typed
 // error so the caller can fall back to a template, to another route, or ask
-// the user to message the number first to reopen the window. hermes-agent has
-// the same limitation (website/docs/user-guide/messaging/whatsapp-cloud.md,
-// "24-hour conversation window").
+// the user to message the number first to reopen the window (see the
+// Troubleshooting section of docs/how-to/channels.md). hermes-agent has the
+// same limitation ("24-hour conversation window").
 var ErrOutsideServiceWindow = errors.New("whatsapp: outside the 24-hour customer-service window; a template message or a new inbound message is required")
 
 // ErrEmptyMessage is returned for text with nothing in it.

@@ -326,7 +326,7 @@ renames each to `.processed`.
   `<sessions-root>/../state/snapshot.json` = `~/.workingman/state/snapshot.json`
   (`DefaultStateFile`, `snapshot_live.go:87-93`). It must lie outside every root.
 - Indented JSON, schema `version: 1` (`snapshot.go:24`); field reference in
-  `docs/state-snapshot.md:78-207`. Every string passes through
+  `docs/reference/state-snapshot.md:78-207`. Every string passes through
   `audit.Redact` before writing (`snapshot.go:737`, `snapshot_live.go:324`).
 
 ### 6.2 Shape (`internal/daemon/snapshot.go:57-332`)
@@ -356,7 +356,7 @@ renames each to `.processed`.
 - `sessions[]`: `key`, `kind`, `work_stream`, `project_path`, `task`,
   `worktree`, `started_at`, `interactive`, `source`, `sandbox_name`,
   `tab_name`, `acp{session_id, session_dir, socket_path, status}`. Session-key
-  conventions: `docs/state-snapshot.md:183-201`.
+  conventions: `docs/reference/state-snapshot.md:183-201`.
 - `audit_events[]`: `{time, event, fields{}}`.
 
 ### 6.3 When it is written
@@ -595,7 +595,7 @@ agent lands on the project branch (`commits:` in the task file).
    `runner.go:1054-1150`); this is the sandbox's own interactive claude, not
    ACP, and nothing removes these sandboxes. `:orch` / `:workspace` open a host
    `bash`. Tabs are driven by `terminal.TabLauncher` (Ghostty, WezTerm, kitty;
-   `docs/terminal-tabs.md`) and tracked in `~/.workingman/tabs/`. Enter on a
+   `docs/explanation/terminal-tabs.md`) and tracked in `~/.workingman/tabs/`. Enter on a
    non-ACP row focuses its tab (`tui/tab_attach.go:47-61`).
 4. **Manual.** `sbx-create.sh` / `sbx-rm.sh`; `sbx exec -it <sandbox> bash`
    gives a shell next to an ACP agent but does not join the conversation.
@@ -644,7 +644,7 @@ agent lands on the project branch (`commits:` in the task file).
   may call it; `mcp-add` cannot grant it (`mcpserver/identity.go:26-48`).
 - Humans answer in the TUI inbox (`I`) or a channel; the daemon's dispatcher
   fans operator messages out to channels (`postoffice/dispatch.go`).
-- Channels (`docs/channels.md`): WhatsApp (Cloud webhook or local Baileys
+- Channels (`docs/how-to/channels.md`): WhatsApp (Cloud webhook or local Baileys
   bridge), Signal (signal-cli), Slack (via the gateway's Slack MCP). Config in
   `~/.workingman/channels.yaml`, secrets in `secrets.yaml` (0600); all
   default-deny via `allow_from`. The router sends inbound text to the wolf, a
@@ -753,7 +753,7 @@ in `session.json`, removal of dead session dirs.
   - **worktrees/integration:** `worktree_created`/`_reused`/`_removed`/`_stale_moved`/`_skipped_legacy`,
     `integration_started`/`_succeeded`/`_conflicted`/`_partial`/`_retry`,
     `integration_verify_check_{passed,failed,skipped}`, `integration_verify_failed`,
-    `touches_exceeded`. Contract: `docs/state-snapshot.md` and `docs/parallel-task-worktrees.md` §D3.
+    `touches_exceeded`. Contract: `docs/reference/state-snapshot.md` and `docs/explanation/parallel-task-worktrees.md` §D3.
   - **sessions:** `session_started`, `acp_session_started` (`internal/runner`),
     `session_ended`, `session_detached`, `session_stopped`, `session_skip_duplicate`,
     `session_reaped`, `session_reconciled`, `wolf_dispatch`, `archive_dispatch`,
@@ -851,7 +851,7 @@ cite them; they are not recommendations.
 5. **The TUI is not a passive viewer.** It sends every ACP session's opening
    prompt (`acpwatch.go:494-503`). Without a TUI watching (`--headless`),
    planning/task/commit/wolf sessions launch but sit idle
-   (`agents.md:575-579`, `docs/channels.md:124-130`); only the workingman and
+   (`agents.md:575-579`, `docs/how-to/channels.md:124-130`); only the workingman and
    step-up agents are primed by the daemon. Any GUI that replaces the TUI must
    take over this job, or the daemon must.
 6. **Live sessions are reachable as unix sockets** speaking ACP JSON-RPC, with
@@ -872,7 +872,7 @@ cite them; they are not recommendations.
 
 ## 18. Where the docs and the code disagree
 
-- `design.md` is the original spec: it lists statuses `done|ready|working|blocked`
+- `docs/explanation/design.md` is the original spec: it lists statuses `done|ready|working|blocked`
   (code: `ready|working|blocked|idle|stopped|merged`, `done` is a legacy alias);
   says the daemon reacts to task-file changes (it only logs them; reactions come
   from session ends); says "dispatch one task" (up to `max_parallel_tasks` now);
@@ -881,9 +881,9 @@ cite them; they are not recommendations.
   is autonomous, normally seeded by `project.md`).
 - `agents.md` §7 still describes `status: reviewing`, `no_review` and `done`
   (`agents.md:704-710, 756-765`); none exist in code.
-- `state-machine.md` refers to `dispatchReadyTask` (`:776`) and "dispatch the first
+- `docs/explanation/state-machine.md` refers to `dispatchReadyTask` (`:776`) and "dispatch the first
   ready task" (`:294-299`); both are now `schedule`/`schedulePass` with a commit queue.
-- `docs/channels.md:129-130` suggests running `orch tui` to prime a headless wolf;
+- `docs/how-to/channels.md:129-130` suggests running `orch tui` to prime a headless wolf;
   standalone `orch tui` passes no sessions root and so has no ACP watcher
   (`cmd/orch/main.go:532`, `tui/tui.go:2957`). Only the integrated TUI primes sessions.
 - Stale comments: `agent/agent.go:43` says the workingman agent mounts orch state

@@ -21,7 +21,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/worktree"
 )
 
-// The tests in this file cover phase 4 of docs/parallel-task-worktrees.md:
+// The tests in this file cover phase 4 of docs/explanation/parallel-task-worktrees.md:
 // the slot split (S2), the limits (S3), the scheduling pass (S4) and the
 // commit queue (S5). Unless a test needs agents that do real work, it drives
 // the daemon directly (no Run) over a git-backed stub workspace, with a

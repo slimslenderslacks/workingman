@@ -41,7 +41,7 @@
 // gateway like it owns the sandbox; the terminal-tab and `:session` paths
 // mint it here and pass MCP_URL to `sbx exec -e`. Either way the gateway is
 // POSTed before `sbx create` and the network policy is applied before the
-// first `sbx exec`; see docs/mcp-gateway.md.
+// first `sbx exec`; see docs/explanation/mcp-gateway.md.
 //
 // [Runner.LaunchInteractive] opens the TUI's ad-hoc `:orch`/`:workspace` (host
 // shell) and `:session` (claude in a per-work-stream sandbox) tabs. It sets up git
@@ -81,5 +81,5 @@
 // Used by internal/daemon, which calls Start, UsesACP, StartFailure,
 // SessionLogPath, ResolveSessionsRoot and ACPSandboxNameFor, and routes the
 // TUI's `:session`/`:orch`/`:workspace` requests to LaunchInteractive. cmd/orch builds the
-// Runner and hands it to the daemon. See agents.md and docs/terminal-tabs.md.
+// Runner and hands it to the daemon. See agents.md and docs/explanation/terminal-tabs.md.
 package runner

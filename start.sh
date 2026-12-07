@@ -96,7 +96,7 @@ start_private_agent() {
   # (pipefail makes a failed op-read fail the pipeline.)
   if ! "$ORCH_OP_READ" "$ORCH_SSH_KEY_REF" | SSH_AUTH_SOCK="$sock" ssh-add - >/dev/null 2>&1; then
     echo "start: error: failed to read the key from 1Password ($ORCH_SSH_KEY_REF) and load it into the private agent." >&2
-    echo "start: op-read needs a 1Password service account token (OP_SERVICE_ACCOUNT_TOKEN, or the keychain item workingman:service_account / jim.clark) for a service account that can read that vault; see docs/ssh-agent.md." >&2
+    echo "start: op-read needs a 1Password service account token (OP_SERVICE_ACCOUNT_TOKEN, or the keychain item workingman:service_account / jim.clark) for a service account that can read that vault; see docs/explanation/ssh-agent.md." >&2
     exit 1
   fi
   if ! SSH_AUTH_SOCK="$sock" ssh-add -l >/dev/null 2>&1; then
@@ -162,7 +162,7 @@ fi
 # mcp-gateway MCP server. orch warns about a stale or image-mismatched kit at
 # startup (acp_kit_warning in the audit log), and the workingman agent's
 # persistent sandbox is recreated whenever it was built from a different kit
-# or image than the current one (see docs/mcp-gateway.md).
+# or image than the current one (see docs/explanation/mcp-gateway.md).
 if [ -f "$HERE/../acp-kit/spec.yaml" ]; then
   export ACP_KIT="${ACP_KIT:-$(cd "$HERE/../acp-kit" && pwd)}"
 else
@@ -194,7 +194,7 @@ fi
 # claude-acp-client already does for ACP sessions). Keep this default in step with acp-kit's IMAGE_VERSION.
 # sbx creates with `--pull missing`, so only a NEW tag gets a new image; an
 # already-loaded tag is reused as-is. Existing sandboxes are not rebuilt when
-# this changes (see docs/mcp-gateway.md). Set ACP_IMAGE="" to fall back to the
+# this changes (see docs/explanation/mcp-gateway.md). Set ACP_IMAGE="" to fall back to the
 # stock template (and pay the ~31s per-create install again).
 export ACP_IMAGE="${ACP_IMAGE-slimslenderslacks/claude-code-acp:0.90.0}"
 
@@ -239,7 +239,7 @@ if [ "$CHECK_AGENT" != 1 ] && [ -n "$WORKINGMAN_MCP_GATEWAY_URL" ]; then
 fi
 
 # orch reads WORKINGMAN_EXTRA_CA_CERTS (the per-laptop VPN root, see
-# docs/sandbox-custom-ca.md) itself, so it needs no flag here; just echo it.
+# docs/explanation/sandbox-custom-ca.md) itself, so it needs no flag here; just echo it.
 # Say which kit, image and gateway this run uses: the usual answer to "why does
 # a sandbox have mcp-gateway instead of okta-gateway" is one of these three.
 echo "start: acp-kit=$ACP_KIT acp-image=${ACP_IMAGE:-<stock claude template>} mcp-gateway-url=${WORKINGMAN_MCP_GATEWAY_URL:-<none: sandboxes keep mcp-gateway>} mcp-gateway-servers=${WORKINGMAN_MCP_GATEWAY_SERVERS:-<none>} workingman-agent-mcp-dynamic=$WORKINGMAN_AGENT_MCP_DYNAMIC extra-ca-certs=${WORKINGMAN_EXTRA_CA_CERTS:-<none>}" >&2

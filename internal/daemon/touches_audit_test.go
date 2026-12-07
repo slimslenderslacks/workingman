@@ -11,7 +11,7 @@ import (
 )
 
 // The tests in this file cover the hint audit after an integration
-// (docs/parallel-task-worktrees.md H3): changed paths outside a task's
+// (docs/explanation/parallel-task-worktrees.md H3): changed paths outside a task's
 // touches and areas are logged as touches_exceeded and recorded in its
 // touches_actual, and nothing blocks on it.
 

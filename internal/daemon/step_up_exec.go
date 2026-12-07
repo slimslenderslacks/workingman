@@ -30,7 +30,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/task"
 )
 
-// Step-Up executor (docs/messaging-design.md §8.3-§8.4).
+// Step-Up executor (docs/explanation/messaging-design.md §8.3-§8.4).
 //
 // The Step-Up agent asks the daemon for a change by writing
 // requests/<op-id>.yaml in its request directory. The executor takes one

@@ -153,7 +153,7 @@ the daemon's own messages **to** the owner. `orch signal setup` writes both.
      only needed for messages it starts itself.
    - Change the topics with `--route-topics wolf,workingman,"*"` or skip routes
      with `--no-routes`. A `*` route also receives topic-less notifications; see
-     [Routes and topics](channels.md#routes-and-topics).
+     [Routes and topics](../reference/channels-config.md#routes-and-topics).
 
 6. **Verify.**
 
@@ -243,7 +243,7 @@ routes:
 | `routes[]` | `{topic, channel, chat}`; `chat` is an E.164 number, a UUID, or `group:<groupId>` |
 
 The `notify:` and `router:` blocks are shared with every channel; see the
-[configuration reference](channels.md#configuration-reference).
+[configuration reference](../reference/channels-config.md#configuration-reference).
 
 Group ids are the base64 ids signal-cli reports (`signal-cli -a <number>
 listGroups`). Setup takes them with `--groups --group-allow-from <id>[,<id>…]`.
@@ -271,7 +271,7 @@ echo back and are not treated as the owner typing.
   quoted message's timestamp. The channel returns that timestamp as the id of
   everything it sends, so a swipe-reply to a `🐺 wolf is running…` message maps
   straight back through the conversation index to that wolf (rule 3 of
-  [Routing rules](channels.md#routing-rules)). The channel in turn quotes the
+  [Routing rules](../reference/channels-config.md#routing-rules)). The channel in turn quotes the
   message it answers in direct chats (not in groups).
 - **Topics** are shown as a `[topic] ` prefix, as on WhatsApp.
 - **Formatting.** Markdown (`**bold**`, `*italic*`, `` `code` ``, `~~strike~~`,
@@ -312,7 +312,7 @@ echo back and are not treated as the owner typing.
   (`+15557654321` becomes `***4321`; groups keep their `group:` prefix). Every
   reply the router sends still passes through `audit.Redact`.
 - The read-only agent sandboxes, permission-by-chat, and secrets handling of
-  [channels.md](channels.md#security-model) apply unchanged.
+  [channels.md](../explanation/channels.md#security-model) apply unchanged.
 
 ## Troubleshooting
 

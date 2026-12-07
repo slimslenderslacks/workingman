@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # check-ca.sh — prove that sandboxes on this laptop work with the extra CA
-# (the TLS-inspecting VPN's root, docs/sandbox-custom-ca.md).
+# (the TLS-inspecting VPN's root, docs/explanation/sandbox-custom-ca.md).
 #
 # On a VPN that re-signs github.com and api.anthropic.com with a corporate CA,
 # git and the agent fail inside sbx sandboxes until that CA is installed into
@@ -95,10 +95,10 @@ for f in "$CERT_DIR"/*.pem; do
     VALID=$((VALID + 1))
   else
     EXPIRED=$((EXPIRED + 1))
-    log "    !!!!! EXPIRED — clients will not trust it (see docs/sandbox-custom-ca.md §1.3) !!!!!"
+    log "    !!!!! EXPIRED — clients will not trust it (see docs/explanation/sandbox-custom-ca.md §1.3) !!!!!"
   fi
 done
-[ "$VALID" -gt 0 ] || log "!!!!! every certificate in $PEM has EXPIRED; expect the WITH-CA probes to fail. Re-export the current root (setup.md, Custom CA) !!!!!"
+[ "$VALID" -gt 0 ] || log "!!!!! every certificate in $PEM has EXPIRED; expect the WITH-CA probes to fail. Re-export the current root (docs/how-to/custom-ca.md) !!!!!"
 
 # The daemon sends only the CERTIFICATE blocks; so do we.
 CA_B64=$(sed -n '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/p' "$PEM" | base64 | tr -d '\n')
@@ -204,7 +204,7 @@ log ""
 if [ "$NEEDED" = 0 ]; then
   log "note: every probe passed WITHOUT the CA — this network does not need an extra CA right now (off the VPN?)."
 fi
-[ "$WITH_OK" = 1 ] || fail "some probes fail WITH the extra CA: it is the wrong root or expired (see the details above and setup.md, Custom CA)"
+[ "$WITH_OK" = 1 ] || fail "some probes fail WITH the extra CA: it is the wrong root or expired (see the details above and docs/how-to/custom-ca.md)"
 [ "$VALID" -gt 0 ] || fail "every certificate in $PEM has expired"
 if [ "$NEEDED" = 1 ]; then
   log "OK — the probes fail without the CA and pass with it: sandboxes on this laptop work with $PEM."

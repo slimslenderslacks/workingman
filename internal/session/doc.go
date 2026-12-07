@@ -44,5 +44,5 @@
 // (ACP watcher reconnects), internal/daemon (startup reconciliation and the
 // state snapshot's sessions list), internal/runner (start failures),
 // internal/acpchat (attaching to a running agent) and cmd/orch (default
-// sessions root). See docs/state-snapshot.md.
+// sessions root). See docs/reference/state-snapshot.md.
 package session

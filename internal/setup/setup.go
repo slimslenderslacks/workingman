@@ -48,7 +48,7 @@ type Context struct {
 	Repos            []string `yaml:"repos,omitempty"`
 
 	// Touches/Areas are a task's declared parallelism hints
-	// (docs/parallel-task-worktrees.md H1). Touches is a pointer, as on
+	// (docs/explanation/parallel-task-worktrees.md H1). Touches is a pointer, as on
 	// task.Task, so an explicit `touches: []` is written rather than dropped.
 	Touches *[]string `yaml:"touches,omitempty"`
 	Areas   []string  `yaml:"areas,omitempty"`

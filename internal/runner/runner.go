@@ -45,7 +45,7 @@ type Plan struct {
 	Repos      []workspace.Repo
 
 	// TaskWorktree is the task's worktree root
-	// (<shared>/.worktrees/<task>, docs/parallel-task-worktrees.md W2), set by
+	// (<shared>/.worktrees/<task>, docs/explanation/parallel-task-worktrees.md W2), set by
 	// the daemon for a task that has one. For a TaskAgent it is the working
 	// directory: the shared workspace is still provisioned (the daemon cut the
 	// worktree from it), but the agent runs in, and mounts, only its own
@@ -69,7 +69,7 @@ type Plan struct {
 	Resumed bool
 	// Integration is the task's latest integration report (the task file's
 	// integration:), set for a TaskAgent re-run after an integration conflict
-	// or a failed build check (docs/parallel-task-worktrees.md I4). Only the
+	// or a failed build check (docs/explanation/parallel-task-worktrees.md I4). Only the
 	// task prompt reads it.
 	Integration *task.Integration
 	// Verify is the project's pre-integration build check command (R1) and
@@ -84,7 +84,7 @@ type Plan struct {
 	// which owns the git calls. Ignored for every other Kind.
 	WorktreeMounts []string
 	// Touches and Areas are the task's declared parallelism hints (the task
-	// file's touches:/areas:, docs/parallel-task-worktrees.md H1). Only the
+	// file's touches:/areas:, docs/explanation/parallel-task-worktrees.md H1). Only the
 	// task prompt and its .orch/context.yaml read them.
 	Touches *[]string
 	Areas   []string
@@ -216,7 +216,7 @@ type Plan struct {
 	// snapshot dir, the audit-log dir and the ACP sessions root. See
 	// workingmanWorkspaces. For the wolf, they follow its control dir and
 	// source worktree: the daemon's state dir, so it can read the live
-	// snapshot (docs/parallel-task-worktrees.md X3). Ignored for every other
+	// snapshot (docs/explanation/parallel-task-worktrees.md X3). Ignored for every other
 	// Kind.
 	ReadOnlyMounts []string
 
@@ -611,7 +611,7 @@ type Runner struct {
 
 	// ExtraCACerts, when set, is the absolute path of a PEM bundle of extra
 	// CAs (a TLS-inspecting VPN's root) that every sandbox must trust — see
-	// docs/sandbox-custom-ca.md. orch validates it at startup (sbx.LoadExtraCA).
+	// docs/explanation/sandbox-custom-ca.md. orch validates it at startup (sbx.LoadExtraCA).
 	// It is passed as `acp-wrapper --extra-ca-certs`, in SandboxSpec to the
 	// terminal-tab creator, and read by the `:session` path. Empty (the
 	// default) leaves every argv byte-identical to before.
@@ -692,7 +692,7 @@ func (r *Runner) signingPreflightRun() gitsign.RunFunc {
 
 // ConciergeSandbox is the sbx sandbox name — and ConciergeSession the ACP
 // session id — of the sandbox-concierge agent. There is at most one,
-// independent of any project path. See docs/concierge.md.
+// independent of any project path. See docs/explanation/concierge.md.
 const (
 	ConciergeSandbox = "sandbox-concierge"
 	ConciergeSession = "sandbox-concierge"
@@ -1068,7 +1068,7 @@ type InteractiveSpec struct {
 	ExitNotice string
 	// Banner, when set, is printed in the tab before the command starts:
 	// the warnings a human working in the session needs
-	// (docs/parallel-task-worktrees.md X3). Empty runs the command as is.
+	// (docs/explanation/parallel-task-worktrees.md X3). Empty runs the command as is.
 	Banner string
 	// Harness names the harness (kit and image) the sandbox is created from.
 	// Empty is the default harness, i.e. today's `:session` kit and image.
@@ -1847,7 +1847,7 @@ func (p Plan) Pushes() bool {
 //     the project's control dir. Each task gets its OWN sandbox so its MCP
 //     gateway (static_mcps) and policies can differ from siblings.
 //   - Commit → "<work-stream>-<task-name>-commit", a sandbox of its own per
-//     task (docs/parallel-task-worktrees.md W5, R7). It used to reuse the task's
+//     task (docs/explanation/parallel-task-worktrees.md W5, R7). It used to reuse the task's
 //     sandbox, but a task agent now mounts only its worktree while the commit
 //     agent mounts the shared workspace, and a changed mount set would make
 //     acp-wrapper recreate the sandbox on every hand-off.
@@ -1994,7 +1994,7 @@ func (r *Runner) resolveWolfWorktree(ctx context.Context, p Plan) string {
 // [task worktree, Plan.WorktreeMounts..., orch dir]: its worktree first (cwd),
 // then each repo's git common dir, without which the worktree's `.git`
 // pointer dangles and its commits have nowhere to go, and the staged
-// .gomodcache (docs/parallel-task-worktrees.md W5). It never mounts the shared
+// .gomodcache (docs/explanation/parallel-task-worktrees.md W5). It never mounts the shared
 // working trees. The commit agent keeps [shared workspace, orch dir]: the
 // task worktrees sit under the shared workspace at .worktrees/<task>/.
 //

@@ -8,7 +8,7 @@ import (
 )
 
 // Overlap reports whether a and b may not run at the same time, going by their
-// independence hints (docs/parallel-task-worktrees.md H2). They overlap when
+// independence hints (docs/explanation/parallel-task-worktrees.md H2). They overlap when
 // either is exclusive (declares neither touches nor areas), when they share an
 // areas tag, or when some glob in one's touches could match a path some glob
 // in the other's could. The glob check is conservative: a false positive only

@@ -2653,7 +2653,7 @@ func renderTaskRow(t TaskView, c taskColumns, state taskRowState, pending int, i
 }
 
 // taskRowHint is the dim note after a task row's status that says where the
-// task is in the integration pipeline (docs/parallel-task-worktrees.md D5):
+// task is in the integration pipeline (docs/explanation/parallel-task-worktrees.md D5):
 //
 //   - "integrating" for the task the commit agent is landing;
 //   - "queue #2" for a task waiting in the commit queue;

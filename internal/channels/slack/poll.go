@@ -10,7 +10,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/channels"
 )
 
-// poll is one inbound pass (docs/messaging-design.md §6.4): read_channel
+// poll is one inbound pass (docs/explanation/messaging-design.md §6.4): read_channel
 // from the oldest watched request (or the top-level cursor) for fresh
 // top-level messages and reply counts, then read_thread on each watched
 // request whose count rose. When read_channel cannot be parsed, every

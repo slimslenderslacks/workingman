@@ -38,7 +38,7 @@ const WildcardTopic = "*"
 //	  - {topic: "*",        channel: whatsapp, chat: "15551234567"}
 //	notify:
 //	  wolf_start_interval: 10m       # at most one wolf-start message per work stream per interval
-//	router:                          # inbound-message router (all optional; see docs/channels.md)
+//	router:                          # inbound-message router (all optional; see docs/reference/channels-config.md)
 //	  permission_timeout: 2m         # unanswered agent permission requests are rejected after this
 //	  turn_timeout: 5m               # one chat turn is cancelled after this
 //	  thinking_after: 10s            # "…thinking" ack once a turn runs this long

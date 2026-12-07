@@ -23,5 +23,5 @@
 // Uses [github.com/slimslenderslacks/work/internal/channels] for the config
 // model and validation, and
 // [github.com/slimslenderslacks/work/internal/channels/signal] to parse and
-// check the channel's options. Used by cmd/orch. See docs/signal.md.
+// check the channel's options. Used by cmd/orch. See docs/how-to/signal.md.
 package setup

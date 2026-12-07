@@ -17,7 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Before the archive agent launches (docs/parallel-task-worktrees.md W6, X6
+// Before the archive agent launches (docs/explanation/parallel-task-worktrees.md W6, X6
 // step 4), the daemon removes the worktrees of committed tasks and hands the
 // agent every task worktree still holding unintegrated work: in its
 // .orch/context.yaml and in its prompt.

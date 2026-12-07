@@ -273,7 +273,7 @@ type Task struct {
 
 	// Touches lists the globs (first segment the repo's workspace dir name)
 	// the task expects to create, edit or delete. Written by the planner or the
-	// wolf as a scheduling hint (docs/parallel-task-worktrees.md H1). A pointer
+	// wolf as a scheduling hint (docs/explanation/parallel-task-worktrees.md H1). A pointer
 	// so absent (nil: no hint, see Exclusive) stays distinct from an explicit
 	// `touches: []` ("touches nothing"), which a plain omitempty slice would
 	// drop on the next Save.
@@ -332,7 +332,7 @@ type Commit struct {
 }
 
 // Integration is the commit agent's report of its latest attempt to land
-// this task on the shared branch (see docs/parallel-task-worktrees.md I4).
+// this task on the shared branch (see docs/explanation/parallel-task-worktrees.md I4).
 // Result, Repo, Files, Onto, Output and Published are written by the commit
 // agent; Landed and Attempts by the daemon.
 type Integration struct {

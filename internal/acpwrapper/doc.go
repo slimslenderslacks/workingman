@@ -62,5 +62,5 @@
 // other end of agent.sock are
 // [github.com/slimslenderslacks/work/internal/acpclient] (the TUI watcher) and
 // [github.com/slimslenderslacks/work/internal/acpchat] (the daemon's router).
-// See docs/ssh-agent.md for the signing setup.
+// See docs/explanation/ssh-agent.md for the signing setup.
 package acpwrapper

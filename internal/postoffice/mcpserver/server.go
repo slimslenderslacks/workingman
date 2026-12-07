@@ -225,7 +225,7 @@ var receiverTools = map[string]bool{"next_message": true, "reply": true, "list_i
 // gateway keeps the tool list it gets then. Filtering there would hide
 // next_message from Step-Up for good; listing reveals nothing, and every
 // call is checked (receiver), so unidentified callers see everything. See
-// docs/messaging-design.md §4.5.
+// docs/explanation/messaging-design.md §4.5.
 func (s *Server) senderTools(lr *mcp.ListToolsResult) {
 	tools := make([]*mcp.Tool, 0, len(lr.Tools))
 	for _, t := range lr.Tools {

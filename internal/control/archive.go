@@ -174,7 +174,7 @@ func Archive(root, projectPath string, wsp WorkspaceRemover) (string, error) {
 }
 
 // removeTaskWorktrees deletes the project's per-task worktrees and refs from
-// every repo of its wsp workspace (docs/parallel-task-worktrees.md X6): each
+// every repo of its wsp workspace (docs/explanation/parallel-task-worktrees.md X6): each
 // worktree under .worktrees/, then refs/heads/wm/<branch>/* and
 // refs/wm/<branch>/*, through worktree.Manager.RemoveProject — the helper the
 // daemon's cleanup uses too, so the two agree on paths and ref names. The refs

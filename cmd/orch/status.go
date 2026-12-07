@@ -69,7 +69,7 @@ func runStatusCtx(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	fset.SetOutput(stderr)
 	var roots rootsFlag
 	fset.Var(&roots, "root", "orch root directory to read directly, without a daemon (repeatable). Omit to print the running daemon's published snapshot")
-	asJSON := fset.Bool("json", false, "print the snapshot as JSON (the state-file schema, see docs/state-snapshot.md)")
+	asJSON := fset.Bool("json", false, "print the snapshot as JSON (the state-file schema, see docs/reference/state-snapshot.md)")
 	auditPath := fset.String("audit-log", "logs/audit.log", "audit log to tail for recent events (with --root)")
 	sessionsRoot := fset.String("sessions-root", "", "ACP sessions root (default ~/.workingman/sessions)")
 	stateFile := fset.String("state-file", "", "daemon snapshot file to read when no --root is given (default: <sessions-root>/../state/snapshot.json)")

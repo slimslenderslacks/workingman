@@ -10,6 +10,9 @@ interactive claude, built the way `:session` builds its sandbox
 (`Daemon.OpenInteractiveSession` → `Runner.LaunchInteractive` →
 `ensureSessionSandbox`).
 
+A short demo walkthrough is the tutorial
+[concierge-demo.md](../tutorials/concierge-demo.md).
+
 This document is the contract for the implementation tasks. File and symbol
 names below were checked against the tree at the time of writing.
 
@@ -87,7 +90,7 @@ Differences that matter:
   gateway model ids (`claude-opus-5-5[1m]`, `claude-sonnet-5-5[1m]`,
   `claude-haiku-5-5`). `acpWrapperCommand` forwards `--model` for ACP sessions;
   interactive sessions have no model option yet.
-- *MCP*: the standalone-codemode gateway (`docs/mcp-gateway.md`) serves a
+- *MCP*: the standalone-codemode gateway (`docs/explanation/mcp-gateway.md`) serves a
   **catalog** (`catalog.yaml`). A sandbox gets its own sub-gateway
   (`POST /gateways {"servers":[…], "dynamic":bool}`); a **static** MCP is a
   catalog name in `servers`; **dynamic** adds `mcp-find`/`mcp-add` over the whole
@@ -637,7 +640,7 @@ Manual (needs `sbx`, Ghostty or Rex, and a gateway; record in the PR):
    results, audit.
 5. `cmd/orch` flags + `orch concierge`, TUI `:concierge`, session-key labelling.
 6. `mcpgateway.Client.Catalog` (if the gateway exposes one) to fill
-   `known_servers`; docs (`agents.md`, `docs/mcp-gateway.md`) cross-references.
+   `known_servers`; docs (`agents.md`, `docs/explanation/mcp-gateway.md`) cross-references.
 
 ## 12. Open questions
 
@@ -649,33 +652,6 @@ Manual (needs `sbx`, Ghostty or Rex, and a gateway; record in the PR):
   network policy rules to the new sandbox. Left out: those widen what a
   sandbox can reach and belong to the Step-Up flow.
 
-## 13. Demo walkthrough
-
-Prerequisites: `orch` running with `--acp-kit` (concierge is on by default; see
-`--concierge`, `--concierge-dir-root`).
-
-1. **Summon.** Run `orch concierge` (or type `:concierge` in the TUI). The CLI
-   drops a `summon` marker in the concierge directory
-   (`~/.workingman/concierge`); the daemon consumes it and opens the
-   `sandbox-concierge` ACP tab. Summoning again just focuses that tab.
-2. **Choices.** The agent reads `choices.json` (harnesses, models, MCP servers,
-   candidate working directories) and asks you to pick, for example: harness
-   `claude`, model `haiku`, static MCP `github`, dynamic MCPs off, working
-   directory `~/dev/myrepo`, sandbox name `demo`.
-3. **Launch.** The agent writes `requests/<id>.yaml`; the daemon validates it
-   (allowed roots, name, rate limit) and writes `results/<id>.yaml`, first
-   `pending`, then `opened`.
-4. **Interactive tab.** A new terminal tab `ix-demo` appears running the
-   sandbox's own interactive claude, in the first working directory. It is a
-   plain terminal tab, not an ACP tab; the concierge tab stays open for the
-   next sandbox.
-5. **Check.** `sbx ls` shows `ix-demo`; asking for the same name again reports
-   `already_open` and focuses the tab.
-
-The flow is covered end to end, with fakes, by `TestConciergeEndToEnd` in
-`internal/daemon/concierge_e2e_test.go`.
-
-
 ## Un-summoning
 
 The concierge keeps running in its ACP tab until it is removed. `u` in the ACP
@@ -683,4 +659,4 @@ tab view (after a `y`/`n` confirmation) or `POST /agents/concierge/unsummon`
 closes the session, `sbx rm`s the concierge sandbox and clears its session
 state, so the next `:concierge` starts fresh. Sandboxes it launched (`ix-…`) are
 not touched; delete those from the agents pane with `d`. See
-`docs/state-snapshot.md`.
+`docs/reference/state-snapshot.md`.

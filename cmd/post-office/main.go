@@ -1,5 +1,5 @@
 // Command post-office is the agent messaging MCP server
-// (docs/messaging-design.md §4). It serves streamable HTTP, stateless, on
+// (docs/explanation/messaging-design.md §4). It serves streamable HTTP, stateless, on
 // 127.0.0.1:7077/mcp behind a bearer token, and is reached by sandboxed
 // agents only through their standalone-codemode sub-gateway, which names the
 // caller in X-Codemode-Gateway-Id. The logic lives in

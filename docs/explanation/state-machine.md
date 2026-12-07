@@ -2,7 +2,7 @@
 
 This document describes the two state machines the daemon (`internal/daemon`)
 actually drives today: the **project status** machine and the **task status**
-machine. `design.md` is the original spec and `README.md` is the user-facing
+machine. `docs/explanation/design.md` is the original spec and `README.md` is the user-facing
 guide — both are useful background, but each has drifted from the
 implementation in places. Every transition described here is grounded in the
 current Go source; where an older doc describes something that isn't
@@ -336,7 +336,7 @@ watched PR's head SHA, state, latest comment/review ids, review-thread counts
 and check states over the daemon's github-only MCP gateway (no sandbox, no
 `gh`) and hashes them with `project.PRsFingerprint` (the gateway and session
 lifecycle and the audit events are in
-[docs/mcp-gateway.md](docs/mcp-gateway.md#the-daemons-own-gateway-pr-fingerprint-check)).
+[docs/explanation/mcp-gateway.md](mcp-gateway.md#the-daemons-own-gateway-pr-fingerprint-check)).
 That is compared with the **baseline** taken after the last clean reconcile (`recordReviewBaseline`):
 
 - **quiet** — MCP fingerprint equals the baseline: the cadence steps one rung
@@ -436,7 +436,7 @@ existing wolf rather than ending it. After a daemon restart `reconcileSessions`
 re-adopts a live wolf under the wolf key (not the project's main slot).
 
 **Wolf start/end notifications.** When channels are configured
-(`docs/channels.md`) the wolf's lifecycle is also announced on the `wolf` topic,
+(`docs/how-to/channels.md`) the wolf's lifecycle is also announced on the `wolf` topic,
 outside the state machine — it never changes a status and never blocks dispatch.
 Once `launchWolfAgent` has actually started a session (a failed launch and the
 session-dedup no-op announce nothing) the daemon sends, asynchronously,

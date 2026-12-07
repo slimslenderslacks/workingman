@@ -98,7 +98,7 @@ type Config struct {
 
 	// ExtraCACerts, when set, is a PEM bundle of extra CAs (the per-laptop
 	// root of a TLS-inspecting VPN) the sandbox must trust; see
-	// docs/sandbox-custom-ca.md. normalize makes it absolute, and Run re-reads
+	// docs/explanation/sandbox-custom-ca.md. normalize makes it absolute, and Run re-reads
 	// and re-validates it (sbx.LoadExtraCA) on every launch, before
 	// ensureSandbox, so a refreshed file takes effect without a daemon restart
 	// and one that has become invalid fails the launch. Empty (the default)
@@ -413,7 +413,7 @@ const goModCacheName = ".gomodcache"
 // named `.gomodcache` or carries one at its root wins. The first form is how a
 // task agent sees it: its cwd is its own task worktree, which has no cache, so
 // the daemon mounts `<shared>/.gomodcache` itself as an extra workspace
-// (docs/parallel-task-worktrees.md W5). Stage it at the root of the code worktree (which is NOT
+// (docs/explanation/parallel-task-worktrees.md W5). Stage it at the root of the code worktree (which is NOT
 // itself a git repo — the repos are subdirectories, so `.gomodcache` sits
 // outside them and can't be committed) rather than the orch control workspace,
 // because the daemon recursively watches the orch tree and the cache's tens of

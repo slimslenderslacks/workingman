@@ -33,5 +33,5 @@
 // Has no internal dependencies. Used by internal/daemon (WithNotifier, its
 // notifier field), by internal/channels (Notifier implements Sender and
 // TopicSender over a channel Registry) and by cmd/orch, which assembles the
-// sender chain. See docs/wolf-notify.md.
+// sender chain. See docs/reference/wolf-notify.md.
 package notify

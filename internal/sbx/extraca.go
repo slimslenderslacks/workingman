@@ -44,7 +44,7 @@ func (e ExtraCA) Subjects() []string {
 }
 
 // LoadExtraCA reads and validates the extra-CA bundle at path, relative to
-// the current directory when not absolute (docs/sandbox-custom-ca.md §4.4).
+// the current directory when not absolute (docs/explanation/sandbox-custom-ca.md §4.4).
 // It fails when the file is unreadable or empty, holds no PEM CERTIFICATE
 // block (with a conversion hint when it is DER), or holds a CERTIFICATE block
 // that does not parse. Expired, not-yet-valid and non-CA certificates are
@@ -112,7 +112,7 @@ func loadExtraCA(path string, now time.Time) (ExtraCA, error) {
 		switch {
 		case now.After(c.NotAfter):
 			expired++
-			ca.Warnings = append(ca.Warnings, fmt.Sprintf("extra CA certs %s: certificate %q EXPIRED (notAfter %s); TLS clients will not chain to an expired anchor (docs/sandbox-custom-ca.md §1.3)", abs, subj, until))
+			ca.Warnings = append(ca.Warnings, fmt.Sprintf("extra CA certs %s: certificate %q EXPIRED (notAfter %s); TLS clients will not chain to an expired anchor (docs/explanation/sandbox-custom-ca.md §1.3)", abs, subj, until))
 		case now.Before(c.NotBefore):
 			ca.Warnings = append(ca.Warnings, fmt.Sprintf("extra CA certs %s: certificate %q is not valid yet (notBefore %s, notAfter %s)", abs, subj, c.NotBefore.UTC().Format(time.RFC3339), until))
 		}
@@ -121,7 +121,7 @@ func loadExtraCA(path string, now time.Time) (ExtraCA, error) {
 		}
 	}
 	if expired == len(ca.Certs) {
-		ca.Warnings = append(ca.Warnings, fmt.Sprintf("ERROR: extra CA certs %s: every certificate has expired, so sandboxes will still reject the VPN's chain; re-export the current root (docs/sandbox-custom-ca.md §1.4)", abs))
+		ca.Warnings = append(ca.Warnings, fmt.Sprintf("ERROR: extra CA certs %s: every certificate has expired, so sandboxes will still reject the VPN's chain; re-export the current root (docs/explanation/sandbox-custom-ca.md §1.4)", abs))
 	}
 	return ca, nil
 }
@@ -132,7 +132,7 @@ const ExtraCAPath = "/usr/local/share/ca-certificates/workingman-extra-ca.crt"
 
 // ExtraCAScript installs the base64-encoded PEM bundle in $1 into the
 // sandbox's system trust store (ExtraCAPath + update-ca-certificates), which
-// curl, git, node and Python all read (docs/sandbox-custom-ca.md §2). It runs
+// curl, git, node and Python all read (docs/explanation/sandbox-custom-ca.md §2). It runs
 // as root, or through `sudo -n` when `sbx exec` runs as the agent user. It is
 // idempotent: when the file is unchanged and the bundle still holds it, it
 // exits 0 with "already installed". Input without a PEM certificate exits 2.

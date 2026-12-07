@@ -3,7 +3,7 @@
 What the `slack` server behind the standalone-codemode gateway can actually do,
 and whether it is enough to build a Slack **channel**
 (`internal/channels`, alongside Signal and WhatsApp; see
-[channels.md](../channels.md)). The channel would post notifications and
+[channels.md](../how-to/channels.md)). The channel would post notifications and
 requests, and pick up human answers.
 
 Contents: [TL;DR](#tldr) ·

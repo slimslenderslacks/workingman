@@ -345,7 +345,7 @@ type InboundHandler func(ctx context.Context, msg InboundMessage) // :28
    - Drop the bot's own posts and dedupe on `ts`.
    - Emit `InboundMessage{ChatID: channelID, MessageID: "<ch>:<ts>", ReplyToID: "<ch>:<thread_ts>"}`.
    - Run the access policy before calling the handler. The router does no
-     authorisation (`docs/channels.md:91-92`).
+     authorisation (`docs/how-to/channels.md:91-92`).
 6. **Setup:** `cmd/orch/slack.go` with `orch slack setup|status|test`.
    - Model it on `orch signal`: `main.go:89-90` and the `yaml.Node` editor
      `signal/setup/store.go`.
@@ -831,7 +831,7 @@ agent's `wait_for_response` completes the same way an operator answer does.
      `/etc/sandbox-persistent.sh` (`manager.go:370-392`,
      `acpwrapper.go:410`, `:715-728`);
    - Claude config: acp-kit runs `claude mcp add --transport http okta-gateway $MCP_URL`
-     (`docs/mcp-gateway.md:136-187`).
+     (`docs/explanation/mcp-gateway.md:136-187`).
 6. **Teardown:** `Release` (`manager.go:327-344`) and `Sweep` (`:349-363`).
 
 ### 5.2 Granting post-office selectively
@@ -909,7 +909,7 @@ forge them. Use it only together with authenticating that endpoint.
 | `cmd/orch` | Slack factory and `orch slack …`; build the `Dispatcher` in `channels.go`; `--step-up-agent`; pass the inbox dir to `tui.Run`. |
 | `internal/tui` | `inbox.go` (watcher, view, keys), `modeInbox`, badge in `renderFooter` and the ACP header, `i`/`I` keys, shared line input. |
 | `internal/agent`, `internal/prompts`, `internal/runner`, `internal/setup` | `StepUpAgent` kind, `step-up.tmpl`, names, mounts, static (non-dynamic) MCPs. |
-| Docs | `agents.md`, `docs/channels.md` (Slack and post-office topic), `docs/packages.md` (`task docs`). |
+| Docs | `agents.md`, `docs/how-to/channels.md` (Slack and post-office topic), `docs/reference/packages.md` (`task docs`). |
 
 **standalone-codemode**
 

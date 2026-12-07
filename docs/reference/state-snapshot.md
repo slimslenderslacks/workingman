@@ -180,7 +180,7 @@ Optional fields are omitted when empty.
 | `interactive` | only the wolf waits for a human; it is an ACP session too unless `--wolf-host`, in which case it has a `tab_name` and no `sandbox_name` |
 | `source` | `"daemon"` or `"disk"` |
 | `sandbox_name` | the `sbx` sandbox (ACP sessions) |
-| `tab_name` | session name of the terminal tab a non-ACP session runs in (see `docs/terminal-tabs.md`) |
+| `tab_name` | session name of the terminal tab a non-ACP session runs in (see `docs/explanation/terminal-tabs.md`) |
 | `acp` | ACP-backed sessions: `{session_id, session_dir, socket_path, status}`; `socket_path` is `<session_dir>/agent.sock`, `status` is from `session.json` |
 
 ### `interactive_sessions[]`
@@ -266,7 +266,7 @@ The sandbox concierge's own `ix-` sandboxes are interactive agents, deleted with
 | `sleepy-head` | the sleepy-head agent (no project) |
 
 `<path>` is the absolute `project.yaml` path. Task and commit agents have
-slots of their own (`docs/parallel-task-worktrees.md` S2), so a project can
+slots of their own (`docs/explanation/parallel-task-worktrees.md` S2), so a project can
 run several tasks at once. A reader looking for a project's sessions should
 match `project_path`, or `<path>` as a prefix of `key`, rather than the exact
 `key`. Task names never contain `#`, so the marker is always what follows the
@@ -282,7 +282,7 @@ becomes `{"time": "2026-…", "event": "session_ended", "fields": {"key": "/x",
 
 Task events carry `path` (the `project.yaml`) and `task` (the task name).
 The full contract, including events of later phases, is D3 in
-`docs/parallel-task-worktrees.md`.
+`docs/explanation/parallel-task-worktrees.md`.
 
 | event | extra fields |
 |---|---|

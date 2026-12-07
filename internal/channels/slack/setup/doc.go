@@ -25,5 +25,5 @@
 // [github.com/slimslenderslacks/work/internal/channels/slack] to parse the
 // channel's options, and
 // [github.com/slimslenderslacks/work/internal/channels/yamledit] to edit the
-// file. Used by cmd/orch. See docs/channels.md.
+// file. Used by cmd/orch. See docs/how-to/channels.md.
 package setup

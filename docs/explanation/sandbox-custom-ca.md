@@ -493,7 +493,7 @@ tests can override. Parse the trailing `git=<n>` the way `curlStatus` does
 
 - If `c.ExtraCACerts == ""`: `the network re-signs github.com with a CA the
   sandbox does not hold (VPN TLS inspection). Export the current corporate
-  root (docs/sandbox-custom-ca.md §1.4) and set --extra-ca-certs /
+  root (docs/explanation/sandbox-custom-ca.md §1.4) and set --extra-ca-certs /
   WORKINGMAN_EXTRA_CA_CERTS`.
 - If it is set: `the configured extra CA (<path>: <subjects>, notAfter
   <dates>) does not validate github.com's chain. It is the wrong root or
@@ -518,7 +518,7 @@ Add the Taskfile target `check:ca`.
 1. Require `sbx`, `openssl` and `base64`. Validate that PEM is PEM (give the
    DER conversion hint otherwise). For each cert, print subject, issuer,
    notAfter and SHA-256. **If any cert is expired, print
-   `EXPIRED — clients will not trust it (see docs/sandbox-custom-ca.md §1.3)`**,
+   `EXPIRED — clients will not trust it (see docs/explanation/sandbox-custom-ca.md §1.3)`**,
    and fail at the end if none is valid.
 2. Create the probe sandbox `ca-probe-$$` the same way the daemon does:
    `sbx create claude --name "$PROBE" [--kit "$ACP_KIT"] [-t "$ACP_IMAGE" --pull missing] "$PROBE_WS"`.
@@ -571,18 +571,18 @@ note that the sample `corporate-ca.cer` is DER, the wrong root and expired.
 
 ## 8. Doc updates in the follow-up tasks
 
-- `docs/sandbox-provider-design.md` §2.1 table: add a row
+- `docs/explanation/sandbox-provider-design.md` §2.1 table: add a row
   `sbx exec <n> -- sh -c <ExtraCAScript> sh <b64>` (Who: `acpwrapper.createSandbox`,
   `acpwrapper.ensureSandbox` reuse, `runner.DefaultSandboxCreator`,
   `runner.ensureSessionSandbox`, `sbx-create.sh`, `check-ca.sh`; only when
   `--extra-ca-certs` is set; failure is fatal). Also note the git TLS preflight
   next to the LLM one.
-- `docs/mcp-gateway.md`: in the create sequence, show the CA install step
+- `docs/explanation/mcp-gateway.md`: in the create sequence, show the CA install step
   between the policies and recording the gateway.
-- `README.md` / `setup.md` flag tables: `--extra-ca-certs` /
+- `README.md` / `docs/how-to/setup.md` flag tables: `--extra-ca-certs` /
   `WORKINGMAN_EXTRA_CA_CERTS`.
 - Package comments for `internal/sbx` (if `extraca.go` adds surface), then
-  `task docs` to regenerate `docs/packages.md` (`task docs:check`).
+  `task docs` to regenerate `docs/reference/packages.md` (`task docs:check`).
 
 ## 9. Implementation checklist
 
@@ -611,7 +611,7 @@ note that the sample `corporate-ca.cer` is DER, the wrong root and expired.
       invalid.
 - [ ] Tests: the acp-wrapper argv and every existing sbx argv are unchanged
       when unset, and the flag is present when set.
-- [ ] `setup.md` / `README.md` flag tables. Add the `start.sh` status echo
+- [ ] `docs/how-to/setup.md` / `README.md` flag tables. Add the `start.sh` status echo
       line (§3.4). Document `orch service install -- --extra-ca-certs`.
       Run `go test ./...` and `task docs:check`.
 
@@ -648,7 +648,7 @@ note that the sample `corporate-ca.cer` is DER, the wrong root and expired.
 - [x] `check-ca.sh` per §6.2 (without/with probes, double install for
       idempotence, optional stop/start persistence check, trap cleanup), plus
       the Taskfile `check:ca` target. Check it with `bash -n` / shellcheck.
-- [x] `setup.md` "Custom CA (VPN / TLS inspection)" section (§6.3), including
+- [x] `setup.md` "Custom CA (VPN / TLS inspection)" section (now [how-to/custom-ca.md](../how-to/custom-ca.md)) (§6.3), including
       the expected fingerprint of `Okta Inc Decryption Root CA` from §1.2.
 - [x] Result note: the operator must run `./check-ca.sh
       ~/.workingman/extra-ca.pem` on the laptop for the end-to-end proof.

@@ -10,7 +10,7 @@
 // dependency committed) or whether it is [Graph.AllCommitted]. A missing
 // tasks/ directory loads as an empty graph.
 //
-// For parallel dispatch (docs/parallel-task-worktrees.md S3-S5, H2-H3) the
+// For parallel dispatch (docs/explanation/parallel-task-worktrees.md S3-S5, H2-H3) the
 // package also answers which tasks hold a slot ([InFlight]), which wait for
 // the commit agent and in what order ([Queued], [WaitingOnIntegration]), and
 // which Ready tasks a scheduling pass may start ([Graph.Runnable]), in

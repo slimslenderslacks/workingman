@@ -19,7 +19,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/taskgraph"
 )
 
-// Session slots (docs/parallel-task-worktrees.md S2). The project and review
+// Session slots (docs/explanation/parallel-task-worktrees.md S2). The project and review
 // agents keep the bare project path; each task agent has a slot of its own and
 // the commit agent (the head of the commit queue) has one per project. The
 // markers follow the #planning/#wolf/#archive convention, appended to the
@@ -200,7 +200,7 @@ type schedNote struct {
 }
 
 // DeferredInfo is why ready tasks were not started on the project's last
-// scheduling pass (the snapshot's live.deferred, docs/parallel-task-worktrees.md D4).
+// scheduling pass (the snapshot's live.deferred, docs/explanation/parallel-task-worktrees.md D4).
 type DeferredInfo struct {
 	// Overlap names the ready tasks held back because they overlap a task in
 	// flight (or one admitted or deferred ahead of them).
@@ -271,7 +271,7 @@ type passLaunches struct {
 	then func()
 }
 
-// schedule is one scheduling pass over a project (docs/parallel-task-worktrees.md
+// schedule is one scheduling pass over a project (docs/explanation/parallel-task-worktrees.md
 // S4), the one place that decides which agents start next: the head of the
 // commit queue, if no integration is in flight, then as many runnable tasks
 // as the project's limit and the global cap allow. Every entry point that

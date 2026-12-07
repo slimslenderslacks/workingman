@@ -329,7 +329,7 @@ func taskStatusGlyph(s task.Status) string {
 }
 
 // taskViewGlyph is taskStatusGlyph for a task in context
-// (docs/parallel-task-worktrees.md D5): a success task the project's commit
+// (docs/explanation/parallel-task-worktrees.md D5): a success task the project's commit
 // agent is landing (integrating names it) shows ⇡ rather than the queued ⧗,
 // and a ready task carrying an integration report, a conflict re-run waiting
 // for a slot, shows ↻.
