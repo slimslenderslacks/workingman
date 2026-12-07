@@ -95,16 +95,24 @@ Above the Tasks table, the pane draws the selected project's whole task graph
 as a tree, one line per task. Tasks with no dependency among the project's
 tasks are roots. That includes isolated tasks with no edges at all, which get
 a line of their own. Each branch then descends through "depends on me" edges,
-in the order a build would run them. A task with two dependencies appears
-once under each, as in `npm ls`. The selected task's line is bold, and each
-line has the same status glyph and colour as the task's row.
+in the order a build would run them. Every task gets exactly one line. A task
+with several dependencies is drawn under the one that comes latest in
+topological order (its deepest prerequisite, ties broken by task order), so it
+never sits above something it waits on. Its other dependencies are listed in a
+dim `also needs: …` note instead of repeating the task under each of them. The
+selected task's line is bold, and each line has the same status glyph and
+colour as the task's row.
 
 ```
-├── ✓ task-depends-on-reasons
-│   └── ● tui-task-graph-reasons · draws the reasons
-│       └── ○ tui-task-graph-docs · documents the tree · deferred: overlaps readme-rewrite (area:generated-docs)
-└── ✓ snapshot-deferred-overlap-detail
+├── ✓ snapshot-deferred-overlap-detail
+└── ✓ task-depends-on-reasons
+    └── ● tui-task-graph-reasons · draws the reasons · also needs: snapshot-deferred-overlap-detail
+        └── ○ tui-task-graph-docs · documents the tree · deferred: overlaps readme-rewrite (area:generated-docs)
 ```
+
+A dependency cycle has no topological order. The tree breaks it by treating
+the cycle's earliest task as a root, with its unmet dependencies in a
+`needs: …` note, so every task is still listed once.
 
 Dim notes after a task's name say:
 
@@ -114,6 +122,8 @@ Dim notes after a task's name say:
   the two tasks' hints have in common (`shares area:go-deps`,
   `shares internal/tui/**`, or `shares <glob> & <glob>` for two globs that
   could match the same path). Failing both, it is `builds on`.
+- **`also needs: <task>, …`**, the task's other dependencies when it has
+  more than one (see above).
 - **`deferred: overlaps <task> (<glob/area>)`**, on a ready task whose
   dependencies have all committed but whose hints overlap a task in flight,
   so scheduling will not start it yet. The reason in brackets is what they

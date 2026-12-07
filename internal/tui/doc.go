@@ -27,18 +27,20 @@
 //     with no cap on its length; j/k move the selection a row, ctrl+f/ctrl+b
 //     a page (the table's visible rows less two), and the window scrolls to
 //     keep the selection on screen, so enter, "y" and the viewer's n/p reach
-//     every task. Above the table, a tree
-//     (task_tree.go) draws every task of the project: tasks with no
-//     dependency among the project's tasks, isolated ones included, are
-//     roots, and each branch descends through "depends on me" edges. It may
-//     use half the pane's data rows, leaving the rest to the table; when it
-//     does not fit, it is windowed around the selected task's line, with
-//     "… N more above" / "… N more" lines marking the cut ends. After each
-//     name, dim, comes why the edge into it exists — the task's recorded
-//     depends_on_reasons entry for its parent, else the touches globs and
-//     areas the two share ("shares area:go-deps"), else "builds on" — and,
-//     for a ready task whose dependencies have committed but which overlaps
-//     a task in flight, "deferred: overlaps <task> (<glob/area>)".
+//     every task. Above the table, a tree (task_tree.go) draws every task of
+//     the project: tasks with no dependency among the project's tasks,
+//     isolated ones included, are roots, and each branch descends through
+//     "depends on me" edges. Each task is drawn once: a task with several
+//     dependencies hangs under the one latest in topological order, and a dim
+//     "also needs: …" note names the others. It may use half the pane's data
+//     rows, leaving the rest to the table; when it does not fit, it is
+//     windowed around the selected task's line, with "… N more above" / "… N
+//     more" lines marking the cut ends. After each name, dim, comes why the
+//     edge into it exists — the task's recorded depends_on_reasons entry for
+//     its parent, else the touches globs and areas the two share ("shares
+//     area:go-deps"), else "builds on" — then the "also needs" note and, for a
+//     ready task whose dependencies have committed but which overlaps a task
+//     in flight, "deferred: overlaps <task> (<glob/area>)".
 //   - Project detail (right, toggled by "tr", hidden by default) — a
 //     dashboard of the selected project: status, badges, repos and task graph.
 //
@@ -98,8 +100,8 @@
 //     dials their sockets, sends the opening prompt and streams events.
 //   - acptabs.go — the ACP tab view's pure state and rendering.
 //   - inbox.go — [WatchInbox], the inbox badge, view and keys.
-//   - task_tree.go — the Tasks pane's dependency-graph tree, with edge
-//     reasons and deferred-for-overlap notes.
+//   - task_tree.go — the Tasks pane's dependency-graph tree, one line per
+//     task, with edge reasons, "also needs" and deferred-for-overlap notes.
 //   - task_viewer.go — the full-screen task.yaml viewer: formatted and raw
 //     views, keys, and the $EDITOR/$PAGER/less command behind "e".
 //   - lineinput.go — the single-line text field shared by the ACP message
