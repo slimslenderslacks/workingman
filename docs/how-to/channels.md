@@ -15,9 +15,8 @@ notifications are described in [reference/wolf-notify.md](../reference/wolf-noti
 
 This mirrors hermes-agent's WhatsApp gateway (`gateway/platforms/whatsapp_cloud.py`,
 `whatsapp_common.py`, `scripts/whatsapp-bridge/`) and Signal adapter
-(`gateway/platforms/signal.py`); see the parity tables in the
-[README](../../README.md#channels--whatsapp) and
-[below](#signal). Signal has its own page: [signal.md](signal.md).
+(`gateway/platforms/signal.py`); see the parity tables in
+[reference/channels-config.md](../reference/channels-config.md#backends-and-feature-parity). Signal has its own page: [signal.md](signal.md).
 
 Contents: [Quick start](#quick-start) · [Signal](#signal) · [Slack](#slack) ·
 [Tunnel setup](#exposing-the-webhook-tunnel-setup) · [Troubleshooting](#troubleshooting) ·

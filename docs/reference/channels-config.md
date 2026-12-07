@@ -194,3 +194,81 @@ has. A wolf running on the host in a terminal tab (`--wolf-host`) has no ACP ses
 `claude-acp-client` when it receives a prompt for a session this connection did
 not create is the one thing that needs a live smoke test (see the `acpchat`
 package comment, and steps 6 and 12 above).
+
+## Backends and feature parity
+
+### WhatsApp backends
+
+Two backends, chosen per channel with `options.mode`:
+
+| | `cloud` (default, supported) | `bridge` (unofficial) |
+|---|---|---|
+| Transport | Meta WhatsApp Cloud API: signed webhook in, Graph API out | Baileys linked device, run as a supervised local Node process |
+| Needs | Meta app + phone-number id, public https URL (tunnel) | Node ≥ 18, a phone to scan a QR code; no public URL |
+| Number | a Meta (test or business) number | your personal number (`self-chat`) or a spare one (`bot`) |
+| Ban risk | none — official API | **real**: Baileys speaks the unofficial WhatsApp Web protocol; WhatsApp can disconnect or ban numbers that use it. Use a number you can afford to lose and keep traffic low |
+| Setup | `orch whatsapp setup` | `orch whatsapp pair` |
+
+### WhatsApp parity with hermes-agent
+
+✅ supported · ➖ partly · ❌ not supported
+
+| Feature | hermes-agent | workingman cloud | workingman bridge |
+|---|---|---|---|
+| Cloud API backend (webhook + Graph) | ✅ | ✅ | n/a |
+| Baileys bridge backend | ✅ | n/a | ✅ (bridge vendored from hermes) |
+| Setup wizard / pairing | ✅ | ✅ `orch whatsapp setup` | ✅ `orch whatsapp pair` |
+| Bot mode (dedicated number) | ✅ | ✅ | ✅ |
+| Self-chat mode (personal number) | ✅ | ❌ (the API never delivers it) | ✅ |
+| Allowlist, default deny | ✅ | ✅ (no wildcard; `allow_all` is an explicit opt-in) | ✅ |
+| Reply to unauthorised senders | pairing code, or ignore | silent by default; optional `deny_reply` | same |
+| Webhook signature + verify handshake | ✅ | ✅ | n/a |
+| Group chats | ✅ | ❌ (direct chats only) | ✅ (`groups`, `group_allow_from`, mention gating) |
+| Text in / out | ✅ | ✅ | ✅ |
+| Markdown → WhatsApp formatting, 4096-char chunking | ✅ | ✅ | ✅ |
+| Quoted replies (reply-to) | ✅ | ✅ — also how a wolf message is answered | ✅ |
+| Typing indicator | ✅ | ✅ | ✅ |
+| Read receipts | ✅ | ❌ not sent | ➖ opt-in (`send_read_receipts`) |
+| Images, voice, documents | ✅ | ➖ captions kept, media not downloaded or sent | ➖ same |
+| Voice transcription | ✅ | ❌ | ❌ |
+| Polls, locations, interactive buttons | ✅ | ❌ (permission prompts are plain text: reply `yes`/`no`) | ❌ |
+| Message batching (debounce) | ✅ | ❌ one turn at a time per chat, bounded queue | ❌ |
+| Tool-progress messages | ✅ | ❌ only the agent's final text segment is sent | ❌ |
+| Template messages outside the 24 h window | n/a | ❌ typed error (`ErrOutsideServiceWindow`), audit-logged | n/a |
+| Session survives restarts | ✅ | n/a (stateless) | ✅ (`~/.workingman/whatsapp/session`) |
+
+What is specific to workingman: the **wolf channel** (topic `wolf`: start/end
+messages, reply-to routing, `/wolf`, relayed tool-permission requests), the
+**workingman agent** (an ACP session in its own sandbox; the orch roots, daemon
+snapshot, audit log and agent sessions are mounted read-only, except the roots,
+which are writable only for creating new `project.md` / intake files), the
+commands `/help /status /wolf /agent /who`, and the redaction of every outgoing
+reply. The WhatsApp numbers allowed to talk to the daemon are an allowlist;
+nothing else reaches an agent.
+
+### Signal parity with hermes-agent
+
+How Signal differs from WhatsApp is tabulated in
+[how-to/signal.md § Differences from WhatsApp](../how-to/signal.md#differences-from-whatsapp).
+
+✅ supported · ➖ partly · ❌ not supported
+
+| Feature | hermes-agent | workingman |
+|---|---|---|
+| signal-cli HTTP daemon: SSE in, JSON-RPC out | ✅ | ✅ |
+| Setup wizard | ✅ `hermes gateway setup` | ✅ `orch signal setup` (validates signal-cli and the account) |
+| Allowlist, default deny | ✅ | ✅ (no wildcard; `allow_all` is an explicit opt-in) |
+| Unknown sender → pairing code | ✅ | ❌ silent denial |
+| Group chats | ✅ (`*` allowed) | ➖ only listed groups, and the sender must be allowlisted |
+| Note to Self, echo protection | ✅ | ✅ (opt-in) |
+| Quoted replies | ✅ | ✅ in direct chats — also how a wolf message is answered |
+| Native formatting, 8000-char chunking | ✅ | ✅ |
+| Typing indicator | ✅ | ✅ |
+| Reconnect with backoff | ✅ | ✅ (2s → 60s) |
+| Phone-number redaction in logs | ✅ | ✅ (`***4321`) |
+| Attachments, voice, reactions | ✅ | ❌ text only |
+| Tool-progress messages | suppressed | ❌ only the agent's final text segment is sent |
+
+The security model matches WhatsApp: only allowlisted numbers reach an agent,
+and the signal-cli data directory (account keys, `~/.local/share/signal-cli/`
+by default) must be kept private. Both channels can be enabled at once.

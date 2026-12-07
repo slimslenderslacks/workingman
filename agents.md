@@ -197,7 +197,7 @@ nothing else. Finishes by setting `status: working` with `updated_by: agent`.
      request can be linked to its tasks. Best-effort: nothing depends on it,
      and a malformed `source:` still loads.
 3. Optional per-task `static_mcps:` (the server names of the sandbox's
-   per-sandbox MCP gateway — see "MCP gateway" in README.md; no longer sbx
+   per-sandbox MCP gateway — see docs/how-to/mcp-gateway.md; no longer sbx
    `--static-mcp` flags) and `policies:`
    (sbx policy rules, `action`/`type`/`resource`, applied in declaration order
    right after `sbx create`) fields. Two paragraphs say when a task must name
@@ -828,7 +828,7 @@ is registered and the stock `mcp-gateway` is gone before the agent starts. See
 A recreate also drops any LLM gateway secret scoped to the
 `workingman-agent` sandbox (sbx deletes it with the sandbox), leaving the agent
 on the direct API, which a TLS-inspecting network breaks with "Self-signed
-certificate detected"; keep that secret global (see the README section on the LLM gateway).
+certificate detected"; keep that secret global (see [docs/how-to/llm-gateway.md](docs/how-to/llm-gateway.md)).
 The LLM TLS preflight every ACP launch
 runs fails the launch with that diagnosis.
 

@@ -7,8 +7,11 @@ terminal tab. The design behind it is in
 
 ## Walkthrough
 
-Prerequisites: `orch` running with `--acp-kit` (concierge is on by default; see
-`--concierge`, `--concierge-dir-root`).
+Prerequisites: `orch` running with `--acp-kit`. The concierge is on by default
+with it. `--concierge=off` disables it, and `--concierge-dir` (default
+`~/.workingman/concierge`), `--concierge-dir-root` (repeatable) and
+`--concierge-max-per-hour` tune it. There is at most one concierge, and
+`orch concierge` fails if the daemon is not running.
 
 1. **Summon.** Run `orch concierge` (or type `:concierge` in the TUI). The CLI
    drops a `summon` marker in the concierge directory

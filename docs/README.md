@@ -14,39 +14,46 @@ four kinds, each answering a different need:
 Two more directories hold **design history**, kept for context but not
 maintained as current docs: [proposals/](#proposals) and [research/](#research).
 
-The project overview and quick start are in the top-level
-[README.md](../README.md). The per-agent guide, written for agents working on
+The project overview, features and quick start (prerequisites, installation,
+basic usage) are in the top-level [README.md](../README.md). The per-agent guide, written for agents working on
 this repo, is [agents.md](../agents.md) at the repo root.
 
 ## Tutorials
 
 | Doc | What it covers |
 |---|---|
+| [first-project.md](tutorials/first-project.md) | Your first project end to end: start the daemon, an empty `project.yaml`, planning, tasks, the Inbox, stop. Start here. |
 | [concierge-demo.md](tutorials/concierge-demo.md) | Summon the sandbox-concierge and launch an interactive sandbox in a new terminal tab. |
 | [messaging-smoke-test.md](tutorials/messaging-smoke-test.md) | End-to-end run of a task that asks questions (answered in the TUI and in Slack) and gets a network route through Step-Up. |
-
-The walkthrough of a first project (empty `project.yaml` → planning → tasks →
-stop) is in the top-level README, under
-[Walk through a project](../README.md#walk-through-a-project).
 
 ## How-to guides
 
 | Doc | What it covers |
 |---|---|
 | [setup.md](how-to/setup.md) | Local setup with `start.sh`, `sbx-create.sh` and `sbx-rm.sh`: prerequisite checks, signing key and the interactive sandbox protocol. |
+| [ssh-signing.md](how-to/ssh-signing.md) | Set up the private ssh-agent for commit signing and push: the 1Password service account, the key's vault, `check-signing.sh`. |
+| [mcp-gateway.md](how-to/mcp-gateway.md) | Run standalone-codemode in the background and point orch at it; choose a sandbox's servers; acp-kit and image. |
+| [llm-gateway.md](how-to/llm-gateway.md) | Route agents through the LLM gateway with a global sbx secret; "Self-signed certificate detected"; the TLS preflights and sbx retries. |
 | [custom-ca.md](how-to/custom-ca.md) | Make sandboxes trust a TLS-inspecting VPN's CA: export the root, enable `--extra-ca-certs`, prove it with `check-ca.sh`. |
 | [messaging.md](how-to/messaging.md) | Set up post-office, give a task the messaging capability, use the TUI inbox, Slack and the Step-Up agent. |
 | [channels.md](how-to/channels.md) | Set up the WhatsApp, Signal and Slack channels, expose the webhook, troubleshoot and smoke-test them. |
 | [signal.md](how-to/signal.md) | Set up the Signal channel through signal-cli and bind the workingman agent and the wolf to it. |
 | [whatsapp-bridge.md](how-to/whatsapp-bridge.md) | Pair a personal WhatsApp number through the Baileys bridge backend, and what it risks. |
+| [run-as-service.md](how-to/run-as-service.md) | Run orch as a macOS launchd service, pause on battery (`--require-ac`), catch up missed schedules with sleepy-head. |
+| [recurring-projects.md](how-to/recurring-projects.md) | Make a project re-plan itself on a `cron:` schedule, with a stop condition. |
+| [cleanup-and-archive.md](how-to/cleanup-and-archive.md) | Retire a finished project with `:cleanup`: the cleanup agent, the automatic archive, failure notifications. |
+| [hide-work-streams.md](how-to/hide-work-streams.md) | Keep a parked work stream out of the TUI gallery with `:hide` / `:show` / `tp`. |
 
 ## Reference
 
 | Doc | What it covers |
 |---|---|
+| [project-yaml.md](reference/project-yaml.md) | `project.yaml` fields: status routing, example, cron stop conditions, lifecycle flags, task model/harness fields. |
+| [tui.md](reference/tui.md) | TUI keys: moving between panes, the ACP view, selecting and copying text, gallery border colours. |
+| [observability.md](reference/observability.md) | Audit and other logs, terminal and ACP session tabs, the workingman agent, files the daemon writes. |
 | [packages.md](reference/packages.md) | Generated index of every `internal/` package: role, synopsis, exported types, import graph. Read it first to find your way around the code. |
 | [setup-scripts.md](reference/setup-scripts.md) | Environment variables and flags of `start.sh`, `acp-wrapper` and `sbx-create.sh`. |
-| [channels-config.md](reference/channels-config.md) | `channels.yaml` keys, routes and topics, routing rules and chat commands, audit events, limits. |
+| [channels-config.md](reference/channels-config.md) | `channels.yaml` keys, routes and topics, routing rules and chat commands, audit events, limits, WhatsApp backends and hermes-agent parity tables. |
 | [state-snapshot.md](reference/state-snapshot.md) | The daemon state snapshot (`--state-file`, `orch status`): schema version 1, session keys, audit events. |
 | [wolf-notify.md](reference/wolf-notify.md) | Wolf start/end messages sent over channels: format, rate limit, audit events. |
 

@@ -1,0 +1,129 @@
+# TUI reference: keys, views and gallery colours
+
+The TUI runs in the same process as the daemon (unless `--headless`), or
+standalone as `orch tui`. Other TUI features have their own pages:
+
+- the Inbox (`I`): [how-to/messaging.md § The TUI inbox](../how-to/messaging.md#the-tui-inbox)
+- `:hide` / `:show` / `tp`: [how-to/hide-work-streams.md](../how-to/hide-work-streams.md)
+- `:cleanup`: [how-to/cleanup-and-archive.md](../how-to/cleanup-and-archive.md)
+- `:concierge`: [tutorials/concierge-demo.md](../tutorials/concierge-demo.md)
+- `:session`, `:orch`, `:workspace` terminal tabs: [explanation/terminal-tabs.md](../explanation/terminal-tabs.md)
+
+Every command in the `:` menu is chosen by highlighting it with `j`/`k` (or
+the arrow keys) and pressing `enter`. None has a letter shortcut.
+
+## Moving between panes: ctrl+h/ctrl+j/ctrl+k/ctrl+l
+
+On the main screen (and in a maximized pane), Control moves focus between
+panes:
+
+| Key | Effect |
+|-----|--------|
+| `ctrl-j` / `ctrl-k` | next / previous pane in the center column (Work streams ↔ Tasks) |
+| `ctrl-h` / `ctrl-l` | one column left / right (sessions ← center → detail) |
+
+In the [ACP view](#acp-view-keys), `ctrl-j`/`ctrl-k` switch tabs, including
+while you type a message. Terminals send these keys as plain control
+characters, so no terminal configuration is needed; Ghostty and Rex pass them
+through by default. If a terminal, multiplexer or shell plugin of yours binds
+one of them (for example tmux with vim-tmux-navigator), unbind it there, or the
+TUI never sees the key. In Rex, `rex keymap` lists what is bound.
+
+ctrl-h is the same byte (BS) that some terminals send for Backspace. In that
+case Backspace also moves one column left on the main screen, while in text
+fields it still deletes. Enter (CR) and ctrl-j (LF) are different keys.
+
+## ACP view keys
+
+The ACP view (`a` in the TUI) has two scroll modes per tab, shown at the end of
+the tab's status line:
+
+- **live** (the default): the view stays pinned to the newest output as it
+  streams in.
+- **inspection**: entered as soon as you scroll up off the bottom. The view
+  stays on the history you're reading while new output keeps buffering below
+  it, and the status line reads `inspection — press G to follow`. Scrolling
+  back to the bottom with `j`/`ctrl-f`, or pressing `G`, returns to live.
+
+| Key | Effect |
+|-----|--------|
+| `j` / `k` | scroll down / up one line |
+| `ctrl-f` / `ctrl-b` | scroll down / up a page |
+| `G` | jump to the newest output and return to live |
+| `ctrl-j` / `ctrl-k` (or `l` / `h`) | next / previous tab |
+| `z` | expand / collapse tool-call output |
+| `x` | dismiss a dead session's tab |
+| `y` | copy the selected tab's whole transcript (plain text) to the clipboard |
+| `m` | toggle mouse capture (see [Selecting and copying text](#selecting-and-copying-text)) |
+| `enter` (or `i`) | type a message to a conversational tab (the wolf) |
+| `esc` (or `a`) | back to the main view |
+| `I` | open the [inbox](../how-to/messaging.md#the-tui-inbox) (not while typing a message) |
+| `q` | quit |
+
+`j`/`k` here are scroll keys, not tab switches. Tabs move with
+`ctrl-j`/`ctrl-k` (as on the main screen) or `h`/`l`. While you type a
+message, letters are text, so only `ctrl-f`/`ctrl-b` scroll. Sending a message
+(`enter`) or pressing `esc` stops typing and gives you `j`/`k`/`G` back; press
+`enter` again to type another. Each tab keeps its own scroll position, and a
+scrollback of its session's output: the most recent ~5000 lines. Older output
+is dropped, with a marker saying how much.
+
+## Selecting and copying text
+
+The TUI starts in **select mode**. It does not capture the mouse, so the
+terminal's own click-and-drag selection works everywhere: highlight any text
+(a path on a card, a task row, a transcript line) and copy it the way your
+terminal normally does (`⌘C`, `ctrl-shift-c`, or copy-on-select). Every click
+action has a key equivalent, so you lose nothing without the mouse.
+
+| Key | Effect |
+|-----|--------|
+| `m` | toggle **mouse mode**: clicks focus panes, select cards and task rows, and attach sessions. Press `m` again for select mode |
+| `y` | copy the focused pane's selection to the clipboard: a session's tab name, a work stream's directory, a task's file path, or the detail pane's text. In the ACP view, the selected tab's transcript |
+
+The footer shows the current mode. In mouse mode, most terminals still let you
+select text by holding a modifier while dragging: Shift in most terminals
+(GNOME Terminal, kitty, Alacritty, WezTerm, Windows Terminal), Option (⌥) in
+iTerm2 and Terminal.app. `y` copies via the OSC 52 escape sequence, so it
+works over ssh and inside tmux (with `set -g set-clipboard on`). It needs a
+terminal that supports OSC 52: iTerm2 asks you to allow clipboard access, and
+Terminal.app does not support it, so select with the mouse there instead.
+
+## Gallery border colours
+
+Each card in the TUI's work-streams gallery has a border colour, so a glance
+at the pane tells you what state each project is in:
+
+| Border | Meaning |
+|--------|---------|
+| **blue** | `archive: true`: cleaned up. Projects are normally archived at once, so a blue card that stays means the archive failed |
+| **green** | a live `cron:` schedule: the stop condition hasn't tripped, so the project still wakes itself up |
+| grey | nothing special |
+
+A project's own border shows one of these at a time, in this order of
+priority: **blue archive > green cron > grey**. Blue beats green because a
+cleaned-up project is effectively finished even if a schedule is still
+registered for it, so a project that is both loses its green border until it
+is archived.
+
+The **selected** card (where the cursor is) gets a second, pink border drawn
+*around* its own instead of being recoloured:
+
+```
+╭────────────────────────────╮   ← pink: this is the selected card
+│╭──────────────────────────╮│   ← blue/green/grey: what the project is
+││ weather-tui              ││
+│╰──────────────────────────╯│
+╰────────────────────────────╯
+```
+
+That way the project's state colour stays readable while the cursor is on the
+card, and the cursor never disappears onto a blue card. Every card reserves the
+ring's two rows and columns whether or not it is selected, so moving the cursor
+never reflows the gallery.
+
+The green border follows the same stop condition the daemon unschedules on
+(`cron_until` / `cron_max_runs` vs. `cron_runs`, see
+[project-yaml.md § Stop conditions](project-yaml.md#stop-conditions)). It
+clears itself on the gallery's next refresh once a schedule expires, with no
+file edit needed.

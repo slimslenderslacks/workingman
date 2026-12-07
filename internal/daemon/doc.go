@@ -31,7 +31,7 @@
 // moment).
 //
 // Run as a launchd service (see `orch service install`) the daemon lives in the
-// background and gates itself on AC power; see the README.
+// background and gates itself on AC power; see docs/how-to/run-as-service.md.
 //
 // Without [WithRunner] the daemon only observes: it audit-logs what it would
 // dispatch but launches nothing.

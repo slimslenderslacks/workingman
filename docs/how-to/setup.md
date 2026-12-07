@@ -32,6 +32,8 @@ Its environment variables and the orch flags it passes are in
 
 ### setup deps
 
+The full signing-key setup is in [ssh-signing.md](ssh-signing.md).
+
 * what signing key should be added to an ssh agent?
     * we use /tmp/orch-ssh.XXXXXX/agent.sock
     * the private key is loaded by `op-read "$ORCH_SSH_KEY_REF" | ssh-add -`: op-read resolves the op:// reference with the 1Password Go SDK as a service account (no `op` CLI, no signin)
@@ -41,6 +43,30 @@ Its environment variables and the orch flags it passes are in
 ## sbx-create.sh
 
 This is an interactive version of what acp-wrapper does per session: same gateway, policy and env setup, but `sbx run` attaches the sandbox to your pty instead of serving it over an ACP socket.
+
+```
+./sbx-create.sh --name t1 [--servers github,gmail] [--no-run] [workspace...]
+./sbx-rm.sh --name t1
+```
+
+`sbx-create.sh` POSTs a dynamic sub-gateway (default servers: `github`;
+`--static` for one without `mcp-find`/`mcp-add`), creates the
+sandbox with `-e MCP_URL=http://host.docker.internal:<port>/gateways/<id>`
+from the `slimslenderslacks/claude-code-acp:0.90.0` template (`--image`,
+default `$ACP_IMAGE`), allows the gateway port in its network policy,
+installs the extra CA when `--extra-ca-certs` (default
+`$WORKINGMAN_EXTRA_CA_CERTS`) is set, records the gateway in
+`~/.workingman/gateways/<name>.json` (the record the daemon uses), and attaches
+with `sbx run` unless `--no-run`. Workspaces default to the current directory.
+If any step fails, the gateway is DELETEd. The gateway is
+`$WORKINGMAN_MCP_GATEWAY_URL`, else `http://localhost:3333` (`--gateway-url`).
+
+A sandbox only sees the servers its own sub-gateway was created over. If it
+shows `<server>-authorize` for a server that `gateway authorize` reports as
+authorized, check that the sandbox's gateway includes that server (and, since
+standalone-codemode keeps gateways in memory only, that it was created after
+the gateway's last restart); otherwise recreate it with `sbx-rm.sh` +
+`sbx-create.sh`.
 
 The TUI's `:session` command follows the same protocol (`runner.ensureSessionSandbox`) for the `session-<work-stream>` sandbox rooted at the work stream's workspace, except that its gateway is dynamic with no servers preselected (`{"servers": [], "dynamic": true}`).
 
@@ -66,3 +92,7 @@ The environment `sbx create` and `run` start with is in
 ## sbx-rm.sh
 
 delete the gateway created for this sandbox and then `sbx rm`
+
+`sbx-rm.sh` removes the sandbox and DELETEs its gateway, from that record or,
+without one, from the sandbox's `MCP_URL`. A gateway that is already gone is
+not an error.

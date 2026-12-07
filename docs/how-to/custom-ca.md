@@ -51,6 +51,19 @@ and warns about expired certs. Every launch then installs the CA into the
 sandbox (`/usr/local/share/ca-certificates/workingman-extra-ca.crt` +
 `update-ca-certificates`) before the preflights run.
 
+| orch flag | Environment variable | Meaning |
+|---|---|---|
+| `--extra-ca-certs <pem>` | `WORKINGMAN_EXTRA_CA_CERTS` | PEM bundle of extra CAs every sandbox must trust. Validated at startup: orch exits if the file is unreadable or holds no PEM `CERTIFICATE` block (a DER file gets an `openssl x509 -inform DER` hint), and warns with subject and `notAfter` about an expired cert. Handed to every sandbox-creating path (`acp-wrapper --extra-ca-certs`, which re-validates it per launch; the terminal-tab and `:session` paths). On every launch, after `sbx create` and its policies or on a reused sandbox, it is installed into the sandbox's system trust store by an idempotent `sbx exec` ([explanation/sandbox-custom-ca.md](../explanation/sandbox-custom-ca.md) §4.3). A failed install fails the launch. Empty (the default) changes nothing. |
+
+The flag wins over the environment variable. orch writes the effective value
+to the audit log as `extra_ca_config` and to the state snapshot as
+`extra_ca_certs`. `start.sh` passes no flag (orch reads the variable itself);
+`./start-okta.sh` exports `WORKINGMAN_EXTRA_CA_CERTS=~/.workingman/extra-ca.pem`
+and then runs start.sh.
+
+The LLM and git TLS preflights that catch a missing CA are described in
+[llm-gateway.md](llm-gateway.md#what-every-launch-checks).
+
 ## Prove it: check-ca.sh
 
 ```bash
