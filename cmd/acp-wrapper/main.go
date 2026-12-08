@@ -1,8 +1,8 @@
 // Command acp-wrapper launches a sandboxed Claude Code agent as an ACP client
 // and exposes it to the workingman TUI over a per-session unix socket.
 //
-// It creates (idempotently) an sbx claude sandbox with the acp-kit ACP bridge
-// layered on, execs acp-kit's claude-acp-client entrypoint inside it — which
+// It creates (idempotently) an sbx claude sandbox from the prebuilt ACP image,
+// execs the image's claude-acp-client entrypoint inside it — which
 // speaks the Agent Client Protocol over stdio — and serves a
 // <sessions-root>/<session-id>/agent.sock that the TUI connects to. The socket
 // bridges the TUI to the sandboxed ACP client's stdio: prompts in, streamed ACP
@@ -12,7 +12,7 @@
 //
 //	acp-wrapper \
 //	  --session-id <id> \
-//	  --kit /path/to/acp-kit \
+//	  --template slimslenderslacks/claude-code-acp:0.90.0 \
 //	  --workspace /host/path/to/repo
 //
 // One acp-wrapper process backs one ACP session; the daemon spawns one per
@@ -120,8 +120,8 @@ func main() {
 	sessionID := fs.String("session-id", "", "unique session id; names the session dir and (by default) the sandbox (required)")
 	sessionsRoot := fs.String("sessions-root", "", "root dir holding per-session dirs (default ~/.workingman/sessions)")
 	sandboxName := fs.String("sandbox", "", "sbx sandbox name (default acp-<session-id>)")
-	kitPath := fs.String("kit", "", "acp-kit reference to layer onto the claude sandbox: a local kit dir or published ref (required)")
-	templateImage := fs.String("template", "", "prebuilt container image to create the sandbox from, passed as `sbx create -t` (default: the stock claude template). Use acp-kit's prebuilt image to skip the kit's per-create npm install; --kit is still applied on top")
+	kitPath := fs.String("kit", "", "optional sbx kit to layer onto the claude sandbox: a local kit dir or published ref. Not needed with --template, whose image already has claude-acp-client; required without it")
+	templateImage := fs.String("template", "", "prebuilt container image to create the sandbox from, passed as `sbx create -t` (default: the stock claude template). Point it at the prebuilt ACP image (slimslenderslacks/claude-code-acp:<version>), which bakes the ACP bridge and claude-acp-client; --kit, if given, is applied on top")
 	extraCACerts := fs.String("extra-ca-certs", "", "PEM bundle of extra CAs (e.g. a TLS-inspecting VPN's root) the sandbox must trust; re-read and validated on every launch, which fails if the file is unreadable or holds no PEM certificate (expired certs only warn). Empty (the default) changes nothing. See docs/explanation/sandbox-custom-ca.md")
 	sbxPath := fs.String("sbx", "", "path to the sbx binary (default: sbx on PATH)")
 	exitWhenEmpty := fs.Bool("exit-when-empty", false, "shut down once the last connected TUI disconnects (after at least one has connected); used by orch's autonomous single-turn flow")

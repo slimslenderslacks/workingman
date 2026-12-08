@@ -78,3 +78,20 @@ func TestImageTag(t *testing.T) {
 		}
 	}
 }
+
+func TestAcpEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		kit, image string
+		want       bool
+	}{
+		{"", "", false},
+		{"  ", " ", false},
+		{"", "slimslenderslacks/claude-code-acp:0.90.0", true},
+		{"/kits/acp", "", true},
+		{"/kits/acp", "slimslenderslacks/claude-code-acp:0.90.0", true},
+	} {
+		if got := acpEnabled(tc.kit, tc.image); got != tc.want {
+			t.Errorf("acpEnabled(%q, %q) = %v, want %v", tc.kit, tc.image, got, tc.want)
+		}
+	}
+}

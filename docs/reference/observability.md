@@ -8,24 +8,24 @@
   `daemon.log`, `channels.log` and `acp-wrapper.log` are written next to it.
   Under `orch service install` they go to `~/.workingman/logs`.
 - **Terminal tabs**: agents that run on the host instead of under ACP (the
-  wolf with `--wolf-host`, and every agent without `--acp-kit`) each get a
+  wolf with `--wolf-host`, and every agent without `--acp-image`) each get a
   terminal tab named after their project. Press Enter on the session row in
   the TUI to switch to it. See
   [explanation/terminal-tabs.md](../explanation/terminal-tabs.md).
-- **ACP sessions** (`--acp-kit`): the planning, task, commit, review and
+- **ACP sessions** (`--acp-image`): the planning, task, commit, review and
   archive agents, and by default the wolf, run as ACP sessions. Press `a` in
   the TUI for the tab view (or Enter on a session row). The wolf's tab is
   interactive: press Enter to type to it. `--wolf-host` runs the wolf on the
   host in a terminal tab instead, with full host access but reachable only
   from that tab. Each tab keeps the most recent ~5000 lines of its session's
   output. See [tui.md § ACP view keys](tui.md#acp-view-keys).
-- **Workingman agent** (`--workingman-agent`, needs `--acp-kit`): an always-on
+- **Workingman agent** (`--workingman-agent`, needs `--acp-image`): an always-on
   assistant in its own sandbox. It answers questions about the orch state
   (projects, tasks, the wolf, the logs) for a human on a messaging channel or
   in the TUI. When asked, and after confirming, it changes that state by
   editing the orch roots: it can stop or start a work stream, summon the wolf,
   retry a task, unblock a project, queue intake work, or start a new project.
-  It is on automatically whenever `--acp-kit` is set, with or without
+  It is on automatically whenever `--acp-image` is set, with or without
   channels. The snapshot, the logs and every session's stream are mounted
   read-only. See [agents.md §8](../../agents.md#8-workingman-agent).
 - **State snapshot** (`--state-file`, `orch status`): the daemon's in-memory

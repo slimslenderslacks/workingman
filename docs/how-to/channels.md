@@ -31,8 +31,8 @@ orch whatsapp setup        # credentials, owner allowlist, webhook; prints what 
 orch whatsapp status       # masked config, Graph reachability, webhook listener
 orch whatsapp test         # send a test message to the owner
 
-# the workingman agent turns itself on whenever --acp-kit is set
-orch --root ~/orch --acp-kit <kit> --headless
+# the workingman agent turns itself on whenever --acp-image is set
+orch --root ~/orch --acp-image <image> --headless
 ```
 
 `orch whatsapp setup` writes `~/.workingman/channels.yaml` (no secrets) and a
@@ -254,7 +254,7 @@ another conversation.
    the phone notified you about the test post: §6.7 Q1 of
    messaging-design.md). The command prints your reply and `round trip
    works`, and the post gets a ✅.
-6. [ ] Start the daemon (`orch --root <dir> --acp-kit <kit>`). `orch slack
+6. [ ] Start the daemon (`orch --root <dir> --acp-image <image>`). `orch slack
    status` now shows the daemon gateway as still registered, and the
    conversation id resolved to your `D…` DM.
 7. [ ] Run `orch slack test --no-wait` with the daemon running: the
@@ -314,7 +314,7 @@ Free tunnels change their URL on restart; re-register the callback when it does.
 | Messages sent from the phone get no reply | sender not in `allow_from` (audit/`channels.log`: `sender_not_allowlisted`); webhook not subscribed to `messages`; signature failures (`rejected_signature` in `/health` — wrong app secret); app still in development and the sender isn't a recipient |
 | Wolf started but no WhatsApp message | outside the 24-hour window (`channel_send_error`, 131047): message the number once, then retry; no `wolf` (or `*`) route; rate-limited (`wolf_start_suppressed`); the start message is sent only once the session really started |
 | Replying to the wolf message says the wolf ended / is from an earlier session | the wolf session ended or was relaunched; reply to the newer message, or `/wolf` |
-| "The workingman agent is starting up, try again in a minute." | agent not running yet or being relaunched (it restarts with 5s→5m backoff): check `workingman_agent_*` audit events; it needs `--acp-kit` and `--workingman-agent` (auto-on whenever `--acp-kit` is set) |
+| "The workingman agent is starting up, try again in a minute." | agent not running yet or being relaunched (it restarts with 5s→5m backoff): check `workingman_agent_*` audit events; it needs `--acp-image` and `--workingman-agent` (auto-on whenever `--acp-image` is set) |
 | `/wolf` says the wolf cannot be attached | the wolf runs on the host in a terminal tab (`--wolf-host`); only ACP wolves can be tuned into |
 | Wolf never starts working under `--headless` | nobody sends a wolf its opening prompt headless; run the TUI |
 | Reply says "I cancelled it" | the turn exceeded `router.turn_timeout` |
@@ -340,7 +340,7 @@ pipeline against fakes. What it cannot prove — Meta's real delivery, signature
 and the real ACP agents — needs this checklist, once, with a Meta **test number**
 (WhatsApp → API Setup gives a free one) and a throwaway project.
 
-Prerequisites: `acp-wrapper`, the sbx CLI and an `--acp-kit`; a Meta app with a
+Prerequisites: `acp-wrapper`, the sbx CLI and an `--acp-image`; a Meta app with a
 test number; a tunnel tool; your own phone added as a recipient.
 
 1. [ ] `orch whatsapp setup --public-url https://<tunnel-host>` with the test
@@ -349,7 +349,7 @@ test number; a tunnel tool; your own phone added as a recipient.
 2. [ ] `chmod`/`ls -l ~/.workingman/secrets.yaml` is `-rw-------`; `channels.yaml`
    contains no token.
 3. [ ] Start the tunnel, then the daemon *with* the TUI (wolves are primed by
-   it): `orch --root <dir> --acp-kit <kit>`. `orch whatsapp status` shows Graph
+   it): `orch --root <dir> --acp-image <image>`. `orch whatsapp status` shows Graph
    reachable and the webhook listening; `curl http://127.0.0.1:8090/health`
    answers.
 4. [ ] In the Meta console, register the callback URL + verify token: it turns

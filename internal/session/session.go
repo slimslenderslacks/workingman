@@ -79,12 +79,12 @@ type Session struct {
 	// ACP client's working directory. Surfaced so the TUI can label the session.
 	Workspaces []string `json:"workspaces,omitempty"`
 
-	// Kit is the acp-kit reference layered onto the sandbox. Optional context
+	// Kit is the sbx kit reference layered onto the sandbox, if any. Optional context
 	// for diagnostics and for relaunching an equivalent wrapper.
 	Kit string `json:"kit,omitempty"`
 
 	// Harness is the name of the agent harness the session runs under
-	// (task.HarnessDefault, the claude ACP kit, today) and Template the sbx
+	// (task.HarnessDefault, the claude ACP image, today) and Template the sbx
 	// template its sandbox is created from (the `sbx create -t` image, or
 	// "claude" for the stock template). Written by the runner at launch.
 	Harness  string `json:"harness,omitempty"`

@@ -72,7 +72,7 @@ The LLM and git TLS preflights that catch a missing CA are described in
 ```
 
 * prints each cert's subject, issuer, notAfter and SHA-256, and flags expired ones loudly
-* creates a throwaway probe sandbox `ca-probe-<pid>` like the daemon (`sbx create claude --kit $ACP_KIT -t $ACP_IMAGE --pull missing`, sbx-create.sh's defaults) and allows `github.com,api.anthropic.com` for it
+* creates a throwaway probe sandbox `ca-probe-<pid>` like the daemon (`sbx create claude -t $ACP_IMAGE --pull missing`, plus `--kit $ACP_KIT` when set; sbx-create.sh's defaults) and allows `github.com,api.anthropic.com` for it
 * runs `git ls-remote https://github.com/slimslenderslacks/workingman HEAD`, `curl https://github.com` and `curl https://api.anthropic.com` **without** the CA, installs it with the daemon's script (from sbx-create.sh's heredoc; run twice to check idempotence), then runs them again **with** it
 * if `sbx stop` exists, stops the probe and re-probes without re-installing (informational)
 * prints a probe × without/with table and removes the probe sandbox on exit

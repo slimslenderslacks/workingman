@@ -50,7 +50,7 @@ sandboxes).
 - **workingman** only decides which catalog names each sandbox gets, mints
   and deletes the sub-gateways, sets the sandbox's network policy, and passes
   `MCP_URL` in.
-- **acp-kit** (`claude-acp-client`, inside the sandbox) registers `MCP_URL`
+- **The ACP image** (`claude-acp-client`, inside the sandbox, from acp-kit) registers `MCP_URL`
   with Claude Code as the `okta-gateway` MCP server, and then removes the
   stock sbx `mcp-gateway` server (see
   [okta-gateway only](#okta-gateway-only-mcp-gateway-is-removed)).
@@ -127,7 +127,7 @@ run these steps in this order:
    rewritten to `host.docker.internal`, keeping the port and path. For
    example, `http://localhost:3333/gateways/3f1c…` becomes
    `http://host.docker.internal:3333/gateways/3f1c…`.
-2. **Create the sandbox.** `sbx create claude --name <name> [--kit <kit>]
+2. **Create the sandbox.** `sbx create claude --name <name> -t <image> [--kit <kit>]
    <workspaces…>`, with no `--static-mcp` flags.
 3. **Apply the network policy.** First the task's own `policies:`, in order,
    then the gateway's allow rules. For a loopback gateway URL those are
@@ -151,7 +151,7 @@ run these steps in this order:
    acp-wrapper also writes `export MCP_URL='…'` into the sandbox's
    `/etc/sandbox-persistent.sh`, so a shell you open in the sandbox sees it
    too.
-5. **acp-kit registers it.** Before it starts the ACP bridge,
+5. **`claude-acp-client` registers it.** Before it starts the ACP bridge,
    `claude-acp-client` runs the equivalent of
    `claude mcp add --transport http --scope user okta-gateway "$MCP_URL"`.
    An entry that already points at `$MCP_URL` is left alone. A stale entry
@@ -162,7 +162,7 @@ run these steps in this order:
    image's `claude` shim; see
    [Interactive sandboxes](#interactive-sandboxes-sbx-run).
 
-6. **acp-kit removes `mcp-gateway`.** Once `okta-gateway` is registered,
+6. **`claude-acp-client` removes `mcp-gateway`.** Once `okta-gateway` is registered,
    `claude-acp-client` also removes the stock sbx `mcp-gateway` server.
    See [okta-gateway only](#okta-gateway-only-mcp-gateway-is-removed).
 
@@ -170,21 +170,22 @@ For an ACP session, orch only passes the settings on to acp-wrapper
 (`--mcp-gateway-url`, one `--mcp-server` per name, `--mcp-gateway-state`).
 The wrapper owns the gateway as it owns the sandbox. For terminal-tab and
 `:session` sandboxes, the runner does the same steps itself. A `:session`
-sandbox follows `sbx-create.sh`: `sbx create claude --kit <acp-kit> -t
-<ACP_IMAGE> -e MCP_URL=… -e <claude env>`, then `sbx run --name <sandbox>` in
-the tab, so acp-kit's `claude` shim registers `okta-gateway`.
+sandbox follows `sbx-create.sh`: `sbx create claude -t <ACP_IMAGE>
+-e MCP_URL=… -e <claude env>` (plus `--kit` when one is configured), then
+`sbx run --name <sandbox>` in the tab, so the image's `claude` shim registers
+`okta-gateway`.
 
 ## okta-gateway only: `mcp-gateway` is removed
 
 Stock sbx `claude` sandboxes come with a default MCP server named
 `mcp-gateway` (`http://mcp-gateway.docker.internal/mcp`). sbx adds it at user
-scope every time the sandbox starts. acp-kit's `claude-acp-client` removes it
+scope every time the sandbox starts. The image's `claude-acp-client` removes it
 (`claude mcp remove --scope user mcp-gateway`, and `--scope local` if it is
 still there) after it has registered `okta-gateway`, on every run. So the
 only MCP server the agent sees is `okta-gateway`, and every MCP call goes
 through the sandbox's sub-gateway. If `MCP_URL` is empty or `okta-gateway`
 could not be registered, `mcp-gateway` is left in place. A project-scope
-`mcp-gateway` (from a repo's `.mcp.json`) is not removed; acp-kit only warns
+`mcp-gateway` (from a repo's `.mcp.json`) is not removed; `claude-acp-client` only warns
 about it. workingman sends `"mcpServers": []` in `session/new`, so it adds no
 servers of its own.
 
@@ -192,7 +193,7 @@ servers of its own.
 
 When `MCP_URL` is set, an interactive sandbox sees only `okta-gateway` too.
 `sbx run <sandbox>` starts the interactive `claude`, which never goes through
-`claude-acp-client`. In acp-kit's image, `claude` on `PATH` is a shim
+`claude-acp-client`. In the image, `claude` on `PATH` is a shim
 (`claude-acp-shim`). Every time `claude` starts, the shim runs the same
 registration as the ACP path (`CLAUDE_ACP_REGISTER_ONLY=1 claude-acp-client`):
 it registers `$MCP_URL` as `okta-gateway` and removes `mcp-gateway`. Then it
@@ -220,8 +221,11 @@ anything in the image changes.
 ### Loading the image
 
 Sandboxes are created with `sbx create … -t <image> --pull missing`. The
-sandbox runtime keeps its own image store, separate from the host docker's,
-so build the image and load it there. From the acp-kit checkout:
+image is published on Docker Hub, so the first create pulls it into the
+sandbox runtime's own image store and later creates reuse it offline; there
+is nothing to do by hand. The sandbox runtime's store is separate from the
+host docker's, so a locally built image (say, from an acp-kit checkout under
+development) must be loaded there instead:
 
 ```sh
 make image-build        # or `make image-verify` to also check the baked-in claude-acp-client
@@ -231,11 +235,13 @@ sbx template ls         # confirm the 0.90.0 tag is listed
 ```
 
 `--pull missing` only pulls a tag the sandbox store doesn't have. Because
-the fix has a new tag, the new image is used as soon as it is loaded. (If the
-same tag had been rebuilt, the cached old image would keep being used.) If
-0.90.0 is neither loaded nor pushed to the registry, `sbx create` fails at
-PREPARE IMAGE. To use a different image, set `ACP_IMAGE` before running
-`start.sh`. `ACP_IMAGE=""` uses the stock template.
+the fix has a new tag, the new image is used as soon as it is pulled or
+loaded. (If the same tag had been rebuilt, the cached old image would keep
+being used.) If a tag is neither loaded nor pushed to the registry,
+`sbx create` fails at PREPARE IMAGE. To use a different image, set
+`ACP_IMAGE` before running `start.sh`. `ACP_IMAGE=""` turns ACP off unless
+`ACP_KIT` is set, in which case the kit installs `claude-acp-client` onto the
+stock template on every create.
 
 ### Sandboxes created from the old image
 
@@ -251,14 +257,13 @@ sandbox is never rebuilt:
   kept because their task failed or blocked or set `save_sandbox: true`.
   These sandboxes stay on the image they were created from. A clean exit
   removes the sandbox, so reuse never outlasts a task.
-- **The entrypoint is still updated on create.** `--kit` layers acp-kit on
-  top of the image, and its install step writes `claude-acp-client` from the
-  kit checkout every time a sandbox is created. A sandbox created from the
-  old 0.88.0 image with the current acp-kit checkout already removes
-  `mcp-gateway` for ACP sessions. Only sandboxes created before the acp-kit
-  change keep the old entrypoint. The interactive `claude` shim is not
-  layered on by the kit, so a sandbox created from 0.89.0 or older keeps
-  `mcp-gateway` under `sbx run` until it is recreated from 0.90.0.
+- **The entrypoint comes from the image.** Without `--acp-kit`, a sandbox's
+  `claude-acp-client` and `claude` shim are the ones baked into its image.
+  A sandbox created from 0.89.0 or older keeps `mcp-gateway` under `sbx run`
+  until it is recreated from 0.90.0. With `--acp-kit`, the kit's install step
+  rewrites `claude-acp-client` from the kit on every create (but not the
+  shim). The workingman agent's sandbox records the kit it was built from,
+  so dropping `--acp-kit` recreates it once.
 
 To move a kept sandbox to the new image, remove it with
 `sbx rm --force <sandbox>`. The next launch of that task creates it again
@@ -316,21 +321,19 @@ The daemon audit-logs the kit, image, gateway URL, servers and
 `workingman_agent_enabled` / `workingman_agent_started`, and
 `workingman_agent_no_mcp_gateway` when orch has no gateway URL.
 
-### Where the kit comes from
+### The image, and an optional kit
 
-`--acp-kit` (start.sh's `ACP_KIT`) decides which `claude-acp-client` every
-new sandbox gets, so a stale kit is the most common cause of `mcp-gateway`.
-start.sh resolves it relative to **its own location**, not the shell's cwd:
-a sibling `../acp-kit` checkout next to the workingman checkout you run
-`start.sh` from, else `~/dev/repos/slimslenderslacks/acp-kit`, and an
-`ACP_KIT` already in the environment wins over both. So starting workingman
-from a different checkout (another wsp workspace, say) can pick a different
-— possibly stale — kit. orch makes a local `--acp-kit` absolute at startup
-(so a relative path does not depend on orch's cwd), and warns
+`--acp-image` (start.sh's `ACP_IMAGE`) decides which `claude-acp-client`
+every new sandbox gets: the image bakes it, along with the ACP bridge and the
+`claude` shim. No kit is needed. `--acp-kit` (start.sh's `ACP_KIT`, empty by
+default) optionally layers an sbx kit on top, for example an acp-kit checkout
+under development. Its install step rewrites `claude-acp-client`, so a stale
+kit brings `mcp-gateway` back. orch makes a local `--acp-kit` absolute at
+startup (so a relative path does not depend on orch's cwd), and warns
 (`acp_kit_warning`, and on stderr) when the kit is missing, has a
 `spec.yaml` that predates okta-gateway, or has an `IMAGE_VERSION` that does
-not match `--acp-image`'s tag. start.sh prints the kit, image and gateway it
-resolved before starting orch.
+not match `--acp-image`'s tag. start.sh prints the image, kit and gateway it
+uses before starting orch.
 
 `WORKINGMAN_MCP_GATEWAY_URL` / `_SERVERS` get their defaults
 (`http://localhost:3333`, `github`) only in start.sh. Running `./orch`
@@ -377,7 +380,7 @@ standalone-codemode until it restarts.
 
 ## Talking MCP to a gateway from Go
 
-Sandboxed agents reach their gateway through acp-kit. Host-side Go code (the
+Sandboxed agents reach their gateway through the image's `claude-acp-client`. Host-side Go code (the
 daemon's review fingerprint check) uses `mcpgateway.OpenSession(ctx,
 gw.URL, …)` instead: a small streamable-HTTP MCP client with no third-party
 dependencies. It sends `initialize`, keeps the `Mcp-Session-Id` header and
@@ -584,7 +587,7 @@ values to the audit log as `mcp_gateway_config`.
 ./bin/gateway --port 3333 --catalog catalog.yaml
 
 # host: orch
-./orch --root ~/orch --acp-kit <kit> \
+./orch --root ~/orch --acp-image slimslenderslacks/claude-code-acp:0.90.0 \
   --mcp-gateway-url http://localhost:3333 \
   --mcp-gateway-servers github
 ```
@@ -647,8 +650,8 @@ Where to look: for ACP sessions, `acp-wrapper.log` next to orch's audit log
   gateway URL (`mcp_gateway_config` in the audit log; running `./orch`
   without start.sh leaves it empty); which kit and image it used
   (`daemon_start` / `workingman_agent_started`, and any `acp_kit_warning` —
-  see [Where the kit comes from](#where-the-kit-comes-from)); and whether
-  the sandbox predates the acp-kit change (see
+  see [The image, and an optional kit](#the-image-and-an-optional-kit)); and whether
+  the sandbox predates the okta-gateway change (see
   [Sandboxes created from the old image](#sandboxes-created-from-the-old-image)).
   The workingman agent's sandbox is recreated and verified automatically
   (see [The workingman agent's sandbox](#the-workingman-agents-sandbox));

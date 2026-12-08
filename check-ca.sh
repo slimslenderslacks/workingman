@@ -9,8 +9,8 @@
 #
 #   1. prints each cert in the PEM bundle (subject, issuer, notAfter, SHA-256)
 #      and flags expired ones loudly;
-#   2. creates a throwaway probe sandbox the way the daemon does (acp-kit kit
-#      and image when available; same defaults as sbx-create.sh);
+#   2. creates a throwaway probe sandbox the way the daemon does (the ACP
+#      image, plus a kit if ACP_KIT is set; same defaults as sbx-create.sh);
 #   3. runs git ls-remote / curl against github.com and api.anthropic.com
 #      WITHOUT the CA;
 #   4. installs the CA with the daemon's own idempotent step (the
@@ -31,7 +31,7 @@
 #
 # Environment (same defaults as sbx-create.sh):
 #   ACP_IMAGE   template image (default slimslenderslacks/claude-code-acp:0.90.0; "" for stock)
-#   ACP_KIT     acp-kit mixin (default ../acp-kit, else ~/dev/repos/slimslenderslacks/acp-kit; "" for none)
+#   ACP_KIT     optional sbx kit to layer on (default: none)
 set -euo pipefail
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
@@ -51,10 +51,7 @@ fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 IMAGE="${ACP_IMAGE-slimslenderslacks/claude-code-acp:0.90.0}"
-if [ -f "$HERE/../acp-kit/spec.yaml" ]; then DEFAULT_KIT="$(cd "$HERE/../acp-kit" && pwd)"
-else DEFAULT_KIT="$HOME/dev/repos/slimslenderslacks/acp-kit"; fi
-KIT="${ACP_KIT-$DEFAULT_KIT}"
-[ -z "$KIT" ] || [ -e "$KIT" ] || { log "note: acp-kit not found at $KIT; probing without --kit"; KIT=""; }
+KIT="${ACP_KIT-}"
 
 GIT_URL="https://github.com/slimslenderslacks/workingman"
 PROBES=(git-github curl-github curl-anthropic)

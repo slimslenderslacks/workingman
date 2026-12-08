@@ -486,7 +486,7 @@ func (d *Daemon) Choices() conciergeChoices {
 				Kit         string `json:"kit,omitempty"`
 				Image       string `json:"image,omitempty"`
 				Description string `json:"description"`
-			}{h.Name, true, h.Kit, h.Image, "claude code in the acp-kit sandbox image"})
+			}{h.Name, true, h.Kit, h.Image, "claude code in the ACP sandbox image"})
 		}
 		c.MCP.GatewayConfigured = true
 		c.MCP.DefaultStatic = nonNil(r.MCPGatewayServers)

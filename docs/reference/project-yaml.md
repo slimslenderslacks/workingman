@@ -110,7 +110,7 @@ commands write `updated_by: agent`, so the daemon acts on them.
 | `depends_on_reasons:` | Optional map from each `depends_on` name to a few-word reason for the edge (`add-healthz-handler: wires the new handler`), written by the planning agent. The [Tasks pane tree](tui.md#tasks-pane-dependency-tree) shows it on the edge. Informational only: scheduling reads `depends_on`, which stays a plain list of names. |
 | `model:` | Requested model: `default` (claude picks), an alias like `opus`, or a full id. |
 | `resolved_model:` | The concrete model the session reported, recorded by acp-wrapper, e.g. `claude-opus-5-5`. |
-| `harness:` | Requested agent harness. Empty means `claude-acp` (the `--acp-kit` kit on the `--acp-image` template), the only one today. |
+| `harness:` | Requested agent harness. Empty means `claude-acp` (claude over ACP on the `--acp-image` template), the only one today. |
 | `resolved_harness:` | The sbx template the sandbox was created from (the `-t` image, or `claude` for the stock template). |
 | `static_mcps:` | Catalog server names for the sandbox's MCP gateway ([how-to/mcp-gateway.md](../how-to/mcp-gateway.md#3-choose-which-servers-a-sandbox-gets)). |
 | `policies:` | sbx policy rules applied in order right after `sbx create`. |

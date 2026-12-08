@@ -7,7 +7,7 @@ terminal tab. The design behind it is in
 
 ## Walkthrough
 
-Prerequisites: `orch` running with `--acp-kit`. The concierge is on by default
+Prerequisites: `orch` running with `--acp-image` (start.sh sets it). The concierge is on by default
 with it. `--concierge=off` disables it, and `--concierge-dir` (default
 `~/.workingman/concierge`), `--concierge-dir-root` (repeatable) and
 `--concierge-max-per-hour` tune it. There is at most one concierge, and

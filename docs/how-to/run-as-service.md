@@ -53,7 +53,7 @@ automatically.
 
 When the daemon starts and any project is behind, it opens one interactive
 **sleepy-head** agent. Like the wolf, it is a persistent ACP session in its own
-`sleepy-head` sandbox (it gets a host terminal tab only without `--acp-kit`).
+`sleepy-head` sandbox (it gets a host terminal tab only without `--acp-image`).
 You can talk to it from its TUI tab or from a messaging channel: reply to its
 announcement message, or bind a chat to it with `/sleepy`. It reports which
 projects are behind and offers to catch them up.

@@ -138,7 +138,7 @@ const (
 
 // ErrConciergeUnavailable means the daemon cannot summon the concierge: the
 // feature is off or the runner has no ACP launcher.
-var ErrConciergeUnavailable = errors.New("concierge unavailable (needs --acp-kit and --concierge)")
+var ErrConciergeUnavailable = errors.New("concierge unavailable (needs --acp-image and --concierge)")
 
 // ConciergeSession describes the live concierge ACP session.
 type ConciergeSession struct {
@@ -167,7 +167,7 @@ func (d *Daemon) ConciergeSession() (ConciergeSession, bool) {
 func (d *Daemon) SummonConcierge(ctx context.Context) (s ConciergeSession, existing bool, err error) {
 	c := d.concierge
 	if c == nil || c.dir == "" || d.runner == nil || !d.runner.UsesACP(agent.ConciergeAgent) {
-		d.audit.Log("concierge_unavailable", "reason", "feature off or no ACP launcher (--acp-kit)")
+		d.audit.Log("concierge_unavailable", "reason", "feature off or no ACP launcher (--acp-image)")
 		return ConciergeSession{}, false, ErrConciergeUnavailable
 	}
 	if cur, ok := d.ConciergeSession(); ok {

@@ -42,8 +42,8 @@ const MaxAttempts = 3
 const ModelDefault = "default"
 
 // HarnessDefault is the name of the harness every task runs under unless its
-// `harness:` field names another: the claude ACP kit layered onto the
-// daemon's configured sbx template (--acp-kit / --acp-image). An empty
+// `harness:` field names another: claude code over ACP in the daemon's
+// configured sbx template (--acp-image, plus --acp-kit if set). An empty
 // Task.Harness means this one.
 const HarnessDefault = "claude-acp"
 
@@ -261,7 +261,7 @@ type Task struct {
 
 	// Harness optionally names the agent harness (sandbox template + kit) the
 	// task should run under. Empty means the daemon's configured default
-	// (HarnessDefault: the claude ACP kit on --acp-image), which is the only
+	// (HarnessDefault: claude over ACP on --acp-image), which is the only
 	// harness that works today; the field exists so a planner can later pick a
 	// different harness per task. An unknown name fails the launch.
 	Harness string `yaml:"harness,omitempty"`

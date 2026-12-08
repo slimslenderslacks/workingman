@@ -564,7 +564,7 @@ type Runner struct {
 	// AcpLauncher, when non-nil, switches non-interactive agents
 	// (planning/task/commit/archive) from the terminal-tab + `sbx exec claude -p` path
 	// to a per-session acp-wrapper host process that backs an ACP claude session.
-	// The wrapper creates the sandbox (with acp-kit layered on), execs the ACP
+	// The wrapper creates the sandbox (from Image, plus Kit if set), execs the ACP
 	// client, and serves <SessionsRoot>/<id>/agent.sock; the TUI watches the
 	// stream over that socket. The wolf is routed here too, as a persistent
 	// (conversational) session, unless WolfOnHost is set. Leave nil to fall back
@@ -596,17 +596,20 @@ type Runner struct {
 	// disables it.
 	PersistentIdleTimeout time.Duration
 
-	// Kit is the acp-kit reference passed to `acp-wrapper --kit` (a local kit
-	// dir or a published ref). Required when AcpLauncher is set.
+	// Kit, when set, is an sbx kit reference passed to `acp-wrapper --kit`
+	// (a local kit dir or a published ref) and layered on at `sbx create`.
+	// Optional: the prebuilt Image already carries the ACP entrypoint, so an
+	// ACP launch needs Kit or Image, not both.
 	Kit string
 
 	// Image, when set, is the prebuilt container image every ACP sandbox is
 	// created from, passed through as `acp-wrapper --template` (and on to
 	// `sbx create -t`). It applies to every ACP kind alike — task, commit,
 	// planning, wolf, workingman — because they all share one Kit and one
-	// sandbox shape; see acpwrapper.Config.TemplateImage for why a prebuilt
-	// image is what removes the kit's per-create npm install. Empty leaves
-	// every sandbox on the stock claude template.
+	// sandbox shape. The image bakes the ACP bridge and its claude-acp-client
+	// entrypoint, so it is all an ACP sandbox needs; see
+	// acpwrapper.Config.TemplateImage. Empty leaves every sandbox on the stock
+	// claude template, which then needs Kit to install the entrypoint.
 	Image string
 
 	// ExtraCACerts, when set, is the absolute path of a PEM bundle of extra
@@ -749,7 +752,7 @@ func (r *Runner) StartConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		// own: the legacy terminal-tab path has no read-only mounts, so refusing is the
 		// safe answer rather than silently launching it with write access.
 		if !r.UsesACP(p.Kind) {
-			return nil, cfg, fmt.Errorf("runner: the workingman agent needs an ACP launcher (--acp-kit)")
+			return nil, cfg, fmt.Errorf("runner: the workingman agent needs an ACP launcher (--acp-image)")
 		}
 		if p.SessionName == "" {
 			p.SessionName = WorkingmanAgentSession
@@ -765,7 +768,7 @@ func (r *Runner) StartConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		// Same reasoning as the workingman agent: its mounts and its static
 		// post-office gateway only exist on the ACP path.
 		if !r.UsesACP(p.Kind) {
-			return nil, cfg, fmt.Errorf("runner: the step-up agent needs an ACP launcher (--acp-kit)")
+			return nil, cfg, fmt.Errorf("runner: the step-up agent needs an ACP launcher (--acp-image)")
 		}
 		if p.SessionName == "" {
 			p.SessionName = StepUpSession
@@ -784,7 +787,7 @@ func (r *Runner) StartConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		// Its request/result mounts and its server-less dynamic gateway only
 		// exist on the ACP path, and without them it could not launch anything.
 		if !r.UsesACP(p.Kind) {
-			return nil, cfg, fmt.Errorf("runner: the concierge agent needs an ACP launcher (--acp-kit)")
+			return nil, cfg, fmt.Errorf("runner: the concierge agent needs an ACP launcher (--acp-image)")
 		}
 		if p.SessionName == "" {
 			p.SessionName = ConciergeSession
@@ -1098,7 +1101,7 @@ type InteractiveSpec struct {
 //
 // When spec.SandboxName is set (`:session`), it sets the sandbox up the way
 // sbx-create.sh does (see ensureSessionSandbox: a dynamic per-sandbox MCP
-// gateway, `sbx create` from the acp-kit image and kit with MCP_URL and the
+// gateway, `sbx create` from the ACP image (and kit, if set) with MCP_URL and the
 // claude env) and attaches the tab with `sbx run --name <sandbox>`, so the
 // pty runs the sandbox's own interactive claude — not the ACP bridge. `sbx run`
 // starts the sandbox if it was stopped. Nothing removes these sandboxes, so a
@@ -1227,7 +1230,7 @@ func (r *Runner) LaunchInteractive(ctx context.Context, spec InteractiveSpec) (s
 // session. It allocates a session id, writes the initial session.json (so the
 // daemon and a restarting TUI can discover the session before the wrapper has
 // brought the sandbox up), and starts the acp-wrapper host process. The wrapper
-// itself creates the sandbox with acp-kit, execs the ACP client, and re-writes
+// itself creates the sandbox from the ACP image, execs the ACP client, and re-writes
 // session.json with the live status once the socket is accepting connections.
 //
 // Unlike the terminal-tab path, this does NOT call r.Sandbox or wrap the command in
@@ -1358,10 +1361,10 @@ func displayModel(m string) string {
 	return task.ModelDefault
 }
 
-// Harness is a resolved agent harness: the acp-kit and sbx template an ACP
-// session's sandbox is built from. Name is the harness's identity
-// (task.HarnessDefault for the claude ACP kit); Kit and Image are what reach
-// `acp-wrapper --kit` / `--template`.
+// Harness is a resolved agent harness: the sbx template (and optional kit) an
+// ACP session's sandbox is built from. Name is the harness's identity
+// (task.HarnessDefault for the claude ACP image); Image and Kit are what reach
+// `acp-wrapper --template` / `--kit`.
 type Harness struct {
 	Name  string
 	Kit   string
@@ -1379,8 +1382,8 @@ func (h Harness) Template() string {
 }
 
 // resolveHarness maps a requested harness name (a task's `harness:`, empty for
-// the default) to the kit and template to launch with. Only the claude ACP kit
-// — the Runner's configured Kit on its Image — exists today; the indirection is
+// the default) to the template and kit to launch with. Only the claude ACP
+// harness — the Runner's configured Image, plus Kit if set — exists today; the indirection is
 // here so a planner can later pick a different harness per task by adding an
 // entry, without touching the launch path.
 func (r *Runner) resolveHarness(name string) (Harness, error) {
@@ -1391,8 +1394,8 @@ func (r *Runner) resolveHarness(name string) (Harness, error) {
 	if name != task.HarnessDefault {
 		return Harness{}, fmt.Errorf("runner: unknown harness %q (only %q is available)", name, task.HarnessDefault)
 	}
-	if strings.TrimSpace(r.Kit) == "" {
-		return Harness{}, fmt.Errorf("runner: acp launch requires Kit (the acp-kit reference)")
+	if strings.TrimSpace(r.Kit) == "" && strings.TrimSpace(r.Image) == "" {
+		return Harness{}, fmt.Errorf("runner: acp launch requires Image (the prebuilt ACP sandbox image) or Kit")
 	}
 	return Harness{Name: name, Kit: r.Kit, Image: r.Image}, nil
 }
@@ -1419,9 +1422,12 @@ func (r *Runner) acpWrapperCommand(h Harness, sessionID, sandboxName, sessionsRo
 	args := []string{
 		bin,
 		"--session-id", sessionID,
-		"--kit", h.Kit,
 		"--sandbox", sandboxName,
 		"--sessions-root", sessionsRoot,
+	}
+	// The kit is optional: the prebuilt image already has the ACP entrypoint.
+	if kit := strings.TrimSpace(h.Kit); kit != "" {
+		args = append(args, "--kit", kit)
 	}
 	// The prebuilt image comes from the session's harness, not its kind: today
 	// every ACP session runs the one claude-acp harness, so they all share one

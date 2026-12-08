@@ -168,11 +168,11 @@ the daemon's own messages **to** the owner. `orch signal setup` writes both.
    the message arrives in the Signal app; `--to <number|uuid|group:ID>` picks
    another recipient and a trailing argument replaces the message text.
 
-7. **Start the daemon.** The workingman agent turns itself on when `--acp-kit`
+7. **Start the daemon.** The workingman agent turns itself on when `--acp-image`
    is set and an inbound channel (WhatsApp or Signal) is enabled:
 
    ```sh
-   orch --root ~/orch --acp-kit <kit>          # with the TUI, wolves are primed by it
+   orch --root ~/orch --acp-image <image>          # with the TUI, wolves are primed by it
    ```
 
 8. **Talk to it.** From the owner's Signal app send `/status` (answered by the
@@ -332,7 +332,7 @@ echo back and are not treated as the owner typing.
 | Duplicate messages | two signal-cli instances (or a second linked device running the same bot) on the same account |
 | Rate-limit warnings (`signal: rate limited`) | Signal throttled sends; the channel waits and retries once, then reports a send error |
 | Replying to the wolf message is treated as a plain message | the reply was made in a group (not quoted), or to a message the daemon did not send; reply to the `🐺` message itself |
-| Workingman agent "starting up" / never answers | see the [channels.md troubleshooting](channels.md#troubleshooting): it needs `--acp-kit` (and, to reach it from Signal, an enabled inbound channel) |
+| Workingman agent "starting up" / never answers | see the [channels.md troubleshooting](channels.md#troubleshooting): it needs `--acp-image` (and, to reach it from Signal, an enabled inbound channel) |
 
 Logs: the audit log (`channel_*`, `router_*`, `wolf_*` events) and `channels.log`
 beside it. signal-cli's own log is the place for registration, rate-limit and
@@ -344,7 +344,7 @@ The automated end-to-end test (`cmd/orch/channels_signal_e2e_test.go`) drives
 the whole pipeline against a fake signal-cli. Real Signal delivery, quotes and
 Note to Self need this checklist once, with a phone and a throwaway project.
 
-Prerequisites: `acp-wrapper`, the sbx CLI and an `--acp-kit`; signal-cli
+Prerequisites: `acp-wrapper`, the sbx CLI and an `--acp-image`; signal-cli
 installed; a phone with Signal.
 
 1. [ ] `signal-cli link -n workingman` and scan it; the app lists the new
@@ -360,7 +360,7 @@ installed; a phone with Signal.
 5. [ ] `orch signal status` exits 0 (reachable, account registered).
    `orch signal status --offline` skips the check.
 6. [ ] `orch signal test` → the message arrives in Signal (or in Note to Self).
-7. [ ] Start the daemon with the TUI: `orch --root <dir> --acp-kit <kit>`.
+7. [ ] Start the daemon with the TUI: `orch --root <dir> --acp-image <image>`.
 8. [ ] From the phone send *"hi"* → a workingman-agent answer (the first may
    take a minute while its sandbox boots; before then *"starting up, try
    again"*).

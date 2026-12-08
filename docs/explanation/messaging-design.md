@@ -1190,7 +1190,7 @@ Modelled on the workingman agent (orch-integration.md §4.2, §4.6):
   `internal/daemon/step_up.go`.
 - Fixed sandbox name `step-up` and session name `step-up-agent`
   (`ACPSandboxNameFor`, `internal/runner/runner.go:1594`).
-- Enabled with `--step-up-agent auto|on|off` (`auto` = on when `--acp-kit`
+- Enabled with `--step-up-agent auto|on|off` (`auto` = on when `--acp-image`
   is set and post-office is reachable).
 - **Static, non-dynamic MCPs: `["post-office"]`.** `MCPGatewayDynamic` returns
   false for it, so it cannot `mcp-add` anything else.

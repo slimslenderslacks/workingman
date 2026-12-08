@@ -127,8 +127,8 @@ ran under, not the ones it asked for:
   session (the `_claude/model` it attaches to each `usage_update`) as
   `resolved_model:`, for example `claude-opus-5-5`.
 - `harness:` (optional) names the agent harness the task's sandbox is built
-  from. Empty means the daemon's default, `claude-acp`: the `--acp-kit` kit
-  layered onto the `--acp-image` template. It is the only harness today, and any
+  from. Empty means the daemon's default, `claude-acp`: claude over ACP in
+  the `--acp-image` template (plus `--acp-kit`, if set). It is the only harness today, and any
   other name fails the launch. When the sandbox is created, the wrapper records
   the sbx template it used as `resolved_harness:` (the `-t` image, or `claude`
   for the stock template). The column leaves out the image's registry and org

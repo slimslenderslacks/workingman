@@ -4,8 +4,9 @@
 //
 // Role: wrapper
 //
-// [Run] creates (or reuses) an sbx claude sandbox with the acp-kit ACP bridge
-// layered on, execs acp-kit's `claude-acp-client` entrypoint inside it over
+// [Run] creates (or reuses) an sbx claude sandbox from the prebuilt ACP image
+// (slimslenderslacks/claude-code-acp, built by acp-kit), execs its
+// `claude-acp-client` entrypoint inside it over
 // `sbx exec` (it speaks the Agent Client Protocol on its stdio), and listens on
 // <SessionsRoot>/<SessionID>/agent.sock. One acp-wrapper process backs one
 // session; orch's runner spawns it for each ACP agent.

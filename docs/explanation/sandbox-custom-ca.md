@@ -211,7 +211,7 @@ uses the network. No marker file is needed.
   bundle before the TLS preflight and before the bridge (node) starts, which
   matters because node reads `NODE_EXTRA_CA_CERTS` only at startup.
 
-### 3.2 Runner — legacy terminal-tab path (no `--acp-kit`)
+### 3.2 Runner — legacy terminal-tab path (no `--acp-image`/`--acp-kit`)
 
 - `cmd/orch/main.go:238` sets `r.Sandbox = runner.DefaultSandboxCreator`,
   which `internal/runner/runner.go:830` calls.

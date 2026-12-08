@@ -62,14 +62,14 @@ wsp, run with `--workspace-manager=stub`
 You also need:
 
 - **Go 1.22+** and [**Task**](https://taskfile.dev) (`task`) to build.
-- **`claude`**, the claude-code CLI, which is the agent worker, and an
-  [acp-kit](https://github.com/slimslenderslacks/acp-kit) checkout as a
-  sibling `../acp-kit` or at `~/dev/repos/slimslenderslacks/acp-kit` (or set
-  `ACP_KIT`).
 - **Docker Sandboxes (`sbx`)**: its daemon running (`sbx daemon start -d`;
-  `start.sh` restarts it bound to the private ssh-agent). Load acp-kit's image `slimslenderslacks/claude-code-acp:0.90.0`
-  with `sbx template load`
-  ([how](docs/explanation/mcp-gateway.md#loading-the-image)). Then put the
+  `start.sh` restarts it bound to the private ssh-agent). Agents run in
+  sandboxes created from the prebuilt agent image
+  `slimslenderslacks/claude-code-acp:0.90.0` (start.sh's `ACP_IMAGE`). sbx
+  pulls it from Docker Hub on first use, so there is nothing to install on
+  the host for the agent itself (the `claude` CLI on the host is only used by
+  the `--wolf-host` escape hatch)
+  ([details](docs/explanation/mcp-gateway.md#loading-the-image)). Then put the
   initial **ocm** secret in place. This is the global custom secret for the
   LLM gateway `llm.es.atko.services`, and agents won't reach the model through
   ocm until it exists:

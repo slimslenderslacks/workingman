@@ -19,8 +19,8 @@ Environment variables:
 | OP_SERVICE_ACCOUNT_TOKEN | 1Password service account token; when unset, read from the macOS keychain |
 | OP_SA_KEYCHAIN_SERVICE / OP_SA_KEYCHAIN_ACCOUNT / OP_SA_KEYCHAIN | keychain item holding the token; default service `workingman:service_account`, account `jim.clark`, default keychain search list |
 | SSH_AUTH_SOCK | |
-| ACP_KIT | $HOME/dev/repos/slimslenderslacks/acp-kit |
-| ACP_IMAGE | slimslenderslacks/claude-code-acp:0.90.0 |
+| ACP_IMAGE | slimslenderslacks/claude-code-acp:0.90.0 (pulled from Docker Hub on first use; `""` with no ACP_KIT turns ACP off) |
+| ACP_KIT | unset (none). Optional sbx kit layered onto every sandbox; the image does not need one |
 | WORKINGMAN_MCP_GATEWAY_URL | http://localhost:3333 |
 | WORKINGMAN_MCP_GATEWAY_SERVERS | github |
 | WORKINGMAN_EXTRA_CA_CERTS | unset (off). PEM bundle of extra CAs every sandbox must trust, for a laptop whose VPN does TLS inspection; read by orch itself (`--extra-ca-certs`), so start.sh passes no flag and only echoes it. See [docs/explanation/sandbox-custom-ca.md](../explanation/sandbox-custom-ca.md) |
@@ -31,14 +31,14 @@ Environment variables:
 | --- | --- |
 | --root | ~/orch |
 | --audit-log | ~/orch/audit.log |
-| --acp-kit | ACP_KIT |
 | --acp-image | ACP_IMAGE |
+| --acp-kit | ACP_KIT (empty by default) |
 | --acp-wrapper | $HERE/acp-wrapper |
 | --extra-ca-certs | not passed; defaults to `$WORKINGMAN_EXTRA_CA_CERTS` (empty = off). Validated at startup: orch exits if the file is unreadable or holds no PEM certificate, and warns (subject + notAfter) about expired ones. Under launchd, pass it as a daemon flag: `orch service install --root ~/orch -- --extra-ca-certs ~/.workingman/extra-ca.pem` |
 
 ## acp-wrapper
 
-acp-wrapper runs one sandboxed Claude Code agent and exposes it over ACP. It creates the sbx sandbox (with acp-kit layered on), mints a per-sandbox MCP gateway, runs acp-kit's `claude-acp-client` inside the sandbox, and serves `<sessions-root>/<session-id>/agent.sock`, fanning the agent's ACP stdio out to every connected client. When the agent exits it removes the sandbox and deletes the gateway.
+acp-wrapper runs one sandboxed Claude Code agent and exposes it over ACP. It creates the sbx sandbox from the prebuilt ACP image, mints a per-sandbox MCP gateway, runs the image's `claude-acp-client` inside the sandbox, and serves `<sessions-root>/<session-id>/agent.sock`, fanning the agent's ACP stdio out to every connected client. When the agent exits it removes the sandbox and deletes the gateway.
 
 The orch daemon never talks to a sandbox directly: for each agent session (planning, task, commit, the wolf, the workingman agent) it writes a `starting` session.json and execs a fresh acp-wrapper with the args below (`Runner.acpWrapperCommand`). One-shot stages get `--exit-when-empty` so the wrapper exits when the TUI disconnects and the next stage dispatches; conversational sessions get `--persistent`. The TUI and the daemon's channel router then attach to `agent.sock`.
 
@@ -47,8 +47,8 @@ The orch daemon never talks to a sandbox directly: for each agent session (plann
 | --session-id | unique session id; names the session dir and (by default) the sandbox (required) |
 | --sessions-root | root dir for per-session dirs (default ~/.workingman/sessions) |
 | --sandbox | sbx sandbox name (default acp-&lt;session-id&gt;) |
-| --kit | acp-kit dir or published ref layered onto the sandbox (required) |
-| --template | prebuilt image for `sbx create -t` (orch passes ACP_IMAGE) |
+| --template | prebuilt image for `sbx create -t` (orch passes ACP_IMAGE); it carries `claude-acp-client` |
+| --kit | optional sbx kit dir or published ref layered onto the sandbox; required only without --template |
 | --extra-ca-certs | PEM bundle of extra CAs the sandbox must trust; re-validated on every launch (orch passes it only when `--extra-ca-certs` / `WORKINGMAN_EXTRA_CA_CERTS` is set) |
 | --sbx | path to the sbx binary (default: sbx on PATH) |
 | --workspace | host path to mount; first is the agent cwd and must be writable; `:ro` suffix for read-only (repeatable) |

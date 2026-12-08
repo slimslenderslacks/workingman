@@ -35,7 +35,7 @@ is no longer exactly that split (see the wolf):
   `claude --print` (single turn, then exit) as an **ACP session** backed by a
   per-session `acp-wrapper` host process (`internal/runner/runner.go:
   Runner.startACP`), when the daemon is wired with an `AcpLauncher` (production
-  always is). The wrapper creates the sandbox (with `acp-kit` layered on),
+  always is). The wrapper creates the sandbox (from the `--acp-image` image),
   execs the ACP client, and serves `<SessionsRoot>/<id>/agent.sock` for the TUI
   to stream. There is no terminal tab to switch to for these. The wrapper is
   launched `--exit-when-empty`: it ends when the TUI watcher that drove the one
@@ -207,7 +207,7 @@ nothing else. Finishes by setting `status: working` with `updated_by: agent`.
    The template also carries the fixed status enums for both
    project and task, and `model: default` on every new task. An optional
    per-task `harness:` picks the agent harness; empty (the norm) means the
-   daemon's default `claude-acp` (the `--acp-kit` kit on `--acp-image`), the
+   daemon's default `claude-acp` (claude over ACP on `--acp-image`), the
    only one implemented — `Runner.resolveHarness` rejects any other name.
 
 **Completion signal / lifecycle.** `afterPlanningSession` releases the planning
@@ -423,7 +423,7 @@ restart finding the file already blocked).
 
 **Two launch modes.** Which one runs is decided by `Runner.UsesACP`:
 
-| | ACP wolf (default with `--acp-kit`) | host wolf (`--wolf-host`, or no `--acp-kit`) |
+| | ACP wolf (default with `--acp-image`) | host wolf (`--wolf-host`, or no `--acp-image`/`--acp-kit`) |
 |---|---|---|
 | process | `acp-wrapper --persistent` host process → sandboxed `claude-acp-client` | new terminal tab (titled after the project) running `claude --dangerously-skip-permissions` |
 | where it runs | sbx sandbox `<work-stream>-wolf` (`runner.ACPSandboxNameFor`) | directly on the host, no sandbox (`SandboxNameFor` returns `""`) |
@@ -909,10 +909,10 @@ run's flags, not by any project. It appears in the TUI session list like any
 other session.
 
 **Flag.** `orch --workingman-agent[=auto|on|off]`. The default `auto` turns it
-on whenever `--acp-kit` is set, whether or not `channels.yaml` configures any
+on in ACP mode (`--acp-image`, or `--acp-kit`), whether or not `channels.yaml` configures any
 channels: a human can talk to it from its TUI session tab as well as from an
 inbound channel. `--workingman-agent` / `=on` forces it
-on (and is a startup error without `--acp-kit`); `=off` disables it.
+on (and is a startup error outside ACP mode); `=off` disables it.
 
 **Attaching.** `Daemon.WorkingmanAgentSession()` returns the live session's
 `ID`, `Dir` (`<sessions-root>/workingman-agent`), `SocketPath`, `SandboxName` and
@@ -1098,9 +1098,9 @@ from the stranded-session reaper, and labelled by its kind in `ListSessions`
 and the snapshot. `Daemon.StepUpAgentSession()` returns the live session.
 
 **Flag.** `orch --step-up-agent[=auto|on|off]`. `auto` (the default) turns it
-on when `--acp-kit` is set **and** post-office accepts connections on
+on in ACP mode (`--acp-image`, or `--acp-kit`) **and** when post-office accepts connections on
 `127.0.0.1:7077` (`postoffice.DefaultAddr`) at startup. `--step-up-agent` /
-`=on` forces it on (a startup error without `--acp-kit`); `=off` disables it.
+`=on` forces it on (a startup error outside ACP mode); `=off` disables it.
 The decision is audit-logged as `step_up_agent_flag`.
 
 ---

@@ -159,7 +159,7 @@ Mirror sleepy-head:
   and audit `concierge_started`. Not supervised: when it ends it stays ended
   (`concierge_ended`) until summoned again;
 - needs `runner.UsesACP(agent.ConciergeAgent)`; otherwise audit
-  `concierge_unavailable` and the TUI shows "concierge needs --acp-kit".
+  `concierge_unavailable` and the TUI shows "concierge needs --acp-image".
 
 The conversation tab appears through the normal ACP discovery path; the opening
 prompt is the rendered `concierge.tmpl`, sent by the TUI (or the daemon if no TUI
@@ -226,7 +226,7 @@ compares a hash). The agent re-reads it per conversation turn that needs it.
   "generated_at": "2026-12-03T10:00:00Z",
   "harnesses": [
     {"name": "claude-acp", "default": true,
-     "kit": "…", "image": "…", "description": "claude code in the acp-kit sandbox image"}
+     "kit": "…", "image": "…", "description": "claude code in the ACP sandbox image"}
   ],
   "models": {
     "default": "default",
@@ -534,7 +534,7 @@ unknown, i.e. conflict unless the user passes `replace`.
 ## 8. Configuration and wiring
 
 - `cmd/orch/main.go`: `--concierge` (auto/on/off, same tri-state parsing as
-  `workingmanFlag`; auto = on whenever `--acp-kit` is set), `--concierge-dir`,
+  `workingmanFlag`; auto = on in ACP mode, i.e. `--acp-image` or `--acp-kit` set), `--concierge-dir`,
   `--concierge-dir-root` (repeatable), `--concierge-max-per-hour`. Audit
   `concierge_enabled` / `concierge_unavailable`.
 - The executor runs whenever the daemon runs with the feature on (it is cheap:

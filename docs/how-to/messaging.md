@@ -261,10 +261,10 @@ daemon to apply the change. It never changes a sandbox itself.
 ### Turning it on
 
 ```sh
-orch --root ~/orch --acp-kit <kit> --mcp-gateway-url http://localhost:3333   # --step-up-agent=auto is the default
+orch --root ~/orch --acp-image <image> --mcp-gateway-url http://localhost:3333   # --step-up-agent=auto is the default
 ```
 
-`--step-up-agent=auto` (the default) starts it when `--acp-kit` is set and
+`--step-up-agent=auto` (the default) starts it when `--acp-image` is set and
 post-office answers on `127.0.0.1:7077` **when orch starts**. So start
 post-office first. If you start it later, restart orch, or pass
 `--step-up-agent` (`=on`) to force Step-Up on. `--step-up-agent=off`

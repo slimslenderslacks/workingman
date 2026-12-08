@@ -355,7 +355,7 @@ func (d *Daemon) beginStepUpAgent(ctx context.Context) {
 		return
 	}
 	if d.runner == nil || !d.runner.UsesACP(agent.StepUpAgent) {
-		d.audit.Log("step_up_agent_unavailable", "reason", "needs a runner with an ACP launcher (--acp-kit)")
+		d.audit.Log("step_up_agent_unavailable", "reason", "needs a runner with an ACP launcher (--acp-image)")
 		return
 	}
 	if strings.TrimSpace(d.runner.MCPGatewayURL) == "" {

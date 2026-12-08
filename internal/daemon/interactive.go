@@ -110,7 +110,7 @@ func (d *Daemon) openDirTabNamed(ctx context.Context, kind, orchDir, dir, suffix
 // workspace worktree and the orch control dir mounted, cwd the worktree's root,
 // no prompt injected. It is not an ACP session: the sandbox is set up the way
 // sbx-create.sh does it (a dynamic MCP gateway with no servers preselected,
-// acp-kit's image and kit, the claude env) and attached to the tab's pty with
+// the ACP image (and kit, if set), the claude env) and attached to the tab's pty with
 // `sbx run`. The claude session id is derived deterministically from the work
 // stream name, so closing the tab and re-running the command resumes the same
 // conversation. The tab first prints sharedSessionBanner: with per-task

@@ -60,7 +60,7 @@ These defaults exist only in `start.sh`. If you run `./orch` directly, you get
 no gateway unless you pass the flags or export the variables:
 
 ```sh
-./orch --root ~/orch --acp-kit <kit> \
+./orch --root ~/orch --acp-image slimslenderslacks/claude-code-acp:0.90.0 \
   --mcp-gateway-url http://localhost:3333 \
   --mcp-gateway-servers gmail,github     # default set for tasks without static_mcps
 # or: WORKINGMAN_MCP_GATEWAY_URL / WORKINGMAN_MCP_GATEWAY_SERVERS
@@ -96,22 +96,21 @@ policy, reused and deleted is in
 [explanation/mcp-gateway.md § Order of operations](../explanation/mcp-gateway.md#order-of-operations)
 and [§ Reuse, recreation, cleanup and restarts](../explanation/mcp-gateway.md#reuse-recreation-cleanup-and-restarts).
 
-## 4. Use the right acp-kit and image
+## 4. Use the right image
 
-An older acp-kit installs a `claude-acp-client` that never removes
-`mcp-gateway`. `start.sh` picks the kit relative to its own checkout: a sibling
-`../acp-kit` if there is one, otherwise `~/dev/repos/slimslenderslacks/acp-kit`,
-unless `ACP_KIT` is set. Starting from a different checkout can therefore pick
-a different kit.
+Sandboxes are created from the prebuilt image
+`slimslenderslacks/claude-code-acp:0.90.0` (start.sh's `ACP_IMAGE` default,
+orch `--acp-image`). Its `claude-acp-client` registers `okta-gateway` and
+removes `mcp-gateway`, and its `claude` shim does the same for an interactive
+`claude` started with `sbx run`. No acp-kit checkout is needed on the host.
 
+An `--acp-kit` (start.sh's `ACP_KIT`) is optional. Its install step rewrites
+`claude-acp-client`, so an older kit undoes the image's okta-gateway client.
 At startup, orch warns (`acp_kit_warning`) about a stale kit, or one whose
 `IMAGE_VERSION` doesn't match `--acp-image`. The persistent workingman agent's
-sandbox is recreated whenever it was built from a different kit or image, and
-then checked for `okta-gateway` before the agent starts. An interactive
-`claude` started with `sbx run` also sees only `okta-gateway`, but only with
-acp-kit's image `slimslenderslacks/claude-code-acp:0.90.0` (start.sh's
-`ACP_IMAGE` default).
-See [Where the kit comes from](../explanation/mcp-gateway.md#where-the-kit-comes-from)
+sandbox is recreated whenever it was built from a different image or kit, and
+then checked for `okta-gateway` before the agent starts.
+See [The image, and an optional kit](../explanation/mcp-gateway.md#the-image-and-an-optional-kit)
 and [Loading the image](../explanation/mcp-gateway.md#loading-the-image).
 
 ## The daemon's own github gateway

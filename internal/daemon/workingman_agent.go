@@ -413,11 +413,11 @@ func (d *Daemon) beginWorkingmanAgent(ctx context.Context) {
 		return
 	}
 	if d.runner == nil || !d.runner.UsesACP(agent.WorkingmanAgent) {
-		d.audit.Log("workingman_agent_unavailable", "reason", "needs a runner with an ACP launcher (--acp-kit)")
+		d.audit.Log("workingman_agent_unavailable", "reason", "needs a runner with an ACP launcher (--acp-image)")
 		return
 	}
 	if strings.TrimSpace(d.runner.MCPGatewayURL) == "" {
-		// Without a gateway URL the sandbox gets no MCP_URL, and acp-kit then
+		// Without a gateway URL the sandbox gets no MCP_URL, and claude-acp-client then
 		// leaves the stock mcp-gateway server in place of okta-gateway. Running
 		// orch directly (not via start.sh) without WORKINGMAN_MCP_GATEWAY_URL
 		// is the usual way to get here.

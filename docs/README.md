@@ -32,7 +32,7 @@ this repo, is [agents.md](../agents.md) at the repo root.
 |---|---|
 | [setup.md](how-to/setup.md) | Local setup with `start.sh`, `sbx-create.sh` and `sbx-rm.sh`: prerequisite checks, signing key and the interactive sandbox protocol. |
 | [ssh-signing.md](how-to/ssh-signing.md) | Set up the private ssh-agent for commit signing and push: the 1Password service account, the key's vault, `check-signing.sh`. |
-| [mcp-gateway.md](how-to/mcp-gateway.md) | Run standalone-codemode in the background and point orch at it; choose a sandbox's servers; acp-kit and image. |
+| [mcp-gateway.md](how-to/mcp-gateway.md) | Run standalone-codemode in the background and point orch at it; choose a sandbox's servers; the sandbox image. |
 | [llm-gateway.md](how-to/llm-gateway.md) | Route agents through the LLM gateway with a global sbx secret; "Self-signed certificate detected"; the TLS preflights and sbx retries. |
 | [custom-ca.md](how-to/custom-ca.md) | Make sandboxes trust a TLS-inspecting VPN's CA: export the root, enable `--extra-ca-certs`, prove it with `check-ca.sh`. |
 | [messaging.md](how-to/messaging.md) | Set up post-office, give a task the messaging capability, use the TUI inbox, Slack and the Step-Up agent. |

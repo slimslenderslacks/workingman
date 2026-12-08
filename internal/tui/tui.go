@@ -2882,7 +2882,7 @@ func Run(ctx context.Context, roots []string, sessCh <-chan []SessionView, sessi
 	// commands report they're unavailable.
 	m.interactive = interactive
 	// Watch ACP sessions for the tab view when a sessions root is configured
-	// (daemon mode with --acp-kit). Standalone `orch tui` passes "" and gets no
+	// (daemon mode with --acp-image or --acp-kit). Standalone `orch tui` passes "" and gets no
 	// ACP tabs, matching its nil sessions source.
 	if sessionsRoot != "" {
 		m.acpCh = WatchACPSessions(tuiCtx, sessionsRoot, 0)

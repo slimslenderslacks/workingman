@@ -86,7 +86,7 @@ whatsapp_verify_token: a-long-random-string
 | `router.*` | inbound router timeouts and queue |
 
 Daemon flags that matter here: `--channels-config`, `--workingman-agent[=auto|on|off]`,
-`--acp-kit`, `--sessions-root`, `--state-file`, `--wolf-host`,
+`--acp-image`, `--sessions-root`, `--state-file`, `--wolf-host`,
 `--wolf-unblock-grace`, `--wolf-idle-timeout`, `--headless` (`orch --help`).
 
 ## Routes and topics
