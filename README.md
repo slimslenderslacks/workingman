@@ -1,39 +1,44 @@
 # orch — autonomous agent project daemon
 
-`orch` watches one or more directories for `project.yaml` files and runs ACP
-agents, in whichever agent harness you choose, through a state machine until
-each project is done. If a project gets blocked, you get an Inbox notification
-(and a message on any configured channel) and a wolf-agent session to drop
-into.
+`orch` watches a directory for a new `project.yaml` file and then works on achieving the goals
+of that project by spawning sandboxed
+agents. Agent harnesses are selected sandbox by sandbox - orch doesn't care what harness you're using. 
+The orch daemon itself is a simple state machine that starts and watches sandboxed agents. 
+If a project gets blocked, you get a notification
+on one of your configured channels, e.g. Whatsapp, Signal, Slack, etc). The goal is to let the agents
+work out the solution and reach out to you only if they need help. To that end, capabilities granted to a sandbox are kept minimal. 
+An agent named "the wolf" is summoned anytime the overall system appears to be stuck. It is the agent that should have your attention. 
 
 ## Features
 
-- **Agents for every stage**: the project agent fills in a seed
-  `project.yaml`, the planning agent writes `tasks/*.yaml`, task and commit
-  agents do and land the work, the review agent watches PRs, the wolf agent
-  helps you unblock a project, and the archive agent cleans up and archives
-  it.
+- **Agents for every task**: a project agent keeps track of your overall goals in a  
+  `project.yaml`, a planning agent writes `tasks/*.yaml` as the work progresses, task and commit
+  agents do and land actual work, and review agents watches PRs. The wolf agent
+  helps unblock your project, and the archive agent cleans up and archives
+  it, making sure you keep track of anything you've learned along the way.
+- Get started by writing your project.md description into your `~/orch/<project-name>` directory. Agents will pick it up and let you know if they need anything.
+- A **Project** is a unit of isolation. You can run any number of projects concurrently. Because every agent runs in a sandbox, the only limit is model access.
 - **A file-driven state machine**: `ready → working → done`, with `blocked`
   handled by the wolf, plus cleanup/archive and recurring `cron:` cycles
   (with missed-schedule catch-up by the sleepy-head agent).
 - **Sandboxed agents**: every agent is an ACP agent harness running in its own
-  Docker sbx sandbox, with signed commits and ssh push through a private
+  Docker sbx sandbox, with signed commits and ssh pushed through a private
   ssh-agent.
 - **Parallel task worktrees**: independent tasks run at the same time in
   per-task git worktrees of a multi-repo `wsp` workspace, and the commit
-  agent serializes integration.
+  agent serializes integration. Within a project, any number of tasks can work on the same set of repos. The daemon has it's own merge queue when re-integrating parallel commits into the base feature branch.
 - **TUI and web GUI**: work-stream gallery, task table, live ACP session tabs
   you can type to, and a local web GUI (`orch gui`).
 - **Post-office Inbox**: agents send you notifications and ask questions; you
   answer in the TUI, or on **WhatsApp, Signal or Slack** channels. The Step-Up
   agent handles requests for more sandbox access, with your approval.
 - **Workingman agent**: an always-on assistant that answers questions about
-  the orch state, and changes it when asked, from the TUI or your phone.
+  the orch state, and changes it when asked, from the TUI or your phone. The wolf is summoned when something goes wrong.  The **Workingman** agent can answer your questions about how your project is progressing.
 - **MCP gateway**: each sandbox reaches MCP servers (github, gmail, …) through
   its own sub-gateway of standalone-codemode, which keeps the credentials out
-  of the sandbox.
-- **Concierge**: a helper agent that builds interactive sandboxes for you in
-  new terminal tabs (`orch concierge` / `:concierge`).
+  of the sandbox, and keeps us from even allowing an agent within a sandbox to configure itself to use MCPs.  MCP workloads are manasged _outside_ agent sandboxes.
+- **Concierge**: a helper agent that builds interactive sandboxes in
+  new terminal tabs (`orch concierge` / `:concierge`). Since we never run an agent on the _host_ machine, the concierge can help you get access to a sandboxed agent with access to project resources.
 - Runs as a **launchd service** that pauses on battery.
 
 ## Quick start
@@ -46,29 +51,24 @@ workspaces), standalone-codemode (the MCP gateway, run in the background with
 `jq` for the setup scripts:
 
 ```sh
-brew tap jganoff/tap
-brew tap slimslenderslacks/tap
 brew tap docker/tap
-brew install jganoff/tap/wsp slimslenderslacks/tap/standalone-codemode gh curl jq
-brew install --cask docker/tap/sbx
+brew tap slimslenderslacks/tap
+brew tap jganoff/tap
+brew install docker/tap/sbx slimslenderslacks/tap/standalone-codemode gh curl jq jganoff/tap/wsp
 brew services start standalone-codemode     # MCP gateway on port 3333
 ```
 
 standalone-codemode needs a 1Password vault and service account before it
-starts; see [docs/how-to/mcp-gateway.md](docs/how-to/mcp-gateway.md). Without
-wsp, run with `--workspace-manager=stub`
-([tutorial](docs/tutorials/first-project.md#no-wsp-yet-use-stub-mode)).
+starts; see [docs/how-to/mcp-gateway.md](docs/how-to/mcp-gateway.md).
 
 You also need:
 
 - **Go 1.22+** and [**Task**](https://taskfile.dev) (`task`) to build.
 - **Docker Sandboxes (`sbx`)**: its daemon running (`sbx daemon start -d`;
   `start.sh` restarts it bound to the private ssh-agent). Agents run in
-  sandboxes created from the prebuilt agent image
-  `slimslenderslacks/claude-code-acp:0.90.0` (start.sh's `ACP_IMAGE`). sbx
-  pulls it from Docker Hub on first use, so there is nothing to install on
-  the host for the agent itself (the `claude` CLI on the host is only used by
-  the `--wolf-host` escape hatch)
+  sandboxes created from the prebuilt images published to your docker registry.
+  Default sandbox images are pulled from Docker Hub on first use, so there is nothing to install on
+  the host for the agent itself 
   ([details](docs/explanation/mcp-gateway.md#loading-the-image)). Then put the
   initial **ocm** secret in place. This is the global custom secret for the
   LLM gateway `llm.es.atko.services`, and agents won't reach the model through
@@ -122,13 +122,15 @@ launchd service instead, use `orch service install --root ~/orch`
 
 ```sh
 ./start.sh                                  # daemon + TUI, watching ~/orch
-tail -f ~/orch/audit.log                    # in another shell
 
-mkdir -p ~/orch/my-feature                  # a new project
-$EDITOR ~/orch/my-feature/project.yaml      # a description: (or an empty file)
+mkdir -p ~/orch/my-feature
+# EITHER
+$EDITOR ~/orch/my-feature/project.md        # describe your project
+# OR
+touch ~/orch/my-feature/project.yaml
 ```
 
-The project agent fills in the rest of `project.yaml`, the planning agent
+The project agent will try to help you fill in a blank `project.yaml`, the planning agent
 writes `tasks/*.yaml`, and task and commit agents work through them until the
 project is `done`. Press `a` in the TUI to watch the sessions and `I` for the
 Inbox. Press `Ctrl-C` to stop. ACP sessions keep running for the next orch to
