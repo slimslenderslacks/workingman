@@ -47,6 +47,15 @@ Repeat `--root` for multiple trees. Watch the audit log in another shell:
 tail -f ~/orch/audit.log
 ```
 
+orch provisions each project's workspace with `wsp` at
+`~/dev/workspaces/<branch>/`. The project's repos must be in wsp's registry
+before the planning step finishes. orch adds missing `org`/`name` repos
+itself, or you can add them by hand:
+
+```sh
+wsp registry add git@github.com:<org>/<repo>.git
+```
+
 ### No wsp yet? Use stub mode
 
 To try the orchestration without wsp or repos to clone:

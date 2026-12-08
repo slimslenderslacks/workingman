@@ -1,9 +1,10 @@
-# orch — autonomous claude-code project daemon
+# orch — autonomous agent project daemon
 
-`orch` watches one or more directories for `project.yaml` files and runs
-claude-code agents through a state machine until each project is done. If a
-project gets blocked, you get an Inbox notification (and a message on any
-configured channel) and a wolf-agent session to drop into.
+`orch` watches one or more directories for `project.yaml` files and runs ACP
+agents, in whichever agent harness you choose, through a state machine until
+each project is done. If a project gets blocked, you get an Inbox notification
+(and a message on any configured channel) and a wolf-agent session to drop
+into.
 
 ## Features
 
@@ -15,8 +16,9 @@ configured channel) and a wolf-agent session to drop into.
 - **A file-driven state machine**: `ready → working → done`, with `blocked`
   handled by the wolf, plus cleanup/archive and recurring `cron:` cycles
   (with missed-schedule catch-up by the sleepy-head agent).
-- **Sandboxed agents**: every agent runs in its own Docker sbx sandbox over
-  ACP, with signed commits and ssh push through a private ssh-agent.
+- **Sandboxed agents**: every agent is an ACP agent harness running in its own
+  Docker sbx sandbox, with signed commits and ssh push through a private
+  ssh-agent.
 - **Parallel task worktrees**: independent tasks run at the same time in
   per-task git worktrees of a multi-repo `wsp` workspace, and the commit
   agent serializes integration.
@@ -38,36 +40,34 @@ configured channel) and a wolf-agent session to drop into.
 
 ### Prerequisites
 
+Install the command-line dependencies with Homebrew: `wsp` (multi-repo
+workspaces), standalone-codemode (the MCP gateway, run in the background with
+`brew services`), Docker Sandboxes `sbx`, the GitHub CLI `gh`, and `curl` and
+`jq` for the setup scripts:
+
+```sh
+brew tap jganoff/tap
+brew tap slimslenderslacks/tap
+brew tap docker/tap
+brew install jganoff/tap/wsp slimslenderslacks/tap/standalone-codemode gh curl jq
+brew install --cask docker/tap/sbx
+brew services start standalone-codemode     # MCP gateway on port 3333
+```
+
+standalone-codemode needs a 1Password vault and service account before it
+starts; see [docs/how-to/mcp-gateway.md](docs/how-to/mcp-gateway.md). Without
+wsp, run with `--workspace-manager=stub`
+([tutorial](docs/tutorials/first-project.md#no-wsp-yet-use-stub-mode)).
+
+You also need:
+
 - **Go 1.22+** and [**Task**](https://taskfile.dev) (`task`) to build.
 - **`claude`**, the claude-code CLI, which is the agent worker, and an
   [acp-kit](https://github.com/slimslenderslacks/acp-kit) checkout as a
   sibling `../acp-kit` or at `~/dev/repos/slimslenderslacks/acp-kit` (or set
   `ACP_KIT`).
-- **`wsp`** for multi-repo workspace management. orch provisions each
-  project's workspace with it at `~/dev/workspaces/<branch>/`. Repos must be
-  in wsp's registry before the planning step finishes:
-
-  ```sh
-  wsp registry add git@github.com:<org>/<repo>.git
-  ```
-
-  orch also adds missing `org`/`name` repos itself. If you don't have wsp set
-  up yet, run with `--workspace-manager=stub` instead
-  ([tutorial](docs/tutorials/first-project.md#no-wsp-yet-use-stub-mode)).
-- **[standalone-codemode](https://github.com/slimslenderslacks/standalone-codemode)**,
-  the MCP gateway, running in the background on port 3333 (the default
-  `--mcp-gateway-url` that `start.sh` uses), for example as a launchd agent
-  like the ones in [`launchd/`](launchd/):
-
-  ```sh
-  ./bin/gateway --port 3333 --catalog catalog.yaml
-  curl -fsS http://localhost:3333/healthz
-  ```
-
-  See [docs/how-to/mcp-gateway.md](docs/how-to/mcp-gateway.md).
-- **Docker Sandboxes (`sbx`)**: the sbx CLI installed and its daemon running
-  (`sbx daemon start -d`; `start.sh` restarts it bound to the private
-  ssh-agent). Load acp-kit's image `slimslenderslacks/claude-code-acp:0.90.0`
+- **Docker Sandboxes (`sbx`)**: its daemon running (`sbx daemon start -d`;
+  `start.sh` restarts it bound to the private ssh-agent). Load acp-kit's image `slimslenderslacks/claude-code-acp:0.90.0`
   with `sbx template load`
   ([how](docs/explanation/mcp-gateway.md#loading-the-image)). Then put the
   initial **ocm** secret in place. This is the global custom secret for the
@@ -75,7 +75,12 @@ configured channel) and a wolf-agent session to drop into.
   ocm until it exists:
 
   ```sh
-  sbx secret set ...    # TODO(operator): exact command for the global ocm secret targeting llm.es.atko.services
+  sbx policy allow network llm.es.atko.services
+  sbx secret set-custom \
+    --host llm.es.atko.services \
+    --env ANTHROPIC_AUTH_TOKEN \
+    --command '/usr/local/bin/ocm auth litellm --site llm.es.atko.services --key-type all' \
+    --refresh 10m
   sbx secret ls --json | jq '.custom_secrets[] | select(.targets | index("llm.es.atko.services")) | .scope'   # → "global"
   ```
 
@@ -90,9 +95,6 @@ configured channel) and a wolf-agent session to drop into.
   ```
 
   See [docs/how-to/ssh-signing.md](docs/how-to/ssh-signing.md).
-- **`gh`**, used to create a project's `new_repos` before wsp clones them, and
-  **`curl`** and **`jq`**, used by the setup scripts. PR checks go through the
-  MCP gateway, so orch needs no local GitHub auth for those.
 - A terminal orch can open tabs in: [Ghostty](https://ghostty.org), WezTerm,
   kitty or [Rex](https://www.superlogical.com/rex/docs/what-is-rex). Otherwise
   set `terminal:` in `~/.config/workingman/settings.yaml`

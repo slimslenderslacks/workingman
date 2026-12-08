@@ -10,23 +10,33 @@ flow, with an example task and troubleshooting, is in
 
 ## 1. Run standalone-codemode in the background
 
-Install standalone-codemode by following its README, then start its gateway on
-port 3333, the port `start.sh` expects:
+Install standalone-codemode from the
+[slimslenderslacks/homebrew-tap](https://github.com/slimslenderslacks/homebrew-tap)
+tap (Apple silicon only) and run it as a `brew services` launchd agent:
 
 ```sh
-./bin/gateway --port 3333 --catalog catalog.yaml
+brew tap slimslenderslacks/tap
+brew install slimslenderslacks/tap/standalone-codemode
+brew services start standalone-codemode
+standalone-codemode-gateway status
 ```
 
-The catalog decides which servers exist (`github`, `gmail`, `logseq`,
-`post-office`, `slack`, …), and standalone-codemode holds all their
-credentials. Authorize servers that need OAuth on the host with
-`gateway authorize <server>`.
+Before the first start, the gateway needs a 1Password vault and a service
+account with read and write access to it. Put the service-account token in
+your login keychain (account `jim.clark`, service
+`workingman:service_account`) and set `OP_VAULT` in
+`$(brew --prefix)/etc/standalone-codemode/gateway.env`. The tap's README has
+the details. That file also sets `PORT`, which defaults to 3333, the port
+`start.sh` expects.
 
-Keep it running in the background, for example as a launchd user agent. Model
-it on [`launchd/com.workingman.post-office.plist`](../../launchd/com.workingman.post-office.plist):
-`ProgramArguments` is the gateway binary with `--port 3333 --catalog <file>`,
-with `RunAtLoad` and `KeepAlive` set to true. Load it with
-`launchctl bootstrap "gui/$(id -u)" <plist>`.
+The catalog, `$(brew --prefix)/etc/standalone-codemode/catalog.json`, decides
+which servers exist (`github`, `gmail`, `logseq`, `post-office`, `slack`, …),
+and standalone-codemode holds all their credentials. Edits apply without a
+restart. Authorize servers that need OAuth on the host with
+`standalone-codemode-gateway authorize <server>`. The service starts at login
+and restarts if it exits; logs are in
+`$(brew --prefix)/var/log/standalone-codemode/gateway.log`, and
+`brew services restart standalone-codemode` restarts it.
 
 Check that it answers:
 
@@ -110,8 +120,8 @@ With `--mcp-gateway-url` set, the daemon also mints one github-only gateway of
 its own at startup. It uses that gateway to check cheaply whether a watched PR
 changed and the review agent needs to run, so **orch doesn't need the `gh`
 CLI or any local GitHub auth**. If github isn't authorized, run
-`gateway authorize github` on the host. Reviews still run in the meantime as
-unverified polls. Lifecycle, backoff and audit events:
+`standalone-codemode-gateway authorize github` on the host. Reviews still run
+in the meantime as unverified polls. Lifecycle, backoff and audit events:
 [explanation/mcp-gateway.md § The daemon's own gateway](../explanation/mcp-gateway.md#the-daemons-own-gateway-pr-fingerprint-check).
 
 ## Create a sandbox by hand

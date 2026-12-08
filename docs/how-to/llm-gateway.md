@@ -14,6 +14,21 @@ The gateway path works, because the sbx proxy re-signs the gateway host with
 its own CA, which sandboxes do trust. To make the direct path work as well,
 see [custom-ca.md](custom-ca.md).
 
+## Create the gateway secret
+
+Allow the gateway host through the sbx network policy, then create the global
+custom secret. sbx runs `ocm` on the host to mint the token, injects it as
+`ANTHROPIC_AUTH_TOKEN`, and refreshes it every 10 minutes:
+
+```bash
+sbx policy allow network llm.es.atko.services
+sbx secret set-custom \
+  --host llm.es.atko.services \
+  --env ANTHROPIC_AUTH_TOKEN \
+  --command '/usr/local/bin/ocm auth litellm --site llm.es.atko.services --key-type all' \
+  --refresh 10m
+```
+
 ## Keep the gateway secret global
 
 sbx deletes a sandbox-scoped secret when that sandbox is removed. acp-wrapper
