@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -314,14 +315,15 @@ func TestLaunchInteractiveSigningDegradesWhenAgentEmpty(t *testing.T) {
 		t.Fatalf("LaunchInteractive: %v", err)
 	}
 
-	for _, arg := range launcher.last.Command {
+	cmd := innerCommand(launcher.last.Command)
+	for _, arg := range cmd {
 		if strings.HasPrefix(arg, "GIT_CONFIG_") {
-			t.Fatalf("signing env %q injected despite an empty agent; command: %v", arg, launcher.last.Command)
+			t.Fatalf("signing env %q injected despite an empty agent; command: %v", arg, cmd)
 		}
 	}
 	// Identity must still be present — only signing degrades.
-	if !containsArg(launcher.last.Command, "GIT_AUTHOR_NAME=Jim Clark") {
-		t.Errorf("identity env dropped along with signing; command: %v", launcher.last.Command)
+	if !containsArg(cmd, "GIT_AUTHOR_NAME=Jim Clark") {
+		t.Errorf("identity env dropped along with signing; command: %v", cmd)
 	}
 }
 
@@ -427,7 +429,7 @@ func TestLaunchInteractiveCleanExit(t *testing.T) {
 	gwSrv, _ := newGatewayServer(t)
 	launcher := &fakeLauncher{}
 	fs := &fakeSbx{}
-	r := &Runner{Launcher: launcher, SbxPath: "/bin/sbx", SessionsRoot: filepath.Join(t.TempDir(), "sessions"), MCPGatewayURL: gwSrv.URL, sbxRun: fs.run}
+	r := &Runner{Launcher: launcher, SbxPath: "/bin/sbx", SessionsRoot: filepath.Join(t.TempDir(), "sessions"), MCPGatewayURL: gwSrv.URL, BootstrapDir: t.TempDir(), sbxRun: fs.run}
 	if _, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
 		SandboxName: "ix-w", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-w",
 		Banner: "hi", ExitNotice: "sandbox ix-w remains: sbx rm ix-w",
@@ -435,18 +437,29 @@ func TestLaunchInteractiveCleanExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := launcher.last.Command
-	if cmd[0] != "sh" || cmd[1] != "-c" || cmd[3] != "hi" || cmd[4] != "sandbox ix-w remains: sbx rm ix-w" || cmd[5] != "/bin/sbx" {
+	if cmd[0] != "sh" || cmd[1] != "-c" || cmd[2] != bootstrapScript || cmd[3] != "hi" || cmd[4] != "sandbox ix-w remains: sbx rm ix-w" {
 		t.Fatalf("command = %q", cmd)
 	}
-	// Run the wrapper with a failing command in place of sbx.
-	c := exec.Command("sh", "-c", cmd[2], cmd[3], cmd[4], "sh", "-c", "exit 7")
+	if got := innerCommand(cmd); len(got) < 4 || got[0] != "/bin/sbx" || got[1] != "run" {
+		t.Fatalf("attach command = %q", got)
+	}
+	// Run the tab's script with a failing command in place of sbx.
+	if err := os.WriteFile(filepath.Join(cmd[5], "ready"), []byte("set -- sh -c 'echo attached; exit 7'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command(cmd[0], cmd[1:]...)
 	c.Stdin = strings.NewReader("\n")
 	out, err := c.Output()
 	if err != nil {
 		t.Errorf("wrapper must exit 0, got %v", err)
 	}
-	if !strings.Contains(string(out), "hi\n\n") || !strings.Contains(string(out), "sbx rm ix-w") {
-		t.Errorf("output = %q", out)
+	for _, want := range []string{"hi\n\n", "Creating sandbox ix-w", "Attaching to ix-w", "attached\n", "sbx rm ix-w"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q: %q", want, out)
+		}
+	}
+	if _, err := os.Stat(cmd[5]); !os.IsNotExist(err) {
+		t.Errorf("handoff dir left behind: %v", err)
 	}
 }
 
@@ -460,12 +473,11 @@ func TestWithCleanExitNoNotice(t *testing.T) {
 	}
 }
 
-// innerCommand strips the clean-exit wrapper from a sandbox tab's command.
+// innerCommand is the command a tab runs: for a sandbox tab the attach
+// command its setup handed it, otherwise the command minus the clean-exit
+// wrapper.
 func innerCommand(cmd []string) []string {
-	if len(cmd) > 5 && cmd[0] == "sh" && cmd[1] == "-c" && cmd[2] == cleanExitScript {
-		return cmd[5:]
-	}
-	return cmd
+	return TabAttachCommand(cmd)
 }
 
 func TestRemoveSandboxRunsSbxRm(t *testing.T) {

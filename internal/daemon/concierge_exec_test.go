@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -10,6 +11,9 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/slimslenderslacks/work/internal/audit"
+	"github.com/slimslenderslacks/work/internal/runner"
 )
 
 // newConciergeExec builds an executor over a concierge daemon whose allowed
@@ -288,8 +292,108 @@ func TestConciergeExecutorUsesRequestedName(t *testing.T) {
 		if got.Name != want || got.Title != want {
 			t.Errorf("%s: tab name/title = %q/%q, want %q", name, got.Name, got.Title, want)
 		}
-		if !strings.Contains(strings.Join(got.Command, " "), "--name "+want) {
+		if !strings.Contains(tabCommand(got), "--name "+want) {
 			t.Errorf("%s: command %q does not run sandbox %q", name, got.Command, want)
 		}
+	}
+}
+
+// scriptedSbx is a fake sbx that logs its calls and runs extra (sh) first, so
+// a case can fail or answer a command.
+func scriptedSbx(t *testing.T, extra string) (bin, log string) {
+	t.Helper()
+	log = filepath.Join(t.TempDir(), "sbx.log")
+	bin = filepath.Join(t.TempDir(), "sbx")
+	script := "#!/bin/sh\necho \"$*\" >> " + log + "\n" + extra + "\n[ \"$1\" = ls ] && echo '[]'\nexit 0\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin, log
+}
+
+// The tab opens before setup and the result is only "opened" once setup has
+// handed the tab its attach command; the session is tracked and audited.
+func TestConciergeExecutorOpenedAfterSetup(t *testing.T) {
+	e, launcher, root, _ := newConciergeExec(t)
+	buf := &bytes.Buffer{}
+	e.log, e.d.audit = audit.New(buf), audit.New(buf)
+	ws := filepath.Join(root, "proj")
+	_ = os.Mkdir(ws, 0o755)
+	res := submit(t, e, "req_1", reqYAML("req_1", "demo", ws))
+	if res.Status != conciergeOpened || len(launcher.specs) != 1 {
+		t.Fatalf("result = %+v, launches = %d", res, len(launcher.specs))
+	}
+	attach := strings.Join(runner.TabAttachCommand(launcher.specs[0].Command), " ")
+	if !strings.Contains(attach, " run --name ix-demo") || !strings.Contains(attach, "--model haiku") {
+		t.Errorf("attach command = %q", attach)
+	}
+	if got := e.d.ListInteractiveSessions(); len(got) != 1 || got[0].Name != "ix-demo" {
+		t.Errorf("tracked sessions = %+v", got)
+	}
+	for _, want := range []string{"concierge_pending", "interactive_open", "concierge_opened"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("audit lacks %s:\n%s", want, buf)
+		}
+	}
+}
+
+// A setup failure after the tab opened is "failed" with the error; the tab
+// gets the error instead of an attach command, and nothing is tracked.
+func TestConciergeExecutorSetupFailure(t *testing.T) {
+	e, launcher, root, _ := newConciergeExec(t)
+	buf := &bytes.Buffer{}
+	e.log, e.d.audit = audit.New(buf), audit.New(buf)
+	e.d.runner.SbxPath, _ = scriptedSbx(t, `[ "$1" = create ] && { echo "image pull failed"; exit 1; }`)
+	ws := filepath.Join(root, "proj")
+	_ = os.Mkdir(ws, 0o755)
+	res := submit(t, e, "req_1", reqYAML("req_1", "demo", ws))
+	if res.Status != conciergeFailed || !strings.Contains(res.Detail, "image pull failed") || res.Tab != "" {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(launcher.specs) != 1 {
+		t.Fatalf("launches = %d, want the progress tab", len(launcher.specs))
+	}
+	cmd := launcher.specs[0].Command
+	if runner.TabAttachCommand(cmd) != nil || !strings.Contains(runner.TabSetupError(cmd), "image pull failed") {
+		t.Errorf("tab attach = %v, error = %q", runner.TabAttachCommand(cmd), runner.TabSetupError(cmd))
+	}
+	if got := e.d.ListInteractiveSessions(); len(got) != 0 {
+		t.Errorf("failed session tracked: %+v", got)
+	}
+	if !strings.Contains(buf.String(), "concierge_failed") || strings.Contains(buf.String(), "interactive_open") {
+		t.Errorf("audit:\n%s", buf)
+	}
+}
+
+// A mount conflict is rejected before any tab opens, and nothing is removed.
+func TestConciergeExecutorConflictOpensNoTab(t *testing.T) {
+	e, launcher, root, _ := newConciergeExec(t)
+	var log string
+	e.d.runner.SbxPath, log = scriptedSbx(t, `[ "$1" = ls ] && { echo '[{"name":"ix-demo","workspaces":["/elsewhere"]}]'; exit 0; }`)
+	ws := filepath.Join(root, "proj")
+	_ = os.Mkdir(ws, 0o755)
+	res := submit(t, e, "req_1", reqYAML("req_1", "demo", ws))
+	if res.Status != conciergeRejected || !strings.Contains(res.Detail, "nothing was removed") {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(launcher.specs) != 0 {
+		t.Errorf("a rejected request opened a tab: %v", launcher.specs)
+	}
+	if raw, _ := os.ReadFile(log); strings.Contains(string(raw), "rm ") || strings.Contains(string(raw), "create ") {
+		t.Errorf("conflict changed the sandbox:\n%s", raw)
+	}
+}
+
+// An already-open tab is focused without running setup a second time.
+func TestConciergeExecutorAlreadyOpenSkipsSetup(t *testing.T) {
+	e, _, root, log := newConciergeExec(t)
+	e.d.runner.Launcher = &openerLauncher{}
+	ws := filepath.Join(root, "proj")
+	_ = os.Mkdir(ws, 0o755)
+	if res := submit(t, e, "req_1", reqYAML("req_1", "demo", ws)); res.Status != conciergeAlreadyOpen || res.Tab != "ix-demo" {
+		t.Fatalf("already open: %+v", res)
+	}
+	if raw, _ := os.ReadFile(log); strings.Contains(string(raw), "create") || strings.Contains(string(raw), "secret") {
+		t.Errorf("setup ran for an already-open tab:\n%s", raw)
 	}
 }

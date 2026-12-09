@@ -682,6 +682,11 @@ type Runner struct {
 	// (`sbx exec ... ssh-add -l`). Nil means use the real exec (gitsign.ExecRun);
 	// tests set it to avoid shelling out to sbx.
 	preflightRun gitsign.RunFunc
+
+	// BootstrapDir holds the handoff directories through which a sandboxed
+	// interactive tab, opened before its sandbox is set up, learns the setup's
+	// progress and outcome (see tabBootstrap). Empty means the OS temp dir.
+	BootstrapDir string
 }
 
 // signingPreflightRun returns the command runner used for the interactive
@@ -1108,6 +1113,13 @@ type InteractiveSpec struct {
 // `:session` sandbox persists and claude resumes the same conversation on the
 // next open.
 //
+// The tab opens first, showing the setup's progress (see tabBootstrap), and
+// the setup runs after it — so an already-open tab is focused without setting
+// anything up — but LaunchInteractive still returns only once the setup is
+// done: nil once the tab has been handed its `sbx run` command, the setup
+// error (also shown in the tab, which then does not attach) otherwise. With
+// NoRecreate a mount conflict is found before any tab opens.
+//
 // When spec.SandboxName is empty (`:orch`/`:workspace`), the
 // command runs directly on the
 // host — no sandbox, no `sbx exec` — in spec.Cwd. That's a plain host shell.
@@ -1118,112 +1130,164 @@ func (r *Runner) LaunchInteractive(ctx context.Context, spec InteractiveSpec) (s
 	if spec.SandboxName == "" && len(spec.Inner) == 0 {
 		return "", fmt.Errorf("runner: interactive session needs a command to run")
 	}
-
-	command := spec.Inner
-	if spec.SandboxName != "" {
-		if len(spec.Workspaces) == 0 {
-			return "", fmt.Errorf("runner: sandboxed interactive session needs at least one workspace")
+	if spec.SandboxName == "" {
+		command := spec.Inner
+		if spec.ExitNotice != "" {
+			command = withCleanExit(spec.Banner, spec.ExitNotice, command)
+		} else if spec.Banner != "" {
+			command = withBanner(spec.Banner, command)
 		}
-		// No harness is today's `:session` kit and image, even when unset.
-		h := Harness{Name: task.HarnessDefault, Kit: r.Kit, Image: r.Image}
-		if strings.TrimSpace(spec.Harness) != "" {
-			var err error
-			if h, err = r.resolveHarness(spec.Harness); err != nil {
-				return "", err
-			}
-		}
-		gw, err := r.sessionGatewayFor(spec)
+		sess, err := r.openInteractiveTab(ctx, spec, command)
 		if err != nil {
+			if errors.As(err, new(*terminal.AlreadyOpenError)) {
+				return spec.Name, err
+			}
+			return "", fmt.Errorf("runner: launch interactive session %q: %w", spec.Name, err)
+		}
+		r.audit("interactive_session_started", "name", spec.Name, "sandbox", "(host)", "cwd", spec.Cwd)
+		return sess.Name(), nil
+	}
+
+	if len(spec.Workspaces) == 0 {
+		return "", fmt.Errorf("runner: sandboxed interactive session needs at least one workspace")
+	}
+	// No harness is today's `:session` kit and image, even when unset.
+	h := Harness{Name: task.HarnessDefault, Kit: r.Kit, Image: r.Image}
+	if strings.TrimSpace(spec.Harness) != "" {
+		var err error
+		if h, err = r.resolveHarness(spec.Harness); err != nil {
 			return "", err
 		}
-		env, err := r.ensureSessionSandbox(ctx, spec.SandboxName, spec.Workspaces, gw, h, spec.NoRecreate)
-		if err != nil {
-			var conflict *SandboxConflictError
-			if errors.As(err, &conflict) {
-				return "", err
-			}
-			return "", fmt.Errorf("runner: ensure interactive sandbox %q: %w", spec.SandboxName, err)
-		}
-		sbxBin := r.sbxBin()
-		// Teach the tab to commit as the host user and, when the host signs,
-		// to SSH-sign — the same env the ACP commit agent injects. Signing is
-		// preflighted first: with commit.gpgsign forced on, a forwarded agent
-		// that holds no key (private ssh-agent empty, sandboxd restarted without it)
-		// would make every `git commit` in this interactive tab hard-fail, so
-		// a failed preflight degrades to unsigned (signingKey cleared) exactly
-		// like acpwrapper.Run does for the commit agent.
-		signingKey := spec.SigningKey
-		if signingKey != "" {
-			if checked, ok := gitsign.Preflight(ctx, r.signingPreflightRun(), sbxBin, spec.SandboxName, signingKey); checked && !ok {
-				signingKey = ""
-				if r.Audit != nil {
-					r.Audit.Log("interactive_signing_disabled",
-						"sandbox", spec.SandboxName,
-						"reason", "forwarded SSH agent holds no key",
-					)
-				}
-			}
-		}
-		// `sbx run --name` re-attaches to (and starts) the persisted sandbox,
-		// running its own agent on the tab's pty; -e applies to that session.
-		runArgs := []string{"run", "--name", spec.SandboxName}
-		runArgs = append(runArgs, env...)
-		runArgs = append(runArgs, gitsign.IdentityEnvArgs(spec.GitName, spec.GitEmail)...)
-		runArgs = append(runArgs, gitsign.SigningEnvArgs(signingKey)...)
-		if agentArgs := r.sessionAgentArgs(ctx, spec.SandboxName, spec.ClaudeSessionID, spec.Model); len(agentArgs) > 0 {
-			runArgs = append(append(runArgs, "--"), agentArgs...)
-		}
-		command = append([]string{sbxBin}, runArgs...)
 	}
-	if spec.SandboxName != "" || spec.ExitNotice != "" {
-		command = withCleanExit(spec.Banner, spec.ExitNotice, command)
-	} else if spec.Banner != "" {
-		command = withBanner(spec.Banner, command)
+	gw, err := r.sessionGatewayFor(spec)
+	if err != nil {
+		return "", err
 	}
+	if spec.NoRecreate {
+		if err := r.checkSandboxConflict(ctx, spec.SandboxName, spec.Workspaces); err != nil {
+			return "", err
+		}
+	}
+	// A tab still showing an earlier attempt's setup error is not a live
+	// session: close it rather than focus it.
+	r.closeFailedTab(spec.Name)
 
+	boot, err := r.newTabBootstrap()
+	if err != nil {
+		return "", err
+	}
+	opened := time.Now()
+	sess, err := r.openInteractiveTab(ctx, spec, boot.command(spec.Banner, spec.ExitNotice))
+	if err != nil {
+		boot.discard()
+		if errors.As(err, new(*terminal.AlreadyOpenError)) {
+			return spec.Name, err
+		}
+		// Set the sandbox up anyway, so the user can attach by hand.
+		if _, serr := r.setupInteractive(ctx, spec, h, gw, func(string) {}); serr != nil {
+			return "", serr
+		}
+		return "", fmt.Errorf("runner: launch interactive session %q: %w\nThe sandbox %q is set up; to attach by hand, run in a terminal: %s", spec.Name, err, spec.SandboxName, shellJoinArgs([]string{r.sbxBin(), "run", "--name", spec.SandboxName}))
+	}
+	argv, err := r.setupInteractive(ctx, spec, h, gw, boot.step)
+	if err == nil {
+		boot.step("Attaching to " + spec.SandboxName + "…")
+		err = boot.ready(argv)
+	}
+	if err != nil {
+		boot.fail(err)
+		r.rememberFailedTab(spec.Name, sess)
+		r.audit("interactive_setup_failed", "name", spec.Name, "sandbox", spec.SandboxName, "error", err.Error())
+		return "", err
+	}
+	r.audit("interactive_session_started",
+		"name", spec.Name,
+		"sandbox", spec.SandboxName,
+		"cwd", spec.Cwd,
+		"setup", time.Since(opened).Round(time.Millisecond).String(),
+	)
+	return sess.Name(), nil
+}
+
+// openInteractiveTab opens command in the spec's tab. An already-open tab is
+// focused and reported with a *terminal.AlreadyOpenError (audited).
+func (r *Runner) openInteractiveTab(ctx context.Context, spec InteractiveSpec, command []string) (agent.Session, error) {
 	launch := agent.Spec{
 		Name:      spec.Name,
 		Title:     spec.Title,
 		Workspace: spec.Cwd,
 		Command:   command,
 	}
-	var sess agent.Session
-	var err error
-	if opener, ok := r.Launcher.(tabOpener); ok {
-		// Open (rather than Launch) surfaces the already-open case.
-		var ts *terminal.TabSession
-		ts, err = opener.Open(ctx, launch)
-		var already *terminal.AlreadyOpenError
-		if errors.As(err, &already) {
-			if r.Audit != nil {
-				r.Audit.Log("interactive_session_focused", "name", spec.Name, "title", already.Title)
-			}
-			return spec.Name, err
-		}
-		if ts != nil {
-			sess = ts
-		}
-	} else {
-		sess, err = r.Launcher.Launch(ctx, launch)
+	opener, ok := r.Launcher.(tabOpener)
+	if !ok {
+		return r.Launcher.Launch(ctx, launch)
+	}
+	// Open (rather than Launch) surfaces the already-open case.
+	ts, err := opener.Open(ctx, launch)
+	var already *terminal.AlreadyOpenError
+	if errors.As(err, &already) {
+		r.audit("interactive_session_focused", "name", spec.Name, "title", already.Title)
+		return nil, err
 	}
 	if err != nil {
-		if spec.SandboxName != "" {
-			return "", fmt.Errorf("runner: launch interactive session %q: %w\nThe sandbox %q is set up; to attach by hand, run in a terminal: %s", spec.Name, err, spec.SandboxName, shellJoinArgs([]string{r.sbxBin(), "run", "--name", spec.SandboxName}))
-		}
-		return "", fmt.Errorf("runner: launch interactive session %q: %w", spec.Name, err)
+		return nil, err
 	}
-	if r.Audit != nil {
-		sandbox := spec.SandboxName
-		if sandbox == "" {
-			sandbox = "(host)"
-		}
-		r.Audit.Log("interactive_session_started",
-			"name", spec.Name,
-			"sandbox", sandbox,
-			"cwd", spec.Cwd,
-		)
+	if ts == nil {
+		return namedSession(spec.Name), nil
 	}
-	return sess.Name(), nil
+	return ts, nil
+}
+
+// namedSession is the agent.Session of a tab opener that returned none.
+type namedSession string
+
+func (s namedSession) Name() string                   { return string(s) }
+func (s namedSession) Wait(ctx context.Context) error { return nil }
+func (s namedSession) Close() error                   { return nil }
+
+// setupInteractive sets a sandboxed interactive session's sandbox up
+// (ensureSessionSandbox), preflights commit signing and works out claude's
+// arguments, reporting each step to step, and returns the tab's attach
+// command: `sbx run --name <sandbox> -e …` wrapped in nothing.
+func (r *Runner) setupInteractive(ctx context.Context, spec InteractiveSpec, h Harness, gw mcpgateway.Manager, step func(string)) ([]string, error) {
+	env, err := r.ensureSessionSandbox(ctx, spec.SandboxName, spec.Workspaces, gw, h, spec.NoRecreate, step)
+	if err != nil {
+		var conflict *SandboxConflictError
+		if errors.As(err, &conflict) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("runner: ensure interactive sandbox %q: %w", spec.SandboxName, err)
+	}
+	sbxBin := r.sbxBin()
+	// Teach the tab to commit as the host user and, when the host signs,
+	// to SSH-sign — the same env the ACP commit agent injects. Signing is
+	// preflighted first: with commit.gpgsign forced on, a forwarded agent
+	// that holds no key (private ssh-agent empty, sandboxd restarted without it)
+	// would make every `git commit` in this interactive tab hard-fail, so
+	// a failed preflight degrades to unsigned (signingKey cleared) exactly
+	// like acpwrapper.Run does for the commit agent.
+	signingKey := spec.SigningKey
+	if signingKey != "" {
+		step("Checking commit signing…")
+		if checked, ok := gitsign.Preflight(ctx, r.signingPreflightRun(), sbxBin, spec.SandboxName, signingKey); checked && !ok {
+			signingKey = ""
+			step("Commit signing is off: the forwarded SSH agent holds no key.")
+			r.audit("interactive_signing_disabled",
+				"sandbox", spec.SandboxName,
+				"reason", "forwarded SSH agent holds no key",
+			)
+		}
+	}
+	// `sbx run --name` re-attaches to (and starts) the persisted sandbox,
+	// running its own agent on the tab's pty; -e applies to that session.
+	runArgs := []string{"run", "--name", spec.SandboxName}
+	runArgs = append(runArgs, env...)
+	runArgs = append(runArgs, gitsign.IdentityEnvArgs(spec.GitName, spec.GitEmail)...)
+	runArgs = append(runArgs, gitsign.SigningEnvArgs(signingKey)...)
+	if agentArgs := r.sessionAgentArgs(ctx, spec.SandboxName, spec.ClaudeSessionID, spec.Model); len(agentArgs) > 0 {
+		runArgs = append(append(runArgs, "--"), agentArgs...)
+	}
+	return append([]string{sbxBin}, runArgs...), nil
 }
 
 // startACP launches a non-interactive agent as an acp-wrapper-backed ACP

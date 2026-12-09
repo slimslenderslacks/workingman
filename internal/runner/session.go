@@ -125,14 +125,20 @@ func sessionEnv(mcpURL string, useGateway bool) []string {
 
 // ensureSessionSandbox makes the `:session` sandbox exist with exactly
 // workspaces mounted and returns the env (`-e` flags) to attach with.
-func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspaces []string, gw mcpgateway.Manager, h Harness, noRecreate bool) ([]string, error) {
+func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspaces []string, gw mcpgateway.Manager, h Harness, noRecreate bool, step func(string)) ([]string, error) {
 	run, bin := r.sbxRunner(), r.sbxBin()
+	if step == nil {
+		step = func(string) {}
+	}
 	ca, err := loadSpecExtraCA(r.ExtraCACerts)
 	if err != nil {
 		return nil, err
 	}
 	// As acp-wrapper does: a gateway that is still starting must not leave the
 	// session without MCP_URL baked into a brand-new sandbox.
+	if gw.Enabled() {
+		step("Waiting for the MCP gateway…")
+	}
 	if err := gw.WaitReady(ctx, name, r.MCPGatewayReadyTimeout); err != nil {
 		return nil, fmt.Errorf("MCP gateway (okta-gateway) unavailable: %w", err)
 	}
@@ -163,6 +169,7 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 		if noRecreate {
 			return nil, &SandboxConflictError{Name: name, Existing: existing, Wanted: workspaces}
 		}
+		step("Removing sandbox " + name + ": its mounts changed…")
 		if out, err := run(ctx, bin, "rm", "--force", name); err != nil {
 			return nil, fmt.Errorf("sbx rm %s: %w: %s", name, err, strings.TrimSpace(string(out)))
 		}
@@ -179,6 +186,7 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 	if !found {
 		// Mint before the sandbox exists so MCP_URL is baked into it; record
 		// once the sandbox and its policies are in place, DELETE on failure.
+		step("Creating sandbox " + name + " (the first launch can pull an image)…")
 		rec := gw.Prepare(ctx, name)
 		fail := func(err error) ([]string, error) {
 			gw.Discard(ctx, rec)
@@ -209,6 +217,7 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 			gw.Discard(ctx, rec)
 		}
 	} else {
+		step("Reusing sandbox " + name + "…")
 		// Best effort, as acp-wrapper does: a sandbox created before the gateway
 		// was configured can still reach it.
 		for _, rule := range gwRules {

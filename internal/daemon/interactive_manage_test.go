@@ -94,7 +94,7 @@ func TestRestartInteractiveSessionReopensExistingSandbox(t *testing.T) {
 		t.Fatalf("target = %q, launches = %d, want one more than %d", target, len(l.specs), launches)
 	}
 	spec := l.specs[len(l.specs)-1]
-	cmd := strings.Join(spec.Command, " ")
+	cmd := tabCommand(spec)
 	for _, want := range []string{" run --name ix-demo", "--resume " + sessionUUID("concierge/demo"), "--model haiku", "Remove it manually"} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("restart command lacks %q:\n%s", want, cmd)

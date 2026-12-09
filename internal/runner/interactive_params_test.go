@@ -94,7 +94,7 @@ func TestLaunchInteractiveModelArgs(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		cmd := launcher.last.Command
+		cmd := innerCommand(launcher.last.Command)
 		i := 0
 		for i < len(cmd) && cmd[i] != "--" {
 			i++

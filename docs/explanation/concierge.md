@@ -40,16 +40,27 @@ which builds a `runner.InteractiveSpec` (`SandboxName`, `Workspaces`, `Cwd`,
 calls `Runner.LaunchInteractive` (`internal/runner/runner.go`). That function:
 
 1. gets the gateway manager `sessionGateway()` = `mcpGateway(nonBlank(r.SessionMCPServers), !r.MCPGatewayStatic)`;
-2. `ensureSessionSandbox` (`internal/runner/session.go`): waits for the gateway,
+   with `NoRecreate` (a concierge request without `replace`) it checks `sbx ls`
+   for a mount conflict, so a rejected request never opens a tab;
+2. opens the tab **first** with `terminal.TabLauncher.Open` (a tab of the terminal orch runs in: Ghostty, or
+   the current Rex session), running a small `sh` bootstrap (`bootstrapScript`,
+   `internal/runner/session_bootstrap.go`) that prints the banner and the setup's
+   progress from a private handoff directory. A tab with the same
+   `Name` that is still open is focused and reported as `*terminal.AlreadyOpenError`,
+   and nothing is set up;
+3. `ensureSessionSandbox` (`internal/runner/session.go`): waits for the gateway,
    lists sandboxes with `sbx ls`, **removes and recreates** a sandbox of the same
    name whose mounts differ, else reuses it; on create runs
    `sbx create claude --name N -e MCP_URL=… -e <ClaudeEnv> [--kit K] [-t IMAGE --pull missing] <workspaces…>`,
    applies the gateway's network policy, installs the extra CA, records the gateway;
-3. preflights SSH signing, then builds
-   `sbx run --name N -e … [-- --resume|--session-id <id>]` (`sessionAgentArgs`);
-4. opens it with `terminal.TabLauncher.Open` (a tab of the terminal orch runs in: Ghostty, or
-   the current Rex session). A tab with the same
-   `Name` that is still open is focused and reported as `*terminal.AlreadyOpenError`.
+4. preflights SSH signing, then builds
+   `sbx run --name N -e … [-- --resume|--session-id <id>]` (`sessionAgentArgs`)
+   and hands it to the tab (`ready`), which runs it. On a setup error the tab
+   gets the error instead (`failed`), shows it and does not attach; a retry
+   closes that tab rather than focusing it.
+
+`LaunchInteractive` returns only after step 4, so the result is still `opened`
+once setup succeeded and `failed` with the error when it did not.
 
 Nothing removes these sandboxes. The claude conversation id is a UUIDv5 of the
 name (`sessionUUID`), so re-opening resumes the conversation.
