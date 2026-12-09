@@ -14,6 +14,16 @@ The gateway path works, because the sbx proxy re-signs the gateway host with
 its own CA, which sandboxes do trust. To make the direct path work as well,
 see [custom-ca.md](custom-ca.md).
 
+## Using a personal Anthropic account instead
+
+The gateway is optional. If you have no gateway access, create no gateway
+secret and store your own Anthropic credential with sbx instead
+(`sbx secret set -g anthropic`; keep it global, for the reason below).
+acp-wrapper then leaves `ANTHROPIC_BASE_URL` unset and agents use
+`api.anthropic.com` with that credential. On a TLS-inspecting network this
+direct path needs [custom-ca.md](custom-ca.md). The rest of this page is about
+the gateway path.
+
 ## Create the gateway secret
 
 Allow the gateway host through the sbx network policy, then create the global

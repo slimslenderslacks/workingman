@@ -18,13 +18,13 @@ tap (Apple silicon only) and run it as a `brew services` launchd agent:
 brew tap slimslenderslacks/tap
 brew install slimslenderslacks/tap/standalone-codemode
 brew install --cask 1password-cli              # if you don't have op yet
-standalone-codemode-setup --vault workingman-okta
+standalone-codemode-setup --vault workingman
 standalone-codemode-gateway status
 ```
 
 The gateway keeps its secrets in a 1Password vault, reached as a service
 account. `standalone-codemode-setup`, with `op` signed in as you, creates a
-service account with read and write access to `workingman-okta`, stores its
+service account with read and write access to `workingman`, stores its
 token in your login keychain (service `workingman:service_account`, account
 your user; op-read uses the same item for commit signing), sets `OP_VAULT` in
 `$(brew --prefix)/etc/standalone-codemode/gateway.env`, and starts the service.
@@ -100,22 +100,11 @@ policy, reused and deleted is in
 [explanation/mcp-gateway.md § Order of operations](../explanation/mcp-gateway.md#order-of-operations)
 and [§ Reuse, recreation, cleanup and restarts](../explanation/mcp-gateway.md#reuse-recreation-cleanup-and-restarts).
 
-## 4. Use the right image
+## The sandbox image
 
-Sandboxes are created from the prebuilt image
-`slimslenderslacks/claude-code-acp:0.90.0` (start.sh's `ACP_IMAGE` default,
-orch `--acp-image`). Its `claude-acp-client` registers `okta-gateway` and
-removes `mcp-gateway`, and its `claude` shim does the same for an interactive
-`claude` started with `sbx run`. No acp-kit checkout is needed on the host.
-
-An `--acp-kit` (start.sh's `ACP_KIT`) is optional. Its install step rewrites
-`claude-acp-client`, so an older kit undoes the image's okta-gateway client.
-At startup, orch warns (`acp_kit_warning`) about a stale kit, or one whose
-`IMAGE_VERSION` doesn't match `--acp-image`. The persistent workingman agent's
-sandbox is recreated whenever it was built from a different image or kit, and
-then checked for `okta-gateway` before the agent starts.
-See [The image, and an optional kit](../explanation/mcp-gateway.md#the-image-and-an-optional-kit)
-and [Loading the image](../explanation/mcp-gateway.md#loading-the-image).
+Sandboxes are created from a prebuilt image that registers `okta-gateway`.
+Which image to use, the optional acp-kit and how the persistent workingman
+agent's sandbox is rebuilt: [sandbox-image.md](sandbox-image.md).
 
 ## The daemon's own github gateway
 

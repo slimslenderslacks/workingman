@@ -56,11 +56,11 @@ brew tap slimslenderslacks/tap
 brew tap jganoff/tap
 brew install docker/tap/sbx slimslenderslacks/tap/standalone-codemode gh curl jq jganoff/tap/wsp
 brew install --cask 1password-cli              # if you don't have op yet
-standalone-codemode-setup --vault workingman-okta   # MCP gateway on port 3333
+standalone-codemode-setup --vault workingman   # MCP gateway on port 3333
 ```
 
 `standalone-codemode-setup`, run with `op` signed in as you, creates a
-1Password service account with access to the `workingman-okta` vault, stores
+1Password service account with access to the `workingman` vault, stores
 its token in your login keychain (service `workingman:service_account`,
 account your user), and starts the gateway with `brew services`; see
 [docs/how-to/mcp-gateway.md](docs/how-to/mcp-gateway.md).
@@ -68,42 +68,79 @@ account your user), and starts the gateway with `brew services`; see
 You also need:
 
 - **Go 1.22+** and [**Task**](https://taskfile.dev) (`task`) to build.
+- **Commit signing**: agents sign their commits with an SSH key, so the host
+  must provide an `ssh-agent` that already holds that key, in openssh format,
+  with no prompts: 1Password's own agent asks a human to approve every
+  signing operation, and unattended agents would hang. Workingman never reads
+  a key from disk; it only needs a running agent's socket.
+
+  The easiest way is `./start-okta.sh` or `./start-personal.sh`. Each starts a
+  private ssh-agent, loads the signing key into it from 1Password (via
+  `op-read` and the service account that `standalone-codemode-setup` set up),
+  exports `SSH_AUTH_SOCK`, and runs `start.sh`. They differ only in which
+  vault holds the key (`workingman` or `workingman-personal`); see the
+  comments in each script for the keychain and token details.
+
+  To do it by hand, start an agent, load the key, and run `start.sh` with the
+  socket exported:
+
+  ```sh
+  eval "$(ssh-agent -s)"                # sets SSH_AUTH_SOCK
+  ssh-add /path/to/signing-key          # openssh-format private key
+  ssh-add -l                            # confirm the key is loaded
+  ./start.sh
+  ```
+
+  `start.sh` takes the agent from `SSH_AUTH_SOCK` and refuses to start if it
+  is unset or holds no key. It then restarts the `sbx` daemon so that it is
+  bound to that agent; sbx exposes the agent inside each sandbox at
+  `/run/ssh-agent.sock`, and the sandboxes that commit (the commit agent
+  and the like) use it to sign. The private key never enters a sandbox. An
+  agent started by the `start-*.sh` scripts is stopped when `start.sh` exits;
+  one you started yourself is left running.
+  See [docs/how-to/ssh-signing.md](docs/how-to/ssh-signing.md).
 - **Docker Sandboxes (`sbx`)**: its daemon running (`sbx daemon start -d`;
-  `start.sh` restarts it bound to the private ssh-agent). Agents run in
+  `start.sh` restarts it bound to your signing ssh-agent, see Commit signing above). Agents run in
   sandboxes created from the prebuilt images published to your docker registry.
   Default sandbox images are pulled from Docker Hub on first use, so there is nothing to install on
   the host for the agent itself 
-  ([details](docs/explanation/mcp-gateway.md#loading-the-image)). Then put the
-  initial **ocm** secret in place. This is the global custom secret for the
-  LLM gateway `llm.es.atko.services`, and agents won't reach the model through
-  ocm until it exists:
+  ([details](docs/explanation/mcp-gateway.md#loading-the-image)).
+  Then give the sandboxes model access. Workingman works with different
+  inference gateways: pick one of the two setups below. acp-wrapper decides at
+  launch: if `sbx secret ls --json` lists a custom secret targeting
+  `llm.es.atko.services`, agents go through that gateway; otherwise they go to
+  `api.anthropic.com` directly with whatever Anthropic credential sbx holds.
 
-  ```sh
-  sbx policy allow network llm.es.atko.services
-  sbx secret set-custom \
-    --host llm.es.atko.services \
-    --env ANTHROPIC_AUTH_TOKEN \
-    --command '/usr/local/bin/ocm auth litellm --site llm.es.atko.services --key-type all' \
-    --refresh 10m
-  sbx secret ls --json | jq '.custom_secrets[] | select(.targets | index("llm.es.atko.services")) | .scope'   # → "global"
-  ```
+  1. **Claude Code personal account (the default).** Create no gateway
+     secret. Store your Anthropic credential with sbx so that it is injected
+     into every sandbox and never written inside one. Keep it global, for the
+     same reason as below:
 
-  Keep it global: sbx deletes a sandbox-scoped secret with its sandbox. See
-  [docs/how-to/llm-gateway.md](docs/how-to/llm-gateway.md).
-- **Commit signing**: `ssh-agent`, plus a **1Password service account** that
-  can read the SSH signing key (`op-read` loads it into a private agent).
-  op-read uses the same keychain item as standalone-codemode, so the token
-  `standalone-codemode-setup --vault workingman-okta` stored already works:
-  the key is in `workingman-okta`. To seed the item by hand instead, copy the
-  token to the clipboard and run:
+     ```sh
+     sbx secret set -g anthropic    # prompts for your key
+     ```
 
-  ```sh
-  printf 'add-generic-password -U -a jim.clark -s workingman:service_account -w %s\n' "$(pbpaste)" | security -i
-  ```
+     Without a stored key, Claude Code in a sandbox can instead sign in with
+     `/login` (OAuth to your Claude subscription), but that is interactive and
+     tied to that sandbox, so it suits the concierge better than unattended
+     agents. See Docker's
+     [Claude Code sandbox docs](https://docs.docker.com/ai/sandboxes/agents/claude-code/).
+  2. **Inference gateway (`llm.es.atko.services`).** Put the initial **ocm**
+     secret in place. This is the global custom secret for the LLM gateway,
+     and agents won't reach the model through ocm until it exists:
 
-  (Not `security add-generic-password ... -w` with no value: its prompt
-  keeps only 128 characters, and a service account token is far longer.)
-  See [docs/how-to/ssh-signing.md](docs/how-to/ssh-signing.md).
+     ```sh
+     sbx policy allow network llm.es.atko.services
+     sbx secret set-custom \
+       --host llm.es.atko.services \
+       --env ANTHROPIC_AUTH_TOKEN \
+       --command '/usr/local/bin/ocm auth litellm --site llm.es.atko.services --key-type all' \
+       --refresh 10m
+     sbx secret ls --json | jq '.custom_secrets[] | select(.targets | index("llm.es.atko.services")) | .scope'   # → "global"
+     ```
+
+     Keep it global: sbx deletes a sandbox-scoped secret with its sandbox. See
+     [docs/how-to/llm-gateway.md](docs/how-to/llm-gateway.md).
 - A terminal orch can open tabs in: [Ghostty](https://ghostty.org), WezTerm,
   kitty or [Rex](https://www.superlogical.com/rex/docs/what-is-rex). Otherwise
   set `terminal:` in `~/.config/workingman/settings.yaml`

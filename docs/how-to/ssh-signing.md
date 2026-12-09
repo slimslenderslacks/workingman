@@ -26,8 +26,8 @@ There is no `op` CLI, no `op signin` and no biometric prompt. It pipes the
 openssh-format key straight into `ssh-add -`.
 
 The default reference is
-`op://workingman-okta/SSH github/private key?ssh-format=openssh`, which is the
-item **"SSH github"** in vault **"workingman-okta"**.
+`op://workingman/SSH github/private key?ssh-format=openssh`, which is the
+item **"SSH github"** in vault **"workingman"**.
 `./start-personal.sh` uses the `workingman-personal` vault instead.
 
 A service account can never see a *Personal* (Private) vault. Move or copy
@@ -43,7 +43,7 @@ Otherwise it reads it from the macOS keychain item with service
 standalone-codemode's gateway uses.
 
 If you set up standalone-codemode with
-`standalone-codemode-setup --vault workingman-okta`, this item already holds a
+`standalone-codemode-setup --vault workingman`, this item already holds a
 token that can read the key, and there is nothing to do. Otherwise seed it
 once: copy the token to the clipboard and run
 

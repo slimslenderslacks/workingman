@@ -3,8 +3,8 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
-# --check-agent (or ORCH_CHECK_AGENT=1): start the private ssh-agent, load the
-# key, print status, tear down, and exit — no build, no sbx restart, no orch.
+# --check-agent (or ORCH_CHECK_AGENT=1): verify the ssh-agent from
+# SSH_AUTH_SOCK, print status, tear down an agent we own, and exit — no build, no sbx restart, no orch.
 CHECK_AGENT="${ORCH_CHECK_AGENT:-0}"
 if [ "${1:-}" = "--check-agent" ]; then
   CHECK_AGENT=1
@@ -27,41 +27,19 @@ else
   echo "start: warning: go not found on PATH; launching prebuilt binaries (may be stale)" >&2
 fi
 
-# Commit signing needs an SSH key, but 1Password's SSH agent requires a human
-# to unlock/approve every signing operation, so unattended runs hang. Instead
-# run a private ssh-agent used only by this daemon and load the key into it
-# straight from 1Password, never touching disk.
+# Commit signing needs an SSH key held by an unattended ssh-agent (1Password's
+# own agent needs a human to approve every signing operation). start.sh does not
+# start or load one itself: start-okta.sh / start-personal.sh start a private
+# agent, load the key from 1Password via op-read, export SSH_AUTH_SOCK and exec
+# this script (the only 1Password dependency in workingman; see
+# ssh-agent-helper.sh). Here we just require that agent's socket.
 #
-# The key is read by op-read (cmd/op-read), which uses the 1Password Go SDK
-# authenticated as a 1Password *service account* — no `op` CLI, no `op signin`,
-# no biometric prompt. Its token comes from OP_SERVICE_ACCOUNT_TOKEN if set,
-# else the macOS keychain item with service "workingman:service_account" and
-# account "jim.clark" (override with OP_SA_KEYCHAIN_SERVICE /
-# OP_SA_KEYCHAIN_ACCOUNT / OP_SA_KEYCHAIN). standalone-codemode-setup stores
-# it; to seed it by hand, copy the token to the clipboard and run
-#
-#   printf 'add-generic-password -U -a jim.clark -s workingman:service_account -w %s\n' "$(pbpaste)" | security -i
-#
-# (not `security add-generic-password -w` with no value: its prompt keeps
-# only 128 characters).
-#
-# ORCH_SSH_KEY_REF is the op:// secret reference to the openssh-format private
-# key. A service account cannot see a Personal vault, so the item must live in
-# a shared vault granted to the service account (default: vault "workingman-okta").
-# ORCH_OP_READ overrides the op-read binary (tests point it at a stub).
-#
-# This op-read is the ONLY 1Password call in workingman, and it runs exactly once
-# per start.sh. The key then lives only in the private agent's memory for the
-# life of the daemon: nothing re-reads it — not orch, acp-wrapper, the
-# preflights, nor check-signing.sh's sandboxd restart, which rebinds sandboxd
-# to this same in-memory agent. orch also pins its host-side git/ssh to this
-# agent (GIT_SSH_COMMAND IdentityAgent, gpg.ssh.program=ssh-keygen) so a
-# 1Password IdentityAgent/op-ssh-sign in the user's ssh/git config never fires.
-ORCH_SSH_KEY_REF="${ORCH_SSH_KEY_REF:-op://workingman-okta/SSH github/private key?ssh-format=openssh}"
-ORCH_OP_READ="${ORCH_OP_READ:-$HERE/op-read}"
-
-AGENT_DIR=""
-AGENT_PID=""
+# When those scripts started the agent they also export ORCH_AGENT_PID and
+# ORCH_AGENT_DIR, handing us ownership: we kill it and remove its socket dir on
+# exit. An agent that arrives without them (e.g. SSH_AUTH_SOCK exported by the
+# user) is never killed.
+AGENT_DIR="${ORCH_AGENT_DIR:-}"
+AGENT_PID="${ORCH_AGENT_PID:-}"
 ORCH_PID=""
 
 cleanup() {
@@ -78,44 +56,19 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-start_private_agent() {
-  # Short path: macOS unix socket paths are limited to ~104 chars.
-  AGENT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/orch-ssh.XXXXXX")"
-  chmod 700 "$AGENT_DIR"
-  local sock="$AGENT_DIR/agent.sock" out
-  out="$(ssh-agent -a "$sock" -s)" || { echo "start: ssh-agent failed to start" >&2; exit 1; }
-  # Take only the numeric pid from the agent's output; don't eval it.
-  AGENT_PID="$(printf '%s\n' "$out" | sed -n 's/^SSH_AGENT_PID=\([0-9][0-9]*\);.*/\1/p' | head -n1)"
-  if [ -z "$AGENT_PID" ] || [ ! -S "$sock" ]; then
-    echo "start: could not determine private ssh-agent pid/socket" >&2
-    exit 1
-  fi
-
-  if [ ! -x "$ORCH_OP_READ" ]; then
-    echo "start: error: $ORCH_OP_READ not found or not executable; cannot load the signing key. Build it with 'task op-read' (or 'go build -o op-read ./cmd/op-read')." >&2
-    exit 1
-  fi
-  # The key flows op-read -> pipe -> ssh-add; never a file, argv, or stdout.
-  # op-read's own errors (no token, no access to the vault) go to stderr.
-  # (pipefail makes a failed op-read fail the pipeline.)
-  if ! "$ORCH_OP_READ" "$ORCH_SSH_KEY_REF" | SSH_AUTH_SOCK="$sock" ssh-add - >/dev/null 2>&1; then
-    echo "start: error: failed to read the key from 1Password ($ORCH_SSH_KEY_REF) and load it into the private agent." >&2
-    echo "start: op-read needs a 1Password service account token (OP_SERVICE_ACCOUNT_TOKEN, or the keychain item workingman:service_account / jim.clark) for a service account that can read that vault; see docs/explanation/ssh-agent.md." >&2
-    exit 1
-  fi
-  if ! SSH_AUTH_SOCK="$sock" ssh-add -l >/dev/null 2>&1; then
-    echo "start: error: private ssh-agent has no keys after load" >&2
-    exit 1
-  fi
-  export SSH_AUTH_SOCK="$sock"
-  echo "start: private ssh-agent ready (pid $AGENT_PID); loaded key:"
-  ssh-add -l
-}
-
-start_private_agent
+if [ -z "${SSH_AUTH_SOCK:-}" ] || [ ! -S "$SSH_AUTH_SOCK" ]; then
+  echo "start: error: SSH_AUTH_SOCK is unset or not a socket; start via ./start-okta.sh or ./start-personal.sh, which start the private ssh-agent and load the signing key." >&2
+  exit 1
+fi
+if ! ssh-add -l >/dev/null 2>&1; then
+  echo "start: error: the ssh-agent at $SSH_AUTH_SOCK has no keys (or is unreachable); commit signing needs the key loaded. Start via ./start-okta.sh or ./start-personal.sh." >&2
+  exit 1
+fi
+echo "start: using ssh-agent at $SSH_AUTH_SOCK${AGENT_PID:+ (pid $AGENT_PID)}; loaded key:"
+ssh-add -l
 
 if [ "$CHECK_AGENT" = 1 ]; then
-  # Dry run for tests: report the agent, then exit (trap tears it down).
+  # Dry run for tests: report the agent, then exit (trap tears down an agent we own).
   echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK"
   echo "SSH_AGENT_PID=$AGENT_PID"
   exit 0
@@ -126,8 +79,8 @@ fi
 # sbx client's and NOT a bind-mounted host socket (a macOS unix socket has no
 # listener reachable across the Docker VM boundary). If sandboxd is already
 # running under another agent, the commit agent's ssh-keygen sees the wrong
-# keys and signing fails. Restart it so it adopts the private agent we just
-# exported. This stops running sandboxes; they are recreated on demand, so
+# keys and signing fails. Restart it so it adopts the private agent in
+# SSH_AUTH_SOCK. This stops running sandboxes; they are recreated on demand, so
 # it's safe at orchestrator startup.
 # Failures are no longer swallowed: a sandboxd that did not restart (or came up
 # without our SSH_AUTH_SOCK) makes every ssh push/sign fail later, so abort here
