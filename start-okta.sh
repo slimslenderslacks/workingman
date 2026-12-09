@@ -5,7 +5,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 export WORKINGMAN_EXTRA_CA_CERTS=~/.workingman/extra-ca.pem
 
-# Start the private ssh-agent, load the signing key from the "workingman" vault
+# Start the private ssh-agent, load the signing key from the "workingman-okta" vault
 # via op-read, and export SSH_AUTH_SOCK for start.sh. See ssh-agent-helper.sh.
 # A service account cannot see a Personal vault, so the item must live in a
 # shared vault granted to the service account.
@@ -21,7 +21,22 @@ export WORKINGMAN_EXTRA_CA_CERTS=~/.workingman/extra-ca.pem
 # 128 characters, and a service account token is far longer). To keep it in a
 # separate keychain file instead of the login keychain, put its name after %s
 # in the format and set OP_SA_KEYCHAIN=<name>.keychain-db.
-export ORCH_SSH_KEY_REF="${ORCH_SSH_KEY_REF:-op://workingman/SSH github/private key?ssh-format=openssh}"
+# ORCH_SSH_KEY_REF: the op:// reference to the openssh-format signing key.
+# Set it to read the key from a different vault or item, e.g.
+#
+#   ORCH_SSH_KEY_REF='op://<vault>/SSH github/private key?ssh-format=openssh' ./start-okta.sh
+#
+# Unset, it defaults to the "workingman-okta" vault below. start-okta.sh and
+# start-personal.sh both read this variable, so prefer setting it inline over
+# exporting it from a shell profile.
+DEFAULT_SSH_KEY_REF='op://workingman-okta/SSH github/private key?ssh-format=openssh'
+if [ -n "${ORCH_SSH_KEY_REF:-}" ]; then
+  echo "start: using ORCH_SSH_KEY_REF from the environment: $ORCH_SSH_KEY_REF"
+else
+  ORCH_SSH_KEY_REF="$DEFAULT_SSH_KEY_REF"
+  echo "start: using default Okta key reference: $ORCH_SSH_KEY_REF (set ORCH_SSH_KEY_REF to override)"
+fi
+export ORCH_SSH_KEY_REF
 
 # shellcheck source=ssh-agent-helper.sh
 . "$HERE/ssh-agent-helper.sh"

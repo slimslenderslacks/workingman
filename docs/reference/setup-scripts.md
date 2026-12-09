@@ -49,7 +49,7 @@ Environment variables:
 | OP_SERVICE_ACCOUNT_TOKEN | 1Password service account token; when unset, read from the macOS keychain |
 | OP_SA_KEYCHAIN_SERVICE / OP_SA_KEYCHAIN_ACCOUNT / OP_SA_KEYCHAIN | keychain item holding the token; default service `workingman:service_account`, account `jim.clark`, default keychain search list |
 
-Default ORCH_SSH_KEY_REF: start-okta.sh `op://workingman/SSH github/private key?ssh-format=openssh`; start-personal.sh the same item in the `workingman-personal` vault.
+Default ORCH_SSH_KEY_REF: start-okta.sh `op://workingman-okta/SSH github/private key?ssh-format=openssh`; start-personal.sh the same item in the `workingman-personal` vault.
 
 ## acp-wrapper
 
