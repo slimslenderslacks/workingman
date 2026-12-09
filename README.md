@@ -104,23 +104,43 @@ You also need:
   sandboxes created from the prebuilt images published to your docker registry.
   Default sandbox images are pulled from Docker Hub on first use, so there is nothing to install on
   the host for the agent itself 
-  ([details](docs/explanation/mcp-gateway.md#loading-the-image)). Then put the
-  initial **ocm** secret in place. This is the global custom secret for the
-  LLM gateway `llm.es.atko.services`, and agents won't reach the model through
-  ocm until it exists:
+  ([details](docs/explanation/mcp-gateway.md#loading-the-image)).
+  Then give the sandboxes model access. Workingman works with different
+  inference gateways: pick one of the two setups below. acp-wrapper decides at
+  launch: if `sbx secret ls --json` lists a custom secret targeting
+  `llm.es.atko.services`, agents go through that gateway; otherwise they go to
+  `api.anthropic.com` directly with whatever Anthropic credential sbx holds.
 
-  ```sh
-  sbx policy allow network llm.es.atko.services
-  sbx secret set-custom \
-    --host llm.es.atko.services \
-    --env ANTHROPIC_AUTH_TOKEN \
-    --command '/usr/local/bin/ocm auth litellm --site llm.es.atko.services --key-type all' \
-    --refresh 10m
-  sbx secret ls --json | jq '.custom_secrets[] | select(.targets | index("llm.es.atko.services")) | .scope'   # → "global"
-  ```
+  1. **Claude Code personal account (the default).** Create no gateway
+     secret. Store your Anthropic credential with sbx so that it is injected
+     into every sandbox and never written inside one. Keep it global, for the
+     same reason as below:
 
-  Keep it global: sbx deletes a sandbox-scoped secret with its sandbox. See
-  [docs/how-to/llm-gateway.md](docs/how-to/llm-gateway.md).
+     ```sh
+     sbx secret set -g anthropic    # prompts for your key
+     ```
+
+     Without a stored key, Claude Code in a sandbox can instead sign in with
+     `/login` (OAuth to your Claude subscription), but that is interactive and
+     tied to that sandbox, so it suits the concierge better than unattended
+     agents. See Docker's
+     [Claude Code sandbox docs](https://docs.docker.com/ai/sandboxes/agents/claude-code/).
+  2. **Inference gateway (`llm.es.atko.services`).** Put the initial **ocm**
+     secret in place. This is the global custom secret for the LLM gateway,
+     and agents won't reach the model through ocm until it exists:
+
+     ```sh
+     sbx policy allow network llm.es.atko.services
+     sbx secret set-custom \
+       --host llm.es.atko.services \
+       --env ANTHROPIC_AUTH_TOKEN \
+       --command '/usr/local/bin/ocm auth litellm --site llm.es.atko.services --key-type all' \
+       --refresh 10m
+     sbx secret ls --json | jq '.custom_secrets[] | select(.targets | index("llm.es.atko.services")) | .scope'   # → "global"
+     ```
+
+     Keep it global: sbx deletes a sandbox-scoped secret with its sandbox. See
+     [docs/how-to/llm-gateway.md](docs/how-to/llm-gateway.md).
 - A terminal orch can open tabs in: [Ghostty](https://ghostty.org), WezTerm,
   kitty or [Rex](https://www.superlogical.com/rex/docs/what-is-rex). Otherwise
   set `terminal:` in `~/.config/workingman/settings.yaml`
