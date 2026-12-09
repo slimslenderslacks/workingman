@@ -1,7 +1,7 @@
 # Setup scripts reference
 
 The environment variables and flags read or passed by `start.sh`, the
-`acp-wrapper` binary and `sbx-create.sh`. For how to use the scripts, see
+`start-okta.sh`/`start-personal.sh`, the `acp-wrapper` binary and `sbx-create.sh`. For how to use the scripts, see
 [how-to/setup.md](../how-to/setup.md).
 
 ## start.sh
@@ -10,15 +10,12 @@ Environment variables:
 
 | Variable | Description / default |
 | --- | --- |
-| CHECK_AGENT | disable the ssh agent probe check |
-| AGENT_DIR | ssh agent.sock location |
-| AGENT_PID | ssh agent pid |
+| CHECK_AGENT | verify the ssh agent, print its socket and exit (`--check-agent`) |
+| AGENT_DIR | ssh agent socket dir; set from ORCH_AGENT_DIR, removed on exit only if handed over |
+| AGENT_PID | ssh agent pid; set from ORCH_AGENT_PID, killed on exit only if handed over |
+| ORCH_AGENT_PID / ORCH_AGENT_DIR | exported by start-okta.sh / start-personal.sh to hand start.sh ownership of the private agent they started; absent for an agent you supply yourself |
 | ORCH_PID | orch daemon pid |
-| ORCH_SSH_KEY_REF | op:// reference to the openssh-format signing key; default `op://workingman/SSH github/private key?ssh-format=openssh` (must be in a vault the service account can read — never Personal) |
-| ORCH_OP_READ | op-read binary that resolves ORCH_SSH_KEY_REF; default `$HERE/op-read` |
-| OP_SERVICE_ACCOUNT_TOKEN | 1Password service account token; when unset, read from the macOS keychain |
-| OP_SA_KEYCHAIN_SERVICE / OP_SA_KEYCHAIN_ACCOUNT / OP_SA_KEYCHAIN | keychain item holding the token; default service `workingman:service_account`, account `jim.clark`, default keychain search list |
-| SSH_AUTH_SOCK | |
+| SSH_AUTH_SOCK | required: socket of a running ssh-agent holding the signing key (exported by start-okta.sh / start-personal.sh); sandboxd is bound to it |
 | ACP_IMAGE | slimslenderslacks/claude-code-acp:0.90.0 (pulled from Docker Hub on first use; `""` with no ACP_KIT turns ACP off) |
 | ACP_KIT | unset (none). Optional sbx kit layered onto every sandbox; the image does not need one |
 | WORKINGMAN_MCP_GATEWAY_URL | http://localhost:3333 |
@@ -35,6 +32,24 @@ Environment variables:
 | --acp-kit | ACP_KIT (empty by default) |
 | --acp-wrapper | $HERE/acp-wrapper |
 | --extra-ca-certs | not passed; defaults to `$WORKINGMAN_EXTRA_CA_CERTS` (empty = off). Validated at startup: orch exits if the file is unreadable or holds no PEM certificate, and warns (subject + notAfter) about expired ones. Under launchd, pass it as a daemon flag: `orch service install --root ~/orch -- --extra-ca-certs ~/.workingman/extra-ca.pem` |
+
+## start-okta.sh and start-personal.sh
+
+Wrappers that start the private ssh-agent, load the signing key from 1Password
+with `op-read` (shared logic in `ssh-agent-helper.sh`), export `SSH_AUTH_SOCK`
+and `exec start.sh` with their arguments. They are the only 1Password
+dependency in workingman. start-okta.sh also sets WORKINGMAN_EXTRA_CA_CERTS.
+
+Environment variables:
+
+| Variable | Description / default |
+| --- | --- |
+| ORCH_SSH_KEY_REF | op:// reference to the openssh-format signing key; default `op://workingman/SSH github/private key?ssh-format=openssh` (must be in a vault the service account can read — never Personal) |
+| ORCH_OP_READ | op-read binary that resolves ORCH_SSH_KEY_REF; default `$HERE/op-read` |
+| OP_SERVICE_ACCOUNT_TOKEN | 1Password service account token; when unset, read from the macOS keychain |
+| OP_SA_KEYCHAIN_SERVICE / OP_SA_KEYCHAIN_ACCOUNT / OP_SA_KEYCHAIN | keychain item holding the token; default service `workingman:service_account`, account `jim.clark`, default keychain search list |
+
+Default ORCH_SSH_KEY_REF: start-okta.sh `op://workingman/SSH github/private key?ssh-format=openssh`; start-personal.sh the same item in the `workingman-personal` vault.
 
 ## acp-wrapper
 
