@@ -18,13 +18,13 @@ tap (Apple silicon only) and run it as a `brew services` launchd agent:
 brew tap slimslenderslacks/tap
 brew install slimslenderslacks/tap/standalone-codemode
 brew install --cask 1password-cli              # if you don't have op yet
-standalone-codemode-setup --vault workingman-okta
+standalone-codemode-setup --vault workingman
 standalone-codemode-gateway status
 ```
 
 The gateway keeps its secrets in a 1Password vault, reached as a service
 account. `standalone-codemode-setup`, with `op` signed in as you, creates a
-service account with read and write access to `workingman-okta`, stores its
+service account with read and write access to `workingman`, stores its
 token in your login keychain (service `workingman:service_account`, account
 your user; op-read uses the same item for commit signing), sets `OP_VAULT` in
 `$(brew --prefix)/etc/standalone-codemode/gateway.env`, and starts the service.

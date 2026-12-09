@@ -56,11 +56,11 @@ brew tap slimslenderslacks/tap
 brew tap jganoff/tap
 brew install docker/tap/sbx slimslenderslacks/tap/standalone-codemode gh curl jq jganoff/tap/wsp
 brew install --cask 1password-cli              # if you don't have op yet
-standalone-codemode-setup --vault workingman-okta   # MCP gateway on port 3333
+standalone-codemode-setup --vault workingman   # MCP gateway on port 3333
 ```
 
 `standalone-codemode-setup`, run with `op` signed in as you, creates a
-1Password service account with access to the `workingman-okta` vault, stores
+1Password service account with access to the `workingman` vault, stores
 its token in your login keychain (service `workingman:service_account`,
 account your user), and starts the gateway with `brew services`; see
 [docs/how-to/mcp-gateway.md](docs/how-to/mcp-gateway.md).
@@ -93,8 +93,8 @@ You also need:
 - **Commit signing**: `ssh-agent`, plus a **1Password service account** that
   can read the SSH signing key (`op-read` loads it into a private agent).
   op-read uses the same keychain item as standalone-codemode, so the token
-  `standalone-codemode-setup --vault workingman-okta` stored already works:
-  the key is in `workingman-okta`. To seed the item by hand instead, copy the
+  `standalone-codemode-setup --vault workingman` stored already works:
+  the key is in `workingman`. To seed the item by hand instead, copy the
   token to the clipboard and run:
 
   ```sh

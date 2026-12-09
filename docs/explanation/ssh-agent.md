@@ -72,10 +72,10 @@ reference, never the token or the key.
   To keep it in a separate keychain file instead of the login keychain, put
   its name after `%s` in the format and set `OP_SA_KEYCHAIN=<name>.keychain-db`.
 - **Reference.** `ORCH_SSH_KEY_REF`, default
-  `op://workingman-okta/SSH github/private key?ssh-format=openssh`. A service account
+  `op://workingman/SSH github/private key?ssh-format=openssh`. A service account
   only sees vaults it has been granted and **never a Personal vault**, so the
   SSH key item has to be moved or copied into a shared vault (here
-  `workingman-okta`) that the service account can read.
+  `workingman`) that the service account can read.
 - **Format.** The SDK's `Secrets().Resolve` honours `?ssh-format=openssh` on an
   SSH key's private key field. As a belt-and-braces fallback, if a reference
   asks for that format but the value comes back as a PKCS#1/PKCS#8/SEC 1 PEM
