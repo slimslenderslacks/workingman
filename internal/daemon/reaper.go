@@ -38,7 +38,7 @@ const (
 
 	// defaultWorktreeSweepInterval is the default for
 	// Daemon.worktreeSweepEvery: how often the reaper runs the worktree sweep
-	// (docs/parallel-task-worktrees.md W7). Slower than reapInterval: the sweep
+	// (docs/explanation/parallel-task-worktrees.md W7). Slower than reapInterval: the sweep
 	// shells out to git for every project, and what it collects (crash
 	// leftovers) costs only disk while it waits.
 	defaultWorktreeSweepInterval = 5 * time.Minute
@@ -290,7 +290,7 @@ func (d *Daemon) sweepAllWorktrees() {
 	}
 }
 
-// sweepWorktrees is the worktree GC of docs/parallel-task-worktrees.md W7 for
+// sweepWorktrees is the worktree GC of docs/explanation/parallel-task-worktrees.md W7 for
 // one project: it collects what crashes, interrupted cleanups and deleted
 // tasks leave in the shared workspace. It runs from the reaper and once from
 // startupScan, after releaseOrphanedTasks and before the first scheduling

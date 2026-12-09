@@ -13,7 +13,7 @@
 // repo exactly as before.
 //
 // [Manager.Ensure] is the one idempotent step every dispatch of a task goes
-// through (docs/parallel-task-worktrees.md W4): reuse a registered worktree
+// through (docs/explanation/parallel-task-worktrees.md W4): reuse a registered worktree
 // as it is (dirty or not), re-attach an existing task branch whose directory
 // is gone, cut a new worktree from the shared tip when neither exists, and
 // move anything unrecognised aside to .worktrees/.stale/ rather than delete

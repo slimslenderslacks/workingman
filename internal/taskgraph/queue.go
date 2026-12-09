@@ -6,7 +6,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/task"
 )
 
-// Queued returns the project's commit queue (docs/parallel-task-worktrees.md
+// Queued returns the project's commit queue (docs/explanation/parallel-task-worktrees.md
 // S5) in integration order, head first: every task at `success` that is not a
 // push task, plus every push task at `ready` whose dependencies are all
 // committed (a push task has no task-agent phase and joins the queue

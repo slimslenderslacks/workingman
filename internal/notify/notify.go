@@ -1,15 +1,10 @@
 package notify
 
-import (
-	"fmt"
-	"os/exec"
-	"strings"
-	"sync"
-)
+import "sync"
 
 // Sender delivers a titled, human-facing notification. It is the one method
 // the daemon calls (via WithNotifier) when an agent needs attention;
-// implementations include Osascript, Noop, Recorder, Multi, Async and
+// implementations include Noop, Recorder, Multi, Async and
 // channels.Notifier. Implementations should not block for long: wrap slow
 // destinations in Async.
 type Sender interface {
@@ -19,8 +14,8 @@ type Sender interface {
 // TopicSender is the richer, topic-aware notification interface. Topic is a
 // free-form tag ("wolf", "workingman", "daemon") that lets a destination
 // route or label the message — a messaging channel maps it to a chat or a
-// "[wolf]" prefix. Senders that do not understand topics (Osascript) simply
-// implement Sender; use the package-level SendTopic helper to call either
+// "[wolf]" prefix. Senders that do not understand topics simply implement
+// Sender; use the package-level SendTopic helper to call either
 // kind uniformly.
 type TopicSender interface {
 	Sender
@@ -37,40 +32,9 @@ func SendTopic(s Sender, topic, title, message string) error {
 	return s.Send(title, message)
 }
 
-// Osascript displays a macOS notification using the system `osascript`
-// command. AppleScript embeds strings via double-quoted literals; we
-// pre-escape backslashes and quotes to keep titles/messages that contain
-// punctuation from breaking the script.
-type Osascript struct {
-	// Binary is the osascript executable. Defaults to "osascript".
-	Binary string
-}
-
-func (o *Osascript) Send(title, message string) error {
-	bin := o.Binary
-	if bin == "" {
-		bin = "osascript"
-	}
-	script := fmt.Sprintf(
-		`display notification "%s" with title "%s"`,
-		escape(message), escape(title),
-	)
-	out, err := exec.Command(bin, "-e", script).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("notify: osascript: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
-}
-
-func escape(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `"`, `\"`)
-	return s
-}
-
 // Noop is a Sender that drops every notification. The daemon uses this as
 // its default when no notifier has been configured, so background runs in
-// CI / tests do not pop GUI alerts.
+// CI / tests and daemons without messaging channels stay silent.
 type Noop struct{}
 
 func (Noop) Send(_, _ string) error { return nil }

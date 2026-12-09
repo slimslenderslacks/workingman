@@ -2,7 +2,7 @@
 
 This document describes the two state machines the daemon (`internal/daemon`)
 actually drives today: the **project status** machine and the **task status**
-machine. `design.md` is the original spec and `README.md` is the user-facing
+machine. `docs/explanation/design.md` is the original spec and `README.md` is the user-facing
 guide — both are useful background, but each has drifted from the
 implementation in places. Every transition described here is grounded in the
 current Go source; where an older doc describes something that isn't
@@ -143,6 +143,25 @@ circuit breaker:
 `launchPlanningAgent`. The planning agent
 writes `tasks/*.yaml` and is expected to flip the project to `status:
 working` when done.
+
+The planning prompt (`internal/prompts/templates/planning.tmpl`) asks for each
+task's `depends_on` as a plain list of names and, beside it, a few-word reason
+for every entry in `depends_on_reasons`, a map keyed by the dependency's name:
+
+```yaml
+depends_on:
+  - add-healthz-handler
+depends_on_reasons:
+  add-healthz-handler: wires the new handler
+```
+
+The intake and seed paths repeat the request where they tell the planner to
+write `depends_on`, and a re-plan that deletes a task removes its
+`depends_on_reasons` entries along with its `depends_on` ones. The reasons are
+informational: scheduling reads only `depends_on`, and the TUI shows the
+reason on the edge of the [Tasks pane tree](../reference/tui.md#tasks-pane-dependency-tree).
+A task file without the map is valid, and one naming a task that is not in
+`depends_on` is kept as written.
 
 Before that launch, `syncPlannedRepos` (`internal/daemon/repo_sync.go`) runs
 once: it loads `last-planned.yaml` (`project.PlannedSnapshot`, a sidecar file
@@ -336,7 +355,7 @@ watched PR's head SHA, state, latest comment/review ids, review-thread counts
 and check states over the daemon's github-only MCP gateway (no sandbox, no
 `gh`) and hashes them with `project.PRsFingerprint` (the gateway and session
 lifecycle and the audit events are in
-[docs/mcp-gateway.md](docs/mcp-gateway.md#the-daemons-own-gateway-pr-fingerprint-check)).
+[docs/explanation/mcp-gateway.md](mcp-gateway.md#the-daemons-own-gateway-pr-fingerprint-check)).
 That is compared with the **baseline** taken after the last clean reconcile (`recordReviewBaseline`):
 
 - **quiet** — MCP fingerprint equals the baseline: the cadence steps one rung
@@ -436,7 +455,7 @@ existing wolf rather than ending it. After a daemon restart `reconcileSessions`
 re-adopts a live wolf under the wolf key (not the project's main slot).
 
 **Wolf start/end notifications.** When channels are configured
-(`docs/channels.md`) the wolf's lifecycle is also announced on the `wolf` topic,
+(`docs/how-to/channels.md`) the wolf's lifecycle is also announced on the `wolf` topic,
 outside the state machine — it never changes a status and never blocks dispatch.
 Once `launchWolfAgent` has actually started a session (a failed launch and the
 session-dedup no-op announce nothing) the daemon sends, asynchronously,
@@ -446,8 +465,8 @@ the wolf session ends — the same `onEnd` that triggers `revisitProject` — it
 sends `🐺 wolf finished for <work-stream>: project now <status>` (status re-read
 from `project.yaml`), but only if the start message went out. At most one start
 message goes out per work stream per `notify.wolf_start_interval` (default 10m),
-so a block → wolf → re-block loop cannot spam the chat. The existing macOS
-"Project blocked" notification is unchanged.
+so a block → wolf → re-block loop cannot spam the chat. The plain "Project
+blocked" notification (wildcard routes) is unchanged.
 
 `launchWolfAgent` reads back a durable `blocked-session.yaml` record
 (`project.BlockedSessionPath`, `internal/project/blocked_session.go`) if a

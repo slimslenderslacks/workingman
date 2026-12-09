@@ -26,7 +26,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
-// Concierge executor (docs/concierge.md §6). Like the Step-Up executor it
+// Concierge executor (docs/explanation/concierge.md §6). Like the Step-Up executor it
 // takes one request at a time from requests/, enforces every limit itself and
 // writes results/<id>.yaml: first "pending", then the final status. The
 // request file is removed once its result is written.
@@ -486,7 +486,7 @@ func (d *Daemon) Choices() conciergeChoices {
 				Kit         string `json:"kit,omitempty"`
 				Image       string `json:"image,omitempty"`
 				Description string `json:"description"`
-			}{h.Name, true, h.Kit, h.Image, "claude code in the acp-kit sandbox image"})
+			}{h.Name, true, h.Kit, h.Image, "claude code in the ACP sandbox image"})
 		}
 		c.MCP.GatewayConfigured = true
 		c.MCP.DefaultStatic = nonNil(r.MCPGatewayServers)

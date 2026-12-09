@@ -36,7 +36,7 @@ type PlannedSnapshot struct {
 	CronMaxRuns int        `yaml:"cron_max_runs,omitempty"`
 	// MaxParallelTasks is the raw limit as configured, so a change between
 	// planning cycles shows up in Describe: the planner's hint block depends on
-	// it (docs/parallel-task-worktrees.md D2, H4).
+	// it (docs/explanation/parallel-task-worktrees.md D2, H4).
 	MaxParallelTasks int `yaml:"max_parallel_tasks,omitempty"`
 }
 

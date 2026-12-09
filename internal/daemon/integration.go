@@ -17,7 +17,7 @@ import (
 
 // maxIntegrationAttempts is how many times the daemon relaunches the commit
 // agent for the same task after a transient integration failure
-// (docs/parallel-task-worktrees.md I4): the shared tip moved outside the
+// (docs/explanation/parallel-task-worktrees.md I4): the shared tip moved outside the
 // queue, a git lock, a sandbox that would not start, or a session that ended
 // with the task still at success. It is tracked in integration.attempts, not
 // attempts, because the task's own work is fine and is not re-run. Once it is
@@ -435,7 +435,7 @@ func (d *Daemon) auditVerifyCheck(projectPath string, t *task.Task, il *integrat
 }
 
 // auditTouches is the hint audit after a worktree task lands
-// (docs/parallel-task-worktrees.md H3): the paths the integration changed on
+// (docs/explanation/parallel-task-worktrees.md H3): the paths the integration changed on
 // the shared branch that the task's touches and areas do not cover are logged
 // as touches_exceeded and recorded in the task's touches_actual. Nothing
 // blocks on it. Each repo's change is diffed from the shared tip the commit

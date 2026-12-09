@@ -12,10 +12,10 @@ import (
 const DefaultNotifyTimeout = 15 * time.Second
 
 // Notifier adapts a Registry to notify.Sender and notify.TopicSender so the
-// daemon can notify messaging channels through the same plumbing as macOS
-// notifications — typically wrapped with the Osascript sender in notify.Multi:
+// daemon can notify messaging channels through its one notifier — typically
+// wrapped in notify.Async so a slow channel cannot stall dispatch:
 //
-//	daemon.WithNotifier(notify.NewMulti(&notify.Osascript{}, channels.NewNotifier(reg)))
+//	daemon.WithNotifier(notify.NewAsync(channels.NewNotifier(reg), onErr))
 //
 // Plain Send uses an empty topic and so reaches only wildcard ("*") routes.
 type Notifier struct {

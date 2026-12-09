@@ -21,7 +21,7 @@ const (
 )
 
 // prepareArchive is the pre-launch step of the archive agent
-// (docs/parallel-task-worktrees.md W6, X6 step 4). It runs once nothing is in
+// (docs/explanation/parallel-task-worktrees.md W6, X6 step 4). It runs once nothing is in
 // flight, and does two things:
 //
 //  1. Cleans up what is safe to drop: the W7 sweep, run inline, removes the

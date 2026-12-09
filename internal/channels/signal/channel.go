@@ -117,6 +117,19 @@ func Factory(logger *slog.Logger) channels.Factory {
 // Name implements channels.Channel.
 func (c *Channel) Name() string { return c.name }
 
+// HomeChat implements channels.HomeChatter: the first allow_from entry, or
+// the account itself with note_to_self, so post-office messages reach the
+// channel without a route. Groups are never picked.
+func (c *Channel) HomeChat() string {
+	if len(c.cfg.Access.AllowFrom) > 0 {
+		return c.cfg.Access.AllowFrom[0]
+	}
+	if c.cfg.Access.NoteToSelf {
+		return c.cfg.Account
+	}
+	return ""
+}
+
 // Policy exposes the access policy (for status reporting and tests).
 func (c *Channel) Policy() *AccessPolicy { return c.policy }
 

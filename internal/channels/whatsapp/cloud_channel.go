@@ -198,6 +198,16 @@ func CloudFactory(logger *slog.Logger, opts ...CloudOption) channels.Factory {
 // Name implements channels.Channel.
 func (c *Channel) Name() string { return c.name }
 
+// HomeChat implements channels.HomeChatter: the first allow_from entry of
+// the access policy ("" without a webhook), so post-office messages reach
+// the channel without a route.
+func (c *Channel) HomeChat() string {
+	if c.policy == nil {
+		return ""
+	}
+	return c.policy.HomeChat()
+}
+
 // Client exposes the underlying CloudClient (for `whatsapp test` style
 // tooling and the webhook half).
 func (c *Channel) Client() *CloudClient { return c.client }

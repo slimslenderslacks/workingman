@@ -235,7 +235,7 @@ func (d *Daemon) forceReviewNow(projectPath string, p *project.Project) {
 
 // dispatchReviewAgent launches a review agent unless one (or any other
 // project-root agent) is already running for the project, or any task or
-// commit work is in flight (projectBusy, docs/parallel-task-worktrees.md X1):
+// commit work is in flight (projectBusy, docs/explanation/parallel-task-worktrees.md X1):
 // the review agent never overlaps task or commit agents, it also stands aside
 // for a planner, and a poll landing mid-run is a no-op.
 func (d *Daemon) dispatchReviewAgent(projectPath string, p *project.Project) {

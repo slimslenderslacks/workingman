@@ -55,18 +55,18 @@ func TestRunConciergeUsageAndNoDaemon(t *testing.T) {
 func TestConciergeEnabled(t *testing.T) {
 	cases := []struct {
 		mode workingmanFlag
-		kit  string
+		acp  bool
 		want bool
 	}{
-		{workingmanAuto, "", false},
-		{workingmanAuto, "kit", true},
-		{workingmanOn, "", false},
-		{workingmanOn, "kit", true},
-		{workingmanOff, "kit", false},
+		{workingmanAuto, false, false},
+		{workingmanAuto, true, true},
+		{workingmanOn, false, false},
+		{workingmanOn, true, true},
+		{workingmanOff, true, false},
 	}
 	for _, c := range cases {
-		if got, why := conciergeEnabled(c.mode, c.kit); got != c.want || why == "" {
-			t.Errorf("conciergeEnabled(%q, %q) = %v, %q; want %v", c.mode, c.kit, got, why, c.want)
+		if got, why := conciergeEnabled(c.mode, c.acp); got != c.want || why == "" {
+			t.Errorf("conciergeEnabled(%q, %v) = %v, %q; want %v", c.mode, c.acp, got, why, c.want)
 		}
 	}
 }

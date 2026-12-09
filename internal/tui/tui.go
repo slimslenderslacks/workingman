@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +51,10 @@ const (
 	// `I` from every mode that isn't typing text and closed with `I` or esc,
 	// which return to the mode it was opened from (inboxPrevMode).
 	modeInbox
+	// modeTaskView is the full-screen task.yaml viewer (task_viewer.go),
+	// opened with enter on the Tasks pane and closed with esc or enter, which
+	// return to the mode it was opened from (taskViewPrevMode).
+	modeTaskView
 )
 
 type projectsMsg struct {
@@ -219,6 +222,20 @@ type model struct {
 	inboxErr      string
 	inboxPrevMode uiMode
 	inboxBell     bool
+
+	// The task viewer (task_viewer.go). taskViewPath is the viewed task's
+	// file, taskViewScroll the body's scroll offset and taskViewRaw whether
+	// it shows the raw file (taskViewRawText, or the read error
+	// taskViewRawErr) instead of the formatted fields. taskViewMsg and
+	// taskViewErr are the last action's result and error.
+	taskViewPath     string
+	taskViewPrevMode uiMode
+	taskViewScroll   int
+	taskViewRaw      bool
+	taskViewRawText  string
+	taskViewRawErr   string
+	taskViewMsg      string
+	taskViewErr      string
 }
 
 func newModel(projCh <-chan []ProjectView, sessCh <-chan []SessionView, attacher tabAttacher) model {
@@ -302,6 +319,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.projSel = reconcileProjectSelection(m.visibleProjects(), m.projSel)
 		m.taskSel = reconcileTaskSelection(m.selectedProjectTasks(), m.taskSel)
 		m.sessSel = reconcileSelection(m.sessions, m.sessSel)
+		if m.taskViewPath != "" {
+			m = m.reloadTaskViewRaw()
+		}
 		return m, waitForProjects(m.projCh)
 	case sessionsMsg:
 		m.sessions = msg.views
@@ -338,6 +358,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.statusMsg = ""
 		}
 		return m, nil
+	case taskEditorDoneMsg:
+		return m.handleTaskEditorDone(msg), nil
 	case interactiveLaunchedMsg:
 		return m.handleInteractiveLaunched(msg)
 	case interactiveDeletedMsg:
@@ -383,6 +405,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleCommandPickerKey(msg)
 		case modeConfirmDeleteAgent:
 			return m.handleConfirmDeleteKey(msg)
+		case modeTaskView:
+			return m.handleTaskViewKey(msg)
 		}
 		return m.handleNormalKey(msg)
 	}
@@ -452,6 +476,18 @@ func (m model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Next item within the focused pane (j is the vim "down").
 		m = m.moveSelectionInPane(1)
 		m.statusMsg = ""
+	case "ctrl+f", "ctrl+b":
+		// Page the Tasks pane's selection down/up; the table's window follows
+		// it (centerWindow), so the selected task stays on screen. The other
+		// panes have no page motion here.
+		if m.focus == paneTasks {
+			page := m.tasksPage()
+			if key == "ctrl+b" {
+				page = -page
+			}
+			m = m.moveSelectionInPane(page)
+			m.statusMsg = ""
+		}
 	case "t":
 		// Might be the start of a "tl"/"tr" chord (toggle the sessions/detail
 		// column) or "tp" (toggle hidden work streams) — deferred until the
@@ -510,8 +546,11 @@ func (m model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "y":
 		return m.copySelection()
 	case "enter":
-		if m.focus == paneSessions {
+		switch m.focus {
+		case paneSessions:
 			return m.attachSelected()
+		case paneTasks:
+			return m.openTaskViewer(), nil
 		}
 	case "r":
 		// Restart an exited interactive agent in the agents pane.
@@ -582,6 +621,23 @@ func (m model) moveSelectionInPane(delta int) model {
 		m.taskSel = moveTaskSelection(m.selectedProjectTasks(), m.taskSel, delta)
 	}
 	return m
+}
+
+// tasksPaneHeight is the total height the Tasks pane is drawn at right now:
+// the whole body above the footer while it's maximized (see View), else its
+// slot in the center column.
+func (m model) tasksPaneHeight() int {
+	if m.zoomed {
+		return max(m.height-1, 1)
+	}
+	return m.computeLayout().tasksH
+}
+
+// tasksPage is one ctrl+f / ctrl+b step in the Tasks pane: a page of the
+// table's visible rows less two of overlap, as acpPageRows has it for the
+// other scrollable panes.
+func (m model) tasksPage() int {
+	return acpPageRows(taskTableRows(m.selectedProjectTasks(), m.taskSel, m.tasksPaneHeight()))
 }
 
 // handleACPKey processes a keystroke while the full-window ACP tab view is open.
@@ -823,17 +879,16 @@ func (m model) handleCenterClick(xRel, y int, l uiLayout) (tea.Model, tea.Cmd) {
 		m.lastCenterFocus = paneTasks
 		m.statusMsg = ""
 		tasks := m.selectedProjectTasks()
-		// The dependency-graph tree (if the selection's graph has more than
-		// one task) sits above the header and eats into the same row budget
-		// the table's data rows use — width is irrelevant to how many lines
-		// it produces, so 0 is fine here; see taskDepTree and
-		// taskTreeMaxLines for why this must match renderTasks' call.
-		treeRows := len(taskDepTree(tasks, m.taskSel, "", 0, taskTreeMaxLines(l.tasksH)))
+		// The dependency-graph tree sits above the header and eats into the
+		// same row budget the table's data rows use — see taskTableRows and
+		// taskTreeMaxLines for why this must match renderTasks' math.
+		tableRows := taskTableRows(tasks, m.taskSel, l.tasksH)
+		treeRows := listMaxRows(l.tasksH) - tableRows
 		// The pane may be scrolled (centered on the selection), so map the
 		// clicked visible row through the same window the renderer used. y is
 		// relative to the center column's top, so shift it down by
 		// projectsEnd to make it relative to the tasks pane's own top.
-		start, end := centerWindow(len(tasks), taskIndex(tasks, m.taskSel), listMaxRows(l.tasksH)-treeRows)
+		start, end := centerWindow(len(tasks), taskIndex(tasks, m.taskSel), tableRows)
 		if rel := taskRowAtY(y-projectsEnd, 0, end-start, treeRows); rel >= 0 {
 			m.taskSel = tasks[start+rel].Path
 		}
@@ -849,8 +904,8 @@ func (m model) handleCenterClick(xRel, y int, l uiLayout) (tea.Model, tea.Cmd) {
 }
 
 // taskRowAtY maps an absolute y row to a task index using the tasks pane's
-// table layout: top border (1) + the dependency-graph tree if one is
-// showing (treeRows, see taskDepTree) + column header (1) + one row per
+// table layout: top border (1) + the dependency-graph tree (treeRows, see
+// taskDepTree) + column header (1) + one row per
 // task. Returns -1 for clicks on the chrome (incl. the tree and header
 // rows) or beyond the last task.
 func taskRowAtY(y, paneTop, count, treeRows int) int {
@@ -2133,6 +2188,9 @@ func (m model) View() string {
 	if m.mode == modeInbox {
 		return m.renderInboxView()
 	}
+	if m.mode == modeTaskView {
+		return m.renderTaskView()
+	}
 
 	// The ACP tab view takes over the whole window when open.
 	if m.showACP {
@@ -2193,9 +2251,8 @@ func (m model) renderFocusedPane(width, height int) string {
 // renderTasks draws the per-project task list pane as a table: one header
 // row plus one row per task with columns name | model | mcps | rules |
 // status. The list is bound to whichever project projSel currently points
-// at; switching project swaps the content. When the selected task's
-// dependency graph has more than one member, a tree of that graph (see
-// taskDepTree) is drawn above the header.
+// at; switching project swaps the content. A tree of the project's whole
+// dependency graph (see taskDepTree) is drawn above the header.
 //
 // The row matching taskSel gets the highlighted treatment (same pink accent
 // used by the session row selection) so the user can see which task is
@@ -2225,10 +2282,10 @@ func (m model) renderTasks(width, height int) string {
 	}
 	proj, _ := m.selectedProject()
 
-	// When the selected task's dependency graph has more than one task in
-	// it, draw that graph as a tree right above the table (see taskDepTree)
-	// so its shape is explicit rather than left to the deps/age columns and
-	// row highlighting alone. taskTreeMaxLines caps it from the same pane
+	// Draw the project's whole dependency graph as a tree right above the
+	// table (see taskDepTree) so its shape — and why each edge exists — is
+	// explicit rather than left to the deps/age columns and row
+	// highlighting alone. taskTreeMaxLines caps it from the same pane
 	// height handleCenterClick uses, so the two stay in lockstep about how
 	// many rows the tree consumed — see taskRowAtY.
 	treeLines := taskDepTree(tasks, m.taskSel, proj.Integrating, innerWidth, taskTreeMaxLines(height))
@@ -2248,8 +2305,9 @@ func (m model) renderTasks(width, height int) string {
 
 	// 1 chrome row above (the column header) which we just wrote, plus
 	// whatever the tree above it used — so task data rows fit in
-	// innerHeight-1-len(treeLines). Scroll the window so the selected row
-	// stays centered when the list outgrows the pane.
+	// innerHeight-1-len(treeLines), which is taskTableRows. Every task is in
+	// the list; scroll the window so the selected row stays centered when
+	// the list outgrows the pane.
 	maxRows := innerHeight - 1 - len(treeLines)
 	if maxRows < 0 {
 		maxRows = 0
@@ -2332,167 +2390,6 @@ func pendingDeps(t TaskView, statusByName map[string]task.Status) int {
 		}
 	}
 	return n
-}
-
-// taskTreeHardCap bounds the dependency-graph tree's height even in a very
-// tall pane — past a handful of rows the tree stops helping and starts
-// pushing the table itself out of view, so this is the ceiling regardless
-// of how much room taskTreeMaxLines would otherwise grant it.
-const taskTreeHardCap = 6
-
-// taskTreeMaxLines caps how many lines the dependency-graph tree above the
-// Tasks table may use for a pane of paneHeight total rows: the same chrome
-// budget (border + column header) as the table itself, minus room for at
-// least one visible data row, then capped at taskTreeHardCap. renderTasks
-// and handleCenterClick both call this with the same l.tasksH so the
-// rendered tree and the mouse click-router's row math never disagree about
-// how many lines the tree consumed — see taskRowAtY.
-func taskTreeMaxLines(paneHeight int) int {
-	budget := paneHeight - listPaneChromeRows - 1
-	if budget <= 0 {
-		return 0
-	}
-	if budget > taskTreeHardCap {
-		return taskTreeHardCap
-	}
-	return budget
-}
-
-// taskDepTree renders the dependency graph containing the task at selPath
-// as a tree, one line per task, when that graph — its dependencies and
-// dependents, transitively — has more than one member; an isolated task
-// with no edges at all (or selPath matching nothing) renders nothing. The
-// graph's roots (members with no dependency inside the graph) start each
-// branch; each branch descends through "depends on me" edges the way a
-// build order would unfold. The selected task's own line renders bold so
-// it's easy to spot inside its own graph.
-//
-// Line count, not just content, is capped at maxLines — a trailing dim
-// "… N more" line replaces whatever didn't fit — because renderTasks and
-// handleCenterClick both rely on len() of the result to keep the table's
-// row math and the tree in lockstep (see taskTreeMaxLines); width only
-// truncates each line's text, so it never affects that count.
-func taskDepTree(tasks []TaskView, selPath, integrating string, width, maxLines int) []string {
-	if maxLines <= 0 {
-		return nil
-	}
-	var sel *TaskView
-	for i := range tasks {
-		if tasks[i].Path == selPath {
-			sel = &tasks[i]
-			break
-		}
-	}
-	if sel == nil {
-		return nil
-	}
-
-	order := make(map[string]int, len(tasks))
-	viewOf := make(map[string]TaskView, len(tasks))
-	depsOf := make(map[string][]string, len(tasks))
-	dependentsOf := make(map[string][]string, len(tasks))
-	for i, t := range tasks {
-		order[t.Name] = i
-		viewOf[t.Name] = t
-		depsOf[t.Name] = t.DependsOn
-		for _, dep := range t.DependsOn {
-			dependentsOf[dep] = append(dependentsOf[dep], t.Name)
-		}
-	}
-
-	// BFS the undirected union of edges to find sel's connected component —
-	// everything reachable from it by a depends_on edge in either direction.
-	component := map[string]bool{sel.Name: true}
-	queue := []string{sel.Name}
-	for len(queue) > 0 {
-		name := queue[0]
-		queue = queue[1:]
-		for _, n := range depsOf[name] {
-			if !component[n] {
-				component[n] = true
-				queue = append(queue, n)
-			}
-		}
-		for _, n := range dependentsOf[name] {
-			if !component[n] {
-				component[n] = true
-				queue = append(queue, n)
-			}
-		}
-	}
-	if len(component) <= 1 {
-		return nil
-	}
-
-	var roots []string
-	for name := range component {
-		root := true
-		for _, dep := range depsOf[name] {
-			if component[dep] {
-				root = false
-				break
-			}
-		}
-		if root {
-			roots = append(roots, name)
-		}
-	}
-	sort.Slice(roots, func(i, j int) bool { return order[roots[i]] < order[roots[j]] })
-
-	// A member can have more than one dependency inside the graph, so a DFS
-	// from every root can legitimately render it more than once (once per
-	// parent branch) — the same convention dependency-tree tools like
-	// `npm ls`/`mvn dependency:tree` use. safetyCap just guards against
-	// unbounded output on a pathological graph; it is not the display cap.
-	safetyCap := len(component) * 4
-	var lines []string
-	var walk func(name, prefix string, isLast bool, path map[string]bool)
-	walk = func(name, prefix string, isLast bool, path map[string]bool) {
-		if len(lines) >= safetyCap || path[name] {
-			return
-		}
-		branch, childPrefix := "├── ", prefix+"│   "
-		if isLast {
-			branch, childPrefix = "└── ", prefix+"    "
-		}
-		style := taskViewStyle(viewOf[name])
-		if name == sel.Name {
-			style = style.Bold(true)
-		}
-		label := fmt.Sprintf("%s%s%s %s", prefix, branch, taskViewGlyph(viewOf[name], integrating), name)
-		lines = append(lines, style.Render(truncate(label, width)))
-
-		path[name] = true
-		defer delete(path, name)
-
-		children := append([]string(nil), dependentsOf[name]...)
-		sort.Slice(children, func(i, j int) bool { return order[children[i]] < order[children[j]] })
-		var visible []string
-		for _, c := range children {
-			if component[c] {
-				visible = append(visible, c)
-			}
-		}
-		for i, child := range visible {
-			if len(lines) >= safetyCap {
-				return
-			}
-			walk(child, childPrefix, i == len(visible)-1, path)
-		}
-	}
-	for i, root := range roots {
-		if len(lines) >= safetyCap {
-			break
-		}
-		walk(root, "", i == len(roots)-1, map[string]bool{})
-	}
-
-	if len(lines) <= maxLines {
-		return lines
-	}
-	shown := lines[:maxLines-1]
-	shown = append(shown, dimStyle.Render(truncate(fmt.Sprintf("… %d more", len(lines)-(maxLines-1)), width)))
-	return shown
 }
 
 // taskColumns holds the per-column character widths the tasks table renders
@@ -2653,7 +2550,7 @@ func renderTaskRow(t TaskView, c taskColumns, state taskRowState, pending int, i
 }
 
 // taskRowHint is the dim note after a task row's status that says where the
-// task is in the integration pipeline (docs/parallel-task-worktrees.md D5):
+// task is in the integration pipeline (docs/explanation/parallel-task-worktrees.md D5):
 //
 //   - "integrating" for the task the commit agent is landing;
 //   - "queue #2" for a task waiting in the commit queue;
@@ -2925,6 +2822,10 @@ func (m model) renderFooter() string {
 		if m.focus == paneProjects {
 			base += "  •  :"
 		}
+		if m.focus == paneTasks {
+			// Leading, like manageHint, so it survives truncation.
+			base = "enter: view task  •  ^f/^b: page tasks  •  " + base
+		}
 		text = base + "  •  focus: " + paneName(m.focus)
 		style = hintStyle
 	}
@@ -2981,7 +2882,7 @@ func Run(ctx context.Context, roots []string, sessCh <-chan []SessionView, sessi
 	// commands report they're unavailable.
 	m.interactive = interactive
 	// Watch ACP sessions for the tab view when a sessions root is configured
-	// (daemon mode with --acp-kit). Standalone `orch tui` passes "" and gets no
+	// (daemon mode with --acp-image or --acp-kit). Standalone `orch tui` passes "" and gets no
 	// ACP tabs, matching its nil sessions source.
 	if sessionsRoot != "" {
 		m.acpCh = WatchACPSessions(tuiCtx, sessionsRoot, 0)

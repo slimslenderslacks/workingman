@@ -122,6 +122,12 @@ func (g *Graph) Overlap(a, b *task.Task) bool {
 	return Overlap(g.hinted(a), g.hinted(b))
 }
 
+// OverlapReason is the package-level OverlapReason over the two tasks'
+// effective hints (see Graph.Overlap).
+func (g *Graph) OverlapReason(a, b *task.Task) string {
+	return OverlapReason(g.hinted(a), g.hinted(b))
+}
+
 // EffectiveTouches returns the touches globs scheduling uses for t (see
 // Graph.Overlap): nil for an exclusive task.
 func (g *Graph) EffectiveTouches(t *task.Task) *[]string { return g.hinted(t).Touches }
@@ -186,7 +192,11 @@ var standardAreas = map[string]func(rel string) bool{
 	"db-schema": func(rel string) bool {
 		return strings.EqualFold(path.Ext(rel), ".sql") || hasSegment(rel, "migrations")
 	},
-	"generated-docs": func(rel string) bool { return rel == "docs/packages.md" },
+	"generated-docs": func(rel string) bool {
+		// docs/packages.md is where the index lived before the docs moved to
+		// the Diataxis layout; repos still on the old layout keep it there.
+		return rel == "docs/reference/packages.md" || rel == "docs/packages.md"
+	},
 	"changelog": func(rel string) bool {
 		return strings.HasPrefix(strings.ToUpper(path.Base(rel)), "CHANGELOG")
 	},

@@ -38,23 +38,24 @@ func (f *workingmanFlag) Set(s string) error {
 }
 
 // workingmanAgentEnabled decides whether the daemon runs the workingman agent,
-// and says why (for the audit log). auto turns it on whenever --acp-kit is set,
-// with or without channels: a human can talk to it from the local TUI as well
-// as from an inbound channel. It always needs the ACP launcher (--acp-kit): the
+// and says why (for the audit log). auto turns it on whenever agents run over
+// ACP (acp: --acp-image or --acp-kit set, see acpEnabled), with or without
+// channels: a human can talk to it from the local TUI as well as from an
+// inbound channel. It always needs the ACP launcher: the
 // agent is a persistent sandboxed session with read-only mounts, which the
 // legacy terminal-tab path cannot provide.
-func workingmanAgentEnabled(mode workingmanFlag, acpKit string) (bool, string) {
+func workingmanAgentEnabled(mode workingmanFlag, acp bool) (bool, string) {
 	switch mode {
 	case workingmanOff:
 		return false, "--workingman-agent=off"
 	case workingmanOn:
-		if acpKit == "" {
-			return false, "--workingman-agent needs --acp-kit"
+		if !acp {
+			return false, "--workingman-agent needs --acp-image"
 		}
 		return true, "--workingman-agent"
 	}
-	if acpKit == "" {
-		return false, "auto: no --acp-kit"
+	if !acp {
+		return false, "auto: no --acp-image"
 	}
-	return true, "auto: --acp-kit set"
+	return true, "auto: ACP agents on"
 }

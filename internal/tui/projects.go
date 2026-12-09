@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -143,6 +144,10 @@ type TaskView struct {
 	// edges, for the detail pane's task-graph rendering and the Tasks pane's
 	// "deps" column.
 	DependsOn []string
+	// DependsOnReasons mirrors `depends_on_reasons`: why each dependency
+	// exists, keyed by the dependency's name, for the Tasks pane's tree to
+	// show on the edge. Nil when the task records none.
+	DependsOnReasons map[string]string
 	// Commits mirrors the task file's `commits` list — one entry per repo
 	// the commit agent pushed changes to (Repo is the workspace-relative
 	// repo directory name, not "org/name" — see commit.tmpl), for the
@@ -180,6 +185,52 @@ type TaskView struct {
 	// task alone ("no touches or areas hints", or an invalid hint), "" when
 	// it need not.
 	ExclusiveReason string
+	// The fields below are only shown by the full-screen task viewer
+	// (task_viewer.go), which renders from this snapshot so it refreshes live
+	// with the rest of the TUI.
+	//
+	// RequestedModel / ResolvedModel and RequestedHarness / ResolvedHarness
+	// split what Model and Harness collapse into one display value: the
+	// task file's `model` / `harness` and `resolved_model` /
+	// `resolved_harness`. RequestedHarness is "" when the task names none.
+	RequestedModel   string
+	ResolvedModel    string
+	RequestedHarness string
+	ResolvedHarness  string
+	// Description, FailureReason, BlockedReason and Summary mirror the task
+	// file's long text fields.
+	Description   string
+	FailureReason string
+	BlockedReason string
+	Summary       string
+	// TaskBranch mirrors `task_branch`: wm/<project-branch>/<task>, empty on
+	// the legacy path.
+	TaskBranch string
+	// CreatedFiles mirrors `created_files`.
+	CreatedFiles []string
+	// Touches mirrors `touches`: nil when the task declares no hint, non-nil
+	// (possibly empty) when it does.
+	Touches []string
+	// Areas mirrors `areas`: the shared-hotspot tags, which with Touches let
+	// the Tasks pane's tree say what two dependent tasks have in common when
+	// no reason is recorded.
+	Areas []string
+	// DeferredBehind is, for a ready task whose dependencies have all
+	// committed, the tasks in flight it overlaps (taskgraph.OverlapReason) —
+	// the in-flight part of the daemon's live.deferred overlap_detail,
+	// worked out from the task files since the TUI holds no handle on the
+	// daemon. Scheduling will not start the task beside any of them. Nil
+	// for every other task.
+	DeferredBehind []TaskOverlap
+}
+
+// TaskOverlap is one task a ready task is held back behind (TaskView.
+// DeferredBehind): Behind is that task's name and Reason what the two share,
+// in taskgraph.OverlapReason's form ("internal/tui/**", "area:go-deps",
+// "exclusive", ...).
+type TaskOverlap struct {
+	Behind string
+	Reason string
 }
 
 // TaskIntegration is the part of a task's `integration:` block the Tasks pane
@@ -441,10 +492,28 @@ func tasksFor(tasksDir string) (map[task.Status]int, []TaskView, []string) {
 			Worktree:        t.Worktree,
 			Exclusive:       t.Exclusive(),
 			ExclusiveReason: taskgraph.ExclusiveReason(t),
+
+			RequestedModel:   t.Model,
+			ResolvedModel:    t.ResolvedModel,
+			RequestedHarness: t.Harness,
+			ResolvedHarness:  t.ResolvedHarness,
+			Description:      t.Description,
+			FailureReason:    t.FailureReason,
+			BlockedReason:    t.BlockedReason,
+			Summary:          t.Summary,
+			TaskBranch:       t.TaskBranch,
+			CreatedFiles:     append([]string(nil), t.CreatedFiles...),
 		})
 		v := &tasks[len(tasks)-1]
 		if t.SucceededAt != nil {
 			v.SucceededAt = *t.SucceededAt
+		}
+		if t.Touches != nil {
+			v.Touches = append([]string{}, (*t.Touches)...)
+		}
+		v.Areas = append([]string(nil), t.Areas...)
+		if len(t.DependsOnReasons) > 0 {
+			v.DependsOnReasons = maps.Clone(t.DependsOnReasons)
 		}
 		if in := t.Integration; in != nil {
 			v.Integration = &TaskIntegration{Result: in.Result, Repo: in.Repo, Files: append([]string(nil), in.Files...), Attempts: in.Attempts}
@@ -461,12 +530,50 @@ func tasksFor(tasksDir string) (map[task.Status]int, []TaskView, []string) {
 		queue = append(queue, t.Name)
 		pos[t.Name] = i + 1
 	}
+	inflight := taskgraph.InFlight(loaded)
 	for i, t := range loaded {
 		tasks[i].QueuePos = pos[t.Name]
 		tasks[i].WaitingOn = taskgraph.WaitingOnIntegration(t, loaded)
+		tasks[i].DeferredBehind = deferredBehind(t, loaded, inflight)
 	}
 	sortTasksByRecency(tasks)
 	return counts, tasks, queue
+}
+
+// deferredBehind is TaskView.DeferredBehind for t: when t is a ready,
+// non-push task whose dependencies have all committed — one the daemon's next
+// scheduling pass would consider — the tasks in inflight it overlaps, each
+// with taskgraph.OverlapReason. A task with an invalid hint overlaps
+// everything as "exclusive", as taskgraph's effective hints have it. This is
+// the in-flight half of taskgraph.Runnable's check; tasks deferred only
+// behind others admitted or deferred in the same pass are not shown.
+func deferredBehind(t *task.Task, loaded, inflight []*task.Task) []TaskOverlap {
+	if t.Status != task.StatusReady || t.IsPushTask() {
+		return nil
+	}
+	status := make(map[string]task.Status, len(loaded))
+	for _, o := range loaded {
+		status[o.Name] = o.Status
+	}
+	for _, dep := range t.DependsOn {
+		if s, ok := status[dep]; ok && s != task.StatusCommitted {
+			return nil
+		}
+	}
+	var out []TaskOverlap
+	for _, o := range inflight {
+		if o.Name == t.Name {
+			continue
+		}
+		reason := taskgraph.OverlapReason(t, o)
+		if taskgraph.ExclusiveReason(t) != "" || taskgraph.ExclusiveReason(o) != "" {
+			reason = "exclusive"
+		}
+		if reason != "" {
+			out = append(out, TaskOverlap{Behind: o.Name, Reason: reason})
+		}
+	}
+	return out
 }
 
 // sortTasksByRecency orders the Tasks pane most-recent-first: one ordering over
@@ -710,6 +817,16 @@ func taskViewEqual(a, b TaskView) bool {
 		a.Worktree != b.Worktree || a.QueuePos != b.QueuePos || a.Exclusive != b.Exclusive ||
 		a.ExclusiveReason != b.ExclusiveReason ||
 		!slices.Equal(a.WaitingOn, b.WaitingOn) || !a.Integration.equal(b.Integration) {
+		return false
+	}
+	if a.RequestedModel != b.RequestedModel || a.ResolvedModel != b.ResolvedModel ||
+		a.RequestedHarness != b.RequestedHarness || a.ResolvedHarness != b.ResolvedHarness ||
+		a.Description != b.Description || a.FailureReason != b.FailureReason ||
+		a.BlockedReason != b.BlockedReason || a.Summary != b.Summary || a.TaskBranch != b.TaskBranch ||
+		!slices.Equal(a.CreatedFiles, b.CreatedFiles) ||
+		(a.Touches == nil) != (b.Touches == nil) || !slices.Equal(a.Touches, b.Touches) ||
+		!slices.Equal(a.Areas, b.Areas) || !maps.Equal(a.DependsOnReasons, b.DependsOnReasons) ||
+		!slices.Equal(a.DeferredBehind, b.DeferredBehind) {
 		return false
 	}
 	if len(a.StaticMCPs) != len(b.StaticMCPs) {

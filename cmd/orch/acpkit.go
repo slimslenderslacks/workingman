@@ -6,13 +6,22 @@ import (
 	"strings"
 )
 
+// acpEnabled reports whether agents run as acp-wrapper-backed ACP sessions:
+// whenever there is something to build an ACP sandbox from. The prebuilt
+// --acp-image already carries the ACP bridge and claude-acp-client, so it is
+// enough on its own; --acp-kit is an optional override that installs them onto
+// the stock template (or on top of the image).
+func acpEnabled(kit, image string) bool {
+	return strings.TrimSpace(kit) != "" || strings.TrimSpace(image) != ""
+}
+
 // kitRegisterMarker appears in an acp-kit spec.yaml whose install step writes a
 // claude-acp-client that registers MCP_URL as okta-gateway and removes the
 // stock sbx mcp-gateway server (it also introduced register-only mode). A kit
 // without it leaves every sandbox it creates on mcp-gateway.
 const kitRegisterMarker = "CLAUDE_ACP_REGISTER_ONLY"
 
-// resolveAcpKit makes a local --acp-kit directory absolute, so the kit the
+// resolveAcpKit makes an optional local --acp-kit directory absolute, so the kit the
 // daemon hands every acp-wrapper does not depend on the cwd orch was started
 // from, and returns warnings about a kit that would leave sandboxes with the
 // stock mcp-gateway instead of okta-gateway: a missing checkout, a kit older
@@ -41,7 +50,7 @@ func resolveAcpKit(kit, image string) (string, []string) {
 	case err != nil:
 		warns = append(warns, "acp-kit "+kit+" has no spec.yaml; is it an acp-kit checkout?")
 	case !strings.Contains(string(spec), kitRegisterMarker):
-		warns = append(warns, "acp-kit "+kit+" is stale: its claude-acp-client does not register okta-gateway or remove mcp-gateway, so every sandbox it creates keeps the stock mcp-gateway MCP server; pull the kit or point ACP_KIT/--acp-kit at a current checkout")
+		warns = append(warns, "acp-kit "+kit+" is stale: its claude-acp-client does not register okta-gateway or remove mcp-gateway, so every sandbox it creates keeps the stock mcp-gateway MCP server; pull the kit, or drop --acp-kit and rely on --acp-image alone")
 	}
 	if v, err := os.ReadFile(filepath.Join(kit, "IMAGE_VERSION")); err == nil {
 		want := strings.TrimSpace(string(v))

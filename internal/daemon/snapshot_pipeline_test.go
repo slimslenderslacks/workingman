@@ -18,7 +18,7 @@ import (
 var updateGolden = flag.Bool("update", false, "rewrite the golden files under testdata/")
 
 // writePipelineRoot lays out one work stream, "pipe", whose tasks sit at every
-// stage of the integration pipeline (docs/parallel-task-worktrees.md D4):
+// stage of the integration pipeline (docs/explanation/parallel-task-worktrees.md D4):
 //
 //	base       committed, its worktree cleaned up
 //	head       success, the oldest: the queue head, being integrated

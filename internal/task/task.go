@@ -42,8 +42,8 @@ const MaxAttempts = 3
 const ModelDefault = "default"
 
 // HarnessDefault is the name of the harness every task runs under unless its
-// `harness:` field names another: the claude ACP kit layered onto the
-// daemon's configured sbx template (--acp-kit / --acp-image). An empty
+// `harness:` field names another: claude code over ACP in the daemon's
+// configured sbx template (--acp-image, plus --acp-kit if set). An empty
 // Task.Harness means this one.
 const HarnessDefault = "claude-acp"
 
@@ -169,13 +169,23 @@ func (s *Status) UnmarshalYAML(unmarshal func(any) error) error {
 // lands. A blank Name with a description is a pending seed waiting for the
 // planning agent to name it (see taskgraph.Load).
 type Task struct {
-	Name          string   `yaml:"name"`
-	Description   string   `yaml:"description"`
-	DependsOn     []string `yaml:"depends_on"`
-	Status        Status   `yaml:"status"`
-	Attempts      int      `yaml:"attempts"`
-	FailureReason string   `yaml:"failure_reason"`
-	BlockedReason string   `yaml:"blocked_reason"`
+	Name        string   `yaml:"name"`
+	Description string   `yaml:"description"`
+	DependsOn   []string `yaml:"depends_on"`
+
+	// DependsOnReasons optionally records why each dependency exists: a short
+	// (few words) reason keyed by the dependency's task name, written by the
+	// planning agent and shown by the TUI on the edge. Informational only —
+	// scheduling reads DependsOn alone, which stays a plain list so older
+	// task files parse unchanged. A reason for a name not in DependsOn is kept
+	// as written rather than rejected. omitempty so a task without reasons
+	// writes no key.
+	DependsOnReasons map[string]string `yaml:"depends_on_reasons,omitempty"`
+
+	Status        Status `yaml:"status"`
+	Attempts      int    `yaml:"attempts"`
+	FailureReason string `yaml:"failure_reason"`
+	BlockedReason string `yaml:"blocked_reason"`
 
 	// Summary is a short prose record of what was done, written by the
 	// commit agent when it transitions the task to `committed`. Empty on a
@@ -251,7 +261,7 @@ type Task struct {
 
 	// Harness optionally names the agent harness (sandbox template + kit) the
 	// task should run under. Empty means the daemon's configured default
-	// (HarnessDefault: the claude ACP kit on --acp-image), which is the only
+	// (HarnessDefault: claude over ACP on --acp-image), which is the only
 	// harness that works today; the field exists so a planner can later pick a
 	// different harness per task. An unknown name fails the launch.
 	Harness string `yaml:"harness,omitempty"`
@@ -273,7 +283,7 @@ type Task struct {
 
 	// Touches lists the globs (first segment the repo's workspace dir name)
 	// the task expects to create, edit or delete. Written by the planner or the
-	// wolf as a scheduling hint (docs/parallel-task-worktrees.md H1). A pointer
+	// wolf as a scheduling hint (docs/explanation/parallel-task-worktrees.md H1). A pointer
 	// so absent (nil: no hint, see Exclusive) stays distinct from an explicit
 	// `touches: []` ("touches nothing"), which a plain omitempty slice would
 	// drop on the next Save.
@@ -332,7 +342,7 @@ type Commit struct {
 }
 
 // Integration is the commit agent's report of its latest attempt to land
-// this task on the shared branch (see docs/parallel-task-worktrees.md I4).
+// this task on the shared branch (see docs/explanation/parallel-task-worktrees.md I4).
 // Result, Repo, Files, Onto, Output and Published are written by the commit
 // agent; Landed and Attempts by the daemon.
 type Integration struct {

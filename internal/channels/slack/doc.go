@@ -7,7 +7,7 @@
 // server (an mcpgateway.DaemonGateway recorded under "orch-slack") and keeps
 // one MCP session on it. There is no Slack token here: the gateway's host
 // header script is the authentication, and posts are made as the operator's
-// own Slack user. See docs/messaging-design.md §6 and
+// own Slack user. See docs/explanation/messaging-design.md §6 and
 // docs/research/slack-mcp.md.
 //
 // Configuration (channels.yaml):
@@ -85,5 +85,5 @@
 // [github.com/slimslenderslacks/work/internal/mcpgateway]'s DaemonGateway and
 // DaemonSession, and borrows the message chunker from
 // [github.com/slimslenderslacks/work/internal/channels/whatsapp]. Registered
-// by cmd/orch. See docs/channels.md.
+// by cmd/orch. See docs/how-to/channels.md.
 package slack

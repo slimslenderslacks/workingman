@@ -44,8 +44,8 @@ const sandboxNamePrefix = "acp-"
 
 // Config is everything the wrapper needs to launch a sandboxed ACP client and
 // expose it over a session socket. Zero-value fields are filled with defaults
-// by normalize(); SessionID and KitPath have no sensible default and are
-// required.
+// by normalize(); SessionID has no sensible default and is required, as is
+// one of TemplateImage or KitPath.
 type Config struct {
 	// SessionID uniquely identifies this ACP session. It names the session
 	// directory (<SessionsRoot>/<SessionID>) and, by default, the sandbox.
@@ -61,10 +61,11 @@ type Config struct {
 	// them).
 	SandboxName string
 
-	// KitPath is the acp-kit reference passed to `sbx ... --kit`: a path to a
-	// local kit directory or a published OCI/git reference. It layers the ACP
-	// bridge + claude-acp-client entrypoint onto the base claude sandbox.
-	// Required — without it the sandbox has no claude-acp-client to exec.
+	// KitPath, when set, is an sbx kit reference passed to `sbx create
+	// --kit`: a path to a local kit directory or a published OCI/git
+	// reference. Optional when TemplateImage is set, since the prebuilt image
+	// already has the ACP bridge and claude-acp-client; without either the
+	// sandbox has no claude-acp-client to exec, so normalize rejects that.
 	KitPath string
 
 	// TemplateImage, when set, is passed as `sbx create -t <image>` to build the
@@ -77,15 +78,16 @@ type Config struct {
 	// Pointing this at acp-kit's own prebuilt image (its Dockerfile bakes that
 	// same install) moves the cost to image-build time.
 	//
-	// KitPath is still passed alongside it, deliberately: the mixin also carries
-	// the network allowedDomains, the IS_SANDBOX env and the claude-acp-client
-	// entrypoint contract, and its install step short-circuits on a prebuilt
-	// image because acp-kit skips the Node/npm work when claude-agent-acp is
-	// already on PATH. A kit older than that guard would redo the install and
-	// waste the prebake — the image is the optimization, the guard is what makes
-	// it land.
+	// The image is self-sufficient: it bakes claude-agent-acp and the
+	// claude-acp-client entrypoint, and claude-acp-client defaults IS_SANDBOX
+	// itself, so no kit is needed on top (the kit's npm allowedDomains only
+	// served its own install step). A KitPath passed alongside is still
+	// layered on; its install step skips the npm work when claude-agent-acp is
+	// on PATH but rewrites claude-acp-client, so a stale kit can undo the
+	// image's entrypoint.
 	//
-	// Empty (the default) leaves `sbx create` on the stock template, unchanged.
+	// Empty (the default) leaves `sbx create` on the stock template, which
+	// then needs KitPath to install the entrypoint.
 	TemplateImage string
 
 	// Workspaces are host paths bind-mounted into the sandbox. The first is the
@@ -98,7 +100,7 @@ type Config struct {
 
 	// ExtraCACerts, when set, is a PEM bundle of extra CAs (the per-laptop
 	// root of a TLS-inspecting VPN) the sandbox must trust; see
-	// docs/sandbox-custom-ca.md. normalize makes it absolute, and Run re-reads
+	// docs/explanation/sandbox-custom-ca.md. normalize makes it absolute, and Run re-reads
 	// and re-validates it (sbx.LoadExtraCA) on every launch, before
 	// ensureSandbox, so a refreshed file takes effect without a daemon restart
 	// and one that has become invalid fails the launch. Empty (the default)
@@ -413,7 +415,7 @@ const goModCacheName = ".gomodcache"
 // named `.gomodcache` or carries one at its root wins. The first form is how a
 // task agent sees it: its cwd is its own task worktree, which has no cache, so
 // the daemon mounts `<shared>/.gomodcache` itself as an extra workspace
-// (docs/parallel-task-worktrees.md W5). Stage it at the root of the code worktree (which is NOT
+// (docs/explanation/parallel-task-worktrees.md W5). Stage it at the root of the code worktree (which is NOT
 // itself a git repo — the repos are subdirectories, so `.gomodcache` sits
 // outside them and can't be committed) rather than the orch control workspace,
 // because the daemon recursively watches the orch tree and the cache's tens of
@@ -537,8 +539,8 @@ func (c *Config) normalize() error {
 		return errors.New("acpwrapper: unblock grace needs the project path to watch")
 	}
 
-	if strings.TrimSpace(c.KitPath) == "" {
-		return errors.New("acpwrapper: kit path is required (the acp-kit reference to install into the sandbox)")
+	if strings.TrimSpace(c.KitPath) == "" && strings.TrimSpace(c.TemplateImage) == "" {
+		return errors.New("acpwrapper: a template image (the prebuilt ACP sandbox image) or a kit path is required")
 	}
 	// A relative local kit dir would be resolved by sbx against whatever the
 	// wrapper's cwd happens to be; pin it to an absolute path.
@@ -639,8 +641,8 @@ func execCommand(ctx context.Context, name string, args ...string) ([]byte, erro
 	return exec.CommandContext(ctx, name, args...).CombinedOutput()
 }
 
-// createSandbox runs `sbx create claude --name <name> --kit <kit>
-// <c.Workspaces...>` and then applies c.Policies in declaration order (so
+// createSandbox runs `sbx create claude --name <name> [--kit <kit>]
+// [-t <image>] <c.Workspaces...>` and then applies c.Policies in declaration order (so
 // deny-all + allow-host stacks evaluate left-to-right), followed by the MCP
 // gateway's allow rules, then installs the extra CA (ensureExtraCA) when one
 // is configured. The sandbox's gateway is POSTed before `sbx create`
@@ -650,7 +652,10 @@ func execCommand(ctx context.Context, name string, args ...string) ([]byte, erro
 // for a brand-new sandbox and to repair one whose mounts must change (the
 // caller is responsible for `sbx rm --force`-ing name first in that case).
 func createSandbox(ctx context.Context, run commandFunc, c Config, name string) (string, error) {
-	args := []string{"create", "claude", "--name", name, "--kit", c.KitPath}
+	args := []string{"create", "claude", "--name", name}
+	if c.KitPath != "" {
+		args = append(args, "--kit", c.KitPath)
+	}
 	// A prebuilt template also needs a pull policy. sbx defaults to
 	// `--pull always`, which reaches for a registry on every create — and the
 	// sandbox runtime keeps its OWN image store, separate from the host
@@ -709,8 +714,8 @@ func createSandbox(ctx context.Context, run commandFunc, c Config, name string) 
 	return name, nil
 }
 
-// ensureSandbox makes a sandbox exist with exactly c.Workspaces mounted and
-// the acp-kit kit layered on, and returns c.SandboxName. It mirrors the
+// ensureSandbox makes a sandbox exist with exactly c.Workspaces mounted,
+// built from c.TemplateImage (and c.KitPath when set), and returns c.SandboxName. It mirrors the
 // daemon's idempotent SandboxCreator so the wrapper is safe to relaunch:
 //
 //  1. `sbx ls --json` to find an existing sandbox by c.SandboxName.
@@ -725,7 +730,7 @@ func createSandbox(ctx context.Context, run commandFunc, c Config, name string) 
 //  3. Different set → `sbx rm --force`, release its MCP gateway, then fall
 //     through (self-heals drift).
 //  4. No sandbox named c.SandboxName, or it was just removed by (3):
-//     `sbx create claude --name <name> --kit <kit> <ws...>`, then one
+//     `sbx create claude --name <name> [--kit <kit>] [-t <image>] <ws...>`, then one
 //     `sbx policy <action> <kind> --sandbox <name> <resource>` per rule in
 //     c.Policies, in declaration order (so deny-all + allow-host stacks
 //     evaluate left-to-right), then the gateway's allow rules, then the
@@ -740,18 +745,11 @@ func createSandbox(ctx context.Context, run commandFunc, c Config, name string) 
 // A cache miss always means "create a fresh sandbox under c.SandboxName" —
 // this never looks up or adopts any other sandbox by a different name.
 //
-// The dominant cost of a cache miss's `sbx create` is believed to be
-// acp-kit's own install step (Node 22 + the ACP client's native binary,
-// pulled over the network on every create) — see createSandbox's timing log
-// and the starting->running gap logged in Run. This could not be confirmed
-// with a live measurement from inside this repo's own tooling: the `sbx`
-// binary that createSandbox shells out to is not present in this task's own
-// sandbox (checked PATH and the filesystem; only unrelated sbx-clipboard
-// helpers exist here), so neither a real cold-start run nor `sbx create
-// --help`/`sbx --help` could be executed to check for a pre-built/cached-image
-// flag. If one exists, wiring it into createSandbox would only reduce that
-// install cost; it is out of scope for and does not change this function's
-// naming/traceability behavior above, which is this task's actual fix.
+// On the stock template, the dominant cost of a cache miss's `sbx create` is
+// the kit's install step (Node 22 + the ACP client's native binary, pulled
+// over the network on every create) — see createSandbox's timing log and the
+// starting->running gap logged in Run. TemplateImage moves that cost to image
+// build time.
 func ensureSandbox(ctx context.Context, run commandFunc, c Config) (string, error) {
 	sandboxes, err := listSandboxes(ctx, run, c)
 	if err != nil {

@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   launchd user agent for post-office, the agent messaging MCP server
-  (docs/messaging-design.md §4). launchd does not expand ~ or $HOME, so
+  (docs/explanation/messaging-design.md §4). launchd does not expand ~ or $HOME, so
   __HOME__ is substituted at install time (`task post-office:install`).
 
   post-office serves http://127.0.0.1:7077/mcp and reads its bearer token

@@ -1,12 +1,12 @@
 # Agents
 
-> **Package map:** [docs/packages.md](docs/packages.md) is the generated index of
+> **Package map:** [docs/reference/packages.md](docs/reference/packages.md) is the generated index of
 > every `internal/` package — its role (daemon / tui / shared / wrapper),
 > synopsis, exported types and the import graph. Read it first to find your way
-> around the code; [docs/package-docs.md](docs/package-docs.md) explains the
+> around the code; [docs/explanation/package-docs.md](docs/explanation/package-docs.md) explains the
 > `doc.go` convention that feeds it.
 >
-> **In progress:** [docs/parallel-task-worktrees.md](docs/parallel-task-worktrees.md)
+> **In progress:** [docs/explanation/parallel-task-worktrees.md](docs/explanation/parallel-task-worktrees.md)
 > is the design for running a project's tasks in parallel, each in its own git
 > worktree, with the commit agent serializing integration onto the shared
 > branch. Phases 1 and 2 have shipped: every non-push task already runs in
@@ -22,7 +22,7 @@ a daemon-owned, always-on observer that answers questions about the orch state
 (§8). The **Step-Up agent** is a daemon-owned, always-on receiver of other
 agents' requests for more sandbox capability (§9). The **sleepy-head** agent
 reports cron ticks missed while the machine slept (`internal/daemon/sleepy_head.go`).
-`design.md` has the original spec; this document describes the agents as
+`docs/explanation/design.md` has the original spec; this document describes the agents as
 implemented today, which has moved past that spec in places (most notably: an
 ACP/sandbox launch path superseding the terminal-tab+`sbx exec` path for non-interactive
 agents, and a review agent design.md never mentions).
@@ -35,7 +35,7 @@ is no longer exactly that split (see the wolf):
   `claude --print` (single turn, then exit) as an **ACP session** backed by a
   per-session `acp-wrapper` host process (`internal/runner/runner.go:
   Runner.startACP`), when the daemon is wired with an `AcpLauncher` (production
-  always is). The wrapper creates the sandbox (with `acp-kit` layered on),
+  always is). The wrapper creates the sandbox (from the `--acp-image` image),
   execs the ACP client, and serves `<SessionsRoot>/<id>/agent.sock` for the TUI
   to stream. There is no terminal tab to switch to for these. The wrapper is
   launched `--exit-when-empty`: it ends when the TUI watcher that drove the one
@@ -46,7 +46,7 @@ is no longer exactly that split (see the wolf):
     `AcpLauncher` is configured, so the TUI, the daemon and messaging channels
     can all tune in to one conversation. `orch --wolf-host` (`Runner.WolfOnHost`)
     keeps the pre-ACP host wolf — in a new terminal tab (`internal/terminal`,
-    docs/terminal-tabs.md) — as an escape hatch. `Runner.UsesACP(kind)`
+    docs/explanation/terminal-tabs.md) — as an escape hatch. `Runner.UsesACP(kind)`
     is the single place that answers "does this kind run under ACP?".
 
 Every launch, regardless of family, gets the same two-file handoff written
@@ -197,7 +197,7 @@ nothing else. Finishes by setting `status: working` with `updated_by: agent`.
      request can be linked to its tasks. Best-effort: nothing depends on it,
      and a malformed `source:` still loads.
 3. Optional per-task `static_mcps:` (the server names of the sandbox's
-   per-sandbox MCP gateway — see "MCP gateway" in README.md; no longer sbx
+   per-sandbox MCP gateway — see docs/how-to/mcp-gateway.md; no longer sbx
    `--static-mcp` flags) and `policies:`
    (sbx policy rules, `action`/`type`/`resource`, applied in declaration order
    right after `sbx create`) fields. Two paragraphs say when a task must name
@@ -207,7 +207,7 @@ nothing else. Finishes by setting `status: working` with `updated_by: agent`.
    The template also carries the fixed status enums for both
    project and task, and `model: default` on every new task. An optional
    per-task `harness:` picks the agent harness; empty (the norm) means the
-   daemon's default `claude-acp` (the `--acp-kit` kit on `--acp-image`), the
+   daemon's default `claude-acp` (claude over ACP on `--acp-image`), the
    only one implemented — `Runner.resolveHarness` rejects any other name.
 
 **Completion signal / lifecycle.** `afterPlanningSession` releases the planning
@@ -346,7 +346,7 @@ verify_failed | partial | error`, `repo`, `files`, `onto`, `output`,
 `published`).
 
 **Prompt structure (`commit.tmpl`).** A worktree task (`{{if .TaskWorktree}}`)
-gets the I3 procedure of docs/parallel-task-worktrees.md, written to be
+gets the I3 procedure of docs/explanation/parallel-task-worktrees.md, written to be
 safe to re-run from the top after an interrupted attempt: step 0 commit
 leftovers in the task worktree and skip repos whose task branch still equals
 `base`; step 1 check each shared checkout is clean and on the shared branch
@@ -423,7 +423,7 @@ restart finding the file already blocked).
 
 **Two launch modes.** Which one runs is decided by `Runner.UsesACP`:
 
-| | ACP wolf (default with `--acp-kit`) | host wolf (`--wolf-host`, or no `--acp-kit`) |
+| | ACP wolf (default with `--acp-image`) | host wolf (`--wolf-host`, or no `--acp-image`/`--acp-kit`) |
 |---|---|---|
 | process | `acp-wrapper --persistent` host process → sandboxed `claude-acp-client` | new terminal tab (titled after the project) running `claude --dangerously-skip-permissions` |
 | where it runs | sbx sandbox `<work-stream>-wolf` (`runner.ACPSandboxNameFor`) | directly on the host, no sandbox (`SandboxNameFor` returns `""`) |
@@ -482,8 +482,8 @@ project's files; "you run on the host" vs "you run inside a sandbox …"), the
 blocked reason and failed-task list, and any inherited prior summary/attempted
 list so a second wolf run doesn't re-derive diagnosis from scratch. Sandboxed
 wolves then get an ENVIRONMENT paragraph (what they can't do). Then:
-"investigate…". When it needs the user, the *host* wolf is told to send a macOS
-notification and wait for them to switch to its terminal tab; the *sandboxed* wolf is told
+"investigate…". When it needs the user, the *host* wolf is told to send a post-office
+notification (`send_notification`) and wait for them to switch to its terminal tab; the *sandboxed* wolf is told
 to ask in the conversation and stop — the message appears in the TUI's wolf tab
 and is relayed to whatever messaging channel is configured (the template stays
 channel-agnostic), and the answer arrives as its next prompt — and to make the
@@ -556,12 +556,12 @@ clears, ctrl+j/ctrl+k switch tabs, ctrl+f/ctrl+b scroll; the usual single-letter
 commands (q, z, h, l, and the j/k/G scroll keys) are disabled only while
 composing. The host wolf (`--wolf-host`) runs in its own
 terminal tab: enter on its row switches to that tab (where the terminal
-supports it — see docs/terminal-tabs.md). On any ACP tab whose session is dead (failed to
+supports it — see docs/explanation/terminal-tabs.md). On any ACP tab whose session is dead (failed to
 start, errored, disconnected), **x** dismisses the tab and removes its session
 directory; live and still-starting tabs refuse it.
 
 **Messaging channels: start/end notifications and conversation.** With
-`channels.yaml` configured (`docs/channels.md`) the wolf is also reachable from
+`channels.yaml` configured (`docs/how-to/channels.md`) the wolf is also reachable from
 a phone. `launchWolfAgent` creates a `wolfAnnouncement` and, once the session is
 really up (not on a failed launch, not on the dedup no-op above), sends on topic
 `wolf` — asynchronously, under a timeout, so a slow channel never stalls
@@ -824,11 +824,11 @@ recreates the sandbox when it was built from a different kit, image or gateway
 server set / dynamic setting, refuses
 to start without `MCP_URL`, and verifies inside the sandbox that `okta-gateway`
 is registered and the stock `mcp-gateway` is gone before the agent starts. See
-[docs/mcp-gateway.md](docs/mcp-gateway.md#the-workingman-agents-sandbox).
+[docs/explanation/mcp-gateway.md](docs/explanation/mcp-gateway.md#the-workingman-agents-sandbox).
 A recreate also drops any LLM gateway secret scoped to the
 `workingman-agent` sandbox (sbx deletes it with the sandbox), leaving the agent
 on the direct API, which a TLS-inspecting network breaks with "Self-signed
-certificate detected"; keep that secret global (see the README section on the LLM gateway).
+certificate detected"; keep that secret global (see [docs/how-to/llm-gateway.md](docs/how-to/llm-gateway.md)).
 The LLM TLS preflight every ACP launch
 runs fails the launch with that diagnosis.
 
@@ -877,7 +877,7 @@ path — the audit log and its siblings `daemon.log`, `acp-wrapper.log`,
 says to START by reading the snapshot (checking `generated_at` /
 `daemon.state` for a dead or stale daemon) and to re-read it for every
 question; summarises the snapshot schema; embeds a condensed project/task
-state machine (the semantics of `state-machine.md`); explains finding a wolf
+state machine (the semantics of `docs/explanation/state-machine.md`); explains finding a wolf
 session in `sessions[]` and reading `<sessions-root>/<id>/stream.log`; sets
 the answer style (replies go out over WhatsApp or Signal: short, plain text, no wide
 tables, lead with the answer, cite `blocked_reason`/`failure_reason`); and
@@ -909,16 +909,16 @@ run's flags, not by any project. It appears in the TUI session list like any
 other session.
 
 **Flag.** `orch --workingman-agent[=auto|on|off]`. The default `auto` turns it
-on whenever `--acp-kit` is set, whether or not `channels.yaml` configures any
+on in ACP mode (`--acp-image`, or `--acp-kit`), whether or not `channels.yaml` configures any
 channels: a human can talk to it from its TUI session tab as well as from an
 inbound channel. `--workingman-agent` / `=on` forces it
-on (and is a startup error without `--acp-kit`); `=off` disables it.
+on (and is a startup error outside ACP mode); `=off` disables it.
 
 **Attaching.** `Daemon.WorkingmanAgentSession()` returns the live session's
 `ID`, `Dir` (`<sessions-root>/workingman-agent`), `SocketPath`, `SandboxName` and
 `StartedAt`, or `false` when it isn't running (disabled, between restarts, launch
 failing). The inbound-message router attaches through it with `acpchat` (see
-`docs/channels.md`; live wolves are listed by `Daemon.WolfSessions`).
+`docs/how-to/channels.md`; live wolves are listed by `Daemon.WolfSessions`).
 
 **Who starts its conversation.** In a TUI session the watcher discovers the
 persistent session, runs `session/new` and sends the usual opening prompt. Under
@@ -937,9 +937,9 @@ again in a minute."* rather than a hang. Replies go back to the asking chat
 
 **Kind:** `agent.StepUpAgent` (`String()` = `"step-up"`, appended to the iota
 block). **Template:** `step-up.tmpl`. **Interactive:** no. *(Design:
-[docs/messaging-design.md](docs/messaging-design.md) §8. Operator guide —
+[docs/explanation/messaging-design.md](docs/explanation/messaging-design.md) §8. Operator guide —
 turning it on, approving, `config.yaml`, the kill switch and a smoke test:
-[docs/messaging.md § Step-Up](docs/messaging.md#step-up).)*
+[docs/how-to/messaging.md § Step-Up](docs/how-to/messaging.md#step-up).)*
 
 **What it is.** An always-on agent that other agents ask for more than their
 sandbox gives them, most often a network route ("I need
@@ -1098,9 +1098,9 @@ from the stranded-session reaper, and labelled by its kind in `ListSessions`
 and the snapshot. `Daemon.StepUpAgentSession()` returns the live session.
 
 **Flag.** `orch --step-up-agent[=auto|on|off]`. `auto` (the default) turns it
-on when `--acp-kit` is set **and** post-office accepts connections on
+on in ACP mode (`--acp-image`, or `--acp-kit`) **and** when post-office accepts connections on
 `127.0.0.1:7077` (`postoffice.DefaultAddr`) at startup. `--step-up-agent` /
-`=on` forces it on (a startup error without `--acp-kit`); `=off` disables it.
+`=on` forces it on (a startup error outside ACP mode); `=off` disables it.
 The decision is audit-logged as `step_up_agent_flag`.
 
 ---
@@ -1109,8 +1109,8 @@ The decision is audit-logged as `step_up_agent_flag`.
 
 Not a kind of agent but a capability any sandboxed agent can be given: the
 **post-office** MCP server (`cmd/post-office`, `internal/postoffice/mcpserver`,
-design in [docs/messaging-design.md](docs/messaging-design.md) §4, operator
-guide in [docs/messaging.md](docs/messaging.md)). With it an
+design in [docs/explanation/messaging-design.md](docs/explanation/messaging-design.md) §4, operator
+guide in [docs/how-to/messaging.md](docs/how-to/messaging.md)). With it an
 agent can `send_notification` (one-way) or `send_request` (expects an answer,
 then `wait_for_response` / `check_response` / `cancel_request` /
 `list_requests`) to the human operator or, by `recipient`, to another agent
@@ -1186,4 +1186,4 @@ such as `step-up`. Without it, those tools do not exist for the agent.
   daemon's Dispatcher sends them to every configured channel. The first answer
   wins, wherever it comes from. The end-to-end smoke test (a task asks a
   question answered in the TUI, one answered in Slack, then asks Step-Up for a
-  network route) is in [docs/messaging.md](docs/messaging.md#end-to-end-smoke-test).
+  network route) is in [docs/how-to/messaging.md](docs/tutorials/messaging-smoke-test.md).

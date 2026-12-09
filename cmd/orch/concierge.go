@@ -54,7 +54,7 @@ func runConcierge(args []string, stdout, stderr io.Writer) int {
 	pending, err := daemon.RequestConciergeSummon(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		fmt.Fprintf(stderr, "orch concierge: %s not found: is the daemon running with --concierge (and --acp-kit)?\n", dir)
+		fmt.Fprintf(stderr, "orch concierge: %s not found: is the daemon running with --concierge (and --acp-image)?\n", dir)
 		return 1
 	case err != nil:
 		fmt.Fprintf(stderr, "orch concierge: %v\n", err)
@@ -71,20 +71,20 @@ func runConcierge(args []string, stdout, stderr io.Writer) int {
 // surface, and says why (for the audit log). Like the workingman agent it needs
 // the ACP launcher: the agent is a persistent sandboxed session with
 // read-only mounts, which the terminal-tab path cannot provide.
-func conciergeEnabled(mode workingmanFlag, acpKit string) (bool, string) {
+func conciergeEnabled(mode workingmanFlag, acp bool) (bool, string) {
 	switch mode {
 	case workingmanOff:
 		return false, "--concierge=off"
 	case workingmanOn:
-		if acpKit == "" {
-			return false, "--concierge needs --acp-kit"
+		if !acp {
+			return false, "--concierge needs --acp-image"
 		}
 		return true, "--concierge"
 	}
-	if acpKit == "" {
-		return false, "auto: no --acp-kit"
+	if !acp {
+		return false, "auto: no --acp-image"
 	}
-	return true, "auto: --acp-kit set"
+	return true, "auto: ACP agents on"
 }
 
 // absPathIfSet is absPath, except that an empty path stays empty (the daemon's

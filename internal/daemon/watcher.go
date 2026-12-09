@@ -32,7 +32,7 @@ func (d *Daemon) addTree(root string) error {
 
 // skipWatchDir reports whether a directory, and everything under it, is left
 // unwatched. A `.worktrees` directory holds per-task git worktrees
-// (docs/parallel-task-worktrees.md W2): full checkouts of every repo, which
+// (docs/explanation/parallel-task-worktrees.md W2): full checkouts of every repo, which
 // would exhaust the watch budget and churn the daemon with events from agents
 // editing source, and never hold a project, task or intake file.
 func skipWatchDir(name string) bool {

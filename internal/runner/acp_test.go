@@ -51,6 +51,48 @@ func argValues(args []string, flag string) []string {
 	return out
 }
 
+// The prebuilt image alone is enough for an ACP launch: with no Kit the
+// wrapper gets --template and no --kit.
+func TestACPLaunchWithImageAndNoKit(t *testing.T) {
+	workingDir := t.TempDir()
+	projectPath := filepath.Join(workingDir, "project.yaml")
+	if err := os.WriteFile(projectPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	acp := &fakeLauncher{}
+	r := &Runner{
+		Launcher:       &fakeLauncher{},
+		AcpLauncher:    acp,
+		Image:          "slimslenderslacks/claude-code-acp:0.90.0",
+		SessionsRoot:   t.TempDir(),
+		AcpWrapperPath: "/bin/acp-wrapper",
+	}
+	if _, err := r.Start(context.Background(), Plan{
+		Kind:        agent.PlanningAgent,
+		WorkingDir:  workingDir,
+		ProjectPath: projectPath,
+		Branch:      "feat-x",
+	}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	cmd := acp.last.Command
+	if hasFlag(cmd, "--kit") {
+		t.Errorf("--kit passed with no Kit configured: %v", cmd)
+	}
+	if got := argValue(cmd, "--template"); got != r.Image {
+		t.Errorf("--template = %q, want %q", got, r.Image)
+	}
+}
+
+// With neither an image nor a kit there is no claude-acp-client to exec, so
+// the launch fails before any wrapper starts.
+func TestACPLaunchNeedsImageOrKit(t *testing.T) {
+	r := &Runner{AcpLauncher: &fakeLauncher{}}
+	if _, err := r.resolveHarness(""); err == nil || !strings.Contains(err.Error(), "requires Image") {
+		t.Fatalf("resolveHarness with no image or kit: err = %v, want 'requires Image'", err)
+	}
+}
+
 func TestACPLaunchPlanningAgent(t *testing.T) {
 	workingDir := t.TempDir()
 	projectPath := filepath.Join(workingDir, "project.yaml")
@@ -859,8 +901,8 @@ func TestACPLaunchWolfPersistent(t *testing.T) {
 	if !strings.Contains(out, "you are sandboxed") || !strings.Contains(out, wantWorktree) {
 		t.Errorf("sandboxed wolf instructions should say so and name the worktree:\n%s", out)
 	}
-	if strings.Contains(out, "send a macOS") {
-		t.Errorf("sandboxed wolf can't osascript; instructions still say to:\n%s", out)
+	if strings.Contains(out, "macOS") || strings.Contains(out, "switch to this terminal tab") {
+		t.Errorf("sandboxed wolf should not get the host notify-and-attach guidance:\n%s", out)
 	}
 	ctxYAML, err := os.ReadFile(filepath.Join(orchDir, ".orch", "context.yaml"))
 	if err != nil {

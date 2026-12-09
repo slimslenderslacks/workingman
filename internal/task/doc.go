@@ -23,9 +23,17 @@
 // [UpdateIf] is Update with a check on the file's bytes under that lock: the
 // GUI API's If-Match on a task.
 //
+// Task.DependsOnReasons (`depends_on_reasons`) is an optional map from a
+// dependency's name to a few-word reason for the edge, written by the planning
+// agent and shown on the edge by the TUI's Tasks pane tree. It is informational
+// only: scheduling reads DependsOn alone, which stays a plain list so older
+// task files parse unchanged. A missing or empty map writes no key, and a
+// reason for a name not in DependsOn is kept as written rather than rejected.
+//
 // # Key types
 //
-//   - [Task] — one task file: name, description, depends_on, status, retry
+//   - [Task] — one task file: name, description, depends_on (and the
+//     optional depends_on_reasons), status, retry
 //     bookkeeping, the commit agent's results (Summary, Commits,
 //     CreatedFiles), sandbox settings (StaticMCPs, Policies, SaveSandbox) and
 //     the review-agent Source.

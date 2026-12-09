@@ -58,7 +58,7 @@ func (g *Graph) Warnings() []string { return g.warnings }
 // genuinely claiming the same valid name) remain fatal: there's no safe
 // single-file repair for those.
 //
-// Independence hints are repaired the same way (docs/parallel-task-worktrees.md
+// Independence hints are repaired the same way (docs/explanation/parallel-task-worktrees.md
 // H1): a task with an invalid touches glob or areas tag is scheduled as
 // exclusive, and the repair is recorded in Warnings(). The file is not changed.
 //
@@ -271,7 +271,7 @@ func (g *Graph) HasPendingSeed() bool { return g.seeds > 0 }
 // Landing returns a copy of g in which the named task, if it is at
 // `committed`, is seen at `success` instead: its commit agent has written
 // committed, but the daemon has not yet verified and finished the
-// integration (docs/parallel-task-worktrees.md S5, I3). Until it has, the
+// integration (docs/explanation/parallel-task-worktrees.md S5, I3). Until it has, the
 // task has not landed, so it still holds its slot, its dependents are not
 // Ready and the graph is not AllCommitted. Any other name returns g itself.
 func (g *Graph) Landing(name string) *Graph {
@@ -356,7 +356,7 @@ func formatCycle(path []string, closer string) string {
 }
 
 // InFlight returns the tasks that count against max_parallel_tasks
-// (docs/parallel-task-worktrees.md S3): every task at `running` or `success`,
+// (docs/explanation/parallel-task-worktrees.md S3): every task at `running` or `success`,
 // sorted by name. A `success` task is queued or integrating; its work has not
 // landed yet, so it still holds a slot. A push task counts from the moment its
 // commit agent marks it `running`.
@@ -377,10 +377,12 @@ func (g *Graph) InFlight() []*task.Task { return InFlight(g.Tasks()) }
 // Deferred is a Ready task that Runnable held back because it overlaps
 // another task (H3). Overlaps names the in-flight tasks, the tasks admitted
 // earlier in the same pass and the earlier deferred tasks (the barrier) that
-// it overlaps, in that order.
+// it overlaps, in that order. Reasons[i] says why Task overlaps Overlaps[i]
+// (Graph.OverlapReason).
 type Deferred struct {
 	Task     *task.Task
 	Overlaps []string
+	Reasons  []string
 }
 
 // Admission is the result of one Runnable pass: the tasks to start, in
@@ -423,12 +425,12 @@ func (g *Graph) Runnable(inflight []*task.Task, slots int) Admission {
 		if t.IsPushTask() {
 			continue
 		}
-		var over []string
-		over = append(over, g.overlapping(t, inflight)...)
-		over = append(over, g.overlapping(t, adm.Admit)...)
-		over = append(over, g.overlapping(t, barrier)...)
+		var over, why []string
+		over, why = g.overlapping(t, inflight, over, why)
+		over, why = g.overlapping(t, adm.Admit, over, why)
+		over, why = g.overlapping(t, barrier, over, why)
 		if len(over) > 0 {
-			adm.Deferred = append(adm.Deferred, Deferred{Task: t, Overlaps: over})
+			adm.Deferred = append(adm.Deferred, Deferred{Task: t, Overlaps: over, Reasons: why})
 			barrier = append(barrier, t)
 			continue
 		}

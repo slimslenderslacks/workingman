@@ -15,7 +15,7 @@ import (
 
 // A task agent with a task worktree runs in it and mounts only it, the repos'
 // git common dirs and the control dir — never the shared working trees
-// (docs/parallel-task-worktrees.md W5). The commit agent keeps the shared
+// (docs/explanation/parallel-task-worktrees.md W5). The commit agent keeps the shared
 // workspace as its cwd, in a sandbox of its own.
 func TestTaskWorktreeWorkingDirAndMounts(t *testing.T) {
 	orch := t.TempDir()
@@ -150,7 +150,7 @@ func TestWolfMountsStateDirReadOnly(t *testing.T) {
 
 // A task's hints reach its prompt and .orch/context.yaml, and the planner
 // gets the limit and the repo dir names its touches globs start with
-// (docs/parallel-task-worktrees.md H4).
+// (docs/explanation/parallel-task-worktrees.md H4).
 func TestHintsReachPromptAndContext(t *testing.T) {
 	orch := t.TempDir()
 	projectPath := filepath.Join(orch, "project.yaml")

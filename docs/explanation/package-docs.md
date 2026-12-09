@@ -2,7 +2,7 @@
 
 How the packages under `internal/` are documented, and why. The generated
 index of every package — role, synopsis, exported types, and the dependency
-graph — is [packages.md](packages.md).
+graph — is [packages.md](../reference/packages.md).
 
 ## The approach
 
@@ -12,9 +12,9 @@ graph — is [packages.md](packages.md).
    interfaces, and the packages it works with. It is an ordinary Go package
    comment, so `go doc`, gopls hovers and pkg.go.dev all show it.
 2. **The summary is generated, never written by hand.**
-   [`internal/tools/pkgdoc`](../internal/tools/pkgdoc) reads
+   [`internal/tools/pkgdoc`](../../internal/tools/pkgdoc) reads
    `go list -json ./...` and parses each package with `go/doc`, then writes
-   [packages.md](packages.md): an index table and a Mermaid dependency graph
+   [packages.md](../reference/packages.md): an index table and a Mermaid dependency graph
    of internal imports, grouped by Role. The synopsis column is the first
    sentence of each package comment, the Role column is its `Role:` line, and
    the interface and type columns plus the graph come from the code itself.
@@ -22,8 +22,8 @@ graph — is [packages.md](packages.md).
    committed copy differs, so the index can't fall behind the code.
 
 ```sh
-task docs         # regenerate docs/packages.md
-task docs:check   # regenerate, then fail if docs/packages.md changed
+task docs         # regenerate docs/reference/packages.md
+task docs:check   # regenerate, then fail if docs/reference/packages.md changed
 go doc ./internal/runner   # read one package's full doc
 ```
 
@@ -49,14 +49,14 @@ quickly.
   These are good for recording decisions and system context, but they bring a
   separate model to keep in sync with the code, plus new tools and syntax.
   That is too heavy for describing what 30 packages do. Design decisions
-  still go in prose docs (`design.md`, `docs/*.md`); package docs link to
+  still go in prose docs (`docs/explanation/design.md`, `docs/*.md`); package docs link to
   them.
 
 What this gives us:
 
 - **Little to maintain.** You write one paragraph or so per package, in the
   file next to the code. Everything else is derived.
-- **Easy for agents.** `docs/packages.md` is a single plain-text file that
+- **Easy for agents.** `docs/reference/packages.md` is a single plain-text file that
   covers every package, its role, its API surface and the import graph. An
   agent can read it before opening any code, then `go doc <pkg>` or open
   `doc.go` for detail.
@@ -101,7 +101,7 @@ The comment is laid out in this order:
    together rather than listing them all.
 5. **Collaborators** — the internal packages it builds on and the ones that
    use it, with a few words on why. Link design docs here too (e.g.
-   `docs/channels.md`).
+   `docs/how-to/channels.md`).
 
 Use godoc syntax: `# Heading` lines for sections, `  - ` for lists, indented
 blocks for code, `[Name]` and `[pkg.Name]` to link identifiers. Keep it short.

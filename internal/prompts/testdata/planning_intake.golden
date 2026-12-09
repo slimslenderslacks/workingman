@@ -11,6 +11,16 @@ file must include: name, description, depends_on (list of task names), status
 (start at `ready`), attempts (0), failure_reason (""), blocked_reason (""),
 model ("default").
 
+For every entry in a task's `depends_on`, also record a short reason (a few
+words: what this task needs from that one) in `depends_on_reasons`, a map keyed
+by the dependency's name. Keep `depends_on` itself a plain list of names. For
+example:
+
+  depends_on:
+    - add-healthz-handler
+  depends_on_reasons:
+    add-healthz-handler: wires the new handler
+
 IMPORTANT — every task's `name` is load-bearing: it is the task's id, the
 value other tasks reference in their `depends_on`, and it flows into the
 task's sandbox name (`<work-stream>-<task-name>`), which becomes a Docker
@@ -72,7 +82,8 @@ For each one:
   - Turn the request into one or more new tasks, depending on how much work
     it describes — a short request becomes a single task, a larger one may
     need to be split into several with `depends_on` between them (referencing
-    existing task names too, where appropriate). Give each a descriptive
+    existing task names too, where appropriate), each with its few-word
+    reason in `depends_on_reasons`. Give each a descriptive
     `name`, and set `status: ready`, `attempts: 0`, `failure_reason: ""`,
     `blocked_reason: ""`, and `model: default`. Preserve the intent of the
     original request; you may refine the wording.

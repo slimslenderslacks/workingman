@@ -8,18 +8,18 @@ func TestStepUpAgentEnabled(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		mode      workingmanFlag
-		kit       string
+		acp       bool
 		reachable func() bool
 		want      bool
 	}{
-		{"auto with ACP kit and post-office", workingmanAuto, "kit", up, true},
-		{"auto without post-office", workingmanAuto, "kit", down, false},
-		{"auto without ACP kit", workingmanAuto, "", up, false},
-		{"off wins", workingmanOff, "kit", up, false},
-		{"on without post-office", workingmanOn, "kit", down, true},
-		{"on without ACP kit", workingmanOn, "", up, false},
+		{"auto with ACP and post-office", workingmanAuto, true, up, true},
+		{"auto without post-office", workingmanAuto, true, down, false},
+		{"auto without ACP", workingmanAuto, false, up, false},
+		{"off wins", workingmanOff, true, up, false},
+		{"on without post-office", workingmanOn, true, down, true},
+		{"on without ACP", workingmanOn, false, up, false},
 	} {
-		got, why := stepUpAgentEnabled(tc.mode, tc.kit, tc.reachable)
+		got, why := stepUpAgentEnabled(tc.mode, tc.acp, tc.reachable)
 		if got != tc.want {
 			t.Errorf("%s: enabled = %v (%s), want %v", tc.name, got, why, tc.want)
 		}

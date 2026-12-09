@@ -13,8 +13,10 @@ import (
 	"github.com/slimslenderslacks/work/internal/channels"
 )
 
-// Topic is the channels topic operator messages are sent on. With no route
-// for it, the wildcard routes receive them (§5.1).
+// Topic is the channels topic operator messages are sent on. Every open
+// channel receives them: a channel with no route for it falls back to its
+// wildcard routes, then to the chats of its other routes, its home chat and
+// the chats it has heard from (channels.Registry.BroadcastRoutes, §5.1).
 const Topic = "post-office"
 
 // Dispatcher defaults (§5.2).
@@ -31,7 +33,7 @@ var DefaultBackoff = []time.Duration{30 * time.Second, 2 * time.Minute, 10 * tim
 // Outbound is the channel registry as the Dispatcher uses it.
 // *channels.Registry implements it.
 type Outbound interface {
-	RoutesFor(topic string) []channels.Route
+	BroadcastRoutes(topic string) []channels.Route
 	Send(ctx context.Context, channel string, msg channels.OutboundMessage) (string, error)
 	Get(name string) (channels.Channel, bool)
 }
@@ -65,6 +67,9 @@ type DispatcherConfig struct {
 type Dispatcher struct {
 	cfg DispatcherConfig
 	mu  sync.Mutex // one pass at a time
+	// noRoute holds the messages already logged as postoffice_no_route, so
+	// the poll does not repeat the line.
+	noRoute map[string]bool
 }
 
 // NewDispatcher returns a Dispatcher; call Run to start it.
@@ -84,7 +89,7 @@ func NewDispatcher(cfg DispatcherConfig) (*Dispatcher, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Dispatcher{cfg: cfg}, nil
+	return &Dispatcher{cfg: cfg, noRoute: map[string]bool{}}, nil
 }
 
 // Run passes over the store at start (so nothing sent or closed while the
@@ -136,6 +141,8 @@ func (d *Dispatcher) deliverPass(ctx context.Context) {
 		return
 	}
 	now := d.now()
+	noRoute := map[string]bool{}
+	defer func() { d.noRoute = noRoute }()
 	for _, m := range msgs {
 		if ctx.Err() != nil {
 			return
@@ -157,7 +164,13 @@ func (d *Dispatcher) deliverPass(ctx context.Context) {
 			}
 			routes := d.routesFor(m.Kind)
 			if len(routes) == 0 {
-				continue // a later daemon with routes will pick it up
+				// No open channel knows a chat yet; a later pass (a chat heard
+				// from, or a daemon with routes) will pick it up.
+				if !d.noRoute[m.ID] {
+					d.log("no_route", "id", m.ID, "kind", string(m.Kind))
+				}
+				noRoute[m.ID] = true
+				continue
 			}
 			rec = DeliveryRecord{Version: DeliveriesVersion, ID: m.ID, Kind: m.Kind}
 			for _, rt := range routes {
@@ -177,16 +190,17 @@ func (d *Dispatcher) deliverPass(ctx context.Context) {
 	}
 }
 
-// routesFor returns the post-office routes a message of kind goes to:
-// notifications skip routes with notify: false.
+// routesFor returns the routes a message of kind goes to, one per channel
+// and chat: every open channel's (see Outbound.BroadcastRoutes).
+// Notifications skip routes with notify: false.
 func (d *Dispatcher) routesFor(kind Kind) []channels.Route {
 	var out []channels.Route
-	seen := map[channels.Route]bool{}
-	for _, rt := range d.cfg.Out.RoutesFor(Topic) {
+	seen := map[[2]string]bool{}
+	for _, rt := range d.cfg.Out.BroadcastRoutes(Topic) {
 		if kind == KindNotification && !rt.Notifies() {
 			continue
 		}
-		if k := rt.Key(); !seen[k] {
+		if k := [2]string{rt.Channel, rt.Chat}; !seen[k] {
 			seen[k] = true
 			out = append(out, rt)
 		}

@@ -79,8 +79,8 @@ func WithChannelSendTimeout(d time.Duration) ChannelOption {
 // inbound reply-to can later be mapped back to the wolf session. A nil sender
 // leaves channels disabled.
 //
-// This is separate from WithNotifier, which still carries the macOS (and
-// wildcard-topic) notifications unchanged.
+// This is separate from WithNotifier, which carries the plain (wildcard-topic)
+// notifications such as "Project blocked".
 func WithChannels(sender ChannelSender, index channels.ConversationIndex, opts ...ChannelOption) Option {
 	return func(d *Daemon) {
 		if sender == nil {
@@ -222,7 +222,13 @@ func (d *Daemon) sendChannelTopic(topic, text, event, projectPath string) ([]cha
 	c := d.channels
 	ctx, cancel := context.WithTimeout(d.ctx, c.sendTimeout)
 	defer cancel()
-	results, err := safeSendTopic(ctx, c.sender, topic, text)
+	results, err := safeSend(func() ([]channels.SendResult, error) { return c.sender.SendTopic(ctx, topic, text) })
+	return results, d.logSendResults(results, err, event, projectPath)
+}
+
+// logSendResults audit-logs each failed route as channel_send_error and
+// reports whether at least one route accepted the message.
+func (d *Daemon) logSendResults(results []channels.SendResult, err error, event, projectPath string) bool {
 	delivered := false
 	for _, r := range results {
 		if r.Err != nil {
@@ -234,18 +240,18 @@ func (d *Daemon) sendChannelTopic(topic, text, event, projectPath string) ([]cha
 	if err != nil && len(results) == 0 {
 		d.audit.Log("channel_send_error", "event", event, "path", projectPath, "err", err.Error())
 	}
-	return results, delivered
+	return delivered
 }
 
-// safeSendTopic converts a panic in the sender into an error: a misbehaving
+// safeSend converts a panic in the sender into an error: a misbehaving
 // channel must never take the daemon down.
-func safeSendTopic(ctx context.Context, s ChannelSender, topic, text string) (res []channels.SendResult, err error) {
+func safeSend(send func() ([]channels.SendResult, error)) (res []channels.SendResult, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			res, err = nil, fmt.Errorf("panic: %v", r)
 		}
 	}()
-	return s.SendTopic(ctx, topic, text)
+	return send()
 }
 
 // reserveWolfStart claims the work stream's rate-limit slot, reporting false

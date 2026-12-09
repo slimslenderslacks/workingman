@@ -179,7 +179,7 @@ func (e *RepoError) Error() string { return fmt.Sprintf("worktree %s: %v", e.Rep
 func (e *RepoError) Unwrap() error { return e.Err }
 
 // Ensure makes sure the task worktree exists, per repo, following the reuse
-// rule of docs/parallel-task-worktrees.md W4:
+// rule of docs/explanation/parallel-task-worktrees.md W4:
 //
 //   - a worktree registered at the repo's path on the task branch is reused
 //     as it is, dirty or not;

@@ -16,12 +16,12 @@ import (
 //
 //  1. mint a per-sandbox MCP gateway (dynamic, over SessionMCPServers — none
 //     by default, so the agent attaches what it needs with mcp-add);
-//  2. `sbx create claude --kit <Kit> -t <Image> --pull missing -e MCP_URL=…
+//  2. `sbx create claude [--kit <Kit>] -t <Image> --pull missing -e MCP_URL=…
 //     -e <claude env> <workspaces…>`, then allow the gateway's port, install
 //     the extra CA when Runner.ExtraCACerts is set (also on reuse), and
 //     record the gateway;
 //  3. attach the tab with `sbx run --name <sandbox> -e …`, so the pty runs the
-//     sandbox's own interactive claude. With acp-kit's image that `claude` is
+//     sandbox's own interactive claude. With the ACP image that `claude` is
 //     its shim, which registers MCP_URL as the `okta-gateway` MCP server.
 //
 // An existing sandbox with the same mounts is reused (its gateway reused or

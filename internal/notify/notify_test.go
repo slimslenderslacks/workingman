@@ -1,7 +1,6 @@
 package notify
 
 import (
-	"strings"
 	"sync"
 	"testing"
 )
@@ -33,13 +32,6 @@ func TestRecorderIsConcurrencySafe(t *testing.T) {
 	wg.Wait()
 	if got := len(r.Calls()); got != 50 {
 		t.Errorf("Calls = %d, want 50", got)
-	}
-}
-
-func TestEscapeProtectsQuotes(t *testing.T) {
-	got := escape(`he said "hi"`)
-	if !strings.Contains(got, `\"`) {
-		t.Errorf("quotes not escaped: %q", got)
 	}
 }
 

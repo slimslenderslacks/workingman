@@ -23,7 +23,24 @@
 //   - Work streams and Tasks (center) — the project gallery as a grid of
 //     cards (border colour shows cleaned-up (archive: true), live cron, PR watch, load
 //     errors; hidden streams appear only with "tp"), and the selected
-//     project's tasks, most recent first.
+//     project's tasks, most recent first. The Tasks table lists every task,
+//     with no cap on its length; j/k move the selection a row, ctrl+f/ctrl+b
+//     a page (the table's visible rows less two), and the window scrolls to
+//     keep the selection on screen, so enter, "y" and the viewer's n/p reach
+//     every task. Above the table, a tree (task_tree.go) draws every task of
+//     the project: tasks with no dependency among the project's tasks,
+//     isolated ones included, are roots, and each branch descends through
+//     "depends on me" edges. Each task is drawn once: a task with several
+//     dependencies hangs under the one latest in topological order, and a dim
+//     "also needs: …" note names the others. It may use half the pane's data
+//     rows, leaving the rest to the table; when it does not fit, it is
+//     windowed around the selected task's line, with "… N more above" / "… N
+//     more" lines marking the cut ends. After each name, dim, comes why the
+//     edge into it exists — the task's recorded depends_on_reasons entry for
+//     its parent, else the touches globs and areas the two share ("shares
+//     area:go-deps"), else "builds on" — then the "also needs" note and, for a
+//     ready task whose dependencies have committed but which overlaps a task
+//     in flight, "deferred: overlaps <task> (<glob/area>)".
 //   - Project detail (right, toggled by "tr", hidden by default) — a
 //     dashboard of the selected project: status, badges, repos and task graph.
 //
@@ -34,13 +51,22 @@
 // transcript (prompts, streamed text, tool calls, plans). Conversational
 // sessions such as the wolf accept typed messages there.
 //
+// Enter on the Tasks pane opens the full-screen task viewer (task_viewer.go)
+// on the selected task's tasks/<name>.yaml: a formatted view of its fields,
+// or the raw YAML ("r"). It follows the file live as an agent rewrites it
+// (the formatted view from the refreshed [TaskView], the raw view re-read on
+// each refresh). j/k and ctrl+f/ctrl+b scroll, n/p step to the next/previous
+// task, "y" copies the raw YAML (the Tasks pane's own "y" copies the path),
+// "e" opens the file in $EDITOR (else $PAGER, else less) through
+// tea.ExecProcess, and esc or enter close it. See docs/reference/tui.md.
+//
 // "I" opens the post-office inbox (inbox.go) from every mode that isn't
 // typing text: the messages agents sent the operator, which can be answered
 // (typed, or 1-9 for an option) or dismissed there, plus read-only rows for
 // messages to other agents. A badge ("✉ 2 ?" while operator requests wait)
 // leads the footer and ends the ACP header and modal hints, and a new
 // operator request rings the terminal bell ($WORKINGMAN_TUI_BELL=0 turns it
-// off). See docs/messaging-design.md §7; for users, docs/messaging.md.
+// off). See docs/explanation/messaging-design.md §7; for users, docs/how-to/messaging.md.
 //
 // The mouse is not captured by default, so the terminal's native click-drag
 // selection can highlight and copy any text. "m" toggles mouse capture (click
@@ -74,6 +100,10 @@
 //     dials their sockets, sends the opening prompt and streams events.
 //   - acptabs.go — the ACP tab view's pure state and rendering.
 //   - inbox.go — [WatchInbox], the inbox badge, view and keys.
+//   - task_tree.go — the Tasks pane's dependency-graph tree, one line per
+//     task, with edge reasons, "also needs" and deferred-for-overlap notes.
+//   - task_viewer.go — the full-screen task.yaml viewer: formatted and raw
+//     views, keys, and the $EDITOR/$PAGER/less command behind "e".
 //   - lineinput.go — the single-line text field shared by the ACP message
 //     line and the inbox reply line.
 //   - clipboard.go — "m" mouse-capture toggle and "y" OSC 52 copy.
@@ -148,7 +178,7 @@
 // internal/acpclient and internal/sbx for ACP sessions, internal/postoffice
 // for the inbox, internal/terminal
 // for tab focus. Used only by
-// cmd/orch. See docs/terminal-tabs.md and docs/state-snapshot.md;
-// docs/tui-survey.md is the original design survey and is now partly out of
+// cmd/orch. See docs/explanation/terminal-tabs.md and docs/reference/state-snapshot.md;
+// docs/research/tui-survey.md is the original design survey and is now partly out of
 // date.
 package tui

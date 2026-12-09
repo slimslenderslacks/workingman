@@ -89,7 +89,7 @@ func TestNormalizeErrors(t *testing.T) {
 		{"blank session id", Config{SessionID: "  ", KitPath: "k", Workspaces: []string{"/r"}}, "session id is required"},
 		{"slash session id", Config{SessionID: "a/b", KitPath: "k", Workspaces: []string{"/r"}}, "single path segment"},
 		{"dotdot session id", Config{SessionID: "..", KitPath: "k", Workspaces: []string{"/r"}}, "single path segment"},
-		{"no kit", Config{SessionID: "s", Workspaces: []string{"/r"}}, "kit path is required"},
+		{"no image or kit", Config{SessionID: "s", Workspaces: []string{"/r"}}, "template image (the prebuilt ACP sandbox image) or a kit path is required"},
 		{"no workspace", Config{SessionID: "s", KitPath: "k"}, "at least one workspace is required"},
 	}
 	for _, tt := range tests {
@@ -327,9 +327,8 @@ func TestEnsureSandboxMountsOnlyWorkspacesWhenSigning(t *testing.T) {
 // A prebuilt TemplateImage must reach `sbx create` as `-t <image>` with an
 // explicit `--pull missing`: sbx defaults to --pull always, and the sandbox
 // runtime's image store is separate from the host docker's, so a locally built
-// image would otherwise fail at PREPARE IMAGE with a registry 403. The kit
-// stays on the command line alongside it — the image removes the kit's install
-// cost, it does not replace the mixin.
+// image would otherwise fail at PREPARE IMAGE with a registry 403. An explicit
+// kit stays on the command line alongside it.
 func TestEnsureSandboxCreatesFromTemplateImage(t *testing.T) {
 	f := &fakeSbx{lsOutput: `{"sandboxes":[]}`}
 	c := Config{
@@ -345,6 +344,33 @@ func TestEnsureSandboxCreatesFromTemplateImage(t *testing.T) {
 	create := f.calls[1]
 	want := []string{
 		"sbx", "create", "claude", "--name", "acp-s", "--kit", "/kits/acp",
+		"-t", "slimslenderslacks/claude-code-acp:0.90.0", "--pull", "missing", "/repo",
+	}
+	if !reflect.DeepEqual(create, want) {
+		t.Errorf("create call = %v, want %v", create, want)
+	}
+}
+
+// The prebuilt image carries claude-acp-client itself, so a config with an
+// image and no kit is valid and `sbx create` gets no --kit at all.
+func TestEnsureSandboxCreatesFromTemplateImageWithoutKit(t *testing.T) {
+	c := Config{
+		SessionID:     "s",
+		SessionsRoot:  t.TempDir(),
+		TemplateImage: "slimslenderslacks/claude-code-acp:0.90.0",
+		SbxPath:       "sbx",
+		Workspaces:    []string{"/repo"},
+	}
+	if err := c.normalize(); err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	f := &fakeSbx{lsOutput: `{"sandboxes":[]}`}
+	if _, err := ensureSandbox(context.Background(), f.run, c); err != nil {
+		t.Fatalf("ensureSandbox: %v", err)
+	}
+	create := f.calls[1]
+	want := []string{
+		"sbx", "create", "claude", "--name", "acp-s",
 		"-t", "slimslenderslacks/claude-code-acp:0.90.0", "--pull", "missing", "/repo",
 	}
 	if !reflect.DeepEqual(create, want) {

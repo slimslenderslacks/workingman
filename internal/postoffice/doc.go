@@ -1,8 +1,8 @@
 // Package postoffice is the agent messaging store: the message model and the
 // file-backed Store under ~/.workingman/post-office/ that post-office, the
 // orch daemon and the TUI share. The directory tree is their only
-// integration point; there is no RPC. See docs/messaging-design.md §2-§3,
-// and docs/messaging.md for the user guide.
+// integration point; there is no RPC. See docs/explanation/messaging-design.md §2-§3,
+// and docs/how-to/messaging.md for the user guide.
 //
 // Role: shared (post-office, daemon and TUI)
 //
@@ -55,8 +55,12 @@
 //     coalescing change notifier (fsnotify plus a poll fallback).
 //   - [Waiters] — wakes in-process goroutines blocked on one message id.
 //   - [Dispatcher] — runs in the orch daemon (§5.2): sends each operator
-//     message to every channel route for [Topic] ("post-office", else the
-//     wildcard routes), registers sent requests in the channels conversation
+//     message to every open channel, once per channel and chat, on [Topic]
+//     ("post-office"). Chats come from [Outbound.BroadcastRoutes], per
+//     channel: its post-office routes, else its wildcard routes, else the
+//     chats of its other routes, its home chat (channels.HomeChatter) or the
+//     chats it has heard from (§5.1). Notifications skip routes with
+//     notify: false. It registers sent requests in the channels conversation
 //     index, retries failed sends with backoff, and, once a request is in
 //     done/, sends a [ClosingNote] to every delivery except the one that
 //     answered (through channels.Resolver when the channel has it).
@@ -64,7 +68,8 @@
 //   - Inbox arrival notices — the daemon (internal/daemon/inbox_notify.go)
 //     also watches the inbox with [Store.Watch] and, when channels are
 //     enabled, announces each newly arrived message that is not addressed to
-//     the operator on [Topic]; it rescans on every signal and tracks seen ids,
+//     the operator to every open channel (Registry.Broadcast) on [Topic]; it
+//     rescans on every signal and tracks seen ids,
 //     since a Watch value is a hint, not a diff.
 //   - [DeliveryRecord] / [Delivery] — deliveries/<id>.json; [Store.Deliveries]
 //     reads it.

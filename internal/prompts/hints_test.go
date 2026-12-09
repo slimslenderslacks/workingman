@@ -14,7 +14,7 @@ var updateGolden = flag.Bool("update", false, "rewrite the golden files under te
 
 // planningGoldenCases cover each branch of planning.tmpl. Their output at the
 // default limit is pinned by testdata/planning_*.golden, captured before the
-// parallelism hints were added (docs/parallel-task-worktrees.md H4: at limit
+// parallelism hints were added (docs/explanation/parallel-task-worktrees.md H4: at limit
 // 1 the planning prompt stays exactly as it was).
 var planningGoldenCases = []struct {
 	name string
@@ -65,8 +65,9 @@ func TestRenderPlanningLimitOneUnchanged(t *testing.T) {
 	}
 }
 
-// Above limit 1 the planner is asked for touches/areas hints, with the
-// project's repo dir names, the standard area tags, the extra result fields
+// Above limit 1 the planner is asked for touches/areas hints aimed at real
+// conflicts rather than every textual overlap, with the project's repo dir
+// names, the standard area tags, the extra result fields
 // to clear on a re-plan, and the rule against editing in-flight hints.
 func TestRenderPlanningLimitTwoHasHints(t *testing.T) {
 	d := planningData(Data{})
@@ -81,7 +82,14 @@ func TestRenderPlanningLimitTwoHasHints(t *testing.T) {
 		"directory name (`workingman`, `docs`)",
 		"`touches: []` means the task changes no files",
 		"leave both `touches:` and\n    `areas:` out",
-		"`go-deps`, `npm-deps`, `db-schema`, `ci`, `generated-docs`, `changelog`,\n    `release-version`",
+		"`go-deps`, `npm-deps`, `db-schema`, `ci`, `generated-docs`,\n    `changelog`, `release-version`",
+		"files and directories the task\n    substantially changes",
+		"the commit agent merges those incidental edits",
+		"rather than broad globs such as `repo/**`,\n    `repo/internal/**` or `repo/cmd/**`",
+		"Editing docs by hand is not `generated-docs`",
+		"An occasional integration conflict and re-run is an\nacceptable price",
+		"That is the\n    exception",
+		"If B builds on A's changes, B depends on A",
 		"    - workingman/internal/api/router.go",
 		"Do not change `max_parallel_tasks`",
 		"Never change the `touches:`, `areas:` or\n`depends_on` of a task that is `running` or `success`",
@@ -89,6 +97,9 @@ func TestRenderPlanningLimitTwoHasHints(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("planning prompt missing %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "Be complete rather than tight") {
+		t.Errorf("the old over-declaring guidance is back:\n%s", out)
 	}
 	// The hints block sits after the name rules and before static_mcps (H4).
 	hints, names, mcps := strings.Index(out, "parallelism hints"), strings.Index(out, "Get it\nright the first time"), strings.Index(out, "`static_mcps:` — a YAML list")
@@ -180,5 +191,43 @@ func TestRenderWolfHintTightening(t *testing.T) {
 	}
 	if !strings.Contains(out, "tighten its `touches:`/`areas:` hints") {
 		t.Errorf("wolf prompt missing the hint-tightening sentence:\n%s", out)
+	}
+}
+
+// Every planning path asks for a few-word reason per dependency in
+// `depends_on_reasons`, with an example, and the intake and seed paths repeat
+// it where they tell the planner to write `depends_on`. It sits outside the
+// parallelism-hints block, so it is there at every limit.
+func TestRenderPlanningAsksForDependsOnReasons(t *testing.T) {
+	for _, tc := range planningGoldenCases {
+		for _, limit := range []int{1, 2} {
+			d := planningData(tc.data)
+			d.MaxParallelTasks = limit
+			out, err := Render(agent.PlanningAgent, d)
+			if err != nil {
+				t.Fatalf("%s: Render: %v", tc.name, err)
+			}
+			for _, want := range []string{
+				"record a short reason (a few\nwords",
+				"  depends_on_reasons:\n    add-healthz-handler: wires the new handler\n",
+				"Keep `depends_on` itself a plain list of names",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s at limit %d missing %q", tc.name, limit, want)
+				}
+			}
+			var path string
+			switch {
+			case tc.data.Replan:
+				path = "`depends_on` (and its `depends_on_reasons` entry)"
+			case len(tc.data.IntakeFiles) > 0:
+				path = "each with its few-word\n    reason in `depends_on_reasons`"
+			default:
+				path = "`depends_on` (and a\n`depends_on_reasons` entry for each)"
+			}
+			if !strings.Contains(out, path) {
+				t.Errorf("%s at limit %d missing %q", tc.name, limit, path)
+			}
+		}
 	}
 }

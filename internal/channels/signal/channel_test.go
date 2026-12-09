@@ -625,3 +625,19 @@ func TestRegistryRoundTrip(t *testing.T) {
 	d.push(dmEnvelope(300, "thanks"))
 	eventually(t, "inbound", func() bool { return len(in.all()) == 1 })
 }
+
+func TestHomeChat(t *testing.T) {
+	for _, tt := range []struct {
+		access AccessConfig
+		want   string
+	}{
+		{AccessConfig{AllowFrom: []string{pat, "+15559998888"}, NoteToSelf: true}, pat},
+		{AccessConfig{NoteToSelf: true}, testAccount},
+		{AccessConfig{Groups: true, GroupAllowFrom: []string{"abc"}}, ""},
+	} {
+		var c channels.HomeChatter = New("signal", Config{Account: testAccount, Access: tt.access}, quietLogger())
+		if got := c.HomeChat(); got != tt.want {
+			t.Errorf("HomeChat(%+v) = %q, want %q", tt.access, got, tt.want)
+		}
+	}
+}

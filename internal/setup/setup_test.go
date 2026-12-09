@@ -83,7 +83,7 @@ func TestApplyRejectsEmptySkill(t *testing.T) {
 }
 
 // A task's hints reach .orch/context.yaml, and an explicit `touches: []`
-// is written rather than dropped (docs/parallel-task-worktrees.md H1).
+// is written rather than dropped (docs/explanation/parallel-task-worktrees.md H1).
 func TestApplyWritesHints(t *testing.T) {
 	ws := t.TempDir()
 	touches := []string{"gateway/internal/api/**"}

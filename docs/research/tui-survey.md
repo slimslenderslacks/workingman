@@ -3,7 +3,7 @@
 > **Historical.** This survey predates the TUI. Its tmux material (the
 > `TmuxLauncher`, `tmux attach` on click) no longer applies: orch has no tmux
 > dependency, and sessions that need a TTY open in a new terminal tab — see
-> [terminal-tabs.md](terminal-tabs.md).
+> [terminal-tabs.md](../explanation/terminal-tabs.md).
 
 Survey of the existing orch daemon to identify where a TUI subsystem can be
 wired in. The planned TUI has a left-hand column listing active agent sessions
@@ -180,7 +180,7 @@ go build -o orch ./cmd/orch
 ## 7. Notes from README.md / design.md
 
 Both confirm the state machine `ready → working → {done | blocked}` and the
-agent roster (project / planning / task / wolf / commit). `design.md` notes
+agent roster (project / planning / task / wolf / commit). `docs/explanation/design.md` notes
 that the daemon re-evaluates a project on every `project.yaml` write (the
 fsnotify path), task graphs live under `tasks/*.yaml`, and the per-task retry
 budget is 3 before falling through to the wolf agent. None of these documents

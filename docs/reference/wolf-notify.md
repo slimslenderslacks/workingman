@@ -3,13 +3,14 @@
 `orch --channels-config <file>` (default `~/.workingman/channels.yaml`, or
 `$WORKINGMAN_CHANNELS_CONFIG`) wires the messaging channels into the daemon. A
 missing file, or one with no enabled channel, disables channels and the daemon
-behaves exactly as before (macOS notifications only).
+sends no notifications (the daemon keeps its `notify.Noop` notifier); there is
+no macOS/desktop alert.
 
 When enabled:
 
-- The notifier becomes `Multi(Osascript, channels)`. The channel half is
+- The notifier is the channel notifier (`Async(channels.Notifier)`). It is
   asynchronous, so a slow network never stalls dispatch; failures are audited
-  as `channel_send_error`. Existing macOS notifications are unchanged.
+  as `channel_send_error`.
 - **Wolf start** — once a wolf session has actually started (not on a failed
   launch, not on a dedup no-op) the daemon sends, on topic `wolf`:
 
@@ -44,5 +45,5 @@ Audit events: `channels_configured`, `channels_disabled`, `wolf_start_notified`,
 `wolf_start_suppressed`, `channel_send_error`, `channel_index_error`,
 `channel_start_error`.
 
-Replying to a start message talks to that wolf; see `docs/channels.md` for the
+Replying to a start message talks to that wolf; see `docs/how-to/channels.md` for the
 inbound routing rules, commands and permission relay.

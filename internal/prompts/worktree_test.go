@@ -246,7 +246,7 @@ func TestRenderWolfSharedBranchCheckUsesSnapshot(t *testing.T) {
 
 // The wolf is told which tasks are still in flight, which one is integrating,
 // and that a block neither stops them nor an integration already running
-// (docs/parallel-task-worktrees.md X3). With nothing in flight the list is
+// (docs/explanation/parallel-task-worktrees.md X3). With nothing in flight the list is
 // left out.
 func TestRenderWolfInFlightTasks(t *testing.T) {
 	base := Data{Workspace: "/orch/p", ProjectPath: "/orch/p/project.yaml", Branch: "feat/x"}

@@ -23,7 +23,7 @@ import (
 )
 
 // The tests in this file run the per-task worktree path
-// (docs/parallel-task-worktrees.md phase 1) end to end: a stub workspace
+// (docs/explanation/parallel-task-worktrees.md phase 1) end to end: a stub workspace
 // manager that creates real git repos, and agents that are shell scripts doing
 // real git work, so what lands where is checked on disk rather than mocked.
 

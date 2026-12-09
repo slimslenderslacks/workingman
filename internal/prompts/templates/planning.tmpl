@@ -27,6 +27,16 @@ file must include: name, description, depends_on (list of task names), status
 (start at `ready`), attempts (0), failure_reason (""), blocked_reason (""),
 model ("default").
 
+For every entry in a task's `depends_on`, also record a short reason (a few
+words: what this task needs from that one) in `depends_on_reasons`, a map keyed
+by the dependency's name. Keep `depends_on` itself a plain list of names. For
+example:
+
+  depends_on:
+    - add-healthz-handler
+  depends_on_reasons:
+    add-healthz-handler: wires the new handler
+
 IMPORTANT — every task's `name` is load-bearing: it is the task's id, the
 value other tasks reference in their `depends_on`, and it flows into the
 task's sandbox name (`<work-stream>-<task-name>`), which becomes a Docker
@@ -79,7 +89,7 @@ For each existing task, choose one:
 
   - Delete it — the work was one-off, or no longer relevant. Remove the file.
     If you delete a task, remove its name from every remaining task's
-    `depends_on`. A dependency naming a task that no longer exists fails the
+    `depends_on` (and its `depends_on_reasons` entry). A dependency naming a task that no longer exists fails the
     whole graph load, which strands the project.
   - Run it again — the work needs redoing this cycle. Reset it to a clean
     ready state: `status: ready`, `attempts: 0`, `failure_reason: ""`,
@@ -135,7 +145,8 @@ For each one:
   - Turn the request into one or more new tasks, depending on how much work
     it describes — a short request becomes a single task, a larger one may
     need to be split into several with `depends_on` between them (referencing
-    existing task names too, where appropriate). Give each a descriptive
+    existing task names too, where appropriate), each with its few-word
+    reason in `depends_on_reasons`. Give each a descriptive
     `name`, and set `status: ready`, `attempts: 0`, `failure_reason: ""`,
     `blocked_reason: ""`, and `model: default`. Preserve the intent of the
     original request; you may refine the wording.
@@ -172,7 +183,8 @@ hand), treat its `description` as the request. Preserve every existing task
 that already has a name and is populated — do NOT rewrite, renumber, re-plan,
 or delete tasks that are already `running`, `success`, `committed`, `failed`,
 or `blocked`, and do not disturb populated `ready` tasks either. Flesh the
-seed out into one or more named tasks with `depends_on`/`status: ready`/
+seed out into one or more named tasks with `depends_on` (and a
+`depends_on_reasons` entry for each)/`status: ready`/
 `attempts: 0`/`failure_reason: ""`/`blocked_reason: ""`/`model: default` as
 above, write each to `{{.TasksDir}}/<name>.yaml`, and delete the seed file.
 
@@ -184,32 +196,46 @@ the project into tasks as described above.
 {{if gt .MaxParallelTasks 1}}IMPORTANT — parallelism hints. The daemon may run several of this project's
 tasks at the same time (up to {{.MaxParallelTasks}} for this project). Each task works in its
 own git worktree, and the work is integrated onto the shared branch one task
-at a time. Two tasks run together only when the daemon can tell they don't
-touch the same code, so for each task declare:
+at a time by the commit agent, which rebases each task onto what landed
+before it and merges small non-colliding edits. Two tasks run together only
+when their hints don't overlap, so the hints decide how much of the plan runs
+in parallel. Aim them at work that would conflict badly (the same functions
+or structs, large moves or renames, regenerated files), not at every possible
+textual overlap. An occasional integration conflict and re-run is an
+acceptable price; a plan that runs one task at a time because every task
+claims the whole tree is not. For each task declare:
 
   - `depends_on`: a task whose code or output this task needs. This is the
     ordering edge, as before. If B builds on A's changes, B depends on A. Do
     not use hints for that.
-  - `touches:`: a list of globs for every file the task will create, edit or
-    delete (not the files it only reads). Each glob starts with the repo's
+  - `touches:`: a list of globs for the files and directories the task
+    substantially changes, where its real work is (not the files it only
+    reads). Each glob starts with the repo's
     directory name{{if .Repos}} ({{range $i, $r := .Repos}}{{if $i}}, {{end}}`{{$r.DirName}}`{{end}}){{end}}, then the path inside the
     repo; `**` matches any number of path segments, `*` and `?` match within
-    one, and the repo segment may be `*` for every repo. Be complete rather
-    than tight: a missed file risks an integration conflict and a re-run, and
-    an extra file only costs some parallelism. Use a directory
-    (`repo/internal/api/`) when you can't name the files.
-  - `areas:`: kebab-case tags for shared hotspots the task changes. Two tasks
-    with a tag in common never run together. Use these names when they fit:
-    `go-deps`, `npm-deps`, `db-schema`, `ci`, `generated-docs`, `changelog`,
-    `release-version`. Any task that adds a dependency, regenerates a
-    generated file, or bumps a version must list the matching area.
+    one, and the repo segment may be `*` for every repo. Leave out files the
+    task only brushes in passing (a comment fix, a link or doc-path update, a
+    small call-site tweak): the commit agent merges those incidental edits at
+    integration time. Name the specific packages or directories
+    (`repo/internal/api/`) rather than broad globs such as `repo/**`,
+    `repo/internal/**` or `repo/cmd/**`, unless the task genuinely rewrites
+    most of that tree.
+  - `areas:`: kebab-case tags for genuinely unmergeable shared hotspots. Two
+    tasks with a tag in common never run together. Use these names when they
+    fit: `go-deps`, `npm-deps`, `db-schema`, `ci`, `generated-docs`,
+    `changelog`, `release-version`. Tag a task only if it actually changes
+    that hotspot: adds or upgrades a dependency (lockfiles, `go.sum`),
+    regenerates a generated file, bumps a version, or changes the db schema.
+    Editing docs by hand is not `generated-docs`.
   - If you can't predict what a task will touch (exploratory work, broad
     refactors, "fix whatever is failing"), leave both `touches:` and
-    `areas:` out. The task then runs alone, which is always safe.
+    `areas:` out. The task then runs alone, which is always safe. That is the
+    exception: most tasks have a known center and should declare it.
   - `touches: []` means the task changes no files in any repo (for example it
     only calls an external API).
 
-Example:
+Example, for a task that adds a health-check handler and pulls in a new Go
+dependency for it (it also fixes a stale comment elsewhere; that needs no hint):
 
   touches:
     - {{with .Repos}}{{(index . 0).DirName}}{{else}}repo{{end}}/internal/api/healthz*.go
@@ -218,11 +244,11 @@ Example:
     - go-deps
 
 Do not split or merge tasks just to make them parallel. Plan the work the way
-it should be done, then describe it accurately. Where two tasks would edit
-the same file, prefer `depends_on` between them, so the second builds on the
-first instead of conflicting with it. Do not change `max_parallel_tasks` in
-`project.yaml`. If the plan has a lot of independent work, say so in your
-final message.
+it should be done, then describe it accurately. Where two tasks would make
+substantial changes to the same code, prefer `depends_on` between them, so
+the second builds on the first instead of conflicting with it.
+Do not change `max_parallel_tasks` in `project.yaml`. If the plan has a lot of
+independent work, say so in your final message.
 
 {{end}}A task may optionally include `static_mcps:` — a YAML list of MCP server
 names the task's sandbox should be able to reach. They are served to the

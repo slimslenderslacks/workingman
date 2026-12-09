@@ -1,6 +1,6 @@
 # Terminal tabs for host sessions
 
-orch doesn't use tmux. Most agents run as ACP sessions (`--acp-kit`). You
+orch doesn't use tmux. Most agents run as ACP sessions (`--acp-image`). You
 watch those in the TUI's `a` tab view and never need a terminal of their own.
 The sessions that do need a human at a real TTY each open in a **new tab of
 the terminal orch runs in**:
@@ -11,7 +11,7 @@ the terminal orch runs in**:
 | `:session` claude (in the `session-<work-stream>` sandbox) | the TUI command | `session-<work-stream>` | project name |
 | `:orch` shell (bash in the work stream's orch directory) | the TUI command | `orch-<work-stream>` | project name |
 | `:workspace` shell (bash at the root of the wsp workspace) | the TUI command | `workspace-<work-stream>` | project name |
-| any agent, when orch runs **without** `--acp-kit` | the daemon | `<kind>-<task-or-branch>` | project name |
+| any agent, when orch runs **without** `--acp-image` (or `--acp-kit`) | the daemon | `<kind>-<task-or-branch>` | project name |
 
 The tab title is always the project's (work stream's) name. The session name
 is the key orch uses to track the tab.
@@ -231,7 +231,7 @@ Adding another terminal means implementing `terminal.Launcher`
 ## Manual test plan
 
 Build with `go build -o orch ./cmd/orch` and start orch from Ghostty
-(`./start.sh`, or `./orch --root … --acp-kit …`).
+(`./start.sh`, or `./orch --root … --acp-image …`).
 
 1. **New tab.** Select a work stream whose workspace exists and run
    `:workspace`. Expect a new Ghostty tab titled with the work stream's name,
@@ -254,7 +254,7 @@ Build with `go build -o orch ./cmd/orch` and start orch from Ghostty
    Concierge `ix-` tabs additionally print, when the session ends, that the
    sandbox still exists and must be removed manually (`sbx rm <name>`), then
    wait for Enter before closing. `:session` tabs print no such notice.
-5. **Host wolf.** Run `./orch --root … --acp-kit … --wolf-host` and block a
+5. **Host wolf.** Run `./orch --root … --acp-image … --wolf-host` and block a
    project (`status: blocked`). Expect a tab titled with the project name
    running claude. Enter on the wolf's row in the sessions pane switches to
    that tab. Close the tab, and the row disappears within a second.

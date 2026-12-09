@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -35,13 +36,14 @@ type Registry struct {
 	channels  map[string]Channel
 	running   map[string]bool
 	routes    []Route
+	inbound   map[string][]string // channel -> chats heard from since start, oldest first
 	closed    bool
 	stopWatch context.CancelFunc
 }
 
 // NewRegistry returns an empty Registry.
 func NewRegistry() *Registry {
-	return &Registry{channels: map[string]Channel{}, running: map[string]bool{}}
+	return &Registry{channels: map[string]Channel{}, running: map[string]bool{}, inbound: map[string][]string{}}
 }
 
 // Build constructs a Registry from cfg: every enabled channel is created via
@@ -178,7 +180,7 @@ func (r *Registry) Start(ctx context.Context, h InboundHandler) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := safely(func() error { return ch.Start(ctx, wrapHandler(name, h)) })
+			err := safely(func() error { return ch.Start(ctx, r.wrapHandler(name, h)) })
 			if err != nil {
 				// Release anything the channel half-built before failing.
 				_ = safely(ch.Close)
@@ -212,10 +214,11 @@ func (r *Registry) Start(ctx context.Context, h InboundHandler) error {
 	return errors.Join(errs...)
 }
 
-// wrapHandler stamps the channel name onto inbound messages and recovers
-// handler panics.
-func wrapHandler(name string, h InboundHandler) InboundHandler {
+// wrapHandler stamps the channel name onto inbound messages, remembers the
+// chat (see BroadcastRoutes) and recovers handler panics.
+func (r *Registry) wrapHandler(name string, h InboundHandler) InboundHandler {
 	return func(ctx context.Context, msg InboundMessage) {
+		r.noteInbound(name, msg.ChatID)
 		if h == nil {
 			return
 		}
@@ -302,12 +305,113 @@ func (r *Registry) RoutesFor(topic string) []Route {
 	return wild
 }
 
+// maxInboundChats caps the chats remembered per channel from inbound traffic.
+const maxInboundChats = 8
+
+// noteInbound remembers that chat on channel spoke to us. Channels hand the
+// Registry only messages their access policy admitted, so these are chats
+// the operator talks to the daemon from.
+func (r *Registry) noteInbound(channel, chat string) {
+	if chat == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	chats := r.inbound[channel]
+	for _, c := range chats {
+		if c == chat {
+			return
+		}
+	}
+	chats = append(chats, chat)
+	if len(chats) > maxInboundChats {
+		chats = chats[len(chats)-maxInboundChats:]
+	}
+	r.inbound[channel] = chats
+}
+
+// BroadcastRoutes returns the routes a message for topic takes when it must
+// reach every open channel (post-office traffic), at most one per channel
+// and chat. Unlike RoutesFor, precedence is per channel, so an exact route
+// on one channel does not silence the others. For each channel, in
+// registration order, the first of these that yields anything is used:
+//
+//  1. its routes for topic (kept even when the channel is not running, so the
+//     failed send is recorded; a route may carry notify: false);
+//  2. its wildcard ("*") routes;
+//  3. for a running channel, the chats its routes for any other topic go to
+//     (a channel set up only for "wolf" and "workingman" still hears it);
+//  4. for a running channel, its HomeChatter chat;
+//  5. for a running channel, the chats it has received messages from since
+//     it started.
+//
+// Fallback routes (3–5) have the topic set to topic and no Notify option.
+func (r *Registry) BroadcastRoutes(topic string) []Route {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []Route
+	for _, name := range r.order {
+		var exact, wild, other []Route
+		for _, rt := range r.routes {
+			if rt.Channel != name {
+				continue
+			}
+			switch rt.Topic {
+			case topic:
+				exact = append(exact, rt)
+			case WildcardTopic:
+				wild = append(wild, rt)
+			default:
+				other = append(other, Route{Topic: topic, Channel: name, Chat: rt.Chat})
+			}
+		}
+		var chosen []Route
+		switch {
+		case len(exact) > 0:
+			chosen = exact
+		case len(wild) > 0:
+			chosen = wild
+		case !r.running[name]:
+		case len(other) > 0:
+			chosen = other
+		default:
+			if hc, ok := r.channels[name].(HomeChatter); ok {
+				if chat := strings.TrimSpace(hc.HomeChat()); chat != "" {
+					chosen = []Route{{Topic: topic, Channel: name, Chat: chat}}
+				}
+			}
+			if len(chosen) == 0 {
+				for _, chat := range r.inbound[name] {
+					chosen = append(chosen, Route{Topic: topic, Channel: name, Chat: chat})
+				}
+			}
+		}
+		seen := map[string]bool{}
+		for _, rt := range chosen {
+			if !seen[rt.Chat] {
+				seen[rt.Chat] = true
+				out = append(out, rt)
+			}
+		}
+	}
+	return out
+}
+
+// Broadcast is SendTopic over BroadcastRoutes: text goes to every open
+// channel, not only to topic's routes.
+func (r *Registry) Broadcast(ctx context.Context, topic, text string) ([]SendResult, error) {
+	return r.sendRoutes(ctx, r.BroadcastRoutes(topic), topic, text)
+}
+
 // SendTopic delivers text to every route for topic, concurrently, so a slow
 // or failing channel cannot hold up the others. It returns one SendResult per
 // route (in route order) plus the failures joined; a topic with no routes is
 // not an error and yields no results.
 func (r *Registry) SendTopic(ctx context.Context, topic, text string) ([]SendResult, error) {
-	routes := r.RoutesFor(topic)
+	return r.sendRoutes(ctx, r.RoutesFor(topic), topic, text)
+}
+
+func (r *Registry) sendRoutes(ctx context.Context, routes []Route, topic, text string) ([]SendResult, error) {
 	results := make([]SendResult, len(routes))
 	var wg sync.WaitGroup
 	for i, rt := range routes {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # check-ca.sh — prove that sandboxes on this laptop work with the extra CA
-# (the TLS-inspecting VPN's root, docs/sandbox-custom-ca.md).
+# (the TLS-inspecting VPN's root, docs/explanation/sandbox-custom-ca.md).
 #
 # On a VPN that re-signs github.com and api.anthropic.com with a corporate CA,
 # git and the agent fail inside sbx sandboxes until that CA is installed into
@@ -9,8 +9,8 @@
 #
 #   1. prints each cert in the PEM bundle (subject, issuer, notAfter, SHA-256)
 #      and flags expired ones loudly;
-#   2. creates a throwaway probe sandbox the way the daemon does (acp-kit kit
-#      and image when available; same defaults as sbx-create.sh);
+#   2. creates a throwaway probe sandbox the way the daemon does (the ACP
+#      image, plus a kit if ACP_KIT is set; same defaults as sbx-create.sh);
 #   3. runs git ls-remote / curl against github.com and api.anthropic.com
 #      WITHOUT the CA;
 #   4. installs the CA with the daemon's own idempotent step (the
@@ -31,7 +31,7 @@
 #
 # Environment (same defaults as sbx-create.sh):
 #   ACP_IMAGE   template image (default slimslenderslacks/claude-code-acp:0.90.0; "" for stock)
-#   ACP_KIT     acp-kit mixin (default ../acp-kit, else ~/dev/repos/slimslenderslacks/acp-kit; "" for none)
+#   ACP_KIT     optional sbx kit to layer on (default: none)
 set -euo pipefail
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
@@ -51,10 +51,7 @@ fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 IMAGE="${ACP_IMAGE-slimslenderslacks/claude-code-acp:0.90.0}"
-if [ -f "$HERE/../acp-kit/spec.yaml" ]; then DEFAULT_KIT="$(cd "$HERE/../acp-kit" && pwd)"
-else DEFAULT_KIT="$HOME/dev/repos/slimslenderslacks/acp-kit"; fi
-KIT="${ACP_KIT-$DEFAULT_KIT}"
-[ -z "$KIT" ] || [ -e "$KIT" ] || { log "note: acp-kit not found at $KIT; probing without --kit"; KIT=""; }
+KIT="${ACP_KIT-}"
 
 GIT_URL="https://github.com/slimslenderslacks/workingman"
 PROBES=(git-github curl-github curl-anthropic)
@@ -95,10 +92,10 @@ for f in "$CERT_DIR"/*.pem; do
     VALID=$((VALID + 1))
   else
     EXPIRED=$((EXPIRED + 1))
-    log "    !!!!! EXPIRED — clients will not trust it (see docs/sandbox-custom-ca.md §1.3) !!!!!"
+    log "    !!!!! EXPIRED — clients will not trust it (see docs/explanation/sandbox-custom-ca.md §1.3) !!!!!"
   fi
 done
-[ "$VALID" -gt 0 ] || log "!!!!! every certificate in $PEM has EXPIRED; expect the WITH-CA probes to fail. Re-export the current root (setup.md, Custom CA) !!!!!"
+[ "$VALID" -gt 0 ] || log "!!!!! every certificate in $PEM has EXPIRED; expect the WITH-CA probes to fail. Re-export the current root (docs/how-to/custom-ca.md) !!!!!"
 
 # The daemon sends only the CERTIFICATE blocks; so do we.
 CA_B64=$(sed -n '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/p' "$PEM" | base64 | tr -d '\n')
@@ -204,7 +201,7 @@ log ""
 if [ "$NEEDED" = 0 ]; then
   log "note: every probe passed WITHOUT the CA — this network does not need an extra CA right now (off the VPN?)."
 fi
-[ "$WITH_OK" = 1 ] || fail "some probes fail WITH the extra CA: it is the wrong root or expired (see the details above and setup.md, Custom CA)"
+[ "$WITH_OK" = 1 ] || fail "some probes fail WITH the extra CA: it is the wrong root or expired (see the details above and docs/how-to/custom-ca.md)"
 [ "$VALID" -gt 0 ] || fail "every certificate in $PEM has expired"
 if [ "$NEEDED" = 1 ]; then
   log "OK — the probes fail without the CA and pass with it: sandboxes on this laptop work with $PEM."

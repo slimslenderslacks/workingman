@@ -14,7 +14,7 @@
 // webhook): it supervises the vendored Node bridge from the bridge
 // sub-package and feeds every inbound message through the AccessPolicy. The
 // backend is picked per channel with `options.mode: cloud | bridge` (cloud is
-// the default); see Factory and docs/whatsapp-bridge.md.
+// the default); see Factory and docs/how-to/whatsapp-bridge.md.
 //
 // Channel is the Cloud API backend (Meta Graph API). CloudClient is its
 // outbound half: SendText converts Markdown to WhatsApp markup (FormatMessage),
@@ -67,5 +67,5 @@
 // [github.com/slimslenderslacks/work/internal/channels/whatsapp/bridge]. Used
 // by cmd/orch, by internal/channels/whatsapp/setup (validation and the Graph
 // check) and by internal/channels/signal (ChunkMessage). See
-// docs/channels.md and docs/whatsapp-bridge.md.
+// docs/how-to/channels.md and docs/how-to/whatsapp-bridge.md.
 package whatsapp

@@ -36,7 +36,7 @@
 //     [Rewrite] do a locked read-modify-write, [Rewrite] for a writer that
 //     must know which version it replaces.
 //   - [Status] — the project lifecycle (ready, working, blocked, idle,
-//     stopped, merged). The state machine is in state-machine.md.
+//     stopped, merged). The state machine is in docs/explanation/state-machine.md.
 //   - [Writer] — who last wrote the file (agent or daemon); the daemon's
 //     guard against reacting to its own writes.
 //   - [Repo] — one repo entry; accepts the {org, name} mapping or the
@@ -59,6 +59,6 @@
 // routes on and rewrites project files and keeps the sidecars. internal/tui loads projects for the
 // gallery, and internal/control writes the request flags behind its commands
 // (`:cleanup`, `:review`, `:hide`, `:stop`). internal/acpwrapper loads project.yaml to end a persistent wolf
-// session once the project leaves blocked. See state-machine.md and
-// design.md.
+// session once the project leaves blocked. See docs/explanation/state-machine.md and
+// docs/explanation/design.md.
 package project

@@ -217,6 +217,10 @@ func Factory(deps FactoryDeps) channels.Factory {
 // Name implements channels.Channel.
 func (c *Channel) Name() string { return c.name }
 
+// HomeChat implements channels.HomeChatter: options.channel, where Send posts
+// when given no chat, so post-office messages reach Slack without a route.
+func (c *Channel) HomeChat() string { return c.cfg.Channel }
+
 // Config is the channel's validated configuration.
 func (c *Channel) Config() Config { return c.cfg }
 
@@ -335,7 +339,7 @@ func (c *Channel) Send(ctx context.Context, msg channels.OutboundMessage) (strin
 	return id, err
 }
 
-// Resolve implements channels.Resolver (§6.5 of docs/messaging-design.md):
+// Resolve implements channels.Resolver (§6.5 of docs/explanation/messaging-design.md):
 // since Slack messages cannot be edited, the closing note is posted as a
 // thread reply and a reaction is added to the request — white_check_mark when
 // answered, hourglass when expired, no_entry_sign when cancelled. The

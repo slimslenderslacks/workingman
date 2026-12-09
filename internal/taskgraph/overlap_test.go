@@ -76,6 +76,35 @@ func TestOverlap(t *testing.T) {
 	}
 }
 
+func TestOverlapReason(t *testing.T) {
+	api := &task.Task{Name: "api", Touches: touches("wm/docs/x.md", "wm/internal/api/**")}
+	router := &task.Task{Name: "router", Touches: touches("wm/internal/api/router.go")}
+	docs := &task.Task{Name: "docs", Touches: touches("wm/docs/**")}
+	excl := &task.Task{Name: "excl"}
+	depsA := &task.Task{Name: "deps-a", Touches: touches("wm/internal/api/**"), Areas: []string{"go-deps"}}
+	depsB := &task.Task{Name: "deps-b", Areas: []string{"go-deps"}}
+
+	cases := []struct {
+		a, b *task.Task
+		want string
+	}{
+		{api, depsA, "wm/internal/api/**"}, // same glob on both sides
+		{api, router, "wm/internal/api/** & wm/internal/api/router.go"},
+		{router, docs, ""},
+		{router, excl, "exclusive"},
+		{excl, excl, "exclusive"},
+		{depsA, depsB, "area:go-deps"}, // areas before touches
+	}
+	for _, c := range cases {
+		if got := OverlapReason(c.a, c.b); got != c.want {
+			t.Errorf("OverlapReason(%s, %s) = %q, want %q", c.a.Name, c.b.Name, got, c.want)
+		}
+		if got := Overlap(c.a, c.b); got != (c.want != "") {
+			t.Errorf("Overlap(%s, %s) = %v, disagrees with reason %q", c.a.Name, c.b.Name, got, c.want)
+		}
+	}
+}
+
 func TestInFlight(t *testing.T) {
 	tasks := []*task.Task{
 		{Name: "z", Status: task.StatusSuccess},
@@ -121,6 +150,14 @@ func loadHinted(t *testing.T, specs ...hinted) *Graph {
 
 // slotsFor is what schedule will compute: limit minus what is in flight.
 func slotsFor(g *Graph, limit int) int { return limit - len(g.InFlight()) }
+
+func deferredReasons(adm Admission) map[string][]string {
+	out := map[string][]string{}
+	for _, d := range adm.Deferred {
+		out[d.Task.Name] = d.Reasons
+	}
+	return out
+}
 
 func deferredNames(adm Admission) map[string][]string {
 	out := map[string][]string{}
@@ -227,6 +264,13 @@ func TestRunnableOverlappingVsDisjointHints(t *testing.T) {
 	want := map[string][]string{"router": {"api"}, "bump": {"queued"}}
 	if got := deferredNames(adm); !reflect.DeepEqual(got, want) {
 		t.Errorf("deferred %v, want %v", got, want)
+	}
+	want = map[string][]string{
+		"router": {"wm/internal/api/router.go & wm/internal/api/**"},
+		"bump":   {"area:go-deps"},
+	}
+	if got := deferredReasons(adm); !reflect.DeepEqual(got, want) {
+		t.Errorf("reasons %v, want %v", got, want)
 	}
 }
 

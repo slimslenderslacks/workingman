@@ -212,7 +212,7 @@ func (d *Daemon) dispatchProject(path string, p *project.Project) {
 	// afterArchiveSession, which revisits the project once the request flag has
 	// been cleared.
 	if p.Cleanup {
-		// Drain, then archive (docs/parallel-task-worktrees.md X6): the pass
+		// Drain, then archive (docs/explanation/parallel-task-worktrees.md X6): the pass
 		// admits no task while the flag is set but still starts the commit
 		// queue's head, and the archive agent waits until nothing is in flight.
 		d.schedule(path, p)
@@ -1322,7 +1322,7 @@ func (d *Daemon) launchTaskAgent(projectPath string, p *project.Project, t *task
 		return
 	}
 	// Cut (or reuse) the task's own worktree and point the plan at it
-	// (docs/parallel-task-worktrees.md W4). A failure is a failed launch: the
+	// (docs/explanation/parallel-task-worktrees.md W4). A failure is a failed launch: the
 	// task goes back to ready and the project blocks for the wolf.
 	wtMu := d.worktreeLock(projectPath)
 	wtMu.Lock()

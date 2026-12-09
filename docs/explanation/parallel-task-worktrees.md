@@ -64,7 +64,7 @@ Requirement → section map:
 ## Current behavior
 
 Everything in this section was checked against the code. Where `agents.md`,
-`design.md`, `state-machine.md` or `docs/state-snapshot.md` say something
+`docs/explanation/design.md`, `docs/explanation/state-machine.md` or `docs/reference/state-snapshot.md` say something
 different, the code wins and the difference is noted. References are
 `file:function` and are relative to the repo root.
 
@@ -341,7 +341,7 @@ A parallel design has to re-key all of them.
 
 ### 7. Where the docs differ from the code
 
-- `docs/state-snapshot.md` lists session keys as "the `project.yaml` path,
+- `docs/reference/state-snapshot.md` lists session keys as "the `project.yaml` path,
   plus `#wolf` / `#archive`". The code also uses `#planning`
   (`planningSessionKey`), and planning is tracked outside the main slot.
 - `agents.md`, task agent: "`dispatchNextTask` … has a task in `Ready()`" is
@@ -1233,7 +1233,7 @@ show "waiting on integration of X" ([Schema/state changes](#schemastate-changes)
 
 The task status enum does not change (`internal/task/task.go`). What changes
 is when edges fire, and that `success` now means "queued for integration".
-The diagram below is the task machine from `state-machine.md` §2. It keeps
+The diagram below is the task machine from `docs/explanation/state-machine.md` §2. It keeps
 every existing edge and adds the guard on `ready → running` and the two new
 `success` edges.
 
@@ -1275,7 +1275,7 @@ stateDiagram-v2
     end note
 ```
 
-Two notes on how this lines up with `state-machine.md`:
+Two notes on how this lines up with `docs/explanation/state-machine.md`:
 
 - **Project status is unchanged.** `working` still covers "tasks are being
   dispatched". The `working → working` "task dispatch loop" edge now stands
@@ -1355,7 +1355,7 @@ areas:              # coarse, named shared resources
 - **`areas:`** is a list of free-form kebab-case tags for shared hotspots
   that globs describe badly or that cut across repos. Examples: `go-deps`
   (`go.mod`/`go.sum`), `npm-deps`, `db-schema`, `ci`, `generated-docs`
-  (`docs/packages.md`), `changelog`, `release-version`. Two tasks with a tag
+  (`docs/reference/packages.md`), `changelog`, `release-version`. Two tasks with a tag
   in common conflict, whatever their globs say. Tags are compared as exact
   strings. There is no registry, and the planning prompt suggests a short
   standard list (H4) so that independent planning runs (intake, re-plan)
@@ -1477,35 +1477,54 @@ before `static_mcps`. In substance:
 > **Parallelism hints.** The daemon may run several of this project's tasks
 > at the same time (up to `{{.MaxParallelTasks}}` for this project). Each task
 > works in its own git worktree, and the work is integrated onto the shared
-> branch one task at a time. Two tasks run together only when the daemon can
-> tell they don't touch the same code, so for each task declare:
+> branch one task at a time by the commit agent, which rebases each task onto
+> what landed before it and merges small non-colliding edits. Two tasks run
+> together only when their hints don't overlap, so the hints decide how much
+> of the plan runs in parallel. Aim them at work that would conflict badly
+> (the same functions or structs, large moves or renames, regenerated files),
+> not at every possible textual overlap. An occasional integration conflict
+> and re-run is an acceptable price; a plan that runs one task at a time
+> because every task claims the whole tree is not. For each task declare:
 >
 > - `depends_on`: a task whose code or output this task needs. This is the
 >   ordering edge, as before. If B builds on A's changes, B depends on A. Do
 >   not use hints for that.
-> - `touches`: globs for every file the task will create, edit or delete.
->   Each starts with the repo directory name (`{{range .Repos}}{{.DirName}}
->   {{end}}`). Be complete rather than tight: a missed file risks an
->   integration conflict and a re-run, and an extra file only costs some
->   parallelism. Use a directory (`repo/internal/api/`) when you can't name
->   the files.
-> - `areas`: tags for shared hotspots the task changes. Use these names when
->   they fit: `go-deps`, `npm-deps`, `db-schema`, `ci`, `generated-docs`,
->   `changelog`, `release-version`. Any task that adds a dependency,
->   regenerates a generated file, or bumps a version must list the matching
->   area.
+> - `touches`: globs for the files and directories the task substantially
+>   changes, where its real work is. Each starts with the repo directory name
+>   (`{{range .Repos}}{{.DirName}} {{end}}`). Leave out files the task only
+>   brushes in passing (a comment fix, a link or doc-path update, a small
+>   call-site tweak): the commit agent merges those incidental edits at
+>   integration time. Name the specific packages or directories
+>   (`repo/internal/api/`) rather than broad globs such as `repo/**`,
+>   `repo/internal/**` or `repo/cmd/**`, unless the task genuinely rewrites
+>   most of that tree.
+> - `areas`: tags for genuinely unmergeable shared hotspots. Use these names
+>   when they fit: `go-deps`, `npm-deps`, `db-schema`, `ci`,
+>   `generated-docs`, `changelog`, `release-version`. Tag a task only if it
+>   actually changes that hotspot: adds or upgrades a dependency (lockfiles,
+>   `go.sum`), regenerates a generated file, bumps a version, or changes the
+>   db schema. Editing docs by hand is not `generated-docs`.
 > - If you can't predict what a task will touch (exploratory work, broad
 >   refactors, "fix whatever is failing"), **leave both fields out**. The task
->   then runs alone, which is always safe.
+>   then runs alone, which is always safe. That is the exception: most tasks
+>   have a known center and should declare it.
 > - `touches: []` means the task changes no files in any repo (for example it
 >   only calls an external API).
 >
 > Do not split or merge tasks just to make them parallel. Plan the work the
 > way it should be done, then describe it accurately. Where two tasks would
-> edit the same file, prefer `depends_on` between them, so the second builds
-> on the first instead of conflicting with it. Do not change
-> `max_parallel_tasks` in `project.yaml`. If the plan has a lot of
+> make substantial changes to the same code, prefer `depends_on` between
+> them, so the second builds on the first instead of conflicting with it. Do
+> not change `max_parallel_tasks` in `project.yaml`. If the plan has a lot of
 > independent work, say so in your final message.
+
+The prompt deliberately asks for tight hints, although H2's overlap check is
+conservative. An earlier wording ("be complete rather than tight: … an extra
+file only costs some parallelism") led planners to emit `repo/internal/**`
+style globs and tag docs-adjacent tasks `generated-docs`, which serialized
+almost every plan. Small incidental edits outside a task's hints are left to
+the commit agent's rebase (I2) and show up in the `touches_exceeded` audit
+(H3); a real collision costs one conflict and re-run (I4).
 
 Other planning-template changes:
 
@@ -1585,7 +1604,7 @@ rewriting the task file therefore cannot clobber them for long.
 
 ```go
 // Integration is the commit agent's report of its latest attempt to land
-// this task on the shared branch (see docs/parallel-task-worktrees.md I4).
+// this task on the shared branch (see docs/explanation/parallel-task-worktrees.md I4).
 type Integration struct {
 	Result    string   `yaml:"result"`              // conflict | verify_failed | error | partial
 	Repo      string   `yaml:"repo,omitempty"`      // repo that failed
@@ -1693,7 +1712,7 @@ The other project-control files are unchanged in shape:
 
 `audit.Logger.Log` takes a free-form event name, so no change is needed in
 `internal/audit` itself. The events below are a naming contract, written down
-here and in `docs/state-snapshot.md`. All of them carry `path` (the
+here and in `docs/reference/state-snapshot.md`. All of them carry `path` (the
 `project.yaml`) and `task` (the task name), matching how `task_running` and
 `task_retry` identify a task today.
 
@@ -1759,7 +1778,7 @@ It is driven by `transitionProjectBlocked`/wolf calls, so it needs no change.
 An integration block reaches it through the ordinary block path, with the
 `blocked_reason` from I6.
 
-### D4. State snapshot (`internal/daemon/snapshot*.go`, `docs/state-snapshot.md`)
+### D4. State snapshot (`internal/daemon/snapshot*.go`, `docs/reference/state-snapshot.md`)
 
 Everything here is additive, so per the schema's own rule (`version` bumps
 only for breaking changes) **`version` stays `1`**. One existing value changes
@@ -1794,7 +1813,7 @@ shape: `sessions[].key` gains new markers. That is covered below.
 | `running_tasks` | names of tasks holding a `#task:<name>` slot, sorted |
 | `integrating` | name of the task holding `#commit`, or absent |
 | `commit_reserved` | `commitBusy[path]`: true from commit launch until `afterCommitSession` finishes, wider than the session (S4) |
-| `deferred` | `{overlap: [names], cap: bool, power: bool}`: why ready tasks were not started on the last pass. Kept in memory by `schedule`. |
+| `deferred` | `{overlap: [names], overlap_detail: [{task, behind, reason}], cap: bool, power: bool}`: why ready tasks were not started on the last pass, and for each overlap-deferred task what it is held behind and why (`taskgraph.OverlapReason`). Kept in memory by `schedule`. |
 
 `live.sessions` stays a list of kind strings, so it now repeats a kind:
 `["task","task","commit"]` for two running tasks and an integration. That is
@@ -2014,7 +2033,7 @@ follow:
    launch-time copy, so the wolf also needs a live answer. Today it does not
    read the state snapshot. From phase 3 (when D4 ships `live.integrating`
    and `live.commit_reserved`), the wolf sandbox gets the state directory
-   (`~/.workingman/state`) as a read-only mount, as `docs/state-snapshot.md`
+   (`~/.workingman/state`) as a read-only mount, as `docs/reference/state-snapshot.md`
    already describes for the workingman agent, and `wolf.tmpl` points it at
    those two fields. Until then, the live answer comes from the task files:
    a task at `success` on a project whose queue is moving, or the
@@ -2551,7 +2570,7 @@ shared tip between steps 1 and 3. That case blocks with `result: partial`.
 
 Every rebased commit is re-signed in the commit agent's sandbox through the
 forwarded ssh-agent (I2), and all sandboxes proxy to the one private agent
-that `start.sh` loads (docs/ssh-agent.md).
+that `start.sh` loads (docs/explanation/ssh-agent.md).
 
 - **Throughput:** the commit queue serializes integrations, so at most one
   integration signs at a time per project. Task agents that commit themselves
@@ -2934,7 +2953,7 @@ parallel runs can be watched.
     shared-branch check reads). `internal/runner/runner.go`: mount the state
     directory read-only into the wolf sandbox, and `wolf.tmpl`: switch the
     shared-branch check to those snapshot fields (X3).
-  - `docs/state-snapshot.md`: new fields and every session-key marker,
+  - `docs/reference/state-snapshot.md`: new fields and every session-key marker,
     including the missing `#planning` (§7).
   - `internal/tui` (`projects.go`, `project_detail.go`, `tui.go`): `TaskView`
     fields, the `success` glyph split, `Q:` count, row hints, opening a
@@ -2954,7 +2973,7 @@ differences:
 
 - **Session keys are unchanged.** `#task:<name>` and `#commit` arrive with
   the slot split in phase 4 (S2), so task, commit, project and review agents
-  still share the bare `project.yaml` path. `docs/state-snapshot.md` now lists
+  still share the bare `project.yaml` path. `docs/reference/state-snapshot.md` now lists
   every marker that exists (`#planning`, `#wolf`, `#archive`, and the
   daemon-owned `workingman-agent` / `sleepy-head` keys), names the two that
   are coming, and tells readers to match the path as a prefix.
@@ -3197,7 +3216,10 @@ above. The code forced or suggested these differences:
   the notes `schedule` keeps per project. The same notes make
   `task_deferred_overlap`, `task_deferred_cap` and `task_waiting_integration`
   log once per situation rather than on every pass. The TUI's `deferred:`
-  row hint is still not shipped.
+  row hint is still not shipped. (Both landed later: `live.deferred` gained
+  `overlap_detail`, `[{task, behind, reason}]`, and the Tasks pane's
+  dependency tree shows `deferred: overlaps <task> (<glob/area>)`; see
+  [reference/tui.md](../reference/tui.md#tasks-pane-dependency-tree).)
 - **The wolf's in-flight list** is `prompts.Data.InFlightTasks` /
   `setup.Context.InFlightTasks` (`in_flight_tasks` in `.orch/context.yaml`):
   running tasks by name, then the queue head first, with the task holding
@@ -3345,7 +3367,7 @@ and the hint audit. The code forced or suggested these differences:
   area tags of H4 through a fixed file map (`go-deps` is `go.mod`, `go.sum`,
   `go.work*`; `npm-deps` the package manifests and lock files; `ci`
   `.github/`, `.circleci/`, `.gitlab-ci.yml`, `Jenkinsfile`; `db-schema`
-  `*.sql` and `migrations/`; `generated-docs` `docs/packages.md`;
+  `*.sql` and `migrations/`; `generated-docs` `docs/reference/packages.md`;
   `changelog` `CHANGELOG*`; `release-version` `VERSION`, `version.txt`).
   Any other tag covers nothing in the audit. An exclusive task is not
   audited, since it declared nothing and ran alone. `touches_actual` is

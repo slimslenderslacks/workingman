@@ -19,7 +19,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/session"
 )
 
-// Step-Up agent (docs/messaging-design.md §8).
+// Step-Up agent (docs/explanation/messaging-design.md §8).
 //
 // Step-Up is the always-on receiver of other agents' step-up requests ("I need
 // network access to proxy.golang.org"). It is a post-office recipient: it takes
@@ -355,7 +355,7 @@ func (d *Daemon) beginStepUpAgent(ctx context.Context) {
 		return
 	}
 	if d.runner == nil || !d.runner.UsesACP(agent.StepUpAgent) {
-		d.audit.Log("step_up_agent_unavailable", "reason", "needs a runner with an ACP launcher (--acp-kit)")
+		d.audit.Log("step_up_agent_unavailable", "reason", "needs a runner with an ACP launcher (--acp-image)")
 		return
 	}
 	if strings.TrimSpace(d.runner.MCPGatewayURL) == "" {

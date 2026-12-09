@@ -50,7 +50,7 @@
 // [EnsureExtraCA] installs it into a sandbox's system trust store by running
 // [ExtraCAScript] over `sbx exec` ([ExtraCAInstallArgs]); it is idempotent,
 // so every create and reuse path calls it on every launch. See
-// docs/sandbox-custom-ca.md.
+// docs/explanation/sandbox-custom-ca.md.
 //
 // # Key types
 //
@@ -73,6 +73,6 @@
 // (reconciling sessions against live sandboxes, and the API's sandbox
 // liveness) and internal/tui (ACP
 // watcher). Most other sbx calls
-// are still made directly by those callers; docs/sandbox-provider-design.md
+// are still made directly by those callers; docs/explanation/sandbox-provider-design.md
 // proposes moving them all behind one sandbox.Provider interface.
 package sbx

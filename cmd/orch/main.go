@@ -51,9 +51,9 @@ const usageHeader = `usage: orch --root <dir> [flags]        run the daemon, wit
        orch gui [--project id]          open the web GUI, logged in (needs --api=loopback)
        orch catchup <project-path>      fire a behind project's schedule once, now (used by sleepy-head)
        orch concierge                   summon the sandbox-concierge agent (an ACP tab that builds interactive sandboxes)
-       orch whatsapp <subcommand>       set up and check the WhatsApp channel (see docs/channels.md)
-       orch signal <subcommand>         set up and check the Signal channel (see docs/channels.md)
-       orch slack <subcommand>          set up and check the Slack channel (see docs/channels.md)
+       orch whatsapp <subcommand>       set up and check the WhatsApp channel (see docs/how-to/channels.md)
+       orch signal <subcommand>         set up and check the Signal channel (see docs/how-to/channels.md)
+       orch slack <subcommand>          set up and check the Slack channel (see docs/how-to/channels.md)
        orch service install|uninstall|status   run the daemon in the background via launchd (macOS)
 
 whatsapp subcommands:
@@ -131,22 +131,22 @@ func runDaemon(args []string) {
 	auditPath := fs.String("audit-log", "logs/audit.log", "path to the audit log")
 	workspaceMode := fs.String("workspace-manager", "wsp", `workspace manager: "wsp" (real) or "stub" (test/dev)`)
 	stubRoot := fs.String("stub-workspace-root", "", `when --workspace-manager=stub, directory where workspaces are created (default: $TMPDIR/orch-workspaces)`)
-	acpKit := fs.String("acp-kit", "", "acp-kit reference layered onto non-interactive agents' sandboxes (a local kit dir or published ref). When set, the planning/task/commit agents, the wolf and the workingman agent launch as acp-wrapper-backed ACP sessions instead of in terminal tabs running 'sbx exec claude -p'")
-	acpImage := fs.String("acp-image", "", "prebuilt container image every ACP sandbox is created from, passed to `sbx create -t` (default: the stock claude template). Point it at acp-kit's prebuilt image (`make image-build`) so the kit's ~540MB npm install is paid once at image-build time instead of on every sandbox create. --acp-kit is still layered on top; only matters when --acp-kit is set")
-	extraCACerts := fs.String("extra-ca-certs", os.Getenv(sbx.ExtraCAEnv), "PEM bundle of extra CAs every sandbox must trust, for a laptop whose VPN re-signs HTTPS with a corporate root (default $WORKINGMAN_EXTRA_CA_CERTS). Validated at startup: orch exits if the file is unreadable or holds no PEM certificate, and warns (subject + notAfter) about expired certs. Passed to every sandbox-creating path; empty changes nothing. See docs/sandbox-custom-ca.md")
+	acpKit := fs.String("acp-kit", "", "optional sbx kit layered onto every ACP sandbox at create time (a local kit dir or published ref). Not needed with --acp-image, whose image already has the ACP entrypoint; with no --acp-image it installs that entrypoint onto the stock claude template. Setting either flag turns ACP mode on")
+	acpImage := fs.String("acp-image", "", "prebuilt container image every ACP sandbox is created from, passed to `sbx create -t`, e.g. slimslenderslacks/claude-code-acp:0.90.0 (which bakes the ACP bridge and its claude-acp-client entrypoint). When set (or --acp-kit is), the planning/task/commit agents, the wolf and the workingman agent launch as acp-wrapper-backed ACP sessions instead of in terminal tabs running 'sbx exec claude -p'")
+	extraCACerts := fs.String("extra-ca-certs", os.Getenv(sbx.ExtraCAEnv), "PEM bundle of extra CAs every sandbox must trust, for a laptop whose VPN re-signs HTTPS with a corporate root (default $WORKINGMAN_EXTRA_CA_CERTS). Validated at startup: orch exits if the file is unreadable or holds no PEM certificate, and warns (subject + notAfter) about expired certs. Passed to every sandbox-creating path; empty changes nothing. See docs/explanation/sandbox-custom-ca.md")
 	acpWrapper := fs.String("acp-wrapper", "", "path to the acp-wrapper binary (default: acp-wrapper on PATH)")
 	sessionsRoot := fs.String("sessions-root", "", "root dir holding per-session dirs for ACP agents (default ~/.workingman/sessions)")
-	wolfHost := fs.Bool("wolf-host", false, "escape hatch: run the wolf agent in a new terminal tab directly on the host (full host access, no sandbox, only reachable from that tab) instead of as a persistent ACP session in its own sandbox. Only matters when --acp-kit is set")
+	wolfHost := fs.Bool("wolf-host", false, "escape hatch: run the wolf agent in a new terminal tab directly on the host (full host access, no sandbox, only reachable from that tab) instead of as a persistent ACP session in its own sandbox. Only matters in ACP mode (--acp-image or --acp-kit)")
 	wolfUnblockGrace := fs.Duration("wolf-unblock-grace", 0, "how long an ACP wolf lingers after its project leaves status:blocked before its conversation is ended (0 = default 2m, negative = never end on unblock)")
 	wolfIdleTimeout := fs.Duration("wolf-idle-timeout", 0, "end an ACP wolf after this long with no ACP traffic (0 = default 24h, negative = never)")
 	channelsConfig := fs.String("channels-config", "", "messaging-channels config (default ~/.workingman/channels.yaml, or $WORKINGMAN_CHANNELS_CONFIG). A missing file disables channels and the daemon behaves exactly as without them")
 	var workingmanMode workingmanFlag
-	fs.Var(&workingmanMode, "workingman-agent", `run the workingman agent: a persistent assistant in its own sandbox that answers questions about the orch state and, on request, edits the orch roots (projects, tasks, intake). "auto" (default) turns it on whenever --acp-kit is set, with or without channels; --workingman-agent / =on forces it on (requires --acp-kit); =off disables it`)
+	fs.Var(&workingmanMode, "workingman-agent", `run the workingman agent: a persistent assistant in its own sandbox that answers questions about the orch state and, on request, edits the orch roots (projects, tasks, intake). "auto" (default) turns it on in ACP mode (--acp-image or --acp-kit), with or without channels; --workingman-agent / =on forces it on (requires ACP mode); =off disables it`)
 	var stepUpMode workingmanFlag
-	fs.Var(&stepUpMode, "step-up-agent", `run the Step-Up agent: a persistent agent in its own sandbox that takes other agents' requests for more sandbox capability (such as a network route) through post-office, asks the operator and replies. "auto" (default) turns it on when --acp-kit is set and post-office answers on `+postoffice.DefaultAddr+`; --step-up-agent / =on forces it on (requires --acp-kit); =off disables it`)
+	fs.Var(&stepUpMode, "step-up-agent", `run the Step-Up agent: a persistent agent in its own sandbox that takes other agents' requests for more sandbox capability (such as a network route) through post-office, asks the operator and replies. "auto" (default) turns it on in ACP mode (--acp-image or --acp-kit) when post-office answers on `+postoffice.DefaultAddr+`; --step-up-agent / =on forces it on (requires ACP mode); =off disables it`)
 	headless := fs.Bool("headless", false, "run the daemon without the embedded TUI (for CI/non-interactive use)")
 	var conciergeMode workingmanFlag
-	fs.Var(&conciergeMode, "concierge", `enable the sandbox-concierge agent: summoned with :concierge in the TUI or `+"`orch concierge`"+`, it comes up as an ACP tab and helps build interactive sandboxes (harness, model, MCPs, directories) that open in new terminal tabs. "auto" (default) turns it on whenever --acp-kit is set; --concierge / =on forces it on (requires --acp-kit); =off disables it. See docs/concierge.md`)
+	fs.Var(&conciergeMode, "concierge", `enable the sandbox-concierge agent: summoned with :concierge in the TUI or `+"`orch concierge`"+`, it comes up as an ACP tab and helps build interactive sandboxes (harness, model, MCPs, directories) that open in new terminal tabs. "auto" (default) turns it on in ACP mode (--acp-image or --acp-kit); --concierge / =on forces it on (requires ACP mode); =off disables it. See docs/explanation/concierge.md`)
 	conciergeDir := fs.String("concierge-dir", "", "the concierge's request/result directory (default <sessions-root>/../concierge); must be outside every --root")
 	var conciergeRoots stringList
 	fs.Var(&conciergeRoots, "concierge-dir-root", "host directory a concierge-launched sandbox may mount from (repeatable)")
@@ -206,13 +206,15 @@ func runDaemon(args []string) {
 		}
 	}
 
-	// Resolve a local --acp-kit to an absolute path up front: every
+	// Resolve an optional local --acp-kit to an absolute path up front: every
 	// acp-wrapper (and session.json) gets this value, and a relative one would
 	// otherwise depend on the cwd orch happened to start in. A stale or
-	// mismatched kit is the usual reason a sandbox ends up with the stock
-	// mcp-gateway MCP server instead of okta-gateway, so say so loudly.
+	// mismatched kit rewrites the image's claude-acp-client, leaving a sandbox
+	// with the stock mcp-gateway MCP server instead of okta-gateway, so say so
+	// loudly.
 	resolvedKit, kitWarnings := resolveAcpKit(*acpKit, *acpImage)
 	*acpKit = resolvedKit
+	acp := acpEnabled(*acpKit, *acpImage)
 	for _, w := range kitWarnings {
 		fmt.Fprintln(os.Stderr, "orch: warning:", w)
 		a.Log("acp_kit_warning", "kit", *acpKit, "image", *acpImage, "detail", w)
@@ -260,13 +262,13 @@ func runDaemon(args []string) {
 	a.Log("mcp_gateway_config", "url", r.MCPGatewayURL, "default_servers", strings.Join(r.MCPGatewayServers, ","), "static", strconv.FormatBool(r.MCPGatewayStatic),
 		"workingman_agent_dynamic", strconv.FormatBool(r.MCPGatewayDynamic(agent.WorkingmanAgent)))
 
-	// When --acp-kit is set, non-interactive agents (planning/task/commit/
+	// In ACP mode (--acp-image or --acp-kit), non-interactive agents (planning/task/commit/
 	// archive) are launched as acp-wrapper-backed ACP sessions rather than
 	// terminal tabs running `sbx exec claude -p`. The wrapper is a host process: its
 	// stderr (diagnostics) goes to a log file so it never corrupts the TUI
 	// alt-screen. The wolf also runs as a (persistent) ACP session unless
 	// --wolf-host is set, in which case it keeps the tab launcher above.
-	if *acpKit != "" {
+	if acp {
 		acpLogPath := filepath.Join(filepath.Dir(*auditPath), "acp-wrapper.log")
 		acpLog, err := os.OpenFile(acpLogPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
@@ -282,7 +284,7 @@ func runDaemon(args []string) {
 		r.PersistentUnblockGrace = *wolfUnblockGrace
 		r.PersistentIdleTimeout = *wolfIdleTimeout
 	} else {
-		// No ACP kit configured: keep the legacy sandboxed terminal-tab path for
+		// No ACP image or kit configured: keep the legacy sandboxed terminal-tab path for
 		// non-interactive agents so the daemon still functions standalone.
 		r.Sandbox = runner.DefaultSandboxCreator
 	}
@@ -346,7 +348,7 @@ func runDaemon(args []string) {
 			}),
 		)
 	}
-	if on, why := workingmanAgentEnabled(workingmanMode, *acpKit); on {
+	if on, why := workingmanAgentEnabled(workingmanMode, acp); on {
 		dopts = append(dopts, daemon.WithWorkingmanAgent(daemon.WorkingmanAgentConfig{
 			AuditLog: absPath(*auditPath),
 		}))
@@ -357,7 +359,7 @@ func runDaemon(args []string) {
 		}
 		a.Log("workingman_agent_flag", "enabled", "false", "why", why)
 	}
-	if on, why := stepUpAgentEnabled(stepUpMode, *acpKit, postOfficeReachable); on {
+	if on, why := stepUpAgentEnabled(stepUpMode, acp, postOfficeReachable); on {
 		dopts = append(dopts, daemon.WithStepUpAgent(daemon.StepUpAgentConfig{
 			AuditLog: absPath(*auditPath),
 		}))
@@ -368,7 +370,7 @@ func runDaemon(args []string) {
 		}
 		a.Log("step_up_agent_flag", "enabled", "false", "why", why)
 	}
-	if on, why := conciergeEnabled(conciergeMode, *acpKit); on {
+	if on, why := conciergeEnabled(conciergeMode, acp); on {
 		dopts = append(dopts, daemon.WithConcierge(daemon.ConciergeConfig{
 			Dir:        absPathIfSet(*conciergeDir),
 			DirRoots:   conciergeRoots,
@@ -439,10 +441,10 @@ func runDaemon(args []string) {
 
 	// The TUI watches the same ACP sessions root the runner writes to, so the
 	// `a`-key tab view shows one tab per live ACP session. Only meaningful when
-	// non-interactive agents run as ACP sessions (--acp-kit set); otherwise no
+	// non-interactive agents run as ACP sessions (ACP mode); otherwise no
 	// ACP sessions exist, so we skip the watcher.
 	acpSessionsRoot := ""
-	if *acpKit != "" {
+	if acp {
 		acpSessionsRoot = *sessionsRoot
 		if acpSessionsRoot == "" {
 			if def, err := session.DefaultRoot(); err == nil {

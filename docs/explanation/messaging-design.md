@@ -5,15 +5,15 @@
 [§9](#9-implementation-task-breakdown) are being implemented; "As built"
 notes in each section record where the code differs from the plan. The
 user-facing guide, with the end-to-end smoke test, is
-[messaging.md](messaging.md).
+[messaging.md](../how-to/messaging.md).
 
 This document turns the project brief and three research notes into one plan:
 
-- [research/mcp-async-requests.md](research/mcp-async-requests.md): the MCP
+- [research/mcp-async-requests.md](../research/mcp-async-requests.md): the MCP
   spec, Claude Code, the Go SDKs, the tool surface, hosting and identity.
-- [research/orch-integration.md](research/orch-integration.md): where each
+- [research/orch-integration.md](../research/orch-integration.md): where each
   piece lands in orch, with `file:line` references.
-- [research/slack-mcp.md](research/slack-mcp.md): what the Slack MCP behind
+- [research/slack-mcp.md](../research/slack-mcp.md): what the Slack MCP behind
   the standalone-codemode gateway can and cannot do.
 
 Where this document makes a decision, it gives the reason in one line and
@@ -716,11 +716,34 @@ any flow.
 | operator | TUI inbox only | TUI inbox **and** every active channel |
 | step-up (agent) | `next_message`, plus a read-only TUI row | same; never sent to channels |
 
-"Active channel" means a channel the Registry started successfully, with a
-route for the `post-office` topic. With no explicit `post-office` route,
-`RoutesFor` falls back to the `*` routes (`internal/channels/registry.go:425-441`),
-which is what "send to every channel" means in practice. A route can still be
-added to send post-office traffic to a specific chat.
+"Active channel" means a channel the Registry started successfully. Every
+one of them receives every new operator message, once per chat, whether or
+not it has a route for the `post-office` topic: the Dispatcher asks
+`Registry.BroadcastRoutes("post-office")` (`internal/channels/registry.go`)
+rather than `RoutesFor`, and that resolves the chats **per channel**, taking
+the first of:
+
+1. the channel's `post-office` routes (kept even when the channel did not
+   start, so the failure is recorded and retried);
+2. its `*` routes;
+3. the chats of its routes for other topics (`wolf`, `workingman`, …);
+4. its home chat, from the optional `channels.HomeChatter` interface (Slack:
+   `options.channel`; Signal: first `allow_from`, or the account with
+   `note_to_self`; WhatsApp: first `self_ids` in self-chat mode, else first
+   `allow_from`);
+5. the chats it has received an admitted message from since it started.
+
+So an exact route on one channel never silences another, and a channel set up
+only for `wolf` (what `orch signal setup` and the WhatsApp guide write) or
+with no routes at all (Slack DM-to-self) still gets the inbox. A route with
+`notify: false` keeps notifications off its chat; they do not fall through to
+the later steps. When no open channel has a chat yet the message gets no
+delivery record, `postoffice_no_route` is audit-logged once, and a later pass
+sends it.
+
+Before this, the Dispatcher used `RoutesFor`, where exact routes win globally
+and only `*` routes are the fallback: with the routes the setup commands
+write, the `post-office` topic had no route at all and nothing was sent.
 
 The TUI is not a channel; it reads the store directly, so the inbox entry
 exists whether or not the daemon is running.
@@ -732,7 +755,8 @@ next to the router (`:124-140`) only when channels exist. It:
 
 1. **Watches `inbox/`** (fsnotify plus a 5 s poll). For each operator-addressed
    record without a `deliveries/<id>.json`, it renders the outbound text
-   (§5.5), calls `Registry.SendTopic(ctx, "post-office", text)`, and for each
+   (§5.5), sends it to each of `Registry.BroadcastRoutes("post-office")`
+   (§5.1; notifications skip `notify: false` routes), and for each
    successful route:
    - calls `index.Register(route.Channel, messageID, ConversationTarget{Kind: "post-office", SessionKey: <msg id>})`,
      the same shape as `announceWolfStart` (`internal/daemon/channels_notify.go:127-169`);
@@ -908,7 +932,7 @@ samples in slack-mcp.md §3.
 `allow_from` (Slack user ids) is checked but in practice admits only the
 operator. In a shared channel, messages from anyone else are dropped and
 logged, before the router sees them (the router does no authorisation,
-`docs/channels.md:91-92`).
+`docs/how-to/channels.md:91-92`).
 
 ### 6.5 "Answered elsewhere" on Slack
 
@@ -960,7 +984,7 @@ the daemon's poll skips the test post (`[orch slack test]` prefix). The
 `yaml.Node` editor moved to `internal/channels/yamledit`, shared with `orch
 signal setup`. Run live on the DM-to-self: `setup --list`, `setup`, `status`
 and a `test` round trip (post, thread reply, ✅) all passed. Usage and the
-smoke test: [channels.md § Slack](channels.md#slack).
+smoke test: [channels.md § Slack](../how-to/channels.md#slack).
 
 ### 6.7 Slack decisions for the human
 
@@ -1166,7 +1190,7 @@ Modelled on the workingman agent (orch-integration.md §4.2, §4.6):
   `internal/daemon/step_up.go`.
 - Fixed sandbox name `step-up` and session name `step-up-agent`
   (`ACPSandboxNameFor`, `internal/runner/runner.go:1594`).
-- Enabled with `--step-up-agent auto|on|off` (`auto` = on when `--acp-kit`
+- Enabled with `--step-up-agent auto|on|off` (`auto` = on when `--acp-image`
   is set and post-office is reachable).
 - **Static, non-dynamic MCPs: `["post-office"]`.** `MCPGatewayDynamic` returns
   false for it, so it cannot `mcp-add` anything else.
@@ -1283,7 +1307,7 @@ Where it differs from, or adds to, the plan above:
   `ListCLIArgs`). Filesystem rules use the same shape as network ones. These
   could not be checked against a live sandbox: no `sbx` binary exists in the
   sandbox this was built in. The first live run of the smoke test
-  ([messaging.md § End-to-end smoke test](messaging.md#end-to-end-smoke-test),
+  ([messaging.md § End-to-end smoke test](../tutorials/messaging-smoke-test.md),
   step 19) must confirm them; any change is confined to those three helpers.
 - **Request handling.** Requests are taken oldest name first, one at a time,
   on fsnotify plus a 2 s poll. Names starting with `.` or not ending in
@@ -1487,7 +1511,7 @@ daemon-mcp-gateway-generalize ────────────────�
    optional `channels.Resolver` interface. Router changes (§5.4): the
    post-office reply-to branch calling `Store.Claim`, "already answered"
    replies, `#<short>` top-level answers and `/inbox`. Wire it in
-   `cmd/orch/channels.go`. Update `docs/channels.md`. Tests with channeltest
+   `cmd/orch/channels.go`. Update `docs/how-to/channels.md`. Tests with channeltest
    fakes.
 
 8. **`daemon-mcp-gateway-generalize`** — depends on: none. Extract the
@@ -1511,7 +1535,7 @@ daemon-mcp-gateway-generalize ────────────────�
 10. **`orch-slack-setup-cli`** — depends on: `slack-channel`. Add
     `orch slack setup|status|test` (§6.6), modelled on `orch signal`,
     using the `yaml.Node` editor to write the channel block and the
-    `post-office` route. Document it in `docs/channels.md` with a manual smoke
+    `post-office` route. Document it in `docs/how-to/channels.md` with a manual smoke
     test.
 
 11. **`postoffice-receiver-tools`** — depends on: `postoffice-mcp-server`.
@@ -1551,9 +1575,9 @@ daemon-mcp-gateway-generalize ────────────────�
 
 14. **`messaging-docs-and-smoke-test`** — depends on:
     `codemode-post-office-catalog`, `tui-inbox`, `orch-slack-setup-cli`,
-    `step-up-executor`. Write `docs/messaging.md` (user-facing: how to enable
+    `step-up-executor`. Write `docs/how-to/messaging.md` (user-facing: how to enable
     post-office for a task, the inbox, Slack, Step-Up and its config), update
-    `docs/packages.md`, `README.md` and `agents.md`, and add a manual
+    `docs/reference/packages.md`, `README.md` and `agents.md`, and add a manual
     end-to-end smoke test: a task asks the operator a question and gets the
     answer from the TUI, then from Slack with the TUI row disappearing and
     Slack showing "answered elsewhere", then asks Step-Up for a network route

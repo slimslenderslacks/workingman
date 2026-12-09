@@ -287,7 +287,7 @@ type Project struct {
 	StoppedFrom Status `yaml:"stopped_from,omitempty"`
 	// MaxParallelTasks is the per-project concurrency limit: how many tasks
 	// may be in flight (running, or at success waiting to integrate) at once
-	// (docs/parallel-task-worktrees.md S3). Absent or 0 means
+	// (docs/explanation/parallel-task-worktrees.md S3). Absent or 0 means
 	// DefaultMaxParallel; 1 is the one-at-a-time pipeline. Read it through
 	// MaxParallel. Written
 	// by a human (or the TUI/workingman agent on request), never by the daemon

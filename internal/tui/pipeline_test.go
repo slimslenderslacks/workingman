@@ -15,7 +15,7 @@ import (
 )
 
 // writePipelineTasks saves a project's tasks at each stage of the integration
-// pipeline (docs/parallel-task-worktrees.md D5) and returns the tasks dir.
+// pipeline (docs/explanation/parallel-task-worktrees.md D5) and returns the tasks dir.
 func writePipelineTasks(t *testing.T, dir string) string {
 	t.Helper()
 	tasksDir := filepath.Join(dir, "tasks")
@@ -228,7 +228,7 @@ func TestWorkspaceCommandOpensTaskWorktree(t *testing.T) {
 }
 
 // :session from the Tasks pane opens the interactive session in the selected
-// task's worktree when it has one (docs/parallel-task-worktrees.md X3); for a
+// task's worktree when it has one (docs/explanation/parallel-task-worktrees.md X3); for a
 // task without one, or from the work-streams pane, it opens the shared
 // workspace's session.
 func TestSessionCommandOpensTaskSession(t *testing.T) {

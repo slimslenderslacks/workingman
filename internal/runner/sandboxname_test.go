@@ -92,7 +92,7 @@ func TestSandboxNameIsStableAcrossCalls(t *testing.T) {
 		}
 	}
 	// The commit agent has a sandbox of its own (its mounts differ from the
-	// task's, docs/parallel-task-worktrees.md W5); it must stay distinct from
+	// task's, docs/explanation/parallel-task-worktrees.md W5); it must stay distinct from
 	// the task's and stable even when both names had to be shortened.
 	commit := SandboxNameFor(agent.CommitAgent, projectPath, taskName)
 	if commit == want {

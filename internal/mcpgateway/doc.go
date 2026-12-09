@@ -65,5 +65,5 @@
 // Uses internal/policy for the network rules. Used by internal/acpwrapper
 // and internal/runner; cmd/orch's --mcp-gateway-url / --mcp-gateway-servers
 // configure it, and cmd/acp-wrapper's --mcp-gateway-url / --mcp-server /
-// --mcp-gateway-state carry it to the wrapper. See docs/mcp-gateway.md.
+// --mcp-gateway-state carry it to the wrapper. See docs/explanation/mcp-gateway.md.
 package mcpgateway

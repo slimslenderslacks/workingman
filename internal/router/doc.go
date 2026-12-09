@@ -8,7 +8,7 @@
 // a router command, a reply to a wolf notification, a message for the wolf the
 // chat is bound to, or, by default, a question for the workingman agent.
 //
-// The routing rules (documented for users in docs/channels.md):
+// The routing rules (documented for users in docs/reference/channels-config.md):
 //
 //  1. A reply-to a known notification goes to THAT wolf session as a prompt;
 //     the wolf's answer comes back labelled "[wolf <work-stream>]".
@@ -65,5 +65,5 @@
 // [github.com/slimslenderslacks/work/internal/audit] is imported only for
 // redaction helpers; the Auditor interface stands in for its Logger. Used by
 // cmd/orch, which builds the Router when channels are configured. See
-// docs/channels.md.
+// docs/explanation/channels.md.
 package router

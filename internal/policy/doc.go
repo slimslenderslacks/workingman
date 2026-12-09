@@ -27,6 +27,6 @@
 // internal/runner and internal/daemon (encode rules into the acp-wrapper
 // command line), cmd/acp-wrapper and internal/acpwrapper (decode and apply
 // them), and internal/tui (shows a task's rules). See
-// docs/sandbox-provider-design.md for the plan to move this behind a sandbox
+// docs/explanation/sandbox-provider-design.md for the plan to move this behind a sandbox
 // provider interface.
 package policy

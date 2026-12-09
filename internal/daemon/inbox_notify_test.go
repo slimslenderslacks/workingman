@@ -173,3 +173,36 @@ func TestInboxArrivalNoChannelsIsNoOp(t *testing.T) {
 	}
 	d.beginInboxNotify(context.Background()) // must not panic or start anything
 }
+
+// fakeBroadcaster is a fakeSender that also implements ChannelBroadcaster.
+type fakeBroadcaster struct {
+	fakeSender
+	broadcasts []topicSend
+}
+
+func (f *fakeBroadcaster) Broadcast(_ context.Context, topic, text string) ([]channels.SendResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.broadcasts = append(f.broadcasts, topicSend{topic, text})
+	return []channels.SendResult{{Route: channels.Route{Channel: "fake"}, MessageID: "1"}}, nil
+}
+
+func (f *fakeBroadcaster) broadcasted() []topicSend {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]topicSend(nil), f.broadcasts...)
+}
+
+func TestInboxArrivalBroadcastsToEveryOpenChannel(t *testing.T) {
+	store, _ := postoffice.Open(t.TempDir())
+	fb := &fakeBroadcaster{}
+	startInboxNotify(t, fb, store)
+	putInbox(t, store, "step-up", "need network", "b")
+	eventually(t, "broadcast", func() bool { return len(fb.broadcasted()) >= 1 })
+	if got := fb.broadcasted()[0]; got.topic != postoffice.Topic || !strings.Contains(got.text, "need network") {
+		t.Errorf("broadcast = %+v", got)
+	}
+	if n := len(fb.texts()); n != 0 {
+		t.Errorf("%d SendTopic calls; a broadcaster must be used instead", n)
+	}
+}

@@ -227,7 +227,7 @@ The rules that make this work are set out in §A.0, §A.4.1 and §A.7. In short:
    (§A.4.1).
 5. **Nothing depends on the GUI.** The API is optional and off by default.
    If it fails to bind, the daemon keeps running (§A.6.4). A closed browser tab
-   changes nothing, because notifications still fan out through osascript and
+   changes nothing, because notifications still fan out through the Inbox and
    the channels (§G.5).
 
 ---
@@ -260,7 +260,7 @@ The rules that make this work are set out in §A.0, §A.4.1 and §A.7. In short:
    subset, as `orch status --root` does (`BuildOfflineSnapshot`), but that is a
    later option.
 4. **Small surface, versioned.** Everything lives under `/api/v1`. JSON field
-   names match the YAML keys and the snapshot's JSON keys (`docs/state-snapshot.md`),
+   names match the YAML keys and the snapshot's JSON keys (`docs/reference/state-snapshot.md`),
    so a reader who knows one knows the others. Unknown fields must be ignored
    (same rule as the snapshot schema).
 5. **No new capability.** The API must not let a browser do anything the local
@@ -1355,7 +1355,7 @@ The TUI could switch to the relay later (§A.7), but it does not have to.
 | **DNS rebinding**: `evil.example` resolves to 127.0.0.1 | Strict `Host` allowlist: `127.0.0.1:<port>`, `[::1]:<port>`, `localhost:<port>`. Anything else gets `421`. This matters even with a token, because a rebinding page could otherwise reach the static login page and the bootstrap flow. |
 | **Cross-site WebSocket hijacking** | WS upgrades check `Origin` the same way and need the cookie plus a `?csrf=` value, or a bearer token in `Sec-WebSocket-Protocol` (`workingman.acp.v1, bearer.<token>`). |
 | **Other local users** | A unix socket in a 0700 directory. On TCP, the token is the guard, because any local user can connect to loopback. |
-| **Leaking secrets into the browser** | Every string passes through `audit.Redact`, as the snapshot does. This is best-effort (`docs/state-snapshot.md`). The API never returns gateway URLs or ids, sbx secrets, post-office or API tokens, or `channels.yaml`/`secrets.yaml` contents. `stream.log` frames are redacted before relay. |
+| **Leaking secrets into the browser** | Every string passes through `audit.Redact`, as the snapshot does. This is best-effort (`docs/reference/state-snapshot.md`). The API never returns gateway URLs or ids, sbx secrets, post-office or API tokens, or `channels.yaml`/`secrets.yaml` contents. `stream.log` frames are redacted before relay. |
 | **Clickjacking** of destructive buttons | `X-Frame-Options: DENY` / `frame-ancestors 'none'`; a strict CSP (`default-src 'self'`); no third-party scripts or CDN fonts. The GUI is bundled. |
 | **Request smuggling through paths** | Ids are parsed and checked against the in-memory project/task index. User input is never joined into a filesystem path, except new project and intake names, which are validated as single segments and then `filepath.Rel`-checked against the root. |
 | **Turning the API into an escalation path** | Capability fields are not writable (§A.4.4). Step-up answers need `answer` scope and the exact-line UI. PTY is opt-in and excluded for the workingman and step-up sandboxes. |
@@ -1726,7 +1726,7 @@ design.
   calls GitHub itself; it links out.
 - **Notifications.** Optional browser notifications for an operator request,
   `project_blocked`, and PR merged. They add to the existing channel fan-out
-  (osascript, WhatsApp, Signal, Slack) and do not replace it. The GUI is a
+  (WhatsApp, Signal, Slack) and do not replace it. The GUI is a
   tab that may be closed, so it must not become the only place a request
   shows up.
 
@@ -1791,7 +1791,7 @@ destructive action, and the TUI's y/n flow is adequate for it.
   with tokens, CSRF, DNS-rebinding and Origin checks (§A.6), this is new
   attack surface on a process that holds the orch roots writable.
 - **It can duplicate the channels.** The inbox and notifications overlap with
-  WhatsApp, Signal, Slack and osascript. The GUI must stay additive (§G.5).
+  WhatsApp, Signal and Slack. The GUI must stay additive (§G.5).
 - **The TUI is already good.** For its main user the TUI may simply be
   enough, and the GUI then serves a smaller audience.
 
@@ -1804,7 +1804,7 @@ destructive action, and the TUI's y/n flow is adequate for it.
 | **A browser changes session lifetime** | One-shot sessions end when their last client leaves (`--exit-when-empty`), so an observer can end a session before its first prompt or keep a finished one alive (§A.5.1) | the relay connects only while watched, never to an unprimed one-shot session, and disconnects at end of turn (§A.5.2); priming moves into the daemon first (§A.5.4) |
 | **The API becomes an escalation path** | A browser that can edit `policies` or open a shell in `workingman-agent` would bypass planning and step-up | capability fields are read-only; step-up answers need the exact-line UI and `answer` scope; PTY is opt-in, scoped and excluded for `workingman-agent` and `step-up` (§A.5.3, §A.6.3) |
 | **Sandboxes reach the API** | Sandboxes reach host services via `host.docker.internal` (survey §15) | never allow the API port in a sandbox policy; reject `Host: host.docker.internal`; unix socket by default (§A.6.1) |
-| **Secrets leak into a browser** | Transcripts and verify output can contain tokens | `audit.Redact` on every string, as the snapshot does; gateway URLs and ids are never returned (§A.1.3, §A.6.3). Redaction is best-effort (`docs/state-snapshot.md`) |
+| **Secrets leak into a browser** | Transcripts and verify output can contain tokens | `audit.Redact` on every string, as the snapshot does; gateway URLs and ids are never returned (§A.1.3, §A.6.3). Redaction is best-effort (`docs/reference/state-snapshot.md`) |
 | **Event stream gaps or storms** | Diff-based events depend on the snapshot model staying cheap to rebuild | per-project rebuild with the existing mtime/size cache, short coalescing, a bounded ring with `reset` (§A.3.2, §A.3.4) |
 | **Misreading status** | `success` means "queued for integration", not done (survey §4.3) | the GUI draws `success` as queued and shows the lane (§G.1) |
 | **A closed tab hides a request** | Step-up approvals expire after 24 h (survey §7.3) | browser notifications are additive only; channel fan-out is unchanged (§G.5) |
@@ -2882,11 +2882,11 @@ now.
   [secondary views](workingman-gui/secondary-views.svg).
 - Existing docs: [README](../../README.md) (daemon, TUI keys, `:` commands),
   [agents.md](../../agents.md) (agent roles, headless priming),
-  [state-machine.md](../../state-machine.md),
-  [state-snapshot.md](../state-snapshot.md) (the snapshot schema the read API
-  extends), [parallel-task-worktrees.md](../parallel-task-worktrees.md) (commit
-  queue and integration), [mcp-gateway.md](../mcp-gateway.md),
-  [messaging.md](../messaging.md) and
-  [messaging-design.md](../messaging-design.md) (post-office, inbox, step-up),
-  [channels.md](../channels.md), [terminal-tabs.md](../terminal-tabs.md),
-  [packages.md](../packages.md) (package map).
+  [state-machine.md](../explanation/state-machine.md),
+  [state-snapshot.md](../reference/state-snapshot.md) (the snapshot schema the read API
+  extends), [parallel-task-worktrees.md](../explanation/parallel-task-worktrees.md) (commit
+  queue and integration), [mcp-gateway.md](../explanation/mcp-gateway.md),
+  [messaging.md](../how-to/messaging.md) and
+  [messaging-design.md](../explanation/messaging-design.md) (post-office, inbox, step-up),
+  [channels.md](../how-to/channels.md), [terminal-tabs.md](../explanation/terminal-tabs.md),
+  [packages.md](../reference/packages.md) (package map).

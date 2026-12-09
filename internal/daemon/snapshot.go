@@ -20,7 +20,7 @@ import (
 
 // SnapshotVersion is the schema version stamped into every Snapshot. Bump it
 // on any breaking change to the JSON shape (renamed/removed/retyped fields);
-// additive fields don't require a bump. Documented in docs/state-snapshot.md.
+// additive fields don't require a bump. Documented in docs/reference/state-snapshot.md.
 const SnapshotVersion = 1
 
 // Snapshot source values.
@@ -51,7 +51,7 @@ const maxDescriptionLen = 400
 // an external agent — which can read the orch roots, the audit log and the ACP
 // session dirs but cannot see the daemon's memory — consumes. The daemon
 // rewrites it atomically to the --state-file; `orch status --json` prints the
-// same document. See docs/state-snapshot.md for the field-by-field schema.
+// same document. See docs/reference/state-snapshot.md for the field-by-field schema.
 //
 // Every string in a Snapshot has passed through audit.Redact.
 type Snapshot struct {
@@ -142,7 +142,7 @@ type ProjectSnapshot struct {
 	// live.integrating names it.
 	CommitQueue []string `json:"commit_queue"`
 	// VerifyChecks counts the pre-integration build check outcomes since the
-	// daemon started (docs/parallel-task-worktrees.md R1). Daemon snapshots
+	// daemon started (docs/explanation/parallel-task-worktrees.md R1). Daemon snapshots
 	// only, and only for a project that sets `verify:`.
 	VerifyChecks *VerifyChecks `json:"verify_checks,omitempty"`
 
@@ -259,7 +259,7 @@ type ProjectLive struct {
 	// CommitReserved is true from a commit agent's launch until the daemon
 	// has finished routing its outcome, which is longer than the session. A
 	// wolf must not commit on the shared branch while it, or Integrating, is
-	// set (docs/parallel-task-worktrees.md X3).
+	// set (docs/explanation/parallel-task-worktrees.md X3).
 	CommitReserved bool `json:"commit_reserved"`
 	// WolfInFlight is true while the project's wolf agent is running.
 	WolfInFlight bool `json:"wolf_in_flight"`

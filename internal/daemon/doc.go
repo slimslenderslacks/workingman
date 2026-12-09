@@ -13,7 +13,7 @@
 // run on their own goroutines, chained per directory so one project's events
 // stay in order while unrelated projects proceed in parallel.
 //
-// The transitions themselves are documented in state-machine.md and the
+// The transitions themselves are documented in docs/explanation/state-machine.md and the
 // agent kinds (project, planning, task, commit, wolf, archive, review,
 // workingman, sleepy-head, step-up) in agents.md; this comment is a map of
 // where each lives.
@@ -24,14 +24,14 @@
 // "#archive" for the others. The workingman and Step-Up agents, which
 // belong to no project, have fixed keys. A project runs up to max_parallel_tasks tasks at
 // once (one by default), and integrates them one at a time through its
-// commit queue (docs/parallel-task-worktrees.md). The daemon writes project.yaml and task files
+// commit queue (docs/explanation/parallel-task-worktrees.md). The daemon writes project.yaml and task files
 // itself (status transitions) and ignores the fsnotify events its own writes
 // cause. It also polls each project.yaml, since fsnotify can lose its events
 // (on macOS, for good, once the file is replaced by a rename at the wrong
 // moment).
 //
 // Run as a launchd service (see `orch service install`) the daemon lives in the
-// background and gates itself on AC power; see the README.
+// background and gates itself on AC power; see docs/how-to/run-as-service.md.
 //
 // Without [WithRunner] the daemon only observes: it audit-logs what it would
 // dispatch but launches nothing.
@@ -92,7 +92,7 @@
 //     The daemon needs no gh CLI or local GitHub auth. The lifecycle, the
 //     fingerprint signals, the agent-recorded fallback, the poll backoff and
 //     the review_gateway_* / review_mcp_* / review_fingerprint_error audit
-//     events are documented in docs/mcp-gateway.md.
+//     events are documented in docs/explanation/mcp-gateway.md.
 //   - stop.go: status:stopped kills every session of the project and drops
 //     its schedules.
 //   - reaper.go: the stranded-session reaper, which closes sessions whose
@@ -118,7 +118,7 @@
 //   - step_up_exec.go, step_up_rules.go: the Step-Up executor, which applies
 //     the agent's change requests (requests/<op-id>.yaml) as `sbx policy`
 //     commands after checking each against the limits of
-//     docs/messaging-design.md §8.4 (target derived from the agent's
+//     docs/explanation/messaging-design.md §8.4 (target derived from the agent's
 //     post-office request, operator approval with the exact CHANGE line,
 //     resource validation, rate limits, kill switch), persists them to the
 //     task's policies:, and writes results/, audit.jsonl and an operator
@@ -158,7 +158,7 @@
 //     snapshot. snapshot.go has the JSON model, the project/task collector
 //     and the offline builder; snapshot_live.go publishes it to --state-file;
 //     snapshot_text.go renders it and reads it back. See
-//     docs/state-snapshot.md.
+//     docs/reference/state-snapshot.md.
 //   - api.go: the optional read-only HTTP API ([WithAPI]). Run starts the
 //     internal/api listener after the startup scan and shutdown closes it; a
 //     bind failure is logged as api_listen_error and the daemon runs on. The

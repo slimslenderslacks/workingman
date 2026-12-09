@@ -36,5 +36,5 @@
 // internal/daemon (logs every transition and publishes recent events in the
 // state snapshot), internal/runner (launch events) and internal/router
 // (inbound-channel turns, with errors passed through Redact). See
-// docs/state-snapshot.md.
+// docs/reference/state-snapshot.md.
 package audit

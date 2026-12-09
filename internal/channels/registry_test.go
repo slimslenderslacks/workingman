@@ -415,17 +415,12 @@ func TestNotifierAdapter(t *testing.T) {
 	defer r.Close()
 
 	n := channels.NewNotifier(r).WithTimeout(time.Second)
-	osa := &notify.Recorder{} // stands in for the macOS sender
-	multi := notify.NewMulti(osa, n)
 
 	// Topic-aware: reaches both wolf routes; the failing one is reported but
-	// the mac sender and healthy channel still got it.
-	err := notify.SendTopic(multi, "wolf", "Wolf started", "project p")
+	// the healthy channel still got it.
+	err := notify.SendTopic(n, "wolf", "Wolf started", "project p")
 	if err == nil || !strings.Contains(err.Error(), "down") {
 		t.Errorf("err = %v, want failing channel surfaced", err)
-	}
-	if got := osa.Calls(); len(got) != 1 || got[0].Topic != "wolf" {
-		t.Errorf("mac calls = %+v", got)
 	}
 	sent := wa.Sent()
 	if len(sent) != 1 || sent[0].Text != "Wolf started\nproject p" || sent[0].Topic != "wolf" || sent[0].ChatID != "me" {
@@ -437,7 +432,7 @@ func TestNotifierAdapter(t *testing.T) {
 
 	// Plain Send (existing callers, e.g. "Project blocked") has no topic and
 	// reaches wildcard routes only.
-	if err := multi.Send("Project blocked", "needs input"); err != nil {
+	if err := n.Send("Project blocked", "needs input"); err != nil {
 		t.Errorf("plain send: %v", err)
 	}
 	if got := other.Sent(); len(got) != 1 || got[0].Text != "Project blocked\nneeds input" || got[0].Topic != "" {
@@ -445,5 +440,71 @@ func TestNotifierAdapter(t *testing.T) {
 	}
 	if len(wa.Sent()) != 1 {
 		t.Errorf("wa should not receive topic-less send")
+	}
+}
+
+// homeFake adds channels.HomeChatter to the channeltest fake.
+type homeFake struct {
+	*channeltest.Fake
+	home string
+}
+
+func (h *homeFake) HomeChat() string { return h.home }
+
+func TestBroadcastRoutesReachesEveryOpenChannel(t *testing.T) {
+	off := false
+	exact := channeltest.New("exact") // a post-office route (and a wolf one, ignored)
+	wild := channeltest.New("wild")   // only a wildcard route
+	other := channeltest.New("other") // only routes for other topics
+	home := &homeFake{channeltest.New("home"), "U1"}
+	heard := channeltest.New("heard")   // no routes, no home: chats heard from
+	silent := channeltest.New("silent") // nothing known: skipped
+	down := channeltest.New("down")     // routed but failed to start: kept
+	down.StartErr = errors.New("no")
+	downOther := channeltest.New("down-other") // unrouted for the topic and not running: skipped
+	downOther.StartErr = errors.New("no")
+	r := newReg(t, exact, wild, other, home, heard, silent, down, downOther)
+	r.SetRoutes([]channels.Route{
+		{Topic: "post-office", Channel: "exact", Chat: "e1", Notify: &off},
+		{Topic: "wolf", Channel: "exact", Chat: "e-wolf"},
+		{Topic: "*", Channel: "wild", Chat: "w1"},
+		{Topic: "wolf", Channel: "other", Chat: "o1"},
+		{Topic: "workingman", Channel: "other", Chat: "o1"},
+		{Topic: "daemon", Channel: "other", Chat: "o2"},
+		{Topic: "post-office", Channel: "down", Chat: "d1"},
+		{Topic: "wolf", Channel: "down-other", Chat: "x"},
+	})
+	_ = r.Start(context.Background(), nil)
+	defer r.Close()
+	for _, chat := range []string{"h1", "h2", "h1"} {
+		if err := heard.Inject(channels.InboundMessage{ChatID: chat}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want := []channels.Route{
+		{Topic: "post-office", Channel: "exact", Chat: "e1", Notify: &off},
+		{Topic: "*", Channel: "wild", Chat: "w1"},
+		{Topic: "post-office", Channel: "other", Chat: "o1"},
+		{Topic: "post-office", Channel: "other", Chat: "o2"},
+		{Topic: "post-office", Channel: "home", Chat: "U1"},
+		{Topic: "post-office", Channel: "heard", Chat: "h1"},
+		{Topic: "post-office", Channel: "heard", Chat: "h2"},
+		{Topic: "post-office", Channel: "down", Chat: "d1"},
+	}
+	if got := r.BroadcastRoutes("post-office"); !reflect.DeepEqual(got, want) {
+		t.Errorf("BroadcastRoutes =\n%v\nwant\n%v", got, want)
+	}
+	// RoutesFor is unchanged: exact routes win everywhere.
+	if got := r.RoutesFor("post-office"); len(got) != 2 {
+		t.Errorf("RoutesFor = %v", got)
+	}
+
+	results, err := r.Broadcast(context.Background(), "post-office", "hello")
+	if len(results) != len(want) || err == nil || !errors.Is(err, channels.ErrNotRunning) {
+		t.Fatalf("Broadcast = %d results, err %v", len(results), err)
+	}
+	if len(heard.Sent()) != 2 || len(silent.Sent()) != 0 || len(other.Sent()) != 2 {
+		t.Errorf("heard %d, silent %d, other %d", len(heard.Sent()), len(silent.Sent()), len(other.Sent()))
 	}
 }

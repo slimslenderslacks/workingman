@@ -54,5 +54,5 @@
 // and borrows the message chunker from
 // [github.com/slimslenderslacks/work/internal/channels/whatsapp]. Used by
 // cmd/orch (the factory and the `orch signal` commands) and by
-// internal/channels/signal/setup. See docs/signal.md.
+// internal/channels/signal/setup. See docs/how-to/signal.md.
 package signal

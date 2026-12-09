@@ -1,7 +1,7 @@
 // Package mcpserver is the post-office MCP server: the sender tools agents
 // use to notify and ask the operator or another agent, and the receiver
 // tools agent recipients such as Step-Up answer them with, over the shared
-// postoffice.Store. cmd/post-office serves it; see docs/messaging-design.md
+// postoffice.Store. cmd/post-office serves it; see docs/explanation/messaging-design.md
 // §4.
 //
 // Role: daemon (the post-office process, cmd/post-office)

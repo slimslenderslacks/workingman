@@ -29,7 +29,7 @@ type InteractiveLauncher interface {
 	OpenTaskWorktreeDir(ctx context.Context, projectPath, taskPath string) (string, error)
 	// OpenTaskSession backs `:session` from the Tasks pane when the selected
 	// task has its own worktree: the interactive claude session runs there
-	// instead of in the shared workspace (docs/parallel-task-worktrees.md X3).
+	// instead of in the shared workspace (docs/explanation/parallel-task-worktrees.md X3).
 	OpenTaskSession(ctx context.Context, projectPath, taskPath string) (string, error)
 }
 
@@ -58,7 +58,7 @@ func (m model) openInteractive(kind string) (tea.Model, tea.Cmd) {
 	projectPath := m.projSel
 	launcher := m.interactive
 	// From the Tasks pane, `:workspace` and `:session` open the selected
-	// task's own worktree when it has one (docs/parallel-task-worktrees.md D5,
+	// task's own worktree when it has one (docs/explanation/parallel-task-worktrees.md D5,
 	// X3): that is where a failed or blocked task's work is.
 	taskPath := ""
 	if (kind == "workspace" || kind == "session") && m.focus == paneTasks {

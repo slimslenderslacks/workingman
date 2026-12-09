@@ -6,7 +6,7 @@
 // Sessions that need a human at a real TTY each open in their own terminal tab,
 // titled after their work stream: the --wolf-host wolf, the TUI's `:orch`/`:workspace`
 // shells and `:session` claude session, and every agent when orch runs without
-// --acp-kit. ACP agents never get a tab.
+// --acp-image (or --acp-kit). ACP agents never get a tab.
 //
 // [Launcher] is the small interface the rest of orch uses ("open a tab titled X
 // running Y", "focus tab X"). [Ghostty], [WezTerm], [Kitty] and [Rex] implement
@@ -45,5 +45,5 @@
 // internal/tui, which uses TabLauncher.Focus to attach to a session's tab and
 // turns ErrTabNotFound and ErrFocusUnsupported into footer warnings.
 // internal/runner and internal/daemon pass AlreadyOpenError back to the TUI.
-// cmd/orch also logs Detect's result at startup. See docs/terminal-tabs.md.
+// cmd/orch also logs Detect's result at startup. See docs/explanation/terminal-tabs.md.
 package terminal

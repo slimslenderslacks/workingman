@@ -30,12 +30,12 @@ type Data struct {
 	BlockedReason string   // for WolfAgent: why the project was blocked
 	// InFlightTasks, for the WolfAgent, lists the tasks still in flight when
 	// it launched: running tasks, then the commit queue head first, with the
-	// one whose integration is running marked (docs/parallel-task-worktrees.md
+	// one whose integration is running marked (docs/explanation/parallel-task-worktrees.md
 	// X3). They finish on their own; the wolf must not edit them.
 	InFlightTasks []InFlightTask
 	// UnintegratedTasks, for the ArchiveAgent, lists the task worktrees and
 	// branches still holding work that is not on Branch when it launched
-	// (docs/parallel-task-worktrees.md X6): failed, blocked or stuck-success
+	// (docs/explanation/parallel-task-worktrees.md X6): failed, blocked or stuck-success
 	// tasks, and worktrees whose task file is gone. the archive that follows a
 	// successful cleanup deletes them, so the agent reports them as work not carried into the branch.
 	UnintegratedTasks []UnintegratedTask
@@ -57,7 +57,7 @@ type Data struct {
 	Worktree       string   // for PlanningAgent: absolute host path to the wsp worktree mounted as a second workspace (so source can be read without cloning); empty when no wsp is wired up
 	// MaxParallelTasks, for the PlanningAgent, is the project's effective task
 	// concurrency limit (project.MaxParallel). Above 1 the prompt asks for the
-	// touches/areas parallelism hints (docs/parallel-task-worktrees.md H4); at
+	// touches/areas parallelism hints (docs/explanation/parallel-task-worktrees.md H4); at
 	// 1 hints have no effect and the prompt leaves them out.
 	MaxParallelTasks int
 	// Repos are the project's repos, for the PlanningAgent: a touches glob
@@ -72,7 +72,7 @@ type Data struct {
 	Areas      []string
 
 	// TaskWorktree, for the TaskAgent and CommitAgent, is the task's own
-	// worktree root (<shared>/.worktrees/<task>, docs/parallel-task-worktrees.md
+	// worktree root (<shared>/.worktrees/<task>, docs/explanation/parallel-task-worktrees.md
 	// W2), holding one git worktree per repo on TaskBranch. Empty selects the
 	// legacy wording: the task works, and the commit agent commits, in the
 	// shared workspace on Branch.
@@ -93,7 +93,7 @@ type Data struct {
 	Resumed bool
 	// Integration, for the TaskAgent, is set when this run is a re-run after
 	// the commit agent could not integrate the task's branch: a rebase
-	// conflict or a failed build check (docs/parallel-task-worktrees.md I4).
+	// conflict or a failed build check (docs/explanation/parallel-task-worktrees.md I4).
 	// The prompt tells the agent to rebase onto Branch and resolve it.
 	Integration *IntegrationReport
 	// Verify, for the CommitAgent, is the project's pre-integration build
@@ -143,7 +143,7 @@ type Data struct {
 	StepUpDir string
 
 	// The fields below are for the ConciergeAgent. ConciergeDir is the daemon's
-	// concierge directory (docs/concierge.md §4.3): requests/ is mounted
+	// concierge directory (docs/explanation/concierge.md §4.3): requests/ is mounted
 	// read-write, results/ and info/ (choices.json) read-only. ConciergeRoots
 	// are the host directories mounted read-only so it can look at candidate
 	// repos; the daemon only accepts workspaces under them.

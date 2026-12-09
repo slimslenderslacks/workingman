@@ -13,7 +13,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/worktree"
 )
 
-// The tests in this file are docs/parallel-task-worktrees.md X7's restart
+// The tests in this file are docs/explanation/parallel-task-worktrees.md X7's restart
 // list: what a daemon starting over a project left mid-flight by its
 // predecessor adopts, replays and resumes. The first group adopts live
 // sessions (reconcileSessions); the second starts a real daemon over task

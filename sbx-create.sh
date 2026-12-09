@@ -7,11 +7,11 @@
 #   1. POST <gateway>/gateways {"servers":[...],"dynamic":true}
 #      (default: github; dynamic adds mcp-find/mcp-add over the whole catalog)
 #   2. MCP_URL = the returned URL, localhost rewritten to host.docker.internal
-#   3. sbx create ... --kit $ACP_KIT -e MCP_URL=... plus acp-wrapper's claude
+#   3. sbx create ... -t $ACP_IMAGE -e MCP_URL=... plus acp-wrapper's claude
 #      env (gateway model aliases, and ANTHROPIC_BASE_URL=https://llm.es.atko.services
 #      when sbx holds a secret for that host); allow the gateway port
 #   3b. with --extra-ca-certs: install the CA into the sandbox's trust store
-#      (the daemon's own idempotent step, docs/sandbox-custom-ca.md §4.3)
+#      (the daemon's own idempotent step, docs/explanation/sandbox-custom-ca.md §4.3)
 #   4. sbx run --name <sandbox> -e ...   (attach; skip with --no-run)
 #
 # The gateway is recorded at $WORKINGMAN_GATEWAY_STATE/<sandbox>.json
@@ -26,14 +26,14 @@
 #                        else http://localhost:3333)
 #   --image IMAGE        template image (default $ACP_IMAGE, else
 #                        slimslenderslacks/claude-code-acp:0.90.0)
-#   --kit KIT            acp-kit mixin (default $ACP_KIT, else this workspace's
-#                        ../acp-kit, else ~/dev/repos/slimslenderslacks/acp-kit;
-#                        "" for none). The kit's install step rewrites
-#                        claude-acp-client, so it must be as new as the image.
+#   --kit KIT            optional sbx kit to layer on (default $ACP_KIT, else
+#                        none). The image already has claude-acp-client; a
+#                        kit's install step rewrites it, so it must be as new
+#                        as the image.
 #   --agent AGENT        sbx agent (default: claude)
 #   --extra-ca-certs PEM extra CA bundle (a TLS-inspecting VPN's root) to install
 #                        into the sandbox (default $WORKINGMAN_EXTRA_CA_CERTS;
-#                        "" for none). See docs/sandbox-custom-ca.md
+#                        "" for none). See docs/explanation/sandbox-custom-ca.md
 #   --no-run             create only; don't attach
 #   workspace...         paths to mount (default: current directory)
 set -euo pipefail
@@ -45,10 +45,7 @@ NAME=""
 SERVERS="github"
 GATEWAY_URL="${WORKINGMAN_MCP_GATEWAY_URL:-http://localhost:3333}"
 IMAGE="${ACP_IMAGE-slimslenderslacks/claude-code-acp:0.90.0}"
-HERE="$(cd "$(dirname "$0")" && pwd)"
-if [ -f "$HERE/../acp-kit/spec.yaml" ]; then DEFAULT_KIT="$(cd "$HERE/../acp-kit" && pwd)"
-else DEFAULT_KIT="$HOME/dev/repos/slimslenderslacks/acp-kit"; fi
-KIT="${ACP_KIT-$DEFAULT_KIT}"
+KIT="${ACP_KIT-}"
 AGENT="claude"
 EXTRA_CA="${WORKINGMAN_EXTRA_CA_CERTS-}"
 DYNAMIC=true

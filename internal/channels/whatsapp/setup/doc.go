@@ -33,5 +33,5 @@
 // model and credential refs, and
 // [github.com/slimslenderslacks/work/internal/channels/whatsapp] for option
 // names, id normalisation and the Graph phone-number check. Used by cmd/orch.
-// See docs/channels.md.
+// See docs/how-to/channels.md.
 package setup

@@ -17,7 +17,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/postoffice"
 )
 
-// The inbox (docs/messaging-design.md §7) shows the post-office messages
+// The inbox (docs/explanation/messaging-design.md §7) shows the post-office messages
 // agents sent: requests and notifications for the operator, which the
 // operator answers or dismisses here, and read-only rows for messages
 // addressed to other agents (Step-Up). It reads the post-office store

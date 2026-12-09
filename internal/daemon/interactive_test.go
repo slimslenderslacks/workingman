@@ -174,7 +174,7 @@ func (e *wtEnv) sessionDaemon() (*Daemon, *dirTabLauncher, string) {
 }
 
 // The shared workspace's `:session` tab warns, before claude starts, that the
-// shared tree belongs to the commit queue (docs/parallel-task-worktrees.md X3).
+// shared tree belongs to the commit queue (docs/explanation/parallel-task-worktrees.md X3).
 func TestInteractiveSessionBannerWarnsAboutSharedTree(t *testing.T) {
 	e := newWtEnv(t)
 	e.provision()

@@ -1,0 +1,87 @@
+# Set up commit signing and push (private ssh-agent)
+
+`./start.sh` starts a **private `ssh-agent`** for the daemon and loads the
+signing key into it straight from 1Password, so the key is never written to
+disk. It then exports the agent's `SSH_AUTH_SOCK`, and sbx forwards it into
+every sandbox.
+
+The same agent is used for commit signing and for `git push` over ssh remotes
+(wsp repos use `git@host:org/repo.git`), so the commit agent's push depends on
+it too. sandboxd must be (re)started with that `SSH_AUTH_SOCK` in its
+environment. If sandboxd is restarted without it, it creates sandboxes whose
+agent is empty, and pushes fail.
+
+1Password's own agent is not used, because it needs a human to approve each
+signing operation and unattended runs would hang. How the socket gets into
+sandboxes, and the diagnosis of past push failures, are in
+[explanation/ssh-agent.md](../explanation/ssh-agent.md). The variables are
+listed in [reference/setup-scripts.md § start.sh](../reference/setup-scripts.md#startsh).
+
+## 1. Put the key where the service account can read it
+
+The key is read by `op-read` (`cmd/op-read`, built by start.sh and
+`task build`). op-read resolves the `op://` reference `ORCH_SSH_KEY_REF` with
+the **1Password Go SDK**, authenticated as a **1Password service account**.
+There is no `op` CLI, no `op signin` and no biometric prompt. It pipes the
+openssh-format key straight into `ssh-add -`.
+
+The default reference is
+`op://workingman-okta/SSH github/private key?ssh-format=openssh`, which is the
+item **"SSH github"** in vault **"workingman-okta"**.
+`./start-personal.sh` uses the `workingman-personal` vault instead.
+
+A service account can never see a *Personal* (Private) vault. Move or copy
+the SSH key item into a shared vault and grant the service account read access
+to it. If you use a vault or item name other than the default, set
+`ORCH_SSH_KEY_REF`.
+
+## 2. Store the service account token
+
+op-read takes the token from `OP_SERVICE_ACCOUNT_TOKEN` when it is set.
+Otherwise it reads it from the macOS keychain item with service
+`workingman:service_account` and account `jim.clark`, the same item
+standalone-codemode's gateway uses.
+
+Seed the keychain item once. `security` prompts for the token, so it stays out
+of argv and shell history:
+
+```sh
+security add-generic-password -U -a jim.clark -s workingman:service_account -w
+```
+
+To look the token up somewhere else, set `OP_SA_KEYCHAIN_SERVICE` and
+`OP_SA_KEYCHAIN_ACCOUNT`, or set `OP_SA_KEYCHAIN` to a keychain name or path
+(for example `jim.clark.keychain-db`) instead of the default search list.
+If start.sh finds no token, it fails at startup with a message saying how to
+provide one.
+
+## 3. Check it
+
+```sh
+./start.sh --check-agent   # start the private agent, load the key, print status, tear down
+./check-signing.sh         # diagnose sandboxd forwarding an empty agent
+./check-signing.sh --yes   # ...and restart sandboxd with the private agent's socket
+```
+
+## How it behaves
+
+- The agent lives as long as `start.sh`. When the script exits, the agent is
+  killed and its socket directory is removed.
+- If orch is started without the agent (`SSH_AUTH_SOCK` unset, or under the
+  macOS launchd agent), the daemon logs an `ssh_auth_sock_unusable` audit
+  event, and commit signing and ssh push will fail. orch never falls back to
+  1Password's agent.
+- **1Password is read once per daemon lifetime.** start.sh's `op-read` is the
+  only 1Password call in workingman. After that the key exists only in the
+  private agent's memory. Per-session preflights, commits, pushes and
+  check-signing.sh's sandboxd restart all reuse that agent and never reach
+  1Password. To fix an empty *private* agent, restart start.sh, which does one
+  new `op-read`.
+- orch makes its own host-side git and ssh (wsp clones and fetches,
+  `git fetch`) use the private agent. It sets
+  `GIT_SSH_COMMAND="ssh -o IdentityAgent=SSH_AUTH_SOCK"`, which overrides a
+  1Password `IdentityAgent` in `~/.ssh/config`. It also appends
+  `gpg.ssh.program=ssh-keygen` through `GIT_CONFIG_*`, so 1Password's
+  `op-ssh-sign` never runs. Both are logged as `host_git_env` audit events.
+  Without this, every host-side ssh fetch could trigger a 1Password
+  fingerprint prompt.
