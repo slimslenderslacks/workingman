@@ -58,16 +58,19 @@ reference, never the token or the key.
   otherwise, on macOS,
   `security find-generic-password -a jim.clark -s workingman:service_account -w`
   (service, account and keychain overridable with `OP_SA_KEYCHAIN_SERVICE`,
-  `OP_SA_KEYCHAIN_ACCOUNT`, `OP_SA_KEYCHAIN`). Seed the item once (it prompts
-  for the token; `-U` replaces an existing item):
+  `OP_SA_KEYCHAIN_ACCOUNT`, `OP_SA_KEYCHAIN`). standalone-codemode's gateway
+  reads the same item, and `standalone-codemode-setup` stores it. To seed it
+  by hand, copy the token to the clipboard and run (`-U` replaces an existing
+  item):
 
   ```sh
-  security add-generic-password -U -a jim.clark -s workingman:service_account -w
+  printf 'add-generic-password -U -a jim.clark -s workingman:service_account -w %s\n' "$(pbpaste)" | security -i
   ```
 
-  To keep it in a separate keychain file instead of the login keychain, add it
-  there with Keychain Access and set `OP_SA_KEYCHAIN=<name>.keychain-db`.
-  standalone-codemode's gateway reads the same item.
+  (Not `security add-generic-password ... -w` with no value: its prompt
+  keeps only 128 characters, and a service account token is far longer.)
+  To keep it in a separate keychain file instead of the login keychain, put
+  its name after `%s` in the format and set `OP_SA_KEYCHAIN=<name>.keychain-db`.
 - **Reference.** `ORCH_SSH_KEY_REF`, default
   `op://workingman-okta/SSH github/private key?ssh-format=openssh`. A service account
   only sees vaults it has been granted and **never a Personal vault**, so the

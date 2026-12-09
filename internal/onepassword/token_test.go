@@ -119,7 +119,7 @@ func TestResolveMissingToken(t *testing.T) {
 		t.Errorf("error does not wrap the keychain error: %v", err)
 	}
 	msg := err.Error()
-	for _, want := range []string{EnvToken, "workingman:service_account", "jim.clark", "security add-generic-password -U -a jim.clark -s workingman:service_account -w"} {
+	for _, want := range []string{EnvToken, "workingman:service_account", "jim.clark", `printf 'add-generic-password -U -a jim.clark -s workingman:service_account -w %s\n' "$(pbpaste)" | security -i`} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("error %q does not mention %q", msg, want)
 		}

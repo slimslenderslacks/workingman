@@ -106,13 +106,12 @@ func (s TokenSource) Resolve(ctx context.Context) (string, error) {
 }
 
 func seedHint(item KeychainItem) string {
-	cmd := fmt.Sprintf("security add-generic-password -U -a %s -s %s -w", item.Account, item.Service)
+	args := fmt.Sprintf("add-generic-password -U -a %s -s %s -w %%s", item.Account, item.Service)
 	if item.Keychain != "" {
-		// A keychain argument cannot follow the trailing -w that makes
-		// security prompt; with the keychain as the default one it need not.
-		cmd = fmt.Sprintf("security default-keychain -s %s && %s", item.Keychain, cmd)
+		args += " " + item.Keychain
 	}
-	return fmt.Sprintf("set %s, or store the token in the macOS keychain with `%s` (it prompts for the token)", EnvToken, cmd)
+	cmd := fmt.Sprintf(`printf '%s\n' "$(pbpaste)" | security -i`, args)
+	return fmt.Sprintf("set %s, or copy the token to the clipboard and store it in the macOS keychain with `%s`", EnvToken, cmd)
 }
 
 // ErrKeychainUnsupported is returned by SecurityKeychainLookup off macOS.

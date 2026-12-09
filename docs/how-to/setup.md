@@ -37,7 +37,7 @@ The full signing-key setup is in [ssh-signing.md](ssh-signing.md).
 * what signing key should be added to an ssh agent?
     * we use /tmp/orch-ssh.XXXXXX/agent.sock
     * the private key is loaded by `op-read "$ORCH_SSH_KEY_REF" | ssh-add -`: op-read resolves the op:// reference with the 1Password Go SDK as a service account (no `op` CLI, no signin)
-    * the service account token is `OP_SERVICE_ACCOUNT_TOKEN`, else the macOS keychain; seed it with `security add-generic-password -U -a jim.clark -s workingman:service_account -w`
+    * the service account token is `OP_SERVICE_ACCOUNT_TOKEN`, else the macOS keychain; `standalone-codemode-setup` stores it, or seed it with `printf 'add-generic-password -U -a jim.clark -s workingman:service_account -w %s\n' "$(pbpaste)" | security -i` (token on the clipboard)
     * the key item must be in a shared vault granted to the service account (service accounts cannot read Personal)
 
 ## sbx-create.sh

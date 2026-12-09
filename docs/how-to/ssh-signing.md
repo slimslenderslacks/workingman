@@ -42,12 +42,20 @@ Otherwise it reads it from the macOS keychain item with service
 `workingman:service_account` and account `jim.clark`, the same item
 standalone-codemode's gateway uses.
 
-Seed the keychain item once. `security` prompts for the token, so it stays out
-of argv and shell history:
+If you set up standalone-codemode with
+`standalone-codemode-setup --vault workingman-okta`, this item already holds a
+token that can read the key, and there is nothing to do. Otherwise seed it
+once: copy the token to the clipboard and run
 
 ```sh
-security add-generic-password -U -a jim.clark -s workingman:service_account -w
+printf 'add-generic-password -U -a jim.clark -s workingman:service_account -w %s\n' "$(pbpaste)" | security -i
 ```
+
+`printf` is a shell builtin, so the token reaches `security` on stdin, never
+in argv or shell history. Don't use `security add-generic-password ... -w`
+with no value: its prompt keeps only 128 characters, and a service account
+token is far longer. To store it in another keychain file, put its name after
+`%s` in the format and set `OP_SA_KEYCHAIN` to it.
 
 To look the token up somewhere else, set `OP_SA_KEYCHAIN_SERVICE` and
 `OP_SA_KEYCHAIN_ACCOUNT`, or set `OP_SA_KEYCHAIN` to a keychain name or path

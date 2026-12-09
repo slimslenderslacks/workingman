@@ -29,18 +29,17 @@
 // trimmed. The token is never passed on a command line, logged, or included
 // in an error.
 //
-// To seed the keychain item (security prompts for the token, keeping it out
-// of argv and shell history; -U replaces an existing item):
+// To seed the keychain item, copy the token to the clipboard and run:
 //
-//	security add-generic-password -U -a jim.clark -s workingman:service_account -w
+//	printf 'add-generic-password -U -a jim.clark -s workingman:service_account -w %s\n' "$(pbpaste)" | security -i
 //
-// The trailing -w must stay last for security to prompt, so it cannot be
-// followed by a keychain argument: to store the item in a separate keychain
-// file instead of the login keychain (e.g. jim.clark.keychain-db), add it
-// with Keychain Access, or make that keychain the default for the command
-// (`security default-keychain -s jim.clark.keychain-db`, then restore it with
-// `security default-keychain -s login.keychain-db`), and set
-// OP_SA_KEYCHAIN=jim.clark.keychain-db.
+// printf is a shell builtin, so the token goes to security on stdin, never
+// on a command line, and is not in shell history; -U replaces an existing
+// item. Do not use `add-generic-password -w` with no value: its password
+// prompt silently truncates input to 128 characters, far shorter than a
+// service account token. To store the item in another keychain file (e.g.
+// jim.clark.keychain-db), append its name after the token in the printf
+// format and set OP_SA_KEYCHAIN=jim.clark.keychain-db.
 //
 // This is the same lookup standalone-codemode's internal/opsdk does, so one
 // keychain item serves both.

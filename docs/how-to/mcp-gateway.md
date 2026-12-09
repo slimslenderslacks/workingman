@@ -17,19 +17,23 @@ tap (Apple silicon only) and run it as a `brew services` launchd agent:
 ```sh
 brew tap slimslenderslacks/tap
 brew install slimslenderslacks/tap/standalone-codemode
-brew services start standalone-codemode
+brew install --cask 1password-cli              # if you don't have op yet
+standalone-codemode-setup --vault workingman-okta
 standalone-codemode-gateway status
 ```
 
-Before the first start, the gateway needs a 1Password vault and a service
-account with read and write access to it. Put the service-account token in
-your login keychain (account `jim.clark`, service
-`workingman:service_account`) and set `OP_VAULT` in
-`$(brew --prefix)/etc/standalone-codemode/gateway.env`. The tap's README has
-the details. That file also sets `PORT`, which defaults to 3333, the port
-`start.sh` expects.
+The gateway keeps its secrets in a 1Password vault, reached as a service
+account. `standalone-codemode-setup`, with `op` signed in as you, creates a
+service account with read and write access to `workingman-okta`, stores its
+token in your login keychain (service `workingman:service_account`, account
+your user; op-read uses the same item for commit signing), sets `OP_VAULT` in
+`$(brew --prefix)/etc/standalone-codemode/gateway.env`, and starts the service.
+It is safe to run again. Without `--vault` it uses a vault named `workingman`,
+creating it if needed. The tap's README covers setting this up by hand.
+`gateway.env` also sets `PORT`, which defaults to 3333, the port `start.sh`
+expects.
 
-The catalog, `$(brew --prefix)/etc/standalone-codemode/catalog.json`, decides
+The catalog, `$(brew --prefix)/etc/standalone-codemode/catalog.yaml`, decides
 which servers exist (`github`, `gmail`, `logseq`, `post-office`, `slack`, …),
 and standalone-codemode holds all their credentials. Edits apply without a
 restart. Authorize servers that need OAuth on the host with

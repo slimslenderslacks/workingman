@@ -37,9 +37,13 @@ fi
 # no biometric prompt. Its token comes from OP_SERVICE_ACCOUNT_TOKEN if set,
 # else the macOS keychain item with service "workingman:service_account" and
 # account "jim.clark" (override with OP_SA_KEYCHAIN_SERVICE /
-# OP_SA_KEYCHAIN_ACCOUNT / OP_SA_KEYCHAIN). Seed it once with
+# OP_SA_KEYCHAIN_ACCOUNT / OP_SA_KEYCHAIN). standalone-codemode-setup stores
+# it; to seed it by hand, copy the token to the clipboard and run
 #
-#   security add-generic-password -U -a jim.clark -s workingman:service_account -w
+#   printf 'add-generic-password -U -a jim.clark -s workingman:service_account -w %s\n' "$(pbpaste)" | security -i
+#
+# (not `security add-generic-password -w` with no value: its prompt keeps
+# only 128 characters).
 #
 # ORCH_SSH_KEY_REF is the op:// secret reference to the openssh-format private
 # key. A service account cannot see a Personal vault, so the item must live in

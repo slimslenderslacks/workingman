@@ -55,11 +55,15 @@ brew tap docker/tap
 brew tap slimslenderslacks/tap
 brew tap jganoff/tap
 brew install docker/tap/sbx slimslenderslacks/tap/standalone-codemode gh curl jq jganoff/tap/wsp
-brew services start standalone-codemode     # MCP gateway on port 3333
+brew install --cask 1password-cli              # if you don't have op yet
+standalone-codemode-setup --vault workingman-okta   # MCP gateway on port 3333
 ```
 
-standalone-codemode needs a 1Password vault and service account before it
-starts; see [docs/how-to/mcp-gateway.md](docs/how-to/mcp-gateway.md).
+`standalone-codemode-setup`, run with `op` signed in as you, creates a
+1Password service account with access to the `workingman-okta` vault, stores
+its token in your login keychain (service `workingman:service_account`,
+account your user), and starts the gateway with `brew services`; see
+[docs/how-to/mcp-gateway.md](docs/how-to/mcp-gateway.md).
 
 You also need:
 
@@ -87,13 +91,18 @@ You also need:
   Keep it global: sbx deletes a sandbox-scoped secret with its sandbox. See
   [docs/how-to/llm-gateway.md](docs/how-to/llm-gateway.md).
 - **Commit signing**: `ssh-agent`, plus a **1Password service account** that
-  can read the SSH signing key (`op-read` loads it into a private agent). Seed
-  the token once:
+  can read the SSH signing key (`op-read` loads it into a private agent).
+  op-read uses the same keychain item as standalone-codemode, so the token
+  `standalone-codemode-setup --vault workingman-okta` stored already works:
+  the key is in `workingman-okta`. To seed the item by hand instead, copy the
+  token to the clipboard and run:
 
   ```sh
-  security add-generic-password -U -a jim.clark -s workingman:service_account -w
+  printf 'add-generic-password -U -a jim.clark -s workingman:service_account -w %s\n' "$(pbpaste)" | security -i
   ```
 
+  (Not `security add-generic-password ... -w` with no value: its prompt
+  keeps only 128 characters, and a service account token is far longer.)
   See [docs/how-to/ssh-signing.md](docs/how-to/ssh-signing.md).
 - A terminal orch can open tabs in: [Ghostty](https://ghostty.org), WezTerm,
   kitty or [Rex](https://www.superlogical.com/rex/docs/what-is-rex). Otherwise
