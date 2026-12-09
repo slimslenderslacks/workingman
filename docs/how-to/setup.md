@@ -53,7 +53,7 @@ This is an interactive version of what acp-wrapper does per session: same gatewa
 `--static` for one without `mcp-find`/`mcp-add`), creates the
 sandbox with `-e MCP_URL=http://host.docker.internal:<port>/gateways/<id>`
 from the `slimslenderslacks/claude-code-acp:0.90.0` template (`--image`,
-default `$ACP_IMAGE`), allows the gateway port in its network policy,
+default `$ACP_IMAGE`; see [sandbox-image.md](sandbox-image.md)), allows the gateway port in its network policy,
 installs the extra CA when `--extra-ca-certs` (default
 `$WORKINGMAN_EXTRA_CA_CERTS`) is set, records the gateway in
 `~/.workingman/gateways/<name>.json` (the record the daemon uses), and attaches
