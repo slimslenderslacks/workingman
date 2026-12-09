@@ -68,8 +68,39 @@ account your user), and starts the gateway with `brew services`; see
 You also need:
 
 - **Go 1.22+** and [**Task**](https://taskfile.dev) (`task`) to build.
+- **Commit signing**: agents sign their commits with an SSH key, so the host
+  must provide an `ssh-agent` that already holds that key, in openssh format,
+  with no prompts: 1Password's own agent asks a human to approve every
+  signing operation, and unattended agents would hang. Workingman never reads
+  a key from disk; it only needs a running agent's socket.
+
+  The easiest way is `./start-okta.sh` or `./start-personal.sh`. Each starts a
+  private ssh-agent, loads the signing key into it from 1Password (via
+  `op-read` and the service account that `standalone-codemode-setup` set up),
+  exports `SSH_AUTH_SOCK`, and runs `start.sh`. They differ only in which
+  vault holds the key (`workingman` or `workingman-personal`); see the
+  comments in each script for the keychain and token details.
+
+  To do it by hand, start an agent, load the key, and run `start.sh` with the
+  socket exported:
+
+  ```sh
+  eval "$(ssh-agent -s)"                # sets SSH_AUTH_SOCK
+  ssh-add /path/to/signing-key          # openssh-format private key
+  ssh-add -l                            # confirm the key is loaded
+  ./start.sh
+  ```
+
+  `start.sh` takes the agent from `SSH_AUTH_SOCK` and refuses to start if it
+  is unset or holds no key. It then restarts the `sbx` daemon so that it is
+  bound to that agent; sbx exposes the agent inside each sandbox at
+  `/run/ssh-agent.sock`, and the sandboxes that commit (the commit agent
+  and the like) use it to sign. The private key never enters a sandbox. An
+  agent started by the `start-*.sh` scripts is stopped when `start.sh` exits;
+  one you started yourself is left running.
+  See [docs/how-to/ssh-signing.md](docs/how-to/ssh-signing.md).
 - **Docker Sandboxes (`sbx`)**: its daemon running (`sbx daemon start -d`;
-  `start.sh` restarts it bound to the private ssh-agent). Agents run in
+  `start.sh` restarts it bound to your signing ssh-agent, see Commit signing above). Agents run in
   sandboxes created from the prebuilt images published to your docker registry.
   Default sandbox images are pulled from Docker Hub on first use, so there is nothing to install on
   the host for the agent itself 
@@ -90,20 +121,6 @@ You also need:
 
   Keep it global: sbx deletes a sandbox-scoped secret with its sandbox. See
   [docs/how-to/llm-gateway.md](docs/how-to/llm-gateway.md).
-- **Commit signing**: `ssh-agent`, plus a **1Password service account** that
-  can read the SSH signing key (`op-read` loads it into a private agent).
-  op-read uses the same keychain item as standalone-codemode, so the token
-  `standalone-codemode-setup --vault workingman` stored already works:
-  the key is in `workingman`. To seed the item by hand instead, copy the
-  token to the clipboard and run:
-
-  ```sh
-  printf 'add-generic-password -U -a jim.clark -s workingman:service_account -w %s\n' "$(pbpaste)" | security -i
-  ```
-
-  (Not `security add-generic-password ... -w` with no value: its prompt
-  keeps only 128 characters, and a service account token is far longer.)
-  See [docs/how-to/ssh-signing.md](docs/how-to/ssh-signing.md).
 - A terminal orch can open tabs in: [Ghostty](https://ghostty.org), WezTerm,
   kitty or [Rex](https://www.superlogical.com/rex/docs/what-is-rex). Otherwise
   set `terminal:` in `~/.config/workingman/settings.yaml`
