@@ -74,7 +74,8 @@ func TestACPLaunchForwardsExtraCACertsOnlyWhenSet(t *testing.T) {
 				if _, err := r.Start(context.Background(), plan); err != nil {
 					t.Fatalf("Start (ca=%q): %v", ca, err)
 				}
-				return acp.last.Command
+				// The lifecycle id and start differ per launch.
+				return withoutFlag(withoutFlag(acp.last.Command, "--lifecycle-id"), "--lifecycle-start")
 			}
 
 			off := launch("")

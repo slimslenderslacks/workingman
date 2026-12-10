@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/slimslenderslacks/work/internal/gitsign"
+	"github.com/slimslenderslacks/work/internal/lifecycle"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/sbx"
@@ -119,18 +121,23 @@ func (d *Daemon) openDirTabNamed(ctx context.Context, kind, orchDir, dir, suffix
 // It returns the session name the TUI can focus the tab by. Backs the TUI's
 // `:session` command. If the work stream's session tab is already open it is
 // focused instead, and a *terminal.AlreadyOpenError is returned with the name.
-func (d *Daemon) OpenInteractiveSession(ctx context.Context, projectPath string) (string, error) {
+func (d *Daemon) OpenInteractiveSession(ctx context.Context, projectPath string) (_ string, err error) {
 	p, err := d.loadInteractiveProject(projectPath)
 	if err != nil {
 		return "", err
 	}
 	orchDir := filepath.Dir(projectPath)
 	workStream := filepath.Base(orchDir)
+	tr := d.newLifecycleTrace("session", sanitizeSandboxName("session-"+workStream), nil)
+	ctx = lifecycle.With(ctx, tr)
+	defer func() { tr.End(err) }() // a no-op once LaunchInteractive has ended it
 
 	// Provision (idempotent) or resolve the workspace worktree — the same call
 	// the task/commit agents make, so an already-provisioned work stream is a
 	// cheap no-op and a fresh one gets set up on first use.
+	span := tr.Begin("workspace_provision")
 	workspaceDir, err := d.runner.Workspaces.Create(ctx, p.Branch, workspaceReposFor(p))
+	span.End(err)
 	if err != nil {
 		return "", fmt.Errorf("provision workspace for %q: %w", p.Branch, err)
 	}
@@ -151,7 +158,7 @@ func (d *Daemon) OpenInteractiveSession(ctx context.Context, projectPath string)
 // so the session cannot leave it dirty. The tab first prints
 // taskSessionBanner. It fails, without opening a tab, when the task has no
 // worktree or the directory is gone.
-func (d *Daemon) OpenTaskSession(ctx context.Context, projectPath, taskPath string) (string, error) {
+func (d *Daemon) OpenTaskSession(ctx context.Context, projectPath, taskPath string) (_ string, err error) {
 	p, err := d.loadInteractiveProject(projectPath)
 	if err != nil {
 		return "", err
@@ -160,6 +167,9 @@ func (d *Daemon) OpenTaskSession(ctx context.Context, projectPath, taskPath stri
 	if err != nil {
 		return "", fmt.Errorf("load task: %w", err)
 	}
+	tr := d.newLifecycleTrace("task-session", sanitizeSandboxName("session-"+filepath.Base(filepath.Dir(projectPath))+"-"+t.Name), nil)
+	ctx = lifecycle.With(ctx, tr)
+	defer func() { tr.End(err) }() // a no-op once LaunchInteractive has ended it
 	if t.Worktree == "" {
 		return "", fmt.Errorf("task %q has no worktree", t.Name)
 	}
@@ -215,7 +225,11 @@ func (d *Daemon) launchSession(ctx context.Context, workStream, suffix string, w
 	// agent. Both read from the host git config; Key() is empty unless the
 	// host is fully set up for SSH signing, and the runner preflights the
 	// forwarded agent before actually forcing commit.gpgsign on.
+	tr := lifecycle.From(ctx)
+	span := tr.Begin("git_identity")
 	gitName, gitEmail := gitsign.Identity()
+	signingKey := gitsign.Resolve().Key()
+	span.End(nil)
 	spec := runner.InteractiveSpec{
 		SandboxName: sanitizeSandboxName(name),
 		Workspaces:  workspaces,
@@ -227,7 +241,7 @@ func (d *Daemon) launchSession(ctx context.Context, workStream, suffix string, w
 		Title:           title,
 		GitName:         gitName,
 		GitEmail:        gitEmail,
-		SigningKey:      gitsign.Resolve().Key(),
+		SigningKey:      signingKey,
 		Banner:          banner,
 	}
 
@@ -376,17 +390,32 @@ type ConciergeSandboxRequest struct {
 // name the TUI can focus the tab by. If the tab is already open it is focused
 // and a *terminal.AlreadyOpenError is returned with the name. A request that
 // fails validation opens nothing.
-func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxRequest) (string, error) {
+//
+// The launch is timed on ctx's lifecycle trace (the concierge executor's,
+// begun when it picked the request up), or on one of its own.
+func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxRequest) (_ string, err error) {
 	if d.runner == nil {
 		return "", fmt.Errorf("concierge sandboxes need a runner (none configured)")
 	}
-	req, err := d.validateConciergeRequest(req)
+	tr := lifecycle.From(ctx)
+	if tr == nil {
+		tr = d.newLifecycleTrace("concierge", "", nil)
+		ctx = lifecycle.With(ctx, tr)
+	}
+	defer func() { tr.End(err) }() // a no-op once LaunchInteractive has ended it
+	span := tr.Begin("request_validate")
+	req, err = d.validateConciergeRequest(req)
+	span.End(err)
 	if err != nil {
 		d.audit.Log("concierge_rejected", "name", req.Name, "error", err.Error())
 		return "", err
 	}
 	name := conciergeSandboxPrefix + req.Name
+	tr.SetSandbox(sanitizeSandboxName(name))
+	span = tr.Begin("git_identity")
 	gitName, gitEmail := gitsign.Identity()
+	signingKey := gitsign.Resolve().Key()
+	span.End(nil)
 	spec := runner.InteractiveSpec{
 		SandboxName:     sanitizeSandboxName(name),
 		Workspaces:      req.Workspaces,
@@ -396,7 +425,7 @@ func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxR
 		Title:           name,
 		GitName:         gitName,
 		GitEmail:        gitEmail,
-		SigningKey:      gitsign.Resolve().Key(),
+		SigningKey:      signingKey,
 		Banner:          conciergeBanner(req),
 		ExitNotice:      conciergeExitNotice(sanitizeSandboxName(name)),
 		Harness:         req.Harness,
@@ -531,4 +560,13 @@ func conciergeBanner(req ConciergeSandboxRequest) string {
 func conciergeExitNotice(sandbox string) string {
 	return "Sandbox " + sandbox + " still exists and was not removed.\n" +
 		"Remove it manually when you are done with it:  sbx rm " + sandbox
+}
+
+// newLifecycleTrace begins the `sandbox lifecycle:` trace of one sandbox
+// creation (internal/lifecycle) on the daemon's clock, or on now when set.
+func (d *Daemon) newLifecycleTrace(kind, sandbox string, now func() time.Time) *lifecycle.Trace {
+	if now == nil {
+		now = d.clock
+	}
+	return lifecycle.New(lifecycle.Options{Kind: kind, Sandbox: sandbox, Now: now, Logf: d.lifecycleLogf})
 }

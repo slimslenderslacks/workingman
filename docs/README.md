@@ -71,6 +71,7 @@ links to the tutorials, how-tos and explanations for each.
 | [messaging-design.md](explanation/messaging-design.md) | Design of agent messaging: message model, post-office MCP, delivery and fan-out, Slack, the TUI inbox, Step-Up. |
 | [mcp-gateway.md](explanation/mcp-gateway.md) | How each sandbox reaches MCP servers through its own sub-gateway, and the daemon's own gateway. |
 | [concierge.md](explanation/concierge.md) | Design of the sandbox-concierge helper agent. |
+| [sandbox-lifecycle-log.md](explanation/sandbox-lifecycle-log.md) | The `sandbox lifecycle:` daemon.log lines that time each sandbox creation, and how to tabulate them. |
 | [terminal-tabs.md](explanation/terminal-tabs.md) | Why and how sessions that need a TTY open in a new terminal tab (Ghostty, Rex). |
 | [sandbox-custom-ca.md](explanation/sandbox-custom-ca.md) | Design and measurements behind the optional per-laptop custom CA. |
 | [sandbox-provider-design.md](explanation/sandbox-provider-design.md) | Proposal (not implemented) for a sandbox provider interface over sbx. |

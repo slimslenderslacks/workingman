@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/slimslenderslacks/work/internal/lifecycle"
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
 	"github.com/slimslenderslacks/work/internal/sbx"
 )
@@ -126,11 +127,14 @@ func sessionEnv(mcpURL string, useGateway bool) []string {
 // ensureSessionSandbox makes the `:session` sandbox exist with exactly
 // workspaces mounted and returns the env (`-e` flags) to attach with.
 func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspaces []string, gw mcpgateway.Manager, h Harness, noRecreate bool, step func(string)) ([]string, error) {
-	run, bin := r.sbxRunner(), r.sbxBin()
+	tr := lifecycle.From(ctx)
+	run, bin := r.tracedSbxRun(ctx), r.sbxBin()
 	if step == nil {
 		step = func(string) {}
 	}
+	span := tr.Begin("extra_ca_load")
 	ca, err := loadSpecExtraCA(r.ExtraCACerts)
+	span.End(err)
 	if err != nil {
 		return nil, err
 	}
@@ -139,12 +143,16 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 	if gw.Enabled() {
 		step("Waiting for the MCP gateway…")
 	}
-	if err := gw.WaitReady(ctx, name, r.MCPGatewayReadyTimeout); err != nil {
+	if err := tr.Phase("gateway_wait", func() error {
+		return gw.WaitReady(ctx, name, r.MCPGatewayReadyTimeout)
+	}); err != nil {
 		return nil, fmt.Errorf("MCP gateway (okta-gateway) unavailable: %w", err)
 	}
 	// Unlike acp-wrapper this goes on without the gateway when sbx can't say
 	// (audited), so a flaky `sbx secret ls` doesn't block opening a sandbox.
-	global, scoped, err := r.sbxClient().GatewayScopes(ctx, name)
+	span = tr.Begin("llm_secret_check")
+	global, scoped, err := r.tracedSbxClient(ctx).GatewayScopes(ctx, name)
+	span.End(err)
 	if err != nil {
 		r.audit("session_llm_gateway_unknown", "sandbox", name, "err", err.Error())
 	}
@@ -154,7 +162,9 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 		return nil, fmt.Errorf("mcp gateway policy: %w", err)
 	}
 
-	list, err := r.sbxClient().List(ctx)
+	span = tr.Begin("sandbox_list")
+	list, err := r.tracedSbxClient(ctx).List(ctx)
+	span.End(err)
 	if err != nil {
 		return nil, err
 	}
@@ -170,10 +180,14 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 			return nil, &SandboxConflictError{Name: name, Existing: existing, Wanted: workspaces}
 		}
 		step("Removing sandbox " + name + ": its mounts changed…")
+		span := tr.Begin("sandbox_remove")
 		if out, err := run(ctx, bin, "rm", "--force", name); err != nil {
-			return nil, fmt.Errorf("sbx rm %s: %w: %s", name, err, strings.TrimSpace(string(out)))
+			err = fmt.Errorf("sbx rm %s: %w: %s", name, err, strings.TrimSpace(string(out)))
+			span.End(err)
+			return nil, err
 		}
 		gw.Release(ctx, name)
+		span.End(nil)
 		found = false
 		// sbx deletes a sandbox-scoped secret with the sandbox, so one that
 		// was the only reason for the gateway no longer applies.
@@ -187,8 +201,12 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 		// Mint before the sandbox exists so MCP_URL is baked into it; record
 		// once the sandbox and its policies are in place, DELETE on failure.
 		step("Creating sandbox " + name + " (the first launch can pull an image)…")
+		span := tr.Begin("gateway_prepare")
 		rec := gw.Prepare(ctx, name)
+		span.End(nil)
+		span = tr.Begin("sandbox_create")
 		fail := func(err error) ([]string, error) {
+			span.End(err)
 			gw.Discard(ctx, rec)
 			return nil, err
 		}
@@ -204,27 +222,40 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 		if out, err := run(ctx, bin, args...); err != nil {
 			return fail(fmt.Errorf("sbx create %s: %w: %s", name, err, strings.TrimSpace(string(out))))
 		}
+		span.End(nil)
+		span = tr.Begin("policy_apply")
 		for _, rule := range gwRules {
 			if out, err := run(ctx, bin, rule.CLIArgs(name)...); err != nil {
 				return fail(fmt.Errorf("sbx policy %s %s %s %s: %w: %s",
 					rule.Action, rule.Kind, name, rule.Resource, err, strings.TrimSpace(string(out))))
 			}
 		}
+		span.End(nil)
+		span = tr.Begin("extra_ca_install")
 		if _, err := sbx.EnsureExtraCA(ctx, run, bin, name, ca); err != nil {
 			return fail(err)
 		}
-		if err := gw.Save(rec); err != nil {
+		span.End(nil)
+		span = tr.Begin("gateway_save")
+		err := gw.Save(rec)
+		span.End(err)
+		if err != nil {
 			gw.Discard(ctx, rec)
 		}
 	} else {
 		step("Reusing sandbox " + name + "…")
 		// Best effort, as acp-wrapper does: a sandbox created before the gateway
 		// was configured can still reach it.
+		span := tr.Begin("policy_reapply")
 		for _, rule := range gwRules {
 			_, _ = run(ctx, bin, rule.CLIArgs(name)...)
 		}
+		span.End(nil)
 		// A reused sandbox may predate the extra CA setting.
-		if _, err := sbx.EnsureExtraCA(ctx, run, bin, name, ca); err != nil {
+		span = tr.Begin("extra_ca_install")
+		_, err := sbx.EnsureExtraCA(ctx, run, bin, name, ca)
+		span.End(err)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -234,12 +265,17 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 	// shell opened in it sees the gateway the shim registers.
 	mcpURL := ""
 	if gw.Enabled() {
+		span := tr.Begin("gateway_ensure")
 		rec, err := gw.Ensure(ctx, name)
+		span.End(err)
 		if err != nil {
 			r.audit("mcp_gateway_failed", "sandbox", name, "error", err.Error())
 		} else {
 			mcpURL = rec.SandboxURL
-			if out, err := run(ctx, bin, mcpgateway.PersistEnvArgs(name, mcpURL)...); err != nil {
+			span := tr.Begin("gateway_persist_env")
+			out, err := run(ctx, bin, mcpgateway.PersistEnvArgs(name, mcpURL)...)
+			span.End(err)
+			if err != nil {
 				r.audit("mcp_gateway_persist_failed", "sandbox", name, "error", strings.TrimSpace(err.Error()+": "+string(out)))
 			}
 		}
@@ -267,7 +303,7 @@ func (r *Runner) sessionAgentArgs(ctx context.Context, name, id, model string) [
 
 func (r *Runner) sessionIDArgs(ctx context.Context, name, id string) []string {
 	probe := fmt.Sprintf(`ls ~/.claude/projects/*/%s.jsonl >/dev/null 2>&1`, id)
-	if _, err := r.sbxRunner()(ctx, r.sbxBin(), "exec", name, "--", "sh", "-c", probe); err == nil {
+	if _, err := r.tracedSbxRun(ctx)(ctx, r.sbxBin(), "exec", name, "--", "sh", "-c", probe); err == nil {
 		return []string{"--resume", id}
 	}
 	return []string{"--session-id", id}

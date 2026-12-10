@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/gitsign"
+	"github.com/slimslenderslacks/work/internal/lifecycle"
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
 	"github.com/slimslenderslacks/work/internal/policy"
 	"github.com/slimslenderslacks/work/internal/project"
@@ -290,6 +291,21 @@ type Config struct {
 	// extraCA is ExtraCACerts as loaded and validated by Run; zero when
 	// ExtraCACerts is empty.
 	extraCA sbx.ExtraCA
+
+	// LifecycleID and LifecycleStart continue the daemon's lifecycle trace of
+	// this sandbox's creation (internal/lifecycle): the correlation id and
+	// when the daemon picked the request up. LifecycleLog is the file (the
+	// daemon's daemon.log) the `sandbox lifecycle:` lines are appended to.
+	// Without an id Run starts a trace of its own; without a log the lines
+	// go to stderr.
+	LifecycleID    string
+	LifecycleStart time.Time
+	LifecycleLog   string
+
+	// lifecycleNow and lifecycleLogf replace the trace's clock and line
+	// writer; test seams.
+	lifecycleNow  func() time.Time
+	lifecycleLogf func(format string, args ...any)
 
 	// sbxOutput, set by Run to sbx.ExecOutput, runs the JSON-parsed sbx calls
 	// with stdout and stderr kept apart. When nil (tests driving ensureSandbox
@@ -681,19 +697,26 @@ func createSandbox(ctx context.Context, run commandFunc, c Config, name string) 
 	// Mint the gateway before the sandbox exists; it is recorded only once
 	// the sandbox and its policies are in place (ensureMCPGateway then reuses
 	// it), and DELETEd again if creating the sandbox fails.
+	tr := lifecycle.From(ctx)
+	span := tr.Begin("gateway_prepare")
 	gw := c.MCPGateway.Prepare(ctx, name)
+	span.End(nil)
 	args = append(args, mcpgateway.CreateEnvArgs(gw)...)
 	args = append(args, c.Workspaces...)
 	fail := func(err error) (string, error) {
+		span.End(err)
 		c.MCPGateway.Discard(ctx, gw)
 		return "", err
 	}
+	span = tr.Begin("sandbox_create")
 	createStart := time.Now()
 	out, err := run(ctx, c.SbxPath, args...)
 	fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: sbx create %s took %s\n", c.SessionID, name, time.Since(createStart))
 	if err != nil {
 		return fail(fmt.Errorf("acpwrapper: sbx create %s: %w: %s", name, err, strings.TrimSpace(string(out))))
 	}
+	span.End(nil)
+	span = tr.Begin("policy_apply")
 	for _, r := range append(slices.Clone(c.Policies), gwRules...) {
 		if err := r.Validate(); err != nil {
 			return fail(fmt.Errorf("acpwrapper: sbx policy %s: %w", name, err))
@@ -703,10 +726,16 @@ func createSandbox(ctx context.Context, run commandFunc, c Config, name string) 
 				r.Action, r.Kind, name, r.Resource, err, strings.TrimSpace(string(out))))
 		}
 	}
+	span.End(nil)
+	span = tr.Begin("extra_ca_install")
 	if err := ensureExtraCA(ctx, run, c, name); err != nil {
 		return fail(err)
 	}
-	if err := c.MCPGateway.Save(gw); err != nil {
+	span.End(nil)
+	span = tr.Begin("gateway_save")
+	err = c.MCPGateway.Save(gw)
+	span.End(err)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING %v\n", c.SessionID, err)
 		c.MCPGateway.Discard(ctx, gw)
 	}
@@ -751,7 +780,10 @@ func createSandbox(ctx context.Context, run commandFunc, c Config, name string) 
 // starting->running gap logged in Run. TemplateImage moves that cost to image
 // build time.
 func ensureSandbox(ctx context.Context, run commandFunc, c Config) (string, error) {
+	tr := lifecycle.From(ctx)
+	span := tr.Begin("sandbox_list")
 	sandboxes, err := listSandboxes(ctx, run, c)
+	span.End(err)
 	if err != nil {
 		return "", fmt.Errorf("acpwrapper: %w", err)
 	}
@@ -761,10 +793,12 @@ func ensureSandbox(ctx context.Context, run commandFunc, c Config) (string, erro
 			drift = c.harnessDrift(c.SandboxName)
 		}
 		if sameWorkspaceSet(existing, c.Workspaces) && drift == "" {
-			reapplyPolicies(ctx, run, c)
+			_ = tr.Phase("policy_reapply", func() error { reapplyPolicies(ctx, run, c); return nil })
 			// A reused sandbox may predate the extra CA setting (or have
 			// lost the install): ensure it on every launch.
-			if err := ensureExtraCA(ctx, run, c, c.SandboxName); err != nil {
+			if err := tr.Phase("extra_ca_install", func() error {
+				return ensureExtraCA(ctx, run, c, c.SandboxName)
+			}); err != nil {
 				return "", err
 			}
 			return c.SandboxName, nil
@@ -773,11 +807,15 @@ func ensureSandbox(ctx context.Context, run commandFunc, c Config) (string, erro
 			fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: recreating sandbox %q: %s\n", c.SessionID, c.SandboxName, drift)
 			warnScopedLLMSecret(ctx, run, c)
 		}
+		span := tr.Begin("sandbox_remove")
 		if out, err := run(ctx, c.SbxPath, "rm", "--force", c.SandboxName); err != nil {
-			return "", fmt.Errorf("acpwrapper: sbx rm %s: %w: %s", c.SandboxName, err, strings.TrimSpace(string(out)))
+			err = fmt.Errorf("acpwrapper: sbx rm %s: %w: %s", c.SandboxName, err, strings.TrimSpace(string(out)))
+			span.End(err)
+			return "", err
 		}
 		c.MCPGateway.Release(ctx, c.SandboxName)
 		c.removeHarness(c.SandboxName)
+		span.End(nil)
 	}
 
 	return createSandbox(ctx, run, c, c.SandboxName)
@@ -1060,7 +1098,7 @@ func withSigningPreflightResult(c Config, checked, ok bool) Config {
 // session's agent.sock, and bridges each TUI connection to the ACP client's
 // stdio. It returns when ctx is cancelled or the ACP client exits, removing the
 // socket on the way out.
-func Run(ctx context.Context, c Config) error {
+func Run(ctx context.Context, c Config) (err error) {
 	if err := c.normalize(); err != nil {
 		return err
 	}
@@ -1075,13 +1113,22 @@ func Run(ctx context.Context, c Config) error {
 	// helpers use, so it writes session.json next to agent.sock.
 	store := session.Store{Root: c.SessionsRoot}
 	createdAt := time.Now()
+
+	// Time each step of bringing the sandbox up (internal/lifecycle),
+	// continuing the daemon's trace when it handed one over. The trace ends
+	// once the agent is ready, or with the error that stopped it.
+	tr, closeTrace := c.lifecycleTrace()
+	defer closeTrace()
+	defer func() { tr.End(err) }()
+	ctx = lifecycle.With(ctx, tr)
+	run := commandFunc(tr.Run(execCommand))
 	if err := store.Write(c.sessionRecord(session.StatusStarting, createdAt, createdAt)); err != nil {
 		return err
 	}
 
 	// Re-validate the extra CA bundle on every launch: orch checked it at
 	// startup, but the file may have been refreshed or removed since.
-	if err := c.loadExtraCA(os.Stderr); err != nil {
+	if err := tr.Phase("extra_ca_load", func() error { return c.loadExtraCA(os.Stderr) }); err != nil {
 		failRecord(store, c, createdAt, err)
 		return err
 	}
@@ -1096,15 +1143,19 @@ func Run(ctx context.Context, c Config) error {
 		failRecord(store, c, createdAt, err)
 		return err
 	}
-	if err := c.MCPGateway.WaitReady(ctx, c.SandboxName, c.MCPGatewayReadyTimeout); err != nil {
+	if err := tr.Phase("gateway_wait", func() error {
+		return c.MCPGateway.WaitReady(ctx, c.SandboxName, c.MCPGatewayReadyTimeout)
+	}); err != nil {
 		err = fmt.Errorf("acpwrapper: MCP gateway (okta-gateway) unavailable, not starting the agent without it: %w", err)
 		failRecord(store, c, createdAt, err)
 		return err
 	}
 
-	c.sbxOutput = sbx.ExecOutput
+	c.sbxOutput = tr.Output(sbx.ExecOutput)
 	ensureStart := time.Now()
-	sandboxName, err := ensureSandbox(ctx, execCommand, c)
+	span := tr.Begin("sandbox_ensure")
+	sandboxName, err := ensureSandbox(ctx, run, c)
+	span.End(err)
 	fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: ensureSandbox took %s\n", c.SessionID, time.Since(ensureStart))
 	if err != nil {
 		failRecord(store, c, createdAt, err)
@@ -1120,10 +1171,12 @@ func Run(ctx context.Context, c Config) error {
 
 	// Per-sandbox MCP gateway → MCP_URL (see ensureMCPGateway), then release
 	// the gateways of sandboxes that have since disappeared.
-	c.mcpURL = ensureMCPGateway(ctx, execCommand, c)
-	sweepMCPGateways(ctx, execCommand, c)
+	span = tr.Begin("gateway_ensure")
+	c.mcpURL = ensureMCPGateway(ctx, run, c)
+	span.End(nil)
+	_ = tr.Phase("gateway_sweep", func() error { sweepMCPGateways(ctx, run, c); return nil })
 	if c.RequireOktaGateway {
-		if err := requireOktaGateway(ctx, execCommand, c); err != nil {
+		if err := tr.Phase("okta_preflight", func() error { return requireOktaGateway(ctx, run, c) }); err != nil {
 			failRecord(store, c, createdAt, err)
 			return err
 		}
@@ -1133,7 +1186,9 @@ func Run(ctx context.Context, c Config) error {
 	// it there; otherwise leave ANTHROPIC_BASE_URL unset (the default API).
 	// Not knowing is a failure, not "no secret": falling back to the default
 	// API on a TLS-inspecting network only fails later, less clearly.
+	span = tr.Begin("llm_secret_check")
 	useGateway, err := gatewaySecretConfigured(ctx, c.sbxOutput, c)
+	span.End(err)
 	if err != nil {
 		err = fmt.Errorf("acpwrapper: cannot tell whether sbx holds the %s secret, not starting the agent without knowing whether to set ANTHROPIC_BASE_URL: %w", gatewayHost, err)
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: ERROR %v\n", c.SessionID, err)
@@ -1142,12 +1197,12 @@ func Run(ctx context.Context, c Config) error {
 	}
 	c.useGateway = useGateway
 	fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: LLM gateway %s: %v\n", c.SessionID, gatewayHost, useGateway)
-	if err := llmTLSPreflight(ctx, execCommand, c); err != nil {
+	if err := tr.Phase("llm_tls_preflight", func() error { return llmTLSPreflight(ctx, run, c) }); err != nil {
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: ERROR %v\n", c.SessionID, err)
 		failRecord(store, c, createdAt, err)
 		return err
 	}
-	if err := gitTLSPreflight(ctx, execCommand, c); err != nil {
+	if err := tr.Phase("git_tls_preflight", func() error { return gitTLSPreflight(ctx, run, c) }); err != nil {
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: ERROR %v\n", c.SessionID, err)
 		failRecord(store, c, createdAt, err)
 		return err
@@ -1173,7 +1228,12 @@ func Run(ctx context.Context, c Config) error {
 	// is still loud: logged prominently here, and recorded durably in
 	// session.json via sessionRecord's SigningBroken so it's visible to a
 	// reconnecting TUI/daemon, not only to whoever happens to be tailing stderr.
-	checked, ok := signingPreflight(ctx, execCommand, c)
+	span = tr.Begin("signing_preflight")
+	checked, ok := signingPreflight(ctx, run, c)
+	if checked && !ok {
+		span.End(errors.New("forwarded SSH agent holds no key; signing off"))
+	}
+	span.End(nil)
 	if checked && !ok {
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING signing preflight FAILED — the SSH "+
 			"agent forwarded into sandbox %q has no key. Commit signing is DISABLED for this session "+
@@ -1190,7 +1250,7 @@ func Run(ctx context.Context, c Config) error {
 	// check (it only runs when signing is configured, and only proves a key
 	// exists). Fail loudly and early with an actionable message rather than
 	// letting the agent do its work and block at push time.
-	if err := pushPreflightError(ctx, execCommand, c); err != nil {
+	if err := tr.Phase("push_preflight", func() error { return pushPreflightError(ctx, run, c) }); err != nil {
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: ERROR %v\n", c.SessionID, err)
 		c.pushPreflightFailed = true
 		failRecord(store, c, createdAt, err)
@@ -1219,16 +1279,27 @@ func Run(ctx context.Context, c Config) error {
 	if err != nil {
 		return fmt.Errorf("acpwrapper: acp client stdout pipe: %w", err)
 	}
-	if err := proc.Start(); err != nil {
+	span = tr.Begin("acp_client_start")
+	started := time.Now()
+	if c.lifecycleNow != nil {
+		started = c.lifecycleNow()
+	}
+	err = proc.Start()
+	tr.Command(c.SbxPath, c.execArgs(), started, err)
+	span.End(err)
+	if err != nil {
 		return fmt.Errorf("acpwrapper: start acp client (%s %s): %w", c.SbxPath, strings.Join(c.execArgs(), " "), err)
 	}
 
 	// Bind agent.sock. Remove a stale socket from a prior run first — bind
 	// fails if the path already exists.
+	span = tr.Begin("socket_listen")
 	if err := os.Remove(c.SocketPath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		span.End(err)
 		return fmt.Errorf("acpwrapper: remove stale socket %s: %w", c.SocketPath(), err)
 	}
 	ln, err := net.Listen("unix", c.SocketPath())
+	span.End(err)
 	if err != nil {
 		return fmt.Errorf("acpwrapper: listen on %s: %w", c.SocketPath(), err)
 	}
@@ -1256,6 +1327,8 @@ func Run(ctx context.Context, c Config) error {
 		fmt.Fprintln(os.Stderr, "acp-wrapper:", err)
 	}
 	fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: starting -> running took %s\n", c.SessionID, time.Since(createdAt))
+	tr.Mark("agent_ready")
+	tr.End(nil)
 
 	// When the ACP client exits, the session's transport is gone: cancel the
 	// context and close the listener so the accept loop unwinds.

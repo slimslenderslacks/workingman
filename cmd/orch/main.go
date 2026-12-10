@@ -431,6 +431,9 @@ func runDaemon(args []string) {
 	defer logFile.Close()
 	restoreLog := redirectStdlibLog(logFile)
 	defer restoreLog()
+	// acp-wrappers append their `sandbox lifecycle:` lines here too, so a
+	// task sandbox's bring-up reads as one trace (internal/lifecycle).
+	r.LifecycleLog = logPath
 
 	daemonErrCh := make(chan error, 1)
 	go func() {

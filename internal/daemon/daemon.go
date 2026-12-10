@@ -170,6 +170,10 @@ type Daemon struct {
 	clock           func() time.Time
 	sleepCheckEvery time.Duration
 
+	// lifecycleLogf writes the `sandbox lifecycle:` lines (nil: log.Printf,
+	// daemon.log); see newLifecycleTrace. A test seam.
+	lifecycleLogf func(format string, args ...any)
+
 	// power gates dispatching on AC power (nil = no gate); see power_gate.go.
 	power           power.Source
 	powerCheckEvery time.Duration
