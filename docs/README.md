@@ -15,8 +15,10 @@ Two more directories hold **design history**, kept for context but not
 maintained as current docs: [proposals/](#proposals) and [research/](#research).
 
 The project overview, features and quick start (prerequisites, installation,
-basic usage) are in the top-level [README.md](../README.md). The per-agent guide, written for agents working on
-this repo, is [agents.md](../agents.md) at the repo root.
+basic usage) are in the top-level [README.md](../README.md). The per-agent
+reference, written for agents working on this repo, is
+[agents.md](../agents.md) at the repo root: one section per agent kind, with
+links to the tutorials, how-tos and explanations for each.
 
 ## Tutorials
 

@@ -14,40 +14,70 @@
 > it by rebasing onto the shared tip and fast-forwarding, as the task and
 > commit agent sections below describe.
 
-The orchestrator launches ten kinds of `claude` sessions. Seven run over a
+This is the per-agent reference for people and agents working on this repo:
+one numbered section per `agent.Kind`, each with the same fields (kind,
+template, trigger, workspace/session, reads/writes, prompt structure,
+lifecycle). It describes the code as implemented today. Step-by-step guides,
+design rationale and config reference live under [docs/](docs/README.md),
+sorted by [Diataxis](https://diataxis.fr) kind; the table below points to the
+ones for each agent, and the sections link to them rather than repeat them.
+
+The orchestrator launches eleven kinds of `claude` sessions. Seven run over a
 project's lifecycle: **project → planning → task → commit**, with **wolf**,
 **archive**, and **review** stepping in for blocks, cleanup, and PR watching
-respectively. The other three belong to no project. The **workingman agent** is
-a daemon-owned, always-on observer that answers questions about the orch state
-(§8). The **Step-Up agent** is a daemon-owned, always-on receiver of other
-agents' requests for more sandbox capability (§9). The **sleepy-head** agent
-reports cron ticks missed while the machine slept (`internal/daemon/sleepy_head.go`).
-`docs/explanation/design.md` has the original spec; this document describes the agents as
-implemented today, which has moved past that spec in places (most notably: an
-ACP/sandbox launch path superseding the terminal-tab+`sbx exec` path for non-interactive
-agents, and a review agent design.md never mentions).
+respectively. The other four belong to no project: two the daemon keeps running
+all the time (**workingman**, **Step-Up**) and two that come and go
+(**sleepy-head**, started when cron ticks were missed, and the **concierge**,
+summoned by a human).
+
+| § | Kind (`String()`) | Interactive | Lifetime | Tutorial / how-to | Explanation / reference |
+|---|---|---|---|---|---|
+| [1](#1-project-agent) | `project` | no | one turn | [first-project](docs/tutorials/first-project.md) | [project-yaml](docs/reference/project-yaml.md), [state-machine](docs/explanation/state-machine.md) |
+| [2](#2-planning-agent) | `planning` | no | one turn | [first-project](docs/tutorials/first-project.md), [recurring-projects](docs/how-to/recurring-projects.md) | [state-machine](docs/explanation/state-machine.md) |
+| [3](#3-task-agent) | `task` | no | one turn | [first-project](docs/tutorials/first-project.md) | [parallel-task-worktrees](docs/explanation/parallel-task-worktrees.md) |
+| [4](#4-commit-agent) | `commit` | no | one turn | — | [parallel-task-worktrees](docs/explanation/parallel-task-worktrees.md) |
+| [5](#5-wolf-agent) | `wolf` | yes | persistent, ends when unblocked | [messaging](docs/how-to/messaging.md) | [wolf-notify](docs/reference/wolf-notify.md) |
+| [6](#6-archive-agent) | `archive` | no | one turn | [cleanup-and-archive](docs/how-to/cleanup-and-archive.md) | [state-machine](docs/explanation/state-machine.md) |
+| [7](#7-review-agent) | `review` | no | one turn per poll | — | [project-yaml](docs/reference/project-yaml.md) |
+| [8](#8-workingman-agent) | `workingman` | no | always on, supervised | [channels](docs/how-to/channels.md), [sandbox-image](docs/how-to/sandbox-image.md) | [observability](docs/reference/observability.md), [mcp-gateway](docs/explanation/mcp-gateway.md) |
+| [9](#9-step-up-agent) | `step-up` | no | always on, supervised | [messaging](docs/how-to/messaging.md#step-up), [smoke test](docs/tutorials/messaging-smoke-test.md) | [messaging-design](docs/explanation/messaging-design.md) §8 |
+| [10](#10-sleepy-head-agent) | `sleepy-head` | yes | persistent, until un-summoned | [run-as-service](docs/how-to/run-as-service.md#missed-schedules-and-sleepy-head) | [state-machine](docs/explanation/state-machine.md#missed-schedules-sleepy-head-and-catch-up) |
+| [11](#11-concierge-agent) | `concierge` | yes | persistent, until un-summoned | [concierge-demo](docs/tutorials/concierge-demo.md) | [concierge](docs/explanation/concierge.md) |
+
+`docs/explanation/design.md` has the original spec; the agents have moved past
+it in places (most notably: an ACP/sandbox launch path superseding the
+terminal-tab+`sbx exec` path for non-interactive agents, and a review agent
+design.md never mentions).
 
 Every agent's role is defined by `agent.Kind` (`internal/agent/agent.go`).
-`Kind.Interactive()` splits the project-lifecycle seven into two families, but the *launch path*
-is no longer exactly that split (see the wolf):
+`Kind.Interactive()` splits the kinds into two families, but the *launch path*
+is not that split: `Runner.UsesACP(kind)` is the single place that answers
+"does this kind run under ACP?".
 
-- **Autonomous** (project, planning, task, commit, review, archive) — run under
-  `claude --print` (single turn, then exit) as an **ACP session** backed by a
-  per-session `acp-wrapper` host process (`internal/runner/runner.go:
-  Runner.startACP`), when the daemon is wired with an `AcpLauncher` (production
-  always is). The wrapper creates the sandbox (from the `--acp-image` image),
-  execs the ACP client, and serves `<SessionsRoot>/<id>/agent.sock` for the TUI
-  to stream. There is no terminal tab to switch to for these. The wrapper is
-  launched `--exit-when-empty`: it ends when the TUI watcher that drove the one
-  prompt disconnects.
-- **Interactive** (wolf) — a human is expected in the loop.
-  - The **wolf** is a *persistent* ACP session (conversational: no
-    exit-when-empty; it ends when its work is done, see §5) when an
-    `AcpLauncher` is configured, so the TUI, the daemon and messaging channels
-    can all tune in to one conversation. `orch --wolf-host` (`Runner.WolfOnHost`)
-    keeps the pre-ACP host wolf — in a new terminal tab (`internal/terminal`,
-    docs/explanation/terminal-tabs.md) — as an escape hatch. `Runner.UsesACP(kind)`
-    is the single place that answers "does this kind run under ACP?".
+- **Autonomous** — no human drives the prompt.
+  - The one-turn lifecycle agents (project, planning, task, commit, review,
+    archive) run under `claude --print` (single turn, then exit) as an **ACP
+    session** backed by a per-session `acp-wrapper` host process
+    (`internal/runner/runner.go: Runner.startACP`), when the daemon is wired
+    with an `AcpLauncher` (production always is). The wrapper creates the
+    sandbox (from the `--acp-image` image), execs the ACP client, and serves
+    `<SessionsRoot>/<id>/agent.sock` for the TUI to stream. There is no
+    terminal tab to switch to for these. The wrapper is launched
+    `--exit-when-empty`: it ends when the TUI watcher that drove the one
+    prompt disconnects.
+  - The workingman and Step-Up agents are autonomous too, but run as
+    *persistent* ACP sessions the daemon supervises and relaunches (§8, §9).
+- **Interactive** (wolf, sleepy-head, concierge) — a human is expected in the
+  loop. Each is a *persistent* ACP session (conversational: no
+  exit-when-empty) when an `AcpLauncher` is configured, so the TUI, the daemon
+  and messaging channels can all tune in to one conversation.
+  - The **wolf** ends when its work is done (§5). `orch --wolf-host`
+    (`Runner.WolfOnHost`) keeps the pre-ACP host wolf — in a new terminal tab
+    (`internal/terminal`, docs/explanation/terminal-tabs.md) — as an escape
+    hatch.
+  - **sleepy-head** and the **concierge** run until a human un-summons them
+    (§10, §11). sleepy-head falls back to a host terminal tab without an ACP
+    launcher; the concierge requires one.
 
 Every launch, regardless of family, gets the same two-file handoff written
 into its working directory by `internal/setup/setup.go` before the process
@@ -56,6 +86,15 @@ starts:
 - `.orch/context.yaml` — the structured data (paths, branch, task, blocked
   reason, etc.) from `prompts.Data`/`setup.Context`.
 - `.orch/instructions.md` — the rendered `internal/prompts/templates/<kind>.tmpl`.
+
+The seven lifecycle templates also pull in one shared snippet,
+`templates/escalation.tmpl` (`{{template "escalation" .}}`): if the agent
+cannot finish, it must tell the human operator through post-office
+(`send_notification`, or `send_request` with `wait_seconds: 0`) what it was
+trying to do, what failed and what it already tried, rather than fail
+silently. The project-independent templates do not include it; the concierge
+carries its own equivalent paragraph. See "Messaging capability" below for how
+these agents get post-office.
 
 The initial message piped to `claude` is always the same one-liner
 (`internal/runner/runner.go: initialPrompt`):
@@ -852,8 +891,9 @@ inside, the scratch dir or a writable root). The scratch dir defaults to
 `<sessions-root>/../workingman-agent` and must lie outside every `--root`
 (`New` rejects an overlap — a write there would feed the daemon's own watcher).
 Because the snapshot, audit log and sessions are mounted read-only, the
-agent has no write path to them, and gets no static MCP
-and no extra network policy: no GitHub or other secrets beyond what claude
+agent has no write path to them, and gets no static MCP other than
+`post-office` (it is a registered post-office recipient; see "Messaging
+capability" below) and no extra network policy: no GitHub or other secrets beyond what claude
 itself needs. `Plan.Policies` / `WorkingmanAgentConfig.Policies` are forwarded
 to `sbx policy` like any task's, for a filesystem rule limiting writes to the
 scratch dir where sbx supports it; none is applied by default, since the mounts
@@ -1105,6 +1145,134 @@ The decision is audit-logged as `step_up_agent_flag`.
 
 ---
 
+## 10. Sleepy-head agent
+
+**Kind:** `agent.SleepyHeadAgent` (`String()` = `"sleepy-head"`, appended to
+the iota block). **Template:** `sleepy-head.tmpl`. **Interactive:** yes.
+*(Operator guide: [docs/how-to/run-as-service.md § Missed schedules and
+sleepy-head](docs/how-to/run-as-service.md#missed-schedules-and-sleepy-head).
+How misses are detected: [docs/explanation/state-machine.md § Missed
+schedules, sleepy-head and catch-up](docs/explanation/state-machine.md#missed-schedules-sleepy-head-and-catch-up).)*
+
+**What it is.** A catch-up assistant for cron projects. When ticks were missed
+(the daemon was down or the machine slept), it tells the human which projects
+are behind and, on their say-so, catches each approved one up with exactly one
+firing of its cron callback, however many ticks were missed. Nothing is fired
+for missed ticks without it (or `orch catchup`).
+
+**Trigger.** `launchSleepyHead` (`internal/daemon/sleepy_head.go`) runs at
+startup (`daemon.go`, after the missed-schedule check) and from
+`catchUpAfterWake` when a wall-clock jump while running shows ticks were
+swallowed by sleep. It launches only when `Daemon.MissedSchedules()` is
+non-empty and none is already running (`session_skip_duplicate`). It is
+skipped on battery (`sleepy_head_skipped`); a daemon without a runner only logs
+what is behind (`sleepy_head_headless`), and after a wake fires each catch-up
+directly instead.
+
+**Launch/identity.** `Daemon.sleepyHeadPlan` builds `runner.Plan{Kind:
+SleepyHeadAgent, SessionName: "sleepy-head", BehindProjects,
+ReplanInstruction}`. The session id, sandbox and session-map key are all
+`sleepy-head` (`runner.SleepyHeadSession`, `SleepyHeadSandbox`). Under ACP it is
+`Persistent`, its cwd is a scratch dir `<sessions-root>/../sleepy-head`
+outside the watched roots, and its only writable mounts are the orch
+directories of the behind projects. Without an ACP launcher it falls back to a
+host terminal tab in the first root.
+
+**Reads/writes.** Reads only what its prompt lists (`prompts.Data.BehindProjects`:
+name, project file, cron spec, last fired, missed count, latest miss, status).
+Its one write is a catch-up marker, `catchup-request` (`control.CatchupMarker`),
+beside an approved project's `project.yaml`. The daemon's watcher consumes the
+marker (`handleCatchup`; removing it is the claim) and `catchUpProject` fires
+the callback once, only if the project is still behind (`catchup_fired`,
+otherwise `catchup_skipped`). On the host fallback the prompt tells it to run
+`orch catchup <project file>` instead, which writes the same marker
+(`catchupInstruction`).
+
+**Prompt structure (`sleepy-head.tmpl`).** Says it is interactive and, when
+sandboxed, what it can and cannot reach; lists the behind projects; then, in
+order: report which projects are behind and by how much, ask which to catch up,
+and trigger one catch-up per approved project with the embedded
+`ReplanInstruction`. Replies are kept short and plain because they may go out
+over a messaging channel.
+
+**Lifecycle.** Not supervised. It runs until it ends or a human un-summons it
+(`u` in its ACP tab, or `POST /agents/sleepy-head/unsummon`; see
+[docs/reference/state-snapshot.md](docs/reference/state-snapshot.md)), which
+removes its sandbox and session, and is launched again only by the next miss.
+`announceSleepyHead` posts the list of behind projects to the messaging
+channels; a reply to it, or `/sleepy`, binds the chat to the conversation
+(`channels.ConversationKindSleepyHead`, via `Daemon.SleepyHeadSession`).
+Audit events: `sleepy_head_dispatch`, `sleepy_head_ended`, `sleepy_head_error`.
+
+---
+
+## 11. Concierge agent
+
+**Kind:** `agent.ConciergeAgent` (`String()` = `"concierge"`, appended to the
+iota block). **Template:** `concierge.tmpl`. **Interactive:** yes. *(Design:
+[docs/explanation/concierge.md](docs/explanation/concierge.md). Walkthrough:
+[docs/tutorials/concierge-demo.md](docs/tutorials/concierge-demo.md).)*
+
+**What it is.** An on-demand helper that interviews a human about an
+interactive sandbox they want — harness, model, static MCP servers, dynamic
+MCPs on or off, working directories, a name — and has the daemon open it. The
+sandbox it asks for is not an ACP session: it is `ix-<name>`, opened in a new
+tab of the terminal orch runs in and built like `:session`'s
+(`Runner.LaunchInteractive`).
+
+**Trigger.** Summoned by a human, never by a status change: `:concierge` in
+the TUI (any pane), or `orch concierge`, which creates the marker
+`<concierge-dir>/summon` for the daemon's executor to consume. Both call
+`Daemon.SummonConcierge` (`internal/daemon/concierge.go`), which returns the
+live session if there is one (`session_skip_duplicate`; the TUI focuses its
+tab) and otherwise starts it (`concierge_started`). It requires the ACP path
+(`concierge_unavailable` otherwise).
+
+**Launch/identity.** Session id, sandbox and session-map key are
+`sandbox-concierge` (`runner.ConciergeSession`, `ConciergeSandbox`).
+`Persistent`, cwd a scratch dir `<sessions-root>/../concierge-agent`, no orch
+roots and no sessions root mounted. Its gateway is dynamic (`mcp-find` is how it
+browses the live catalog) and always includes `post-office`. `session.json`
+carries `kind: concierge`; `ListSessions` and the snapshot label the row
+`concierge`.
+
+**Reads/writes.** Through the concierge directory (`ConciergeConfig.Dir`,
+default `<sessions-root>/../concierge`, outside every `--root`):
+
+- read-write: `requests/` — one `requests/<id>.yaml` (op
+  `launch_interactive_sandbox` or `describe_sandbox`) per approved spec,
+  written under a dot-name and renamed;
+- read-only: `results/` (`pending`, then `opened` / `already_open` /
+  `rejected` / `failed`) and `info/choices.json`, the choices the daemon
+  writes at summon time;
+- read-only: each `--concierge-dir-root`, so it can look at candidate
+  directories.
+
+The executor (`internal/daemon/concierge_exec.go`, built like Step-Up's) runs
+whenever the feature is on, validates each request strictly, rate-limits
+launches (`--concierge-max-per-hour`, default 6), honours the `disabled` kill
+switch and logs to `audit.jsonl`. The checks and request/result formats are in
+[docs/explanation/concierge.md](docs/explanation/concierge.md) §6.
+
+**Prompt structure (`concierge.tmpl`).** Introduce itself and ask what the user
+wants; read `choices.json` and ask only for what has no obvious default; print
+the full spec and get an explicit yes before writing a request; poll the result
+and relay it; never invent catalog names (use `mcp-find`) and never say a
+sandbox exists until a result says `opened` or `already_open`. It reports
+trouble through post-office, to the operator or to `workingman-agent`.
+
+**Lifecycle.** Not supervised. It runs until un-summoned (`u` in its ACP tab,
+or `POST /agents/concierge/unsummon`), which removes its sandbox and session so
+the next summon starts fresh. Sandboxes it launched are left alone: ending one
+prints that `ix-<name>` still exists and must be removed with `sbx rm`.
+
+**Flag.** `orch --concierge[=auto|on|off]`. `auto` (the default) turns it on in
+ACP mode (`--acp-image` or `--acp-kit`); `on` forces it (a startup error outside
+ACP mode); `off` disables it. Logged as `concierge_flag`. Related:
+`--concierge-dir`, `--concierge-dir-root` (repeatable).
+
+---
+
 ## Messaging capability (`post-office`)
 
 Not a kind of agent but a capability any sandboxed agent can be given: the
@@ -1126,16 +1294,17 @@ such as `step-up`. Without it, those tools do not exist for the agent.
   too. Agents whose plan the daemon builds itself get it by hard-coding it, as
   review hard-codes `github`; that is how the Step-Up agent gets it (§9).
   `post-office` is **never** in `--mcp-gateway-servers`; instead
-  `MCPServersFor` appends it for the ephemeral kinds in `runner.EscalationKinds`
-  (review, archive, project, planning, task, commit, wolf), whose prompts tell
-  them to escalate through it. No-op when no gateway URL is configured.
+  `MCPServersFor` appends it for the kinds in `runner.EscalationKinds`
+  (review, archive, project, planning, task, commit, wolf, concierge), whose
+  prompts tell them to escalate through it, and for the workingman agent, which
+  receives mail through it. No-op when no gateway URL is configured.
 - **The catalog entry** (standalone-codemode `mcp-servers.json` and
   `mcp-servers-personal.json`): `url: http://127.0.0.1:7077/mcp`,
   `Authorization: Bearer ${post_office_token}` (the secret
   `mcp/post-office/post_office_token`, from `post-office setup --print`) and
   `dynamic_addable: false`.
-- **`mcp-add` cannot grant it.** Task, wolf and workingman gateways are
-  dynamic (`MCPGatewayDynamic`), so their agents can `mcp-add` catalog
+- **`mcp-add` cannot grant it.** Task, wolf, workingman and concierge gateways
+  are dynamic (`MCPGatewayDynamic`), so their agents can `mcp-add` catalog
   servers. Two independent checks stop that adding post-office:
   1. the catalog's `dynamic_addable: false` makes the gateway refuse
      `mcp-add post-office` (and hides it from `mcp-find`). This is defence in
@@ -1164,12 +1333,13 @@ such as `step-up`. Without it, those tools do not exist for the agent.
   both catalogs.
 - **Receiving (agent recipients).** `recipient` must be `operator` (the
   default) or a **registered recipient**: a static map in post-office
-  (`mcpserver.DefaultRecipients`, v1 `step-up` → sandbox `step-up`), so a typo
+  (`mcpserver.DefaultRecipients`: `step-up` → sandbox `step-up` and
+  `workingman-agent` → sandbox `workingman-agent`), so a typo
   is rejected rather than stored. A caller whose sandbox is a registered
   recipient also gets `next_message` (the oldest open message addressed to it
   that it has not received; sets `received_at`, waits up to the max wait,
   `status: empty` otherwise; each message is returned once, even across
-  restarts), `reply` (answers with `responder: {kind: agent, via: step-up}`,
+  restarts), `reply` (answers with `responder: {kind: agent, via: <recipient>}`,
   or `status: closed` with the outcome that won) and `list_inbox` (open
   messages addressed to it, received or not). A notification is closed as
   `dismissed` once received. On `send_request` it gets `in_reply_to`,
@@ -1186,4 +1356,5 @@ such as `step-up`. Without it, those tools do not exist for the agent.
   daemon's Dispatcher sends them to every configured channel. The first answer
   wins, wherever it comes from. The end-to-end smoke test (a task asks a
   question answered in the TUI, one answered in Slack, then asks Step-Up for a
-  network route) is in [docs/how-to/messaging.md](docs/tutorials/messaging-smoke-test.md).
+  network route) is the tutorial
+  [docs/tutorials/messaging-smoke-test.md](docs/tutorials/messaging-smoke-test.md).
