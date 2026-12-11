@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,9 +18,19 @@ import (
 func testTrace(id string) (*lifecycle.Trace, *[]string) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	var lines []string
+	var mu sync.Mutex // phases may run concurrently (preflight)
 	tr := lifecycle.Resume(lifecycle.Options{ID: id, Kind: "task", Sandbox: "acp-s",
-		Now:  func() time.Time { now = now.Add(5 * time.Millisecond); return now },
-		Logf: func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }})
+		Now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			now = now.Add(5 * time.Millisecond)
+			return now
+		},
+		Logf: func(f string, a ...any) {
+			mu.Lock()
+			defer mu.Unlock()
+			lines = append(lines, fmt.Sprintf(f, a...))
+		}})
 	return tr, &lines
 }
 

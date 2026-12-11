@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -717,13 +716,16 @@ func createSandbox(ctx context.Context, run commandFunc, c Config, name string) 
 	}
 	span.End(nil)
 	span = tr.Begin("policy_apply")
-	for _, r := range append(slices.Clone(c.Policies), gwRules...) {
-		if err := r.Validate(); err != nil {
-			return fail(fmt.Errorf("acpwrapper: sbx policy %s: %w", name, err))
+	for _, b := range policyBatches(c.Policies, gwRules) {
+		for _, r := range b.Rules {
+			if err := r.Validate(); err != nil {
+				return fail(fmt.Errorf("acpwrapper: sbx policy %s: %w", name, err))
+			}
 		}
-		if out, err := run(ctx, c.SbxPath, r.CLIArgs(name)...); err != nil {
+		if out, err := run(ctx, c.SbxPath, b.CLIArgs(name)...); err != nil {
+			r := b.Rules[0]
 			return fail(fmt.Errorf("acpwrapper: sbx policy %s %s %s %s: %w: %s",
-				r.Action, r.Kind, name, r.Resource, err, strings.TrimSpace(string(out))))
+				r.Action, r.Kind, name, b.Resources(), err, strings.TrimSpace(string(out))))
 		}
 	}
 	span.End(nil)
@@ -843,22 +845,37 @@ func ensureExtraCA(ctx context.Context, run commandFunc, c Config, name string) 
 // the sandbox already holds every rule it was created with, so this only adds
 // rules the task (or the gateway) gained since.
 func reapplyPolicies(ctx context.Context, run commandFunc, c Config) {
-	rules := slices.Clone(c.Policies)
 	gwRules, err := c.MCPGateway.PolicyRules()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING mcp gateway policy: %v\n", c.SessionID, err)
 	}
-	rules = append(rules, gwRules...)
-	for _, r := range rules {
+	var valid []policy.Rule
+	for _, r := range c.Policies {
 		if err := r.Validate(); err != nil {
 			fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING skipping policy on %s: %v\n", c.SessionID, c.SandboxName, err)
 			continue
 		}
-		if out, err := run(ctx, c.SbxPath, r.CLIArgs(c.SandboxName)...); err != nil {
+		valid = append(valid, r)
+	}
+	for _, b := range policyBatches(valid, gwRules) {
+		if out, err := run(ctx, c.SbxPath, b.CLIArgs(c.SandboxName)...); err != nil {
+			r := b.Rules[0]
 			fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING sbx policy %s %s %s %s: %v: %s\n",
-				c.SessionID, r.Action, r.Kind, c.SandboxName, r.Resource, err, strings.TrimSpace(string(out)))
+				c.SessionID, r.Action, r.Kind, c.SandboxName, b.Resources(), err, strings.TrimSpace(string(out)))
 		}
 	}
+}
+
+// policyBatches is the `sbx policy` calls for the task's rules, one each,
+// then the MCP gateway's (host.docker.internal:<port>, localhost:<port>) in
+// one call, as sbx-create.sh applies them. The task's rules are not merged:
+// only host:port resources are known to work comma-joined.
+func policyBatches(rules, gwRules []policy.Rule) []policy.Batch {
+	var out []policy.Batch
+	for _, r := range rules {
+		out = append(out, policy.Batch{Rules: []policy.Rule{r}})
+	}
+	return append(out, policy.Batches(gwRules)...)
 }
 
 // ensureMCPGateway makes sure the sandbox has a live per-sandbox MCP gateway
@@ -1169,90 +1186,11 @@ func Run(ctx context.Context, c Config) (err error) {
 	rec := newRunRecorder(c)
 	rec.setHarness(c.Harness())
 
-	// Per-sandbox MCP gateway → MCP_URL (see ensureMCPGateway), then release
-	// the gateways of sandboxes that have since disappeared.
-	span = tr.Begin("gateway_ensure")
-	c.mcpURL = ensureMCPGateway(ctx, run, c)
-	span.End(nil)
-	_ = tr.Phase("gateway_sweep", func() error { sweepMCPGateways(ctx, run, c); return nil })
-	if c.RequireOktaGateway {
-		if err := tr.Phase("okta_preflight", func() error { return requireOktaGateway(ctx, run, c) }); err != nil {
-			failRecord(store, c, createdAt, err)
-			return err
-		}
-	}
-
-	// Route the agent through the LLM gateway only when sbx can authenticate
-	// it there; otherwise leave ANTHROPIC_BASE_URL unset (the default API).
-	// Not knowing is a failure, not "no secret": falling back to the default
-	// API on a TLS-inspecting network only fails later, less clearly.
-	span = tr.Begin("llm_secret_check")
-	useGateway, err := gatewaySecretConfigured(ctx, c.sbxOutput, c)
-	span.End(err)
+	// The gateway (MCP_URL, okta-gateway check), the sweep of gone
+	// sandboxes' gateways, the LLM secret and the in-sandbox preflights, side
+	// by side (see preflight).
+	c, err = preflight(ctx, execCommand, sbx.ExecOutput, c)
 	if err != nil {
-		err = fmt.Errorf("acpwrapper: cannot tell whether sbx holds the %s secret, not starting the agent without knowing whether to set ANTHROPIC_BASE_URL: %w", gatewayHost, err)
-		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: ERROR %v\n", c.SessionID, err)
-		failRecord(store, c, createdAt, err)
-		return err
-	}
-	c.useGateway = useGateway
-	fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: LLM gateway %s: %v\n", c.SessionID, gatewayHost, useGateway)
-	if err := tr.Phase("llm_tls_preflight", func() error { return llmTLSPreflight(ctx, run, c) }); err != nil {
-		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: ERROR %v\n", c.SessionID, err)
-		failRecord(store, c, createdAt, err)
-		return err
-	}
-	if err := tr.Phase("git_tls_preflight", func() error { return gitTLSPreflight(ctx, run, c) }); err != nil {
-		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: ERROR %v\n", c.SessionID, err)
-		failRecord(store, c, createdAt, err)
-		return err
-	}
-
-	// Signing preflight: when signing is configured, confirm the forwarded agent
-	// can actually reach a key. This runs fresh on every Run() invocation — every
-	// retry of a task spawns a new acp-wrapper process, hence a new Run() call —
-	// regardless of whether ensureSandbox just created the sandbox or reused an
-	// existing one: the forwarded agent at /run/ssh-agent.sock is a host-level
-	// property proxied live by sandboxd, not something baked into a sandbox at
-	// creation time. So a task retried against a reused sandbox (see
-	// keepForTaskStatus) still gets a live, current read of agent health, and if
-	// the underlying sandboxd/ssh-agent issue was fixed between attempts, this
-	// preflight (and therefore signing) recovers on the very next retry without
-	// ensureSandbox needing to know or care about signing health itself.
-	//
-	// A failed preflight no longer just warns: withSigningPreflightResult clears
-	// c.SigningKey so execArgs stops forcing commit.gpgsign=true, and every
-	// `git commit` in this session succeeds unsigned instead of hard-failing
-	// against an agent with no key (see withSigningPreflightResult's doc for why
-	// that was the actual "commit agent is not working" mechanism). The failure
-	// is still loud: logged prominently here, and recorded durably in
-	// session.json via sessionRecord's SigningBroken so it's visible to a
-	// reconnecting TUI/daemon, not only to whoever happens to be tailing stderr.
-	span = tr.Begin("signing_preflight")
-	checked, ok := signingPreflight(ctx, run, c)
-	if checked && !ok {
-		span.End(errors.New("forwarded SSH agent holds no key; signing off"))
-	}
-	span.End(nil)
-	if checked && !ok {
-		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING signing preflight FAILED — the SSH "+
-			"agent forwarded into sandbox %q has no key. Commit signing is DISABLED for this session "+
-			"so `git commit` still succeeds (UNSIGNED) instead of hard-failing. Likely sandboxd was restarted without "+
-			"the private ssh-agent started by start.sh; run ./check-signing.sh to fix.\n",
-			c.SessionID, c.SandboxName)
-	} else if checked {
-		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: signing preflight OK — forwarded agent holds a key\n", c.SessionID)
-	}
-	c = withSigningPreflightResult(c, checked, ok)
-
-	// Push preflight: the commit agent's last step is `git push` over ssh, which
-	// depends on the same forwarded agent but is NOT covered by the signing
-	// check (it only runs when signing is configured, and only proves a key
-	// exists). Fail loudly and early with an actionable message rather than
-	// letting the agent do its work and block at push time.
-	if err := tr.Phase("push_preflight", func() error { return pushPreflightError(ctx, run, c) }); err != nil {
-		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: ERROR %v\n", c.SessionID, err)
-		c.pushPreflightFailed = true
 		failRecord(store, c, createdAt, err)
 		return err
 	}

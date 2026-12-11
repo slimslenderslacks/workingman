@@ -679,10 +679,11 @@ type Runner struct {
 	// a real exec; tests set it to avoid shelling out to sbx.
 	sbxRun sbx.RunFunc
 
-	// preflightRun runs the interactive-session signing preflight command
-	// (`sbx exec ... ssh-add -l`). Nil means use the real exec (gitsign.ExecRun);
-	// tests set it to avoid shelling out to sbx.
-	preflightRun gitsign.RunFunc
+	// Prewarm makes PrewarmImages pull Image into sbx's store in the
+	// background at daemon start when it is not there yet, so the first
+	// launch after a new image tag does not wait for the pull (see
+	// PrewarmImage).
+	Prewarm bool
 
 	// BootstrapDir holds the handoff directories through which a sandboxed
 	// interactive tab, opened before its sandbox is set up, learns the setup's
@@ -700,15 +701,6 @@ type Runner struct {
 	// test seams.
 	lifecycleNow  func() time.Time
 	lifecycleLogf func(format string, args ...any)
-}
-
-// signingPreflightRun returns the command runner used for the interactive
-// signing preflight, defaulting to a real exec when none was injected.
-func (r *Runner) signingPreflightRun() gitsign.RunFunc {
-	if r.preflightRun != nil {
-		return r.preflightRun
-	}
-	return gitsign.ExecRun
 }
 
 // ConciergeSandbox is the sbx sandbox name — and ConciergeSession the ACP
@@ -1206,9 +1198,13 @@ func (r *Runner) LaunchInteractive(ctx context.Context, spec InteractiveSpec) (_
 	if err != nil {
 		return "", err
 	}
+	// The conflict check's `sbx ls` is reused by the setup, which then does
+	// not list again.
+	var listed []sbx.Sandbox
 	if spec.NoRecreate {
-		if err := tr.Phase("conflict_check", func() error {
-			return r.checkSandboxConflict(ctx, spec.SandboxName, spec.Workspaces)
+		if err := tr.Phase("conflict_check", func() (err error) {
+			listed, err = r.checkSandboxConflict(ctx, spec.SandboxName, spec.Workspaces)
+			return err
 		}); err != nil {
 			return "", err
 		}
@@ -1234,12 +1230,12 @@ func (r *Runner) LaunchInteractive(ctx context.Context, spec InteractiveSpec) (_
 			return spec.Name, err
 		}
 		// Set the sandbox up anyway, so the user can attach by hand.
-		if _, serr := r.setupInteractive(ctx, spec, h, gw, func(string) {}); serr != nil {
+		if _, serr := r.setupInteractive(ctx, spec, h, gw, listed, func(string) {}); serr != nil {
 			return "", serr
 		}
 		return "", fmt.Errorf("runner: launch interactive session %q: %w\nThe sandbox %q is set up; to attach by hand, run in a terminal: %s", spec.Name, err, spec.SandboxName, shellJoinArgs([]string{r.sbxBin(), "run", "--name", spec.SandboxName}))
 	}
-	argv, err := r.setupInteractive(ctx, spec, h, gw, boot.step)
+	argv, err := r.setupInteractive(ctx, spec, h, gw, listed, boot.step)
 	if err == nil {
 		boot.step("Attaching to " + spec.SandboxName + "…")
 		span := tr.Begin("handoff")
@@ -1302,13 +1298,15 @@ func (s namedSession) Wait(ctx context.Context) error { return nil }
 func (s namedSession) Close() error                   { return nil }
 
 // setupInteractive sets a sandboxed interactive session's sandbox up
-// (ensureSessionSandbox), preflights commit signing and works out claude's
-// arguments, reporting each step to step, and returns the tab's attach
-// command: `sbx run --name <sandbox> -e …` wrapped in nothing.
-func (r *Runner) setupInteractive(ctx context.Context, spec InteractiveSpec, h Harness, gw mcpgateway.Manager, step func(string)) ([]string, error) {
+// (ensureSessionSandbox), does the in-sandbox work in one exec
+// (prepareSandbox: extra CA, MCP_URL env file, signing preflight, transcript
+// probe), reporting each step to step, and returns the tab's attach command:
+// `sbx run --name <sandbox> -e …` wrapped in nothing. listed is the conflict
+// check's `sbx ls`, nil when there was none.
+func (r *Runner) setupInteractive(ctx context.Context, spec InteractiveSpec, h Harness, gw mcpgateway.Manager, listed []sbx.Sandbox, step func(string)) ([]string, error) {
 	tr := lifecycle.From(ctx)
 	span := tr.Begin("sandbox_ensure")
-	env, err := r.ensureSessionSandbox(ctx, spec.SandboxName, spec.Workspaces, gw, h, spec.NoRecreate, step)
+	sb, err := r.ensureSessionSandbox(ctx, spec.SandboxName, spec.Workspaces, gw, h, spec.NoRecreate, listed, step)
 	span.End(err)
 	if err != nil {
 		var conflict *SandboxConflictError
@@ -1328,32 +1326,26 @@ func (r *Runner) setupInteractive(ctx context.Context, spec InteractiveSpec, h H
 	signingKey := spec.SigningKey
 	if signingKey != "" {
 		step("Checking commit signing…")
-		span := tr.Begin("signing_preflight")
-		checked, ok := gitsign.Preflight(ctx, tr.Run(r.signingPreflightRun()), sbxBin, spec.SandboxName, signingKey)
-		var pfErr error
-		if checked && !ok {
-			pfErr = errors.New("forwarded SSH agent holds no key; signing off")
-		}
-		span.End(pfErr)
-		if checked && !ok {
-			signingKey = ""
-			step("Commit signing is off: the forwarded SSH agent holds no key.")
-			r.audit("interactive_signing_disabled",
-				"sandbox", spec.SandboxName,
-				"reason", "forwarded SSH agent holds no key",
-			)
-		}
+	}
+	prep, err := r.prepareSandbox(ctx, spec.SandboxName, sb, signingKey != "", spec.ClaudeSessionID)
+	if err != nil {
+		return nil, fmt.Errorf("runner: ensure interactive sandbox %q: %w", spec.SandboxName, err)
+	}
+	if signingKey != "" && !prep.signingOK {
+		signingKey = ""
+		step("Commit signing is off: the forwarded SSH agent holds no key.")
+		r.audit("interactive_signing_disabled",
+			"sandbox", spec.SandboxName,
+			"reason", "forwarded SSH agent holds no key",
+		)
 	}
 	// `sbx run --name` re-attaches to (and starts) the persisted sandbox,
 	// running its own agent on the tab's pty; -e applies to that session.
 	runArgs := []string{"run", "--name", spec.SandboxName}
-	runArgs = append(runArgs, env...)
+	runArgs = append(runArgs, sb.env...)
 	runArgs = append(runArgs, gitsign.IdentityEnvArgs(spec.GitName, spec.GitEmail)...)
 	runArgs = append(runArgs, gitsign.SigningEnvArgs(signingKey)...)
-	span = tr.Begin("session_args")
-	agentArgs := r.sessionAgentArgs(ctx, spec.SandboxName, spec.ClaudeSessionID, spec.Model)
-	span.End(nil)
-	if len(agentArgs) > 0 {
+	if agentArgs := sessionAgentArgs(spec.ClaudeSessionID, prep.resume, spec.Model); len(agentArgs) > 0 {
 		runArgs = append(append(runArgs, "--"), agentArgs...)
 	}
 	return append([]string{sbxBin}, runArgs...), nil

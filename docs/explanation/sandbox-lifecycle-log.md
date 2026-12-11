@@ -22,7 +22,7 @@ orch 2026/12/10 20:53:01.204113 sandbox lifecycle: id=lc-3f9a01c2 kind=concierge
 | `phase` | The step's name. On a `cmd` line, the command: the program's base name and its subcommand words (`sbx:create`, `sbx:policy:allow`, `sbx:secret:ls`, `sbx:exec`). |
 | `offset_ms` | When the step started, in ms since the request was picked up. Not on `mark`/`end`. |
 | `duration_ms` | How long the step took. On `mark` and `end`, the time since the request was picked up. |
-| `in` | On `cmd` lines, the innermost open phase (`-` for none). |
+| `in` | On `cmd` lines, the innermost open phase (`-` for none), or the concurrent phase that ran the command. |
 | `outcome` | `ok` or `error`. Not on `begin`/`mark`. |
 | `error` | The error, Go-quoted, last on the line, cut at 200 characters, with credential-looking values (`token=…`, `Authorization: …`, `Bearer …`) masked. |
 | `start` | On `begin` only: when the request was picked up (RFC 3339, UTC). |
@@ -44,17 +44,17 @@ called. Phases, in order:
 | `request_checked` (mark) | the concierge request passed its checks (parse, workspaces, rate) |
 | `workspace_provision` | `:session` only: `Workspaces.Create` |
 | `request_validate`, `git_identity` | `OpenConciergeSandbox`'s validation; reading the host git identity and signing key |
-| `conflict_check` | `NoRecreate`'s `sbx ls`, before any tab opens |
+| `conflict_check` | `NoRecreate`'s `sbx ls`, before any tab opens. The setup reuses this list and does not run `sbx ls` again |
 | `close_failed_tab` | closing a tab left over from a failed earlier attempt (can wait up to 2 s) |
 | `tab_open`, `tab_visible` (mark) | the tab opens and shows the setup's progress |
 | `sandbox_ensure` | the whole of `ensureSessionSandbox`, made of the phases below |
-| `extra_ca_load`, `gateway_wait`, `llm_secret_check`, `sandbox_list` | load the extra CA bundle, wait for the MCP gateway, `sbx secret ls`, `sbx ls` |
+| `extra_ca_load`, `gateway_wait` | load the extra CA bundle, wait for the MCP gateway |
+| `llm_secret_check`, `sandbox_list` | `sbx secret ls` and `sbx ls`, concurrent with `gateway_wait` (and, for a new sandbox, `gateway_prepare`). `sandbox_list` is missing when the conflict check's list was reused |
 | `sandbox_remove` | only when the mounts changed: `sbx rm --force` |
-| `gateway_prepare`, `sandbox_create`, `policy_apply`, `extra_ca_install`, `gateway_save` | a new sandbox: mint the gateway, `sbx create`, the gateway's `sbx policy` rules, the CA install, record the gateway |
-| `policy_reapply`, `extra_ca_install` | a reused sandbox instead |
-| `gateway_ensure`, `gateway_persist_env` | reuse or replace the gateway, write `MCP_URL` into the sandbox |
-| `signing_preflight` | `ssh-add -l` in the sandbox. `outcome=error` means signing was turned off for the session |
-| `session_args` | the transcript probe that picks `--resume` or `--session-id` |
+| `gateway_prepare`, `sandbox_create`, `policy_apply`, `gateway_save` | a new sandbox: mint the gateway, `sbx create`, the gateway's two `sbx policy` rules in one call, record the gateway. The minted gateway is then used as is, without `gateway_ensure` |
+| `policy_reapply` | a reused sandbox instead |
+| `gateway_ensure` | a reused sandbox (or a failed mint): reuse or replace the gateway |
+| `sandbox_prepare` | one `sbx exec` for all the in-sandbox work: the extra CA install, writing `MCP_URL` into the sandbox's env file, `ssh-add -l` for signing, and the transcript probe that picks `--resume` (a reused sandbox only; a new one always gets `--session-id`). `outcome=error` is a failed CA install (the launch fails) or `signing off` (the agent holds no key; the session runs unsigned) |
 | `handoff`, `attach_handed` (mark) | the tab is handed its `sbx run` command |
 | `tab_attached` (mark) | the tab has read that command and is starting `sbx run` (it polls every 0.2 s) |
 | `end` | `LaunchInteractive` returns |
@@ -87,9 +87,15 @@ from the daemon's pickup:
 |---|---|
 | `extra_ca_load`, `gateway_wait` | as above |
 | `sandbox_ensure` | `ensureSandbox`: `sandbox_list`, then either `policy_reapply` and `extra_ca_install` (reuse), or `sandbox_remove`, then `gateway_prepare`, `sandbox_create`, `policy_apply`, `extra_ca_install`, `gateway_save` |
-| `gateway_ensure`, `gateway_sweep`, `okta_preflight` | the MCP gateway; `okta_preflight` only with `--require-okta-gateway` |
-| `llm_secret_check`, `llm_tls_preflight`, `git_tls_preflight` | `sbx secret ls` and the TLS preflights |
-| `signing_preflight`, `push_preflight` | the forwarded ssh agent checks |
+| `gateway_ensure`, `okta_preflight` | the MCP gateway; `okta_preflight` only with `--require-okta-gateway` |
+| `gateway_sweep` | release the gateways of sandboxes that are gone |
+| `llm_secret_check`, `sandbox_checks` | `sbx secret ls`, then one `sbx exec` running the LLM and git TLS probes, `ssh-add -l` for signing and, for a pushing agent, the `ssh -T` push probe |
+| `llm_tls_preflight`, `git_tls_preflight`, `signing_preflight`, `push_preflight` | only when the `sandbox_checks` exec itself failed: the same checks, one exec each |
+
+The three chains — `gateway_ensure`→`okta_preflight`, `gateway_sweep`, and
+`llm_secret_check`→`sandbox_checks` — run at the same time, so their lines
+interleave and their offsets overlap. The launch then fails on the first
+failed check in the old order: okta, LLM secret, LLM TLS, git TLS, push.
 | `acp_client_start` | start `sbx exec … claude-acp-client` (also logged as a `cmd` line) |
 | `socket_listen` | bind `agent.sock` |
 | `agent_ready` (mark), `end` | `session.json` says running and the socket accepts connections |
@@ -100,6 +106,20 @@ without `--lifecycle-id` begins its own trace.
 
 On the legacy terminal-tab path (no `--acp-image`), the runner logs
 `sandbox_ensure` and `gateway_ensure` and ends the trace itself.
+
+## Image prewarm
+
+With `--prewarm-image` (the default), the daemon checks at start, in the
+background, that sbx holds `--acp-image`. It logs that as a trace of
+`kind=prewarm` whose sandbox is the throwaway `orch-prewarm-<hash>`:
+
+| Phase | What |
+|---|---|
+| `template_check` | `sbx template ls`. The trace ends here when the image is listed |
+| `prewarm_create`, `prewarm_remove` | otherwise: `sbx create -t <image> --pull missing` from an empty directory, which pulls the image, then `sbx rm --force` |
+
+The audit log records the result as `image_prewarm` (`result=cached` or
+`pulled`) or `image_prewarm_failed`.
 
 ## Turning daemon.log into a table
 

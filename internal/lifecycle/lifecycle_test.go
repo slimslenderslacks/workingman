@@ -162,3 +162,38 @@ func TestScrub(t *testing.T) {
 		t.Fatalf("Scrub did not cap: %d", len(got))
 	}
 }
+
+// A concurrent span leaves the trace's open phase alone: its own commands
+// are logged in=<it>, the others' in=<their phase>.
+func TestConcurrentSpan(t *testing.T) {
+	tr, lines, _ := newTestTrace(t)
+	noop := func(context.Context, string, ...string) ([]byte, error) { return nil, nil }
+	outer := tr.Begin("sandbox_ensure")
+	side := tr.BeginConcurrent("llm_secret_check")
+	_, _ = side.Run(noop)(context.Background(), "sbx", "secret", "ls", "--json")
+	_, _ = tr.Run(noop)(context.Background(), "sbx", "ls", "--json")
+	_, _, _ = side.Output(func(context.Context, string, ...string) ([]byte, []byte, error) { return nil, nil, nil })(context.Background(), "sbx", "secret", "ls")
+	side.End(nil)
+	_, _ = tr.Run(noop)(context.Background(), "sbx", "create")
+	outer.End(nil)
+
+	var got []string
+	for _, l := range *lines {
+		f := strings.Fields(l)
+		var phase, in string
+		for _, kv := range f {
+			if v, ok := strings.CutPrefix(kv, "phase="); ok {
+				phase = v
+			}
+			if v, ok := strings.CutPrefix(kv, "in="); ok {
+				in = v
+			}
+		}
+		got = append(got, phase+"@"+in)
+	}
+	want := []string{"request@", "sbx:secret:ls@llm_secret_check", "sbx:ls@sandbox_ensure", "sbx:secret:ls@llm_secret_check",
+		"llm_secret_check@", "sbx:create@sandbox_ensure", "sandbox_ensure@"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("got  %v\nwant %v", got, want)
+	}
+}

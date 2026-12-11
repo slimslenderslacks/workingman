@@ -144,6 +144,7 @@ func runDaemon(args []string) {
 	fs.Var(&workingmanMode, "workingman-agent", `run the workingman agent: a persistent assistant in its own sandbox that answers questions about the orch state and, on request, edits the orch roots (projects, tasks, intake). "auto" (default) turns it on in ACP mode (--acp-image or --acp-kit), with or without channels; --workingman-agent / =on forces it on (requires ACP mode); =off disables it`)
 	var stepUpMode workingmanFlag
 	fs.Var(&stepUpMode, "step-up-agent", `run the Step-Up agent: a persistent agent in its own sandbox that takes other agents' requests for more sandbox capability (such as a network route) through post-office, asks the operator and replies. "auto" (default) turns it on in ACP mode (--acp-image or --acp-kit) when post-office answers on `+postoffice.DefaultAddr+`; --step-up-agent / =on forces it on (requires ACP mode); =off disables it`)
+	prewarm := fs.Bool("prewarm-image", os.Getenv("WORKINGMAN_PREWARM_IMAGE") != "0", "at startup, in the background, pull --acp-image into sbx's image store (with a throwaway `sbx create`) when `sbx template ls` does not list it, so the first sandbox launch after a new image tag does not wait for the pull (default true; false when $WORKINGMAN_PREWARM_IMAGE=0)")
 	headless := fs.Bool("headless", false, "run the daemon without the embedded TUI (for CI/non-interactive use)")
 	var conciergeMode workingmanFlag
 	fs.Var(&conciergeMode, "concierge", `enable the sandbox-concierge agent: summoned with :concierge in the TUI or `+"`orch concierge`"+`, it comes up as an ACP tab and helps build interactive sandboxes (harness, model, MCPs, directories) that open in new terminal tabs. "auto" (default) turns it on in ACP mode (--acp-image or --acp-kit); --concierge / =on forces it on (requires ACP mode); =off disables it. See docs/explanation/concierge.md`)
@@ -278,6 +279,7 @@ func runDaemon(args []string) {
 		r.AcpLauncher = &agent.ProcessLauncher{Stderr: acpLog}
 		r.Kit = *acpKit
 		r.Image = *acpImage
+		r.Prewarm = *prewarm
 		r.AcpWrapperPath = *acpWrapper
 		r.SessionsRoot = *sessionsRoot
 		r.WolfOnHost = *wolfHost
@@ -606,6 +608,12 @@ func (l interactiveLauncher) OpenTaskWorktreeDir(ctx context.Context, projectPat
 
 func (l interactiveLauncher) OpenTaskSession(ctx context.Context, projectPath, taskPath string) (string, error) {
 	return l.d.OpenTaskSession(ctx, projectPath, taskPath)
+}
+
+// SandboxAlive lets the TUI's ACP watcher share the daemon's cached `sbx ls`
+// (tui.SandboxProber).
+func (l interactiveLauncher) SandboxAlive(ctx context.Context, name string) (bool, error) {
+	return l.d.SandboxAlive(ctx, name)
 }
 
 func (l interactiveLauncher) RestartSession(ctx context.Context, name string) (string, error) {

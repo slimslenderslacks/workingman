@@ -41,11 +41,18 @@ func (c Config) llmURL() string {
 // without curl, an HTTP error status, or a network problem is left for the
 // agent to report, since none of them is a certificate the sandbox rejects.
 func llmTLSPreflight(ctx context.Context, run commandFunc, c Config) error {
+	out, err := run(ctx, c.SbxPath, "exec", c.SandboxName, "--", "sh", "-c", llmTLSProbe, "sh", c.llmURL())
+	return llmTLSResult(c, string(out), err)
+}
+
+// llmTLSProbe is llmTLSPreflight's in-sandbox script; $1 is the URL.
+const llmTLSProbe = `command -v curl >/dev/null 2>&1 || { echo "curl=missing"; exit 0; }; ` +
+	`curl -sS -o /dev/null --max-time 20 "$1" 2>&1; echo "curl=$?"`
+
+// llmTLSResult judges llmTLSProbe's output (err: the probe could not run).
+func llmTLSResult(c Config, out string, err error) error {
 	url := c.llmURL()
-	probe := `command -v curl >/dev/null 2>&1 || { echo "curl=missing"; exit 0; }; ` +
-		`curl -sS -o /dev/null --max-time 20 "$1" 2>&1; echo "curl=$?"`
-	out, err := run(ctx, c.SbxPath, "exec", c.SandboxName, "--", "sh", "-c", probe, "sh", url)
-	text := strings.TrimSpace(string(out))
+	text := strings.TrimSpace(out)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING could not run the LLM TLS preflight against %s: %v: %s\n", c.SessionID, url, err, text)
 		return nil
@@ -95,12 +102,19 @@ var gitProbeURL = "https://github.com/slimslenderslacks/workingman"
 // an extra CA is configured. A sandbox without git, a network the sandbox's
 // policy denies, DNS or a timeout only warn, like llmTLSPreflight.
 func gitTLSPreflight(ctx context.Context, run commandFunc, c Config) error {
+	out, err := run(ctx, c.SbxPath, "exec", c.SandboxName, "--", "sh", "-c", gitTLSProbe, "sh", gitProbeURL)
+	return gitTLSResult(c, string(out), err)
+}
+
+// gitTLSProbe is gitTLSPreflight's in-sandbox script; $1 is the URL.
+const gitTLSProbe = `command -v git >/dev/null 2>&1 || { echo "git=missing"; exit 0; }; ` +
+	`if command -v timeout >/dev/null 2>&1; then t="timeout 20"; else t=; fi; ` +
+	`GIT_TERMINAL_PROMPT=0 $t git ls-remote "$1" HEAD 2>&1 >/dev/null; echo "git=$?"`
+
+// gitTLSResult judges gitTLSProbe's output (err: the probe could not run).
+func gitTLSResult(c Config, out string, err error) error {
 	url := gitProbeURL
-	probe := `command -v git >/dev/null 2>&1 || { echo "git=missing"; exit 0; }; ` +
-		`if command -v timeout >/dev/null 2>&1; then t="timeout 20"; else t=; fi; ` +
-		`GIT_TERMINAL_PROMPT=0 $t git ls-remote "$1" HEAD 2>&1 >/dev/null; echo "git=$?"`
-	out, err := run(ctx, c.SbxPath, "exec", c.SandboxName, "--", "sh", "-c", probe, "sh", url)
-	text := strings.TrimSpace(string(out))
+	text := strings.TrimSpace(out)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING could not run the git TLS preflight against %s: %v: %s\n", c.SessionID, url, err, text)
 		return nil

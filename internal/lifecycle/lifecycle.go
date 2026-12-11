@@ -135,6 +135,8 @@ type Span struct {
 	prev   string
 	begun  time.Time
 	closed bool
+	// concurrent spans run beside other phases and leave t.cur alone.
+	concurrent bool
 }
 
 // Begin opens a phase. External commands run before its End are logged
@@ -150,6 +152,16 @@ func (t *Trace) Begin(phase string) *Span {
 	return &Span{t: t, name: phase, prev: prev, begun: t.now()}
 }
 
+// BeginConcurrent opens a phase that runs beside others (in a goroutine).
+// It does not become the in= of commands run through the trace; commands
+// run through its own Run or Output are logged with in=<phase>.
+func (t *Trace) BeginConcurrent(phase string) *Span {
+	if t == nil {
+		return nil
+	}
+	return &Span{t: t, name: phase, begun: t.now(), concurrent: true}
+}
+
 // End logs the phase with err's outcome. Only the first End counts.
 func (s *Span) End(err error) {
 	if s == nil || s.closed {
@@ -157,12 +169,41 @@ func (s *Span) End(err error) {
 	}
 	s.closed = true
 	t := s.t
-	t.mu.Lock()
-	if t.cur == s.name {
-		t.cur = s.prev
+	if !s.concurrent {
+		t.mu.Lock()
+		if t.cur == s.name {
+			t.cur = s.prev
+		}
+		t.mu.Unlock()
 	}
-	t.mu.Unlock()
 	t.line(EventPhase, s.name, t.now().Sub(s.begun), s.begun, err)
+}
+
+// Run is Trace.Run with the commands logged in=<this phase>, for a
+// concurrent span. A nil span returns run as is.
+func (s *Span) Run(run RunFunc) RunFunc {
+	if s == nil || run == nil {
+		return run
+	}
+	return func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		begun := s.t.now()
+		out, err := run(ctx, name, args...)
+		s.t.cmdIn(s.name, name, args, begun, err)
+		return out, err
+	}
+}
+
+// Output is Span.Run for an OutputFunc.
+func (s *Span) Output(run OutputFunc) OutputFunc {
+	if s == nil || run == nil {
+		return run
+	}
+	return func(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
+		begun := s.t.now()
+		out, serr, err := run(ctx, name, args...)
+		s.t.cmdIn(s.name, name, args, begun, err)
+		return out, serr, err
+	}
 }
 
 // Phase times fn as one phase and returns its error.
@@ -247,6 +288,10 @@ func (t *Trace) cmd(name string, args []string, begun time.Time, err error) {
 	t.mu.Lock()
 	in := t.cur
 	t.mu.Unlock()
+	t.cmdIn(in, name, args, begun, err)
+}
+
+func (t *Trace) cmdIn(in, name string, args []string, begun time.Time, err error) {
 	extra := []string{"in", orDash(in)}
 	t.line(EventCmd, CommandName(name, args), t.now().Sub(begun), begun, err, extra...)
 }

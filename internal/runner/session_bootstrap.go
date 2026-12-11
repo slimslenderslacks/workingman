@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/agent"
+	"github.com/slimslenderslacks/work/internal/sbx"
 )
 
 // A sandboxed interactive tab opens before its sandbox is set up, so the user
@@ -207,16 +208,20 @@ func (r *Runner) failedTabOpen(name string) bool {
 // checkSandboxConflict fails with a *SandboxConflictError when a sandbox
 // named name exists with other mounts — the NoRecreate check of
 // ensureSessionSandbox, done before a tab opens so a rejected request opens
-// none. A failed `sbx ls` is left for the setup to report.
-func (r *Runner) checkSandboxConflict(ctx context.Context, name string, workspaces []string) error {
-	list, err := r.sbxClient().List(ctx)
+// none. It returns the list for the setup to reuse (non-nil, possibly
+// empty). A failed `sbx ls` is left for the setup to report: nil, no error.
+func (r *Runner) checkSandboxConflict(ctx context.Context, name string, workspaces []string) ([]sbx.Sandbox, error) {
+	list, err := r.tracedSbxRunClient(ctx).List(ctx)
 	if err != nil {
-		return nil
+		return nil, nil
+	}
+	if list == nil {
+		list = []sbx.Sandbox{}
 	}
 	for _, s := range list {
 		if s.Name == name && !sameWorkspaceSet(s.Workspaces, workspaces) {
-			return &SandboxConflictError{Name: name, Existing: s.Workspaces, Wanted: workspaces}
+			return nil, &SandboxConflictError{Name: name, Existing: s.Workspaces, Wanted: workspaces}
 		}
 	}
-	return nil
+	return list, nil
 }

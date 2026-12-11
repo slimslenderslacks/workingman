@@ -52,6 +52,25 @@ func (c *ListCache) List(ctx context.Context) ([]Sandbox, error) {
 	return out, nil
 }
 
+// Alive is [Alive] answered from the cache: whether the named sandbox is in
+// the cached list. As with Alive, alive=false is only authoritative when err
+// is nil.
+func (c *ListCache) Alive(ctx context.Context, name string) (bool, error) {
+	list, err := c.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, s := range list {
+		if s.Name == name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// shared is the process-wide cache behind [Alive].
+var shared = &ListCache{Client: Client{LockPath: DefaultLockPath()}}
+
 // Invalidate drops the cached answer, so the next List runs sbx.
 func (c *ListCache) Invalidate() {
 	c.mu.Lock()

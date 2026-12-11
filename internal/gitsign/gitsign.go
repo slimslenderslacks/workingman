@@ -192,13 +192,33 @@ func PushPreflight(ctx context.Context, run RunFunc, sbxPath, sandbox string) Pu
 	}
 	out, err := run(ctx, sbxPath, "exec", sandbox, "--", "ssh-add", "-l")
 	if err != nil || !strings.Contains(string(out), "SHA256:") {
-		return PushResult{Reason: "the SSH agent forwarded into the sandbox has no key (or is unreachable). " +
-			"sandboxd was probably restarted without the private ssh-agent from start.sh; run ./check-signing.sh --yes on the host."}
+		return PushResult{Reason: pushNoKeyReason}
 	}
-	probe := "ssh -T -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 git@" + PushHost + " 2>&1"
-	out, _ = run(ctx, sbxPath, "exec", sandbox, "--", "sh", "-c", probe)
+	out, _ = run(ctx, sbxPath, "exec", sandbox, "--", "sh", "-c", pushSSHProbe)
 	return classifyPushProbe(string(out))
 }
+
+// pushSSHProbe is PushPreflight's `ssh -T` against the git host.
+const pushSSHProbe = "ssh -T -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 git@" + PushHost + " 2>&1"
+
+// pushNoKey is what PushProbeScript prints when the agent holds no key.
+const pushNoKey = "workingman-push: no key in the forwarded agent"
+
+// PushProbeScript is PushPreflight as one in-sandbox script, for running in
+// a batch (sbx.RunSteps): `ssh-add -l`, and only when that lists a key, the
+// `ssh -T` probe. Judge its output with PushProbeResult.
+const PushProbeScript = `case "$(ssh-add -l 2>&1)" in *SHA256:*) ;; *) echo "` + pushNoKey + `"; exit 0;; esac; ` + pushSSHProbe
+
+// PushProbeResult is PushPreflight's verdict on PushProbeScript's output.
+func PushProbeResult(out string) PushResult {
+	if strings.Contains(out, pushNoKey) {
+		return PushResult{Reason: pushNoKeyReason}
+	}
+	return classifyPushProbe(out)
+}
+
+const pushNoKeyReason = "the SSH agent forwarded into the sandbox has no key (or is unreachable). " +
+	"sandboxd was probably restarted without the private ssh-agent from start.sh; run ./check-signing.sh --yes on the host."
 
 func classifyPushProbe(out string) PushResult {
 	lower := strings.ToLower(out)

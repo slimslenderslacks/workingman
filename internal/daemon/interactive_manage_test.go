@@ -26,6 +26,8 @@ func newFakeSbxState(t *testing.T, ls string) *fakeSbxState {
 	script := "#!/bin/sh\necho \"$*\" >> " + f.log + "\n" +
 		"[ \"$1\" = ls ] && cat " + filepath.Join(dir, "ls.json") + "\n" +
 		"if [ \"$1\" = rm ]; then [ -e " + filepath.Join(dir, "rm-fail") + " ] && { echo boom >&2; exit 1; }; echo '[]' > " + filepath.Join(dir, "ls.json") + "; fi\n" +
+		// The in-sandbox steps exec (sbx.RunSteps): every step succeeds.
+		"if [ \"$1\" = exec ] && [ \"$7\" = sh ]; then shift 7; while [ $# -ge 3 ]; do printf '\\n@@workingman-step %s 0\\n' \"$1\"; shift 3; done; fi\n" +
 		"exit 0\n"
 	if err := os.WriteFile(f.bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)

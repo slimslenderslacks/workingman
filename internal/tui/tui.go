@@ -15,6 +15,7 @@ import (
 
 	"github.com/slimslenderslacks/work/internal/postoffice"
 	"github.com/slimslenderslacks/work/internal/project"
+	"github.com/slimslenderslacks/work/internal/sbx"
 	"github.com/slimslenderslacks/work/internal/session"
 	"github.com/slimslenderslacks/work/internal/task"
 	"github.com/slimslenderslacks/work/internal/taskgraph"
@@ -2885,7 +2886,13 @@ func Run(ctx context.Context, roots []string, sessCh <-chan []SessionView, sessi
 	// (daemon mode with --acp-image or --acp-kit). Standalone `orch tui` passes "" and gets no
 	// ACP tabs, matching its nil sessions source.
 	if sessionsRoot != "" {
-		m.acpCh = WatchACPSessions(tuiCtx, sessionsRoot, 0)
+		// Probe sandboxes through the daemon's cached `sbx ls` when it offers
+		// one, rather than an `sbx ls` of our own per probe.
+		probe := sandboxProbe(sbx.Alive)
+		if p, ok := interactive.(SandboxProber); ok {
+			probe = p.SandboxAlive
+		}
+		m.acpCh = watchACPSessions(tuiCtx, sessionsRoot, 0, realDialer, probe, defaultACPPrompt)
 		m.acpRemove = session.Store{Root: sessionsRoot}.Remove
 	}
 	// An unusable store costs only the inbox, not the whole TUI.

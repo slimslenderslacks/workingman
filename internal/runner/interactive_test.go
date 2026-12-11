@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/slimslenderslacks/work/internal/agent"
@@ -18,19 +19,24 @@ import (
 	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
-var errFakeNoKey = errors.New("exit status 1")
-
 // fakeSbx scripts the sbx commands a `:session` launch runs and records them.
+// The launch's in-sandbox steps (sbx.RunSteps) are answered per step.
 type fakeSbx struct {
 	ls          string // `sbx ls --json` output
 	secrets     string // `sbx secret ls --json` output
 	resume      bool   // the transcript probe finds an existing conversation
 	failSecrets bool   // `sbx secret ls` fails
+	noKey       bool   // `ssh-add -l`: the forwarded agent holds no key
+	failCA      bool   // the extra CA install fails
+	failExec    bool   // the steps exec itself fails
+	mu          sync.Mutex
 	cmds        [][]string
 }
 
 func (f *fakeSbx) run(_ context.Context, name string, args ...string) ([]byte, error) {
+	f.mu.Lock()
 	f.cmds = append(f.cmds, append([]string{name}, args...))
+	f.mu.Unlock()
 	switch {
 	case len(args) >= 2 && args[0] == "ls":
 		if f.ls == "" {
@@ -45,16 +51,63 @@ func (f *fakeSbx) run(_ context.Context, name string, args ...string) ([]byte, e
 			return []byte(`{"custom_secrets":[]}`), nil
 		}
 		return []byte(f.secrets), nil
-	case len(args) >= 1 && args[0] == "exec" && strings.Contains(strings.Join(args, " "), ".jsonl"):
-		if f.resume {
-			return nil, nil
+	}
+	if f.failExec {
+		if _, ok := sbx.FakeSteps(args, func(string, string, string) (string, int) { return "", 0 }); ok {
+			return []byte("sandbox is not running"), errors.New("exit status 1")
 		}
-		return nil, errors.New("exit status 2")
+	}
+	if out, ok := sbx.FakeSteps(args, f.step); ok {
+		return out, nil
+	}
+	return nil, nil
+}
+
+// step answers one in-sandbox step of sbx.RunSteps.
+func (f *fakeSbx) step(name, _, _ string) (string, int) {
+	switch name {
+	case stepTranscript:
+		if f.resume {
+			return "", 0
+		}
+		return "", 2
+	case stepSSHAgent:
+		if f.noKey {
+			return "The agent has no identities.", 1
+		}
+		return "256 SHA256:abc key (ED25519)", 0
+	case stepExtraCA:
+		if f.failCA {
+			return "sudo: a password is required", 1
+		}
+		return "workingman-extra-ca: installed", 0
+	}
+	return "", 0
+}
+
+// snapshot is a copy of the commands recorded so far.
+func (f *fakeSbx) snapshot() [][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([][]string{}, f.cmds...)
+}
+
+// stepsCmd returns the recorded sbx.RunSteps exec and its step names.
+func (f *fakeSbx) stepsCmd() ([]string, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.cmds {
+		var names []string
+		if _, ok := sbx.FakeSteps(c[1:], func(n, _, _ string) (string, int) { names = append(names, n); return "", 0 }); ok {
+			return c, names
+		}
 	}
 	return nil, nil
 }
 
 func (f *fakeSbx) find(sub string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for _, c := range f.cmds {
 		if len(c) > 1 && c[1] == sub {
 			return c
@@ -241,11 +294,8 @@ func TestLaunchInteractiveInjectsSigning(t *testing.T) {
 	r := &Runner{
 		Launcher: launcher,
 		SbxPath:  "/bin/sbx",
-		sbxRun:   fs.run,
-		// Preflight finds a key → signing stays on.
-		preflightRun: func(context.Context, string, ...string) ([]byte, error) {
-			return []byte("256 SHA256:abc key (ED25519)\n"), nil
-		},
+		// The forwarded agent holds a key → signing stays on.
+		sbxRun: fs.run,
 	}
 
 	_, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
@@ -291,15 +341,12 @@ func TestLaunchInteractiveInjectsSigning(t *testing.T) {
 // while the git identity is still injected.
 func TestLaunchInteractiveSigningDegradesWhenAgentEmpty(t *testing.T) {
 	launcher := &fakeLauncher{}
-	fs := &fakeSbx{}
+	// `ssh-add -l` exits non-zero when the agent has no identities.
+	fs := &fakeSbx{noKey: true}
 	r := &Runner{
 		Launcher: launcher,
 		SbxPath:  "/bin/sbx",
 		sbxRun:   fs.run,
-		// `ssh-add -l` exits non-zero when the agent has no identities.
-		preflightRun: func(context.Context, string, ...string) ([]byte, error) {
-			return []byte("The agent has no identities."), errFakeNoKey
-		},
 	}
 
 	_, err := r.LaunchInteractive(context.Background(), InteractiveSpec{

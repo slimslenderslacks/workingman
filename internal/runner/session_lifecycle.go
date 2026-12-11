@@ -38,8 +38,8 @@ func (r *Runner) tracedSbxRun(ctx context.Context) sbx.RunFunc {
 	return lifecycle.From(ctx).Run(r.sbxRunner())
 }
 
-// tracedSbxClient is sbxClient with every attempt timed on ctx's trace.
-func (r *Runner) tracedSbxClient(ctx context.Context) sbx.Client {
+// tracedSbxRunClient is sbxClient with every attempt timed on ctx's trace.
+func (r *Runner) tracedSbxRunClient(ctx context.Context) sbx.Client {
 	q := r.sbxClient()
 	q.Run = lifecycle.From(ctx).Output(q.Run)
 	return q
@@ -65,8 +65,9 @@ func (b *tabBootstrap) watchPickup(tr *lifecycle.Trace) {
 	if tr == nil {
 		return
 	}
+	limit, poll := tracePickupLimit, tracePickupPoll
 	go func() {
-		for deadline := time.Now().Add(tracePickupLimit); time.Now().Before(deadline); time.Sleep(tracePickupPoll) {
+		for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(poll) {
 			if _, err := os.Stat(b.dir); os.IsNotExist(err) {
 				tr.Mark("tab_attached")
 				return

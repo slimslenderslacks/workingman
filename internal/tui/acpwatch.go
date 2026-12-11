@@ -88,6 +88,14 @@ type acpDialer func(ctx context.Context, socketPath string) (acpConn, error)
 // letting the connection's own behavior decide.
 type sandboxProbe func(ctx context.Context, sandboxName string) (alive bool, err error)
 
+// SandboxProber is implemented by an InteractiveLauncher that can answer
+// sandbox liveness from the daemon's cached `sbx ls` (Daemon.SandboxAlive).
+// Run's ACP watcher then probes through it instead of running `sbx ls`
+// itself, so the TUI and the daemon share one list.
+type SandboxProber interface {
+	SandboxAlive(ctx context.Context, sandboxName string) (bool, error)
+}
+
 // realDialer is the production dialer. It wraps acpclient.DialWith so a dial
 // failure yields a genuinely nil interface (returning a typed-nil *Client would
 // make the interface non-nil and defeat the caller's err check).

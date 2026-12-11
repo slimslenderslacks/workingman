@@ -493,6 +493,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// Forget tracked interactive sessions whose sandbox was removed while the
 	// daemon was down; in the background, as `sbx ls` can be slow.
 	go d.pruneInteractive(ctx)
+	// Pull the sandbox image now if sbx does not have it, rather than in the
+	// first launch that needs it.
+	if d.runner != nil {
+		d.runner.PrewarmImages(ctx)
+	}
 	if err := d.gitPreflight(); err != nil {
 		return err
 	}

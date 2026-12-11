@@ -3,12 +3,15 @@ package runner
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/terminal"
@@ -23,7 +26,7 @@ type orderLauncher struct {
 }
 
 func (l *orderLauncher) Launch(ctx context.Context, spec agent.Spec) (agent.Session, error) {
-	l.atOpen = append([][]string{}, l.fs.cmds...)
+	l.atOpen = l.fs.snapshot()
 	_, _ = l.fakeLauncher.Launch(ctx, spec)
 	s := &fakeSession{name: spec.Name}
 	l.sessions = append(l.sessions, s)
@@ -203,5 +206,83 @@ func TestBootstrapScriptStreamsProgress(t *testing.T) {
 	want := "banner\n\n→ one\n→ two lines\n[it's][a b][line\nbreak][]"
 	if out.String() != want {
 		t.Errorf("output = %q\nwant     %q", out.String(), want)
+	}
+}
+
+// With NoRecreate the conflict check's `sbx ls` is the setup's too: one
+// `sbx ls` per launch.
+func TestLaunchInteractiveReusesConflictCheckList(t *testing.T) {
+	for _, ls := range []string{"", `[{"name":"ix-a","workspaces":["/ws"]}]`} {
+		fs := &fakeSbx{ls: ls}
+		r, _ := bootstrapRunner(t, fs)
+		if _, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
+			SandboxName: "ix-a", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-a", NoRecreate: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, c := range fs.snapshot() {
+			if len(c) > 1 && c[1] == "ls" {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("ls=%q: %d `sbx ls` calls, want 1: %v", ls, n, fs.snapshot())
+		}
+		if (ls == "") != (fs.find("create") != nil) {
+			t.Errorf("ls=%q: create = %v", ls, fs.find("create"))
+		}
+	}
+}
+
+// `sbx ls` and `sbx secret ls` run while the gateway is still answering its
+// health check, not after it.
+func TestEnsureSessionSandboxOverlapsGatewayWait(t *testing.T) {
+	fs := &fakeSbx{}
+	listed := make(chan struct{}, 2)
+	run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if len(args) > 0 && (args[0] == "ls" || args[0] == "secret") {
+			listed <- struct{}{}
+		}
+		return fs.run(ctx, name, args...)
+	}
+	healthy := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/healthz" {
+			<-healthy
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if req.Method == http.MethodPost {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"gw1","url":"http://localhost:3333/gateways/gw1"}`))
+			return
+		}
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}))
+	defer srv.Close()
+	r := &Runner{SbxPath: "/bin/sbx", SessionsRoot: filepath.Join(t.TempDir(), "sessions"), MCPGatewayURL: srv.URL, sbxRun: run}
+	gw, err := r.sessionGateway()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		// Both sbx calls land before the gateway answers.
+		<-listed
+		<-listed
+		close(healthy)
+	}()
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.ensureSessionSandbox(context.Background(), "ix-a", []string{"/ws"}, gw, Harness{}, false, nil, nil)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("ensureSessionSandbox waited for the gateway before listing")
 	}
 }

@@ -23,6 +23,14 @@ import (
 // to the live ACP stream, on its own, much shorter interval.
 const reconcilePollInterval = 3 * time.Second
 
+// reconcileProbeInterval bounds how often a reconciledSession asks sbx whether
+// its sandbox still exists. The record poll above is a cheap file read; the
+// probe is an `sbx ls` under the host-wide sbx lock that every sandbox launch
+// also takes, so it runs at most this often per session (and the daemon's
+// probe answers from one cached list shared by all of them). A sandbox removed
+// by hand is reaped up to this much later.
+const reconcileProbeInterval = 15 * time.Second
+
 // reconcileStartingGrace bounds how long an adopted session may sit in
 // session.StatusStarting before its sandbox is probed and, if confirmed gone,
 // reaped. It mirrors acpStartingGracePeriod in internal/tui/acpwatch.go: the
@@ -78,7 +86,7 @@ func (d *Daemon) reconcileSessions() {
 			if d.workingman == nil {
 				continue
 			}
-			sess := newReconciledSession(rec.ID, store, nil)
+			sess := newReconciledSession(rec.ID, store, d.SandboxAlive)
 			if d.trackConfiguredSession(workingmanSessionKey, sess, kind, "", d.reconciledConfig(rec, kind), func(error) { d.workingman.signalEnded() }) {
 				d.audit.Log("session_reconciled", "key", workingmanSessionKey, "kind", rec.Kind, "id", rec.ID)
 			}
@@ -90,7 +98,7 @@ func (d *Daemon) reconcileSessions() {
 			if d.stepUp == nil {
 				continue
 			}
-			sess := newReconciledSession(rec.ID, store, nil)
+			sess := newReconciledSession(rec.ID, store, d.SandboxAlive)
 			if d.trackConfiguredSession(stepUpSessionKey, sess, kind, "", d.reconciledConfig(rec, kind), func(error) { d.stepUp.signalEnded() }) {
 				d.audit.Log("session_reconciled", "key", stepUpSessionKey, "kind", rec.Kind, "id", rec.ID)
 				poke(d.stepUp.started)
@@ -102,7 +110,7 @@ func (d *Daemon) reconcileSessions() {
 			// from a daemon that died without closing it. Adopt it under its key
 			// so launchSleepyHead doesn't start a second wrapper on the same
 			// session id beside it.
-			sess := newReconciledSession(rec.ID, store, nil)
+			sess := newReconciledSession(rec.ID, store, d.SandboxAlive)
 			if d.trackConfiguredSession(sleepyHeadSessionKey, sess, kind, "", d.reconciledConfig(rec, kind), func(error) { d.audit.Log("sleepy_head_ended") }) {
 				d.audit.Log("session_reconciled", "key", sleepyHeadSessionKey, "kind", rec.Kind, "id", rec.ID)
 			}
@@ -113,7 +121,7 @@ func (d *Daemon) reconcileSessions() {
 		}
 
 		projectPath := project.CanonicalPath(rec.ProjectPath)
-		sess := newReconciledSession(rec.ID, store, nil)
+		sess := newReconciledSession(rec.ID, store, d.SandboxAlive)
 		onEnd := func(error) { d.revisitProject(projectPath) }
 		// Every agent but the project and review agents lives in a slot of its
 		// own (docs/explanation/parallel-task-worktrees.md S2, X7): each task agent in
@@ -310,8 +318,8 @@ func (d *Daemon) reconciledConfig(rec session.Session, kind agent.Kind) runner.S
 }
 
 // reconciledSandboxProbe reports whether the named sbx sandbox still exists.
-// Production uses sbx.Alive; tests inject a fake so they never shell out to a
-// real sbx binary. The nil-error contract matches sbx.Alive: alive=false with
+// Production uses Daemon.SandboxAlive (the daemon's cached `sbx ls`); tests
+// inject a fake so they never shell out to a real sbx binary. The nil-error contract matches sbx.Alive: alive=false with
 // a nil error means authoritatively gone, a non-nil error means the query was
 // inconclusive.
 type reconciledSandboxProbe func(ctx context.Context, name string) (bool, error)
@@ -326,11 +334,14 @@ type reconciledSession struct {
 	id    string
 	store session.Store
 	probe reconciledSandboxProbe
+	// probed is when probe last ran (reconcileProbeInterval).
+	probed time.Time
 }
 
 // newReconciledSession returns a reconciledSession for id. probe is the
-// sandbox-liveness check Wait uses; a nil probe defaults to sbx.Alive (tests
-// pass a fake instead).
+// sandbox-liveness check Wait uses: the daemon's cached `sbx ls`
+// (Daemon.SandboxAlive) in production; a nil probe defaults to sbx.Alive
+// (tests pass a fake instead).
 func newReconciledSession(id string, store session.Store, probe reconciledSandboxProbe) *reconciledSession {
 	if probe == nil {
 		probe = sbx.Alive
@@ -391,6 +402,10 @@ func (s *reconciledSession) sandboxDead(ctx context.Context, rec session.Session
 	if rec.SandboxName == "" {
 		return true
 	}
+	if !s.probed.IsZero() && time.Since(s.probed) < reconcileProbeInterval {
+		return false
+	}
+	s.probed = time.Now()
 	alive, err := s.probe(ctx, rec.SandboxName)
 	return err == nil && !alive
 }

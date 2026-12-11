@@ -90,9 +90,10 @@ func TestLaunchInteractiveLogsLifecycle(t *testing.T) {
 		{"event=cmd", "phase=sbx:create", "in=sandbox_create", "outcome=ok"},
 		{"event=phase", "phase=sandbox_create", "sandbox=ix-a", "outcome=ok"},
 		{"event=cmd", "phase=sbx:policy:allow", "in=policy_apply"},
-		{"event=phase", "phase=gateway_ensure"},
+		{"event=phase", "phase=gateway_save"},
 		{"event=phase", "phase=sandbox_ensure", "outcome=ok"},
-		{"event=cmd", "phase=sbx:exec", "in=session_args", "outcome=error"},
+		{"event=cmd", "phase=sbx:exec", "in=sandbox_prepare", "outcome=ok"},
+		{"event=phase", "phase=sandbox_prepare", "outcome=ok"},
 		{"event=phase", "phase=handoff", "outcome=ok"},
 		{"event=mark", "phase=attach_handed"},
 		{"event=end", "phase=total", "outcome=ok"},
@@ -100,6 +101,22 @@ func TestLaunchInteractiveLogsLifecycle(t *testing.T) {
 		if l.with(want...) == "" {
 			t.Errorf("no line with %v in:\n%s", want, strings.Join(lines, "\n"))
 		}
+	}
+	// A just-created sandbox: the minted gateway is used as is (no Ensure),
+	// and there is no transcript to probe; one policy call, one exec.
+	for _, gone := range []string{"phase=gateway_ensure", "phase=session_args"} {
+		if l.with(gone) != "" {
+			t.Errorf("unexpected %s on create:\n%s", gone, strings.Join(lines, "\n"))
+		}
+	}
+	if n := strings.Count(strings.Join(lines, "\n"), "phase=sbx:policy:allow"); n != 1 {
+		t.Errorf("%d policy calls, want 1", n)
+	}
+	if n := strings.Count(strings.Join(lines, "\n"), "phase=sbx:exec"); n != 1 {
+		t.Errorf("%d sbx exec calls, want 1", n)
+	}
+	if _, steps := fs.stepsCmd(); strings.Join(steps, ",") != stepPersistEnv {
+		t.Errorf("steps = %v, want only %s", steps, stepPersistEnv)
 	}
 	for _, line := range lines {
 		if strings.Contains(line, "MCP_URL") || strings.Contains(line, "/ws") {
@@ -109,6 +126,40 @@ func TestLaunchInteractiveLogsLifecycle(t *testing.T) {
 	// The tab is visible before the sandbox is created.
 	if strings.Index(strings.Join(lines, "\n"), "phase=tab_visible") > strings.Index(strings.Join(lines, "\n"), "phase=sbx:create") {
 		t.Errorf("tab_visible after sbx create:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+// Reopening a sandbox: the recorded gateway is checked (gateway_ensure), and
+// the env file, the signing check and the transcript probe share one exec.
+func TestLaunchInteractiveReuseLogsLifecycle(t *testing.T) {
+	fs := &fakeSbx{ls: `[{"name":"ix-a","workspaces":["/ws"]}]`, resume: true}
+	r, launcher := bootstrapRunner(t, fs)
+	l := recordLifecycle(r)
+	if _, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
+		SandboxName: "ix-a", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-a", ClaudeSessionID: "id-1",
+		SigningKey: "ssh-ed25519 KEY",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range [][]string{
+		{"event=cmd", "phase=sbx:policy:allow", "in=policy_reapply"},
+		{"event=phase", "phase=gateway_ensure", "outcome=ok"},
+		{"event=cmd", "phase=sbx:exec", "in=sandbox_prepare", "outcome=ok"},
+		{"event=phase", "phase=sandbox_prepare", "outcome=ok"},
+	} {
+		if l.with(want...) == "" {
+			t.Errorf("no line with %v in:\n%s", want, strings.Join(l.all(), "\n"))
+		}
+	}
+	if n := strings.Count(strings.Join(l.all(), "\n"), "phase=sbx:exec"); n != 1 {
+		t.Errorf("%d sbx exec calls, want 1", n)
+	}
+	if _, steps := fs.stepsCmd(); strings.Join(steps, ",") != "persist_env,ssh_agent,transcript" {
+		t.Errorf("steps = %v", steps)
+	}
+	argv := innerCommand(launcher.last.Command)
+	if s := strings.Join(argv, " "); !strings.HasSuffix(s, "-- --resume id-1") || !strings.Contains(s, "GIT_CONFIG_VALUE_0=ssh-ed25519 KEY") {
+		t.Errorf("attach = %s", s)
 	}
 }
 

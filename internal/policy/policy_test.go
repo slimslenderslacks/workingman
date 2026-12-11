@@ -76,3 +76,38 @@ func TestDecodeRejectsMalformed(t *testing.T) {
 		}
 	}
 }
+
+// Consecutive network rules with one action share a call, in order; a
+// filesystem rule, another action or a comma in a resource breaks the run.
+func TestBatches(t *testing.T) {
+	rules := []Rule{
+		{ActionAllow, KindNetwork, "host.docker.internal:3333"},
+		{ActionAllow, KindNetwork, "localhost:3333"},
+		{ActionDeny, KindNetwork, "**"},
+		{ActionAllow, KindNetwork, "a.example"},
+		{ActionAllow, KindFilesystem, "/data/**"},
+		{ActionAllow, KindNetwork, "b.example"},
+		{ActionAllow, KindNetwork, "c.example,d.example"},
+	}
+	var got [][]string
+	for _, b := range Batches(rules) {
+		got = append(got, b.CLIArgs("sb"))
+	}
+	want := [][]string{
+		{"policy", "allow", "network", "--sandbox", "sb", "host.docker.internal:3333,localhost:3333"},
+		{"policy", "deny", "network", "--sandbox", "sb", "**"},
+		{"policy", "allow", "network", "--sandbox", "sb", "a.example"},
+		{"policy", "allow", "filesystem", "--sandbox", "sb", "/data/**"},
+		{"policy", "allow", "network", "--sandbox", "sb", "b.example"},
+		{"policy", "allow", "network", "--sandbox", "sb", "c.example,d.example"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Batches =\n%v\nwant\n%v", got, want)
+	}
+	if Batches(nil) != nil {
+		t.Error("Batches(nil) should be nil")
+	}
+	if r := (Batch{Rules: rules[:2]}).Resources(); r != "host.docker.internal:3333,localhost:3333" {
+		t.Errorf("Resources = %q", r)
+	}
+}
