@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/slimslenderslacks/work/internal/acpclient"
 )
 
 // The agent.sock bridge multiplexes a single sandboxed ACP client's stdio
@@ -55,9 +57,12 @@ type hub struct {
 
 	// log, when non-nil, receives a copy of every agent stdout frame so a TUI
 	// reconnecting after a restart can replay the session's prior output (the
-	// live socket only carries the stream from "now"). Only run's single stdout
-	// reader writes it, so no mutex is needed.
-	log io.Writer
+	// live socket only carries the stream from "now"), plus a record of every
+	// session/prompt a client sends (see acpclient.PromptRecordLine), so the log holds both
+	// sides of the conversation. logMu serializes run's stdout reader and the
+	// client readers so lines never interleave.
+	log   io.Writer
+	logMu sync.Mutex
 
 	// observe, when non-nil, is shown every agent stdout frame before it is
 	// broadcast — how the wrapper learns the concrete model the agent runs
@@ -169,9 +174,7 @@ func (h *hub) run(stdout io.Reader) {
 		// without also being recorded for a later reconnect to replay. A log write
 		// error is non-fatal: the live fan-out must not stall on a bad log.
 		h.touch()
-		if h.log != nil {
-			_, _ = h.log.Write(frame)
-		}
+		h.writeLog(frame)
 		if h.observe != nil {
 			h.observe(frame)
 		}
@@ -225,11 +228,29 @@ func (h *hub) clientReader(c *client) {
 	scanFrames(c.conn, func(frame []byte) bool {
 		h.touch()
 		h.writeMu.Lock()
+		// Record a prompt before the agent can see it, so it precedes the
+		// turn's output in the log; under writeMu, so records keep stdin order.
+		if h.log != nil {
+			if rec := acpclient.PromptRecordLine(frame); rec != nil {
+				h.writeLog(rec)
+			}
+		}
 		_, err := h.stdin.Write(frame)
 		h.writeMu.Unlock()
 		return err == nil
 	})
 	h.remove(c)
+}
+
+// writeLog appends one whole line to the session log, if there is one. A write
+// error is ignored: the live bridge must not stall on a bad log.
+func (h *hub) writeLog(line []byte) {
+	if h.log == nil {
+		return
+	}
+	h.logMu.Lock()
+	_, _ = h.log.Write(line)
+	h.logMu.Unlock()
 }
 
 // clientWriter drains the client's queue to its socket, preserving frame

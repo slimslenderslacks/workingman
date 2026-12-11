@@ -499,7 +499,7 @@ func watchOneACPSession(ctx context.Context, out chan<- acpTabEvent, dial acpDia
 
 	// Rebuild the tab's prior context before the live stream so reconnected
 	// sessions come back with their history above any new output.
-	replayPriorContext(ctx, out, s, prompt)
+	replayedPrompt := replayPriorContext(ctx, out, s, prompt)
 
 	cwd := ""
 	if len(s.Workspaces) > 0 {
@@ -547,8 +547,9 @@ func watchOneACPSession(ctx context.Context, out chan<- acpTabEvent, dial acpDia
 	// claiming it. A reconnected session (PromptCount>0) was prompted in a prior
 	// run; we already replayed it and re-sending would restart the agent. A lost
 	// claim means the daemon (or another TUI) is sending it right now.
-	// The prompt block is shown either way: the winner sends the same text.
-	if prompt != "" && s.PromptCount == 0 {
+	// The prompt block is shown either way: the winner sends the same text —
+	// unless the log already showed it (the winner sent it before we read it).
+	if prompt != "" && s.PromptCount == 0 && !replayedPrompt {
 		emitACP(ctx, out, acpTabEvent{kind: acpTabPrompt, id: s.ID, text: prompt})
 	}
 	if prompt != "" && s.PromptCount == 0 && claimOpeningPrompt(store, s.ID) {
@@ -678,35 +679,57 @@ func servePersistentInput(ctx context.Context, out chan<- acpTabEvent, conn acpC
 // replayPriorContext rebuilds a reconnected session's transcript from on-disk
 // state so its tab returns with the context it had before the TUI restarted. A
 // brand-new session (PromptCount==0, empty log) replays nothing. For a session
-// that was already prompted, it re-emits the opening prompt block and then
-// replays the recorded ACP stream log as streamed output events — "prior context
-// (prompts/streamed output as available)". A missing or unreadable log is not an
-// error: reconnection still works, it just lacks scrollback.
-func replayPriorContext(ctx context.Context, out chan<- acpTabEvent, s session.Session, prompt string) {
-	if s.PromptCount > 0 && prompt != "" {
-		emitACP(ctx, out, acpTabEvent{kind: acpTabPrompt, id: s.ID, text: prompt})
-	}
-	if s.LogPath == "" {
-		return
-	}
-	f, err := os.Open(s.LogPath)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-
-	br := bufio.NewReader(f)
-	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
-			if ev, ok := acpclient.ParseStreamFrame(line); ok {
-				emitACP(ctx, out, acpTabEvent{kind: acpTabStream, id: s.ID, ev: ev})
+// that was already prompted, it replays the recorded ACP stream log: agent
+// frames as streamed output events, and the prompts clients sent (recorded by
+// the bridge, acpclient.PromptRecordMethod) as prompt blocks — "prior context
+// (prompts/streamed output as available)". A log from before prompts were
+// recorded holds none; then the opening prompt block is re-emitted from prompt
+// instead, ahead of the output. It reports whether the log held a recorded
+// prompt, so the caller does not show the opening prompt a second time. A
+// missing or unreadable log is not an error: reconnection still works, it just
+// lacks scrollback.
+func replayPriorContext(ctx context.Context, out chan<- acpTabEvent, s session.Session, prompt string) (replayedPrompt bool) {
+	var events []acpTabEvent
+	if s.LogPath != "" {
+		if f, err := os.Open(s.LogPath); err == nil {
+			defer f.Close()
+			br := bufio.NewReader(f)
+			for {
+				line, err := br.ReadBytes('\n')
+				if len(line) > 0 {
+					if rec, ok := acpclient.ParsePromptRecord(line); ok {
+						replayedPrompt = true
+						events = append(events, acpTabEvent{kind: acpTabPrompt, id: s.ID, text: recordedPromptText(rec)})
+					} else if ev, ok := acpclient.ParseStreamFrame(line); ok {
+						events = append(events, acpTabEvent{kind: acpTabStream, id: s.ID, ev: ev})
+					}
+				}
+				if err != nil {
+					break
+				}
 			}
 		}
-		if err != nil {
-			return
-		}
 	}
+	if !replayedPrompt && s.PromptCount > 0 && prompt != "" {
+		emitACP(ctx, out, acpTabEvent{kind: acpTabPrompt, id: s.ID, text: prompt})
+	}
+	for _, ev := range events {
+		emitACP(ctx, out, ev)
+	}
+	return replayedPrompt
+}
+
+// recordedPromptText is how a replayed prompt reads in the tab: its text,
+// attributed to its sender when one is recorded, so a message injected into the
+// session is told apart from the session's own prompts.
+func recordedPromptText(rec acpclient.PromptRecord) string {
+	switch {
+	case rec.Sender != "":
+		return "[from " + rec.Sender + "] " + rec.Text
+	case rec.Injected:
+		return "[injected] " + rec.Text
+	}
+	return rec.Text
 }
 
 // scanStreamLog reads a session's stream log for two things: the newest ACP

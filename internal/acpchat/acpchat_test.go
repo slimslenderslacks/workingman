@@ -772,6 +772,15 @@ func TestLastSessionIDInLog(t *testing.T) {
 	if got := lastSessionIDInLog(path); got != "b" {
 		t.Errorf("got %q, want the newest id b", got)
 	}
+
+	// A client prompt the bridge recorded names its session only inside the
+	// wrapped request: it must not count as the newest id, even when it was sent
+	// to a stale one.
+	rec := acpclient.PromptRecordLine([]byte(`{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"stale","prompt":[{"type":"text","text":"hi"}]}}`))
+	write(`{"id":3,"result":{"sessionId":"b"}}` + "\n" + string(rec))
+	if got := lastSessionIDInLog(path); got != "b" {
+		t.Errorf("with a prompt record: got %q, want b", got)
+	}
 }
 
 // SetModel switches the adopted session's model with one set_config_option on
