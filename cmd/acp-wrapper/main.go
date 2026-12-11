@@ -151,8 +151,13 @@ func main() {
 	lifecycleID := fs.String("lifecycle-id", "", "correlation id of the daemon's `sandbox lifecycle:` trace of this launch; the wrapper logs its own phases under it (default: a new trace)")
 	lifecycleStart := fs.String("lifecycle-start", "", "RFC 3339 time the daemon picked this launch's request up; the trace's offsets and total count from it")
 	lifecycleLog := fs.String("lifecycle-log", "", "file (the daemon's daemon.log) to append the `sandbox lifecycle:` lines to (default: stderr)")
+	showVersion := fs.Bool("version", false, "print the version, commit and build date and exit")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
+	}
+	if *showVersion {
+		fmt.Fprintln(os.Stdout, versionLine("acp-wrapper"))
+		return
 	}
 
 	var lcStart time.Time
