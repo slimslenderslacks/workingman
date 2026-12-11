@@ -26,6 +26,8 @@ func newFakeSbxState(t *testing.T, ls string) *fakeSbxState {
 	script := "#!/bin/sh\necho \"$*\" >> " + f.log + "\n" +
 		"[ \"$1\" = ls ] && cat " + filepath.Join(dir, "ls.json") + "\n" +
 		"if [ \"$1\" = rm ]; then [ -e " + filepath.Join(dir, "rm-fail") + " ] && { echo boom >&2; exit 1; }; echo '[]' > " + filepath.Join(dir, "ls.json") + "; fi\n" +
+		// The in-sandbox steps exec (sbx.RunSteps): every step succeeds.
+		"if [ \"$1\" = exec ] && [ \"$7\" = sh ]; then shift 7; while [ $# -ge 3 ]; do printf '\\n@@workingman-step %s 0\\n' \"$1\"; shift 3; done; fi\n" +
 		"exit 0\n"
 	if err := os.WriteFile(f.bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -94,7 +96,7 @@ func TestRestartInteractiveSessionReopensExistingSandbox(t *testing.T) {
 		t.Fatalf("target = %q, launches = %d, want one more than %d", target, len(l.specs), launches)
 	}
 	spec := l.specs[len(l.specs)-1]
-	cmd := strings.Join(spec.Command, " ")
+	cmd := tabCommand(spec)
 	for _, want := range []string{" run --name ix-demo", "--resume " + sessionUUID("concierge/demo"), "--model haiku", "Remove it manually"} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("restart command lacks %q:\n%s", want, cmd)

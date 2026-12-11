@@ -170,6 +170,10 @@ type Daemon struct {
 	clock           func() time.Time
 	sleepCheckEvery time.Duration
 
+	// lifecycleLogf writes the `sandbox lifecycle:` lines (nil: log.Printf,
+	// daemon.log); see newLifecycleTrace. A test seam.
+	lifecycleLogf func(format string, args ...any)
+
 	// power gates dispatching on AC power (nil = no gate); see power_gate.go.
 	power           power.Source
 	powerCheckEvery time.Duration
@@ -489,6 +493,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// Forget tracked interactive sessions whose sandbox was removed while the
 	// daemon was down; in the background, as `sbx ls` can be slow.
 	go d.pruneInteractive(ctx)
+	// Pull the sandbox image now if sbx does not have it, rather than in the
+	// first launch that needs it.
+	if d.runner != nil {
+		d.runner.PrewarmImages(ctx)
+	}
 	if err := d.gitPreflight(); err != nil {
 		return err
 	}
@@ -513,6 +522,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		if err != nil {
 			d.audit.Log("project_file_migrate_error", "root", r, "err", err.Error())
 		}
+		// Also before the watch: archives from before the daemon cleaned up
+		// after itself left an empty <root>/<name>.backup behind.
+		d.sweepDispatchBackupDirs(r)
 		if err := d.addTree(r); err != nil {
 			return fmt.Errorf("daemon: watch %s: %w", r, err)
 		}

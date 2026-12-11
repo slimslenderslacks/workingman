@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/slimslenderslacks/work/internal/acpwrapper"
 	"github.com/slimslenderslacks/work/internal/gitsign"
@@ -147,8 +148,20 @@ func main() {
 	fs.Var(&staticMCPs, "static-mcp", "deprecated and ignored: MCP servers now reach the sandbox through the --mcp-gateway-url gateway, not `sbx create --static-mcp`")
 	var policies policiesFlag
 	fs.Var(&policies, "policy", "sbx policy rule applied after `sbx create`, encoded as \"<allow|deny>:<network|filesystem>:<resource>\" (repeatable)")
+	lifecycleID := fs.String("lifecycle-id", "", "correlation id of the daemon's `sandbox lifecycle:` trace of this launch; the wrapper logs its own phases under it (default: a new trace)")
+	lifecycleStart := fs.String("lifecycle-start", "", "RFC 3339 time the daemon picked this launch's request up; the trace's offsets and total count from it")
+	lifecycleLog := fs.String("lifecycle-log", "", "file (the daemon's daemon.log) to append the `sandbox lifecycle:` lines to (default: stderr)")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
+	}
+
+	var lcStart time.Time
+	if *lifecycleStart != "" {
+		t, err := time.Parse(time.RFC3339Nano, *lifecycleStart)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: ignoring bad --lifecycle-start: %v\n", *sessionID, err)
+		}
+		lcStart = t
 	}
 
 	gitName, gitEmail := gitsign.Identity()
@@ -186,6 +199,9 @@ func main() {
 		GitName:                gitName,
 		GitEmail:               gitEmail,
 		SigningKey:             signing.Key(),
+		LifecycleID:            *lifecycleID,
+		LifecycleStart:         lcStart,
+		LifecycleLog:           *lifecycleLog,
 	}
 
 	if len(staticMCPs) > 0 {

@@ -108,6 +108,11 @@
 //     blocked projects and other daemon errors.
 //   - archive_worktrees.go: the archive agent's pre-launch worktree cleanup
 //     and its list of unintegrated task work.
+//   - archive_backup.go: removal of the dispatch backup dir
+//     (<root>/<name>.backup) the archive agent's mount needed: after a
+//     successful archive, and at startup for leftovers whose project already
+//     has an archive in <root>.backup/. Only empty dirs go; one with contents
+//     is kept with a warning and an archive_backup_dir_kept audit event.
 //   - workingman_agent.go: supervises the always-on workingman agent
 //     ([WithWorkingmanAgent]), restarting it with backoff (superviseAgent,
 //     shared with the Step-Up agent).

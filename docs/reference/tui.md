@@ -33,6 +33,63 @@ ctrl-h is the same byte (BS) that some terminals send for Backspace. In that
 case Backspace also moves one column left on the main screen, while in text
 fields it still deletes. Enter (CR) and ctrl-j (LF) are different keys.
 
+## Status panel
+
+Under the three columns, just above the footer, a short panel shows more about
+whatever is selected in the focused pane. It spans the full terminal width, so
+it has room for details that don't fit in the narrow columns:
+
+| Focused pane | The panel shows |
+|--------------|-----------------|
+| Sessions (agents) | project, task, status and age, sandbox, harness, model, mounts, MCP servers, dynamic MCPs |
+| Work streams, project detail | status, blocked reason, branch, repos, task counts by status, running and integrating tasks, commit queue, cron schedule, age |
+| Tasks | status, attempts, dependencies, failure or blocked reason, model, touches, and the first line of the summary (or of the description, before there is a summary) |
+
+```
+─ task: wire-api ──────────────────────────────────────────────────────────────
+status: running │ attempts: 2 │ depends on: scaffold ✓ │ model: claude-opus-5-5
+touches: api/**, web/client.go │ summary: Wired the API client.
+```
+
+The panel takes three rows: a rule naming the item, then up to two lines of
+`key: value` pairs. Fields that don't apply are left out, and what doesn't fit
+on the second line is cut with `…`. Because the full detail lives here, each
+agent box in the sessions column shows only the agent, its project/task and
+its status. The panel stays when a pane is zoomed (`z`). It is left out when
+the terminal is too short (under 14 rows), and in the full-screen views (ACP
+view, inbox, task and project viewers, `:` menu). Clicking on it does nothing.
+
+## Project detail pane
+
+The right-hand column (`tr` toggles it; hidden by default) is a dashboard for
+the selected work stream: its status, branch and repos, badges (hidden,
+archivable, cron, watching a PR, blocked), the parallel pipeline, then a **Git
+changes** section, then the task graph. On a short pane the task graph is cut
+first.
+
+The git section summarizes the work stream's workspace (the checkout
+`:workspace` opens; task worktrees under `.worktrees/` are not included). Each
+repo checkout gets one line, measured against the repo's default branch
+(`origin/HEAD`, else `main`/`master`):
+
+```
+Git changes
+workingman  3 commits · 5 files +120 −14 · 2 uncommitted
+  A internal/tui/project_git.go  +410 −0  tui: summarize git changes
+  M internal/tui/tui.go  +14 −0  modified, uncommitted
+hivemind  clean
+```
+
+File counts and `+`/`−` totals cover committed and uncommitted changes
+together; "uncommitted" counts the paths `git status` reports. When a repo has
+five or fewer changed files, each is listed with its kind (`A`dded,
+`M`odified, `D`eleted, `R`enamed, `?` untracked), its line counts, and the
+subject of the last commit that touched it (or "uncommitted"). The summary is
+gathered in the background while the pane is visible and refreshed every 15
+seconds; it shows `(loading…)` until the first result, and an error line if the
+workspace doesn't exist yet or git fails. Standalone `orch tui` (no daemon)
+has no git section.
+
 ## ACP view keys
 
 The ACP view (`a` in the TUI) has two scroll modes per tab, shown at the end of
@@ -172,6 +229,21 @@ deleted), the viewer says so; `n`/`p` move to another task.
 [Selecting and copying text](#selecting-and-copying-text)). `$EDITOR` and
 `$PAGER` may include arguments, such as `code -w`.
 
+## Project viewer keys
+
+`enter` on the Work streams pane opens the selected work stream's
+`~/orch/<project>/project.yaml` full screen, in the same viewer as tasks with
+exactly the same keys: `j`/`k`, `ctrl-f`/`ctrl-b`, `r`, `y`, `e`, and
+`esc`/`enter` to close. `n`/`p` step through the work streams in the
+gallery's order, moving the Work streams selection. The formatted view shows
+name, status, branch, repos (and repos still to be created), task counts,
+running and integrating tasks, commit queue, task limit, cron schedule, open
+pull requests, flags (archiving, hidden, watching PR review), created and
+updated times and the file path; then sections for the description, blocked
+reason and parallelism note, and the task list. A project.yaml that doesn't
+parse shows its parse error instead. Like the task viewer it follows the file
+live, and says so if the work stream goes away.
+
 ## Selecting and copying text
 
 The TUI starts in **select mode**. It does not capture the mouse, so the
@@ -183,7 +255,7 @@ action has a key equivalent, so you lose nothing without the mouse.
 | Key | Effect |
 |-----|--------|
 | `m` | toggle **mouse mode**: clicks focus panes, select cards and task rows, and attach sessions. Press `m` again for select mode |
-| `y` | copy the focused pane's selection to the clipboard: a session's tab name, a work stream's directory, a task's file path, or the detail pane's text. In the ACP view, the selected tab's transcript; in the [task viewer](#task-viewer-keys), the task's raw YAML |
+| `y` | copy the focused pane's selection to the clipboard: a session's tab name, a work stream's directory, a task's file path, or the detail pane's text. In the ACP view, the selected tab's transcript; in the [task viewer](#task-viewer-keys) or [project viewer](#project-viewer-keys), the file's raw YAML |
 
 The footer shows the current mode. In mouse mode, most terminals still let you
 select text by holding a modifier while dragging: Shift in most terminals

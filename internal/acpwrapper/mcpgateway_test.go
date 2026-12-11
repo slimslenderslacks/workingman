@@ -114,9 +114,9 @@ func TestCreateSandboxWithMCPGateway(t *testing.T) {
 	if !reflect.DeepEqual(f.calls[1], wantCreate) {
 		t.Errorf("create = %v, want %v", f.calls[1], wantCreate)
 	}
+	// Both of the gateway's rules in one call, as sbx-create.sh does.
 	wantPolicies := [][]string{
-		{"sbx", "policy", "allow", "network", "--sandbox", "acp-s", "host.docker.internal:" + g.port()},
-		{"sbx", "policy", "allow", "network", "--sandbox", "acp-s", "localhost:" + g.port()},
+		{"sbx", "policy", "allow", "network", "--sandbox", "acp-s", "host.docker.internal:" + g.port() + ",localhost:" + g.port()},
 	}
 	if !reflect.DeepEqual(f.calls[2:], wantPolicies) {
 		t.Errorf("policy calls = %v, want %v", f.calls[2:], wantPolicies)

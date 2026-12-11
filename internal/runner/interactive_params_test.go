@@ -87,14 +87,19 @@ func TestLaunchInteractiveModelArgs(t *testing.T) {
 		{"sonnet", true, []string{"--resume", "abc", "--model", "sonnet"}},
 	} {
 		gwSrv, _ := newGatewayServer(t)
-		r, launcher := paramsRunner(t, &fakeSbx{resume: c.resume}, gwSrv.URL, nil)
+		fs := &fakeSbx{resume: c.resume}
+		if c.resume {
+			// Only a reused sandbox is probed for a transcript.
+			fs.ls = `[{"name":"ix-a","workspaces":["/ws"]}]`
+		}
+		r, launcher := paramsRunner(t, fs, gwSrv.URL, nil)
 		if _, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
 			SandboxName: "ix-a", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-a",
 			ClaudeSessionID: "abc", Model: c.model,
 		}); err != nil {
 			t.Fatal(err)
 		}
-		cmd := launcher.last.Command
+		cmd := innerCommand(launcher.last.Command)
 		i := 0
 		for i < len(cmd) && cmd[i] != "--" {
 			i++
@@ -104,9 +109,7 @@ func TestLaunchInteractiveModelArgs(t *testing.T) {
 		}
 	}
 	// Model alone, no conversation id.
-	r := &Runner{}
-	r.sbxRun = (&fakeSbx{}).run
-	if got := r.sessionAgentArgs(context.Background(), "s", "", "haiku"); !reflect.DeepEqual(got, []string{"--model", "haiku"}) {
+	if got := sessionAgentArgs("", true, "haiku"); !reflect.DeepEqual(got, []string{"--model", "haiku"}) {
 		t.Errorf("model-only args = %v", got)
 	}
 }

@@ -793,10 +793,13 @@ func (d *Daemon) launchArchiveAgent(projectPath string, p *project.Project) {
 		Policies:          archivePolicies(),
 		UnintegratedTasks: unintegrated,
 	}
-	// The agent also writes the backup root (<root>.backup/). A sandbox mount
-	// needs an existing path, so create it first; without it the agent just
-	// runs with no backup mount.
-	if backup := control.BackupRoot(root); backup != "" {
+	// The agent also gets a writable backup mount, the project's dispatch
+	// backup dir (<orch-root>/<name>.backup). A sandbox mount needs an existing
+	// path, so create it first; without it the agent just runs with no backup
+	// mount. The archive itself lands in <orch-root>.backup/, so a successful
+	// one removes this dir again (removeDispatchBackupDir); a failed one keeps
+	// it for the retry.
+	if backup := control.DispatchBackupDir(root); backup != "" {
 		if err := os.MkdirAll(backup, 0o755); err != nil {
 			d.audit.Log("archive_backup_dir_error", "path", projectPath, "dir", backup, "error", err.Error())
 		} else {
@@ -893,6 +896,7 @@ func (d *Daemon) afterArchiveSession(projectPath string, waitErr error) {
 			// The project stays in place; fall through and resume routing.
 		} else {
 			d.audit.Log("archived", "path", projectPath, "dest", dest)
+			d.removeDispatchBackupDir(projectPath, control.DispatchBackupDir(filepath.Dir(projectPath)))
 			// The project directory is gone: nothing to revisit.
 			return
 		}

@@ -3,9 +3,11 @@ package daemon
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/slimslenderslacks/work/internal/sbx"
 	"github.com/slimslenderslacks/work/internal/session"
 )
 
@@ -155,5 +157,54 @@ func TestReconciledSessionWaitReapsStartingPastGrace(t *testing.T) {
 	}
 	if _, readErr := store.Read("sess-stale-starting"); readErr == nil {
 		t.Error("on-disk record was not removed after reaping a stale starting session")
+	}
+}
+
+// An adopted session probes its sandbox at most once per
+// reconcileProbeInterval, however often its record is polled.
+func TestReconciledSessionProbesAtMostPerInterval(t *testing.T) {
+	store := session.Store{Root: t.TempDir()}
+	writeReconcileSession(t, store, "sess-alive", session.StatusRunning, "acp-sess-alive", time.Now())
+	probes := 0
+	sess := newReconciledSession("sess-alive", store, func(context.Context, string) (bool, error) { probes++; return true, nil })
+	rec, err := store.Read("sess-alive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if sess.sandboxDead(context.Background(), rec) {
+			t.Fatal("alive sandbox reported dead")
+		}
+	}
+	if probes != 1 {
+		t.Errorf("%d probes in one interval, want 1", probes)
+	}
+	sess.probed = time.Now().Add(-reconcileProbeInterval)
+	sess.sandboxDead(context.Background(), rec)
+	if probes != 2 {
+		t.Errorf("%d probes after the interval, want 2", probes)
+	}
+}
+
+// Daemon.SandboxAlive answers every probe from the daemon's one cached
+// `sbx ls`, the list the API uses too.
+func TestDaemonSandboxAliveSharesCachedList(t *testing.T) {
+	d := &Daemon{}
+	var calls atomic.Int32
+	d.sbxList = &sbx.ListCache{Client: sbx.Client{Attempts: 1, Run: func(context.Context, string, ...string) ([]byte, []byte, error) {
+		calls.Add(1)
+		return []byte(`[{"name":"a"},{"name":"b"}]`), nil, nil
+	}}}
+	for _, name := range []string{"a", "b", "c", "a"} {
+		alive, err := d.SandboxAlive(context.Background(), name)
+		if err != nil || alive != (name != "c") {
+			t.Errorf("SandboxAlive(%s) = %v, %v", name, alive, err)
+		}
+	}
+	if _, err := d.listSandboxes(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 1 {
+		t.Errorf("sbx ls ran %d times, want 1", calls.Load())
 	}
 }

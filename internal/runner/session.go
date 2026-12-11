@@ -2,12 +2,15 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
 	"time"
 
+	"github.com/slimslenderslacks/work/internal/lifecycle"
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
+	"github.com/slimslenderslacks/work/internal/policy"
 	"github.com/slimslenderslacks/work/internal/sbx"
 )
 
@@ -123,69 +126,164 @@ func sessionEnv(mcpURL string, useGateway bool) []string {
 	return args
 }
 
+// sessionSandbox is what ensureSessionSandbox set up.
+type sessionSandbox struct {
+	// env is the `-e` flags to attach with.
+	env []string
+	// created is true when the sandbox was just created: it holds no
+	// transcript yet, so there is nothing to probe for --resume.
+	created bool
+	// mcpURL is the gateway URL the attach passes, "" without one; it is
+	// still to be written into the sandbox's env file (sandbox_prepare).
+	mcpURL string
+	// ca is the extra CA bundle still to be installed (sandbox_prepare).
+	ca sbx.ExtraCA
+}
+
 // ensureSessionSandbox makes the `:session` sandbox exist with exactly
-// workspaces mounted and returns the env (`-e` flags) to attach with.
-func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspaces []string, gw mcpgateway.Manager, h Harness, noRecreate bool) ([]string, error) {
-	run, bin := r.sbxRunner(), r.sbxBin()
+// workspaces mounted, with its gateway and policies, and returns what the
+// attach needs. listed, when non-nil, is a `sbx ls` taken just before (the
+// conflict check's) and is used instead of listing again. The in-sandbox
+// steps (extra CA, MCP_URL env file) are left to setupInteractive, which
+// runs them in one `sbx exec` with the signing and transcript probes.
+//
+// The independent calls overlap: `sbx ls` and `sbx secret ls` run while the
+// MCP gateway's health is checked, and a new sandbox's gateway is minted
+// while `sbx secret ls` may still be running. (Both sbx calls take the sbx
+// lock, so they do not run at the same time as each other.)
+func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspaces []string, gw mcpgateway.Manager, h Harness, noRecreate bool, listed []sbx.Sandbox, step func(string)) (sessionSandbox, error) {
+	tr := lifecycle.From(ctx)
+	run, bin := r.tracedSbxRun(ctx), r.sbxBin()
+	if step == nil {
+		step = func(string) {}
+	}
+	span := tr.Begin("extra_ca_load")
 	ca, err := loadSpecExtraCA(r.ExtraCACerts)
+	span.End(err)
 	if err != nil {
-		return nil, err
-	}
-	// As acp-wrapper does: a gateway that is still starting must not leave the
-	// session without MCP_URL baked into a brand-new sandbox.
-	if err := gw.WaitReady(ctx, name, r.MCPGatewayReadyTimeout); err != nil {
-		return nil, fmt.Errorf("MCP gateway (okta-gateway) unavailable: %w", err)
-	}
-	// Unlike acp-wrapper this goes on without the gateway when sbx can't say
-	// (audited), so a flaky `sbx secret ls` doesn't block opening a sandbox.
-	global, scoped, err := r.sbxClient().GatewayScopes(ctx, name)
-	if err != nil {
-		r.audit("session_llm_gateway_unknown", "sandbox", name, "err", err.Error())
-	}
-	useGateway := global || scoped
-	gwRules, err := gw.PolicyRules()
-	if err != nil {
-		return nil, fmt.Errorf("mcp gateway policy: %w", err)
+		return sessionSandbox{}, err
 	}
 
-	list, err := r.sbxClient().List(ctx)
+	type scopes struct {
+		global, scoped bool
+		err            error
+	}
+	secrets := make(chan scopes, 1)
+	go func() {
+		span := tr.BeginConcurrent("llm_secret_check")
+		q := r.sbxClient()
+		q.Run = span.Output(q.Run)
+		var s scopes
+		s.global, s.scoped, s.err = q.GatewayScopes(ctx, name)
+		span.End(s.err)
+		secrets <- s
+	}()
+	type listing struct {
+		list []sbx.Sandbox
+		err  error
+	}
+	lists := make(chan listing, 1)
+	if listed != nil {
+		lists <- listing{list: listed}
+	} else {
+		go func() {
+			span := tr.BeginConcurrent("sandbox_list")
+			q := r.sbxClient()
+			q.Run = span.Output(q.Run)
+			var l listing
+			l.list, l.err = q.List(ctx)
+			span.End(l.err)
+			lists <- l
+		}()
+	}
+	var sec *scopes
+	waitSecrets := func() scopes {
+		if sec == nil {
+			s := <-secrets
+			sec = &s
+			// Unlike acp-wrapper this goes on without the gateway when sbx
+			// can't say (audited), so a flaky `sbx secret ls` doesn't block
+			// opening a sandbox.
+			if s.err != nil {
+				r.audit("session_llm_gateway_unknown", "sandbox", name, "err", s.err.Error())
+			}
+		}
+		return *sec
+	}
+
+	// As acp-wrapper does: a gateway that is still starting must not leave the
+	// session without MCP_URL baked into a brand-new sandbox.
+	if gw.Enabled() {
+		step("Waiting for the MCP gateway…")
+	}
+	if err := tr.Phase("gateway_wait", func() error {
+		return gw.WaitReady(ctx, name, r.MCPGatewayReadyTimeout)
+	}); err != nil {
+		return sessionSandbox{}, fmt.Errorf("MCP gateway (okta-gateway) unavailable: %w", err)
+	}
+	gwRules, err := gw.PolicyRules()
 	if err != nil {
-		return nil, err
+		return sessionSandbox{}, fmt.Errorf("mcp gateway policy: %w", err)
+	}
+
+	l := <-lists
+	if l.err != nil {
+		return sessionSandbox{}, l.err
 	}
 	var existing []string
 	found := false
-	for _, s := range list {
+	for _, s := range l.list {
 		if s.Name == name {
 			existing, found = s.Workspaces, true
 		}
 	}
+	useGatewayOverride := (*bool)(nil)
 	if found && !sameWorkspaceSet(existing, workspaces) {
 		if noRecreate {
-			return nil, &SandboxConflictError{Name: name, Existing: existing, Wanted: workspaces}
+			return sessionSandbox{}, &SandboxConflictError{Name: name, Existing: existing, Wanted: workspaces}
 		}
+		sc := waitSecrets()
+		step("Removing sandbox " + name + ": its mounts changed…")
+		span := tr.Begin("sandbox_remove")
 		if out, err := run(ctx, bin, "rm", "--force", name); err != nil {
-			return nil, fmt.Errorf("sbx rm %s: %w: %s", name, err, strings.TrimSpace(string(out)))
+			err = fmt.Errorf("sbx rm %s: %w: %s", name, err, strings.TrimSpace(string(out)))
+			span.End(err)
+			return sessionSandbox{}, err
 		}
 		gw.Release(ctx, name)
+		span.End(nil)
 		found = false
 		// sbx deletes a sandbox-scoped secret with the sandbox, so one that
 		// was the only reason for the gateway no longer applies.
-		useGateway = global
-		if scoped && !global {
+		useGatewayOverride = &sc.global
+		if sc.scoped && !sc.global {
 			r.audit("session_llm_gateway_scoped_secret_lost", "sandbox", name)
 		}
 	}
+	useGateway := func() bool {
+		if useGatewayOverride != nil {
+			return *useGatewayOverride
+		}
+		sc := waitSecrets()
+		return sc.global || sc.scoped
+	}
 
+	sb := sessionSandbox{ca: ca, created: !found}
 	if !found {
 		// Mint before the sandbox exists so MCP_URL is baked into it; record
 		// once the sandbox and its policies are in place, DELETE on failure.
+		step("Creating sandbox " + name + " (the first launch can pull an image)…")
+		span := tr.Begin("gateway_prepare")
 		rec := gw.Prepare(ctx, name)
-		fail := func(err error) ([]string, error) {
-			gw.Discard(ctx, rec)
-			return nil, err
-		}
+		span.End(nil)
 		args := []string{"create", "claude", "--name", name}
-		args = append(args, sessionEnv(rec.SandboxURL, useGateway)...)
+		args = append(args, sessionEnv(rec.SandboxURL, useGateway())...)
+		span = tr.Begin("sandbox_create")
+		fail := func(err error) (sessionSandbox, error) {
+			span.End(err)
+			gw.Discard(ctx, rec)
+			return sessionSandbox{}, err
+		}
 		if kit := strings.TrimSpace(h.Kit); kit != "" {
 			args = append(args, "--kit", kit)
 		}
@@ -196,72 +294,163 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 		if out, err := run(ctx, bin, args...); err != nil {
 			return fail(fmt.Errorf("sbx create %s: %w: %s", name, err, strings.TrimSpace(string(out))))
 		}
-		for _, rule := range gwRules {
-			if out, err := run(ctx, bin, rule.CLIArgs(name)...); err != nil {
+		span.End(nil)
+		// The gateway's rules (host.docker.internal:<port>, localhost:<port>)
+		// go in one call, as sbx-create.sh does.
+		span = tr.Begin("policy_apply")
+		for _, b := range policy.Batches(gwRules) {
+			if out, err := run(ctx, bin, b.CLIArgs(name)...); err != nil {
+				r0 := b.Rules[0]
 				return fail(fmt.Errorf("sbx policy %s %s %s %s: %w: %s",
-					rule.Action, rule.Kind, name, rule.Resource, err, strings.TrimSpace(string(out))))
+					r0.Action, r0.Kind, name, b.Resources(), err, strings.TrimSpace(string(out))))
 			}
 		}
-		if _, err := sbx.EnsureExtraCA(ctx, run, bin, name, ca); err != nil {
-			return fail(err)
-		}
-		if err := gw.Save(rec); err != nil {
+		span.End(nil)
+		span = tr.Begin("gateway_save")
+		err := gw.Save(rec)
+		span.End(err)
+		if err != nil {
 			gw.Discard(ctx, rec)
+		} else if rec.ID != "" {
+			// Just minted and recorded: no need for Ensure to load it back
+			// and ask the gateway whether it is alive.
+			sb.mcpURL = rec.SandboxURL
 		}
 	} else {
+		step("Reusing sandbox " + name + "…")
 		// Best effort, as acp-wrapper does: a sandbox created before the gateway
 		// was configured can still reach it.
-		for _, rule := range gwRules {
-			_, _ = run(ctx, bin, rule.CLIArgs(name)...)
+		span := tr.Begin("policy_reapply")
+		for _, b := range policy.Batches(gwRules) {
+			_, _ = run(ctx, bin, b.CLIArgs(name)...)
 		}
-		// A reused sandbox may predate the extra CA setting.
-		if _, err := sbx.EnsureExtraCA(ctx, run, bin, name, ca); err != nil {
-			return nil, err
-		}
+		span.End(nil)
 	}
 
-	// Reuse the recorded gateway, or replace a gone one. MCP_URL is passed on
-	// every attach, and also written to the sandbox's persistent env file so a
-	// shell opened in it sees the gateway the shim registers.
-	mcpURL := ""
-	if gw.Enabled() {
+	// Reuse the recorded gateway, or replace a gone one (or mint the one
+	// Prepare could not). MCP_URL is passed on every attach, and also written
+	// to the sandbox's persistent env file (sandbox_prepare) so a shell
+	// opened in it sees the gateway the shim registers.
+	if gw.Enabled() && sb.mcpURL == "" {
+		span := tr.Begin("gateway_ensure")
 		rec, err := gw.Ensure(ctx, name)
+		span.End(err)
 		if err != nil {
 			r.audit("mcp_gateway_failed", "sandbox", name, "error", err.Error())
 		} else {
-			mcpURL = rec.SandboxURL
-			if out, err := run(ctx, bin, mcpgateway.PersistEnvArgs(name, mcpURL)...); err != nil {
-				r.audit("mcp_gateway_persist_failed", "sandbox", name, "error", strings.TrimSpace(err.Error()+": "+string(out)))
-			}
+			sb.mcpURL = rec.SandboxURL
 		}
 	}
-	return sessionEnv(mcpURL, useGateway), nil
+	sb.env = sessionEnv(sb.mcpURL, useGateway())
+	return sb, nil
 }
 
-// sessionAgentArgs are the claude arguments that open (or resume) the stable
-// conversation id. `claude --session-id <id>` only CREATES a conversation and
-// fails if one exists, so the transcript is probed first: the sandbox's
-// ~/.claude/projects is a persistent volume, so an existing transcript means
-// --resume. The id is a v5 UUID (hex and hyphens), safe to interpolate.
-// A model other than ""/"default" is appended as `--model <model>`; it is one
-// argv element, never interpolated into a shell.
-func (r *Runner) sessionAgentArgs(ctx context.Context, name, id, model string) []string {
+// Steps of sandbox_prepare, the one `sbx exec` that does a launch's
+// in-sandbox work (see prepareSandbox).
+const (
+	stepExtraCA    = "extra_ca"
+	stepPersistEnv = "persist_env"
+	stepSSHAgent   = "ssh_agent"
+	stepTranscript = "transcript"
+)
+
+// transcriptProbe exits 0 when the conversation $1 has a transcript.
+// `claude --session-id <id>` only CREATES a conversation and fails if one
+// exists, so the transcript is probed first: the sandbox's ~/.claude/projects
+// is a persistent volume, so an existing transcript means --resume. The id is
+// passed as an argument, never interpolated.
+const transcriptProbe = `ls ~/.claude/projects/*/"$1".jsonl >/dev/null 2>&1`
+
+// preparedSandbox is what sandbox_prepare found.
+type preparedSandbox struct {
+	// signingOK is false when the forwarded SSH agent holds no key (only
+	// meaningful when signing was checked).
+	signingOK bool
+	// resume is true when the conversation already has a transcript.
+	resume bool
+}
+
+// prepareSandbox does a launch's in-sandbox work in one `sbx exec`
+// (sbx.RunSteps) instead of one each: install the extra CA, write MCP_URL
+// into the sandbox's env file, check the forwarded SSH agent holds a key
+// (signing set) and probe for the conversation's transcript (a reused
+// sandbox and a conversation id). A failed CA install fails the launch; a
+// failed env file write is audited; the other two only decide signing and
+// --resume. When the exec itself fails, every check counts as failed.
+func (r *Runner) prepareSandbox(ctx context.Context, name string, sb sessionSandbox, signing bool, convo string) (preparedSandbox, error) {
+	var steps []sbx.Step
+	if len(sb.ca.PEM) > 0 {
+		a := sbx.ExtraCAInstallArgs(name, sb.ca.PEM)
+		steps = append(steps, sbx.Step{Name: stepExtraCA, Script: sbx.ExtraCAScript, Arg: a[len(a)-1]})
+	}
+	if sb.mcpURL != "" {
+		a := mcpgateway.PersistEnvArgs(name, sb.mcpURL)
+		steps = append(steps, sbx.Step{Name: stepPersistEnv, Script: a[len(a)-3], Arg: sb.mcpURL})
+	}
+	if signing {
+		steps = append(steps, sbx.Step{Name: stepSSHAgent, Script: "ssh-add -l"})
+	}
+	if convo != "" && !sb.created {
+		steps = append(steps, sbx.Step{Name: stepTranscript, Script: transcriptProbe, Arg: convo})
+	}
+	if len(steps) == 0 {
+		return preparedSandbox{}, nil
+	}
+	tr := lifecycle.From(ctx)
+	span := tr.Begin("sandbox_prepare")
+	res, execErr := sbx.RunSteps(ctx, r.tracedSbxRun(ctx), r.sbxBin(), name, steps)
+	var p preparedSandbox
+	var err error
+	if len(sb.ca.PEM) > 0 {
+		if s := res[stepExtraCA]; !s.OK() {
+			cause := execErr
+			if cause == nil {
+				cause = fmt.Errorf("exit status %d", s.Exit)
+			}
+			err = fmt.Errorf("install extra CA (%s) into sandbox %q: %w: %s", sb.ca.Path, name, cause, s.Output)
+		}
+	}
+	if sb.mcpURL != "" {
+		if s := res[stepPersistEnv]; !s.OK() {
+			msg := s.Output
+			if execErr != nil {
+				msg = execErr.Error()
+			}
+			r.audit("mcp_gateway_persist_failed", "sandbox", name, "error", strings.TrimSpace(fmt.Sprintf("exit status %d: %s", s.Exit, msg)))
+		}
+	}
+	if signing {
+		s := res[stepSSHAgent]
+		p.signingOK = s.OK() && strings.Contains(s.Output, "SHA256:")
+	}
+	p.resume = res[stepTranscript].OK()
+	switch {
+	case err != nil:
+		span.End(err)
+	case signing && !p.signingOK:
+		span.End(errors.New("forwarded SSH agent holds no key; signing off"))
+	default:
+		span.End(execErr)
+	}
+	return p, err
+}
+
+// sessionAgentArgs are the claude arguments that open (resume, when the
+// transcript exists) the stable conversation id. The id is a v5 UUID (hex
+// and hyphens). A model other than ""/"default" is appended as `--model
+// <model>`; it is one argv element, never interpolated into a shell.
+func sessionAgentArgs(id string, resume bool, model string) []string {
 	var args []string
-	if id != "" {
-		args = r.sessionIDArgs(ctx, name, id)
+	switch {
+	case id != "" && resume:
+		args = []string{"--resume", id}
+	case id != "":
+		args = []string{"--session-id", id}
 	}
 	if m := strings.TrimSpace(model); m != "" && m != "default" {
 		args = append(args, "--model", m)
 	}
 	return args
-}
-
-func (r *Runner) sessionIDArgs(ctx context.Context, name, id string) []string {
-	probe := fmt.Sprintf(`ls ~/.claude/projects/*/%s.jsonl >/dev/null 2>&1`, id)
-	if _, err := r.sbxRunner()(ctx, r.sbxBin(), "exec", name, "--", "sh", "-c", probe); err == nil {
-		return []string{"--resume", id}
-	}
-	return []string{"--session-id", id}
 }
 
 func (r *Runner) audit(event string, kv ...string) {

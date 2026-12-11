@@ -6,10 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/slimslenderslacks/work/internal/agent"
@@ -17,19 +19,24 @@ import (
 	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
-var errFakeNoKey = errors.New("exit status 1")
-
 // fakeSbx scripts the sbx commands a `:session` launch runs and records them.
+// The launch's in-sandbox steps (sbx.RunSteps) are answered per step.
 type fakeSbx struct {
 	ls          string // `sbx ls --json` output
 	secrets     string // `sbx secret ls --json` output
 	resume      bool   // the transcript probe finds an existing conversation
 	failSecrets bool   // `sbx secret ls` fails
+	noKey       bool   // `ssh-add -l`: the forwarded agent holds no key
+	failCA      bool   // the extra CA install fails
+	failExec    bool   // the steps exec itself fails
+	mu          sync.Mutex
 	cmds        [][]string
 }
 
 func (f *fakeSbx) run(_ context.Context, name string, args ...string) ([]byte, error) {
+	f.mu.Lock()
 	f.cmds = append(f.cmds, append([]string{name}, args...))
+	f.mu.Unlock()
 	switch {
 	case len(args) >= 2 && args[0] == "ls":
 		if f.ls == "" {
@@ -44,16 +51,63 @@ func (f *fakeSbx) run(_ context.Context, name string, args ...string) ([]byte, e
 			return []byte(`{"custom_secrets":[]}`), nil
 		}
 		return []byte(f.secrets), nil
-	case len(args) >= 1 && args[0] == "exec" && strings.Contains(strings.Join(args, " "), ".jsonl"):
-		if f.resume {
-			return nil, nil
+	}
+	if f.failExec {
+		if _, ok := sbx.FakeSteps(args, func(string, string, string) (string, int) { return "", 0 }); ok {
+			return []byte("sandbox is not running"), errors.New("exit status 1")
 		}
-		return nil, errors.New("exit status 2")
+	}
+	if out, ok := sbx.FakeSteps(args, f.step); ok {
+		return out, nil
+	}
+	return nil, nil
+}
+
+// step answers one in-sandbox step of sbx.RunSteps.
+func (f *fakeSbx) step(name, _, _ string) (string, int) {
+	switch name {
+	case stepTranscript:
+		if f.resume {
+			return "", 0
+		}
+		return "", 2
+	case stepSSHAgent:
+		if f.noKey {
+			return "The agent has no identities.", 1
+		}
+		return "256 SHA256:abc key (ED25519)", 0
+	case stepExtraCA:
+		if f.failCA {
+			return "sudo: a password is required", 1
+		}
+		return "workingman-extra-ca: installed", 0
+	}
+	return "", 0
+}
+
+// snapshot is a copy of the commands recorded so far.
+func (f *fakeSbx) snapshot() [][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([][]string{}, f.cmds...)
+}
+
+// stepsCmd returns the recorded sbx.RunSteps exec and its step names.
+func (f *fakeSbx) stepsCmd() ([]string, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.cmds {
+		var names []string
+		if _, ok := sbx.FakeSteps(c[1:], func(n, _, _ string) (string, int) { names = append(names, n); return "", 0 }); ok {
+			return c, names
+		}
 	}
 	return nil, nil
 }
 
 func (f *fakeSbx) find(sub string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for _, c := range f.cmds {
 		if len(c) > 1 && c[1] == sub {
 			return c
@@ -240,11 +294,8 @@ func TestLaunchInteractiveInjectsSigning(t *testing.T) {
 	r := &Runner{
 		Launcher: launcher,
 		SbxPath:  "/bin/sbx",
-		sbxRun:   fs.run,
-		// Preflight finds a key → signing stays on.
-		preflightRun: func(context.Context, string, ...string) ([]byte, error) {
-			return []byte("256 SHA256:abc key (ED25519)\n"), nil
-		},
+		// The forwarded agent holds a key → signing stays on.
+		sbxRun: fs.run,
 	}
 
 	_, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
@@ -290,15 +341,12 @@ func TestLaunchInteractiveInjectsSigning(t *testing.T) {
 // while the git identity is still injected.
 func TestLaunchInteractiveSigningDegradesWhenAgentEmpty(t *testing.T) {
 	launcher := &fakeLauncher{}
-	fs := &fakeSbx{}
+	// `ssh-add -l` exits non-zero when the agent has no identities.
+	fs := &fakeSbx{noKey: true}
 	r := &Runner{
 		Launcher: launcher,
 		SbxPath:  "/bin/sbx",
 		sbxRun:   fs.run,
-		// `ssh-add -l` exits non-zero when the agent has no identities.
-		preflightRun: func(context.Context, string, ...string) ([]byte, error) {
-			return []byte("The agent has no identities."), errFakeNoKey
-		},
 	}
 
 	_, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
@@ -314,14 +362,15 @@ func TestLaunchInteractiveSigningDegradesWhenAgentEmpty(t *testing.T) {
 		t.Fatalf("LaunchInteractive: %v", err)
 	}
 
-	for _, arg := range launcher.last.Command {
+	cmd := innerCommand(launcher.last.Command)
+	for _, arg := range cmd {
 		if strings.HasPrefix(arg, "GIT_CONFIG_") {
-			t.Fatalf("signing env %q injected despite an empty agent; command: %v", arg, launcher.last.Command)
+			t.Fatalf("signing env %q injected despite an empty agent; command: %v", arg, cmd)
 		}
 	}
 	// Identity must still be present — only signing degrades.
-	if !containsArg(launcher.last.Command, "GIT_AUTHOR_NAME=Jim Clark") {
-		t.Errorf("identity env dropped along with signing; command: %v", launcher.last.Command)
+	if !containsArg(cmd, "GIT_AUTHOR_NAME=Jim Clark") {
+		t.Errorf("identity env dropped along with signing; command: %v", cmd)
 	}
 }
 
@@ -427,7 +476,7 @@ func TestLaunchInteractiveCleanExit(t *testing.T) {
 	gwSrv, _ := newGatewayServer(t)
 	launcher := &fakeLauncher{}
 	fs := &fakeSbx{}
-	r := &Runner{Launcher: launcher, SbxPath: "/bin/sbx", SessionsRoot: filepath.Join(t.TempDir(), "sessions"), MCPGatewayURL: gwSrv.URL, sbxRun: fs.run}
+	r := &Runner{Launcher: launcher, SbxPath: "/bin/sbx", SessionsRoot: filepath.Join(t.TempDir(), "sessions"), MCPGatewayURL: gwSrv.URL, BootstrapDir: t.TempDir(), sbxRun: fs.run}
 	if _, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
 		SandboxName: "ix-w", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-w",
 		Banner: "hi", ExitNotice: "sandbox ix-w remains: sbx rm ix-w",
@@ -435,18 +484,29 @@ func TestLaunchInteractiveCleanExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := launcher.last.Command
-	if cmd[0] != "sh" || cmd[1] != "-c" || cmd[3] != "hi" || cmd[4] != "sandbox ix-w remains: sbx rm ix-w" || cmd[5] != "/bin/sbx" {
+	if cmd[0] != "sh" || cmd[1] != "-c" || cmd[2] != bootstrapScript || cmd[3] != "hi" || cmd[4] != "sandbox ix-w remains: sbx rm ix-w" {
 		t.Fatalf("command = %q", cmd)
 	}
-	// Run the wrapper with a failing command in place of sbx.
-	c := exec.Command("sh", "-c", cmd[2], cmd[3], cmd[4], "sh", "-c", "exit 7")
+	if got := innerCommand(cmd); len(got) < 4 || got[0] != "/bin/sbx" || got[1] != "run" {
+		t.Fatalf("attach command = %q", got)
+	}
+	// Run the tab's script with a failing command in place of sbx.
+	if err := os.WriteFile(filepath.Join(cmd[5], "ready"), []byte("set -- sh -c 'echo attached; exit 7'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command(cmd[0], cmd[1:]...)
 	c.Stdin = strings.NewReader("\n")
 	out, err := c.Output()
 	if err != nil {
 		t.Errorf("wrapper must exit 0, got %v", err)
 	}
-	if !strings.Contains(string(out), "hi\n\n") || !strings.Contains(string(out), "sbx rm ix-w") {
-		t.Errorf("output = %q", out)
+	for _, want := range []string{"hi\n\n", "Creating sandbox ix-w", "Attaching to ix-w", "attached\n", "sbx rm ix-w"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q: %q", want, out)
+		}
+	}
+	if _, err := os.Stat(cmd[5]); !os.IsNotExist(err) {
+		t.Errorf("handoff dir left behind: %v", err)
 	}
 }
 
@@ -460,12 +520,11 @@ func TestWithCleanExitNoNotice(t *testing.T) {
 	}
 }
 
-// innerCommand strips the clean-exit wrapper from a sandbox tab's command.
+// innerCommand is the command a tab runs: for a sandbox tab the attach
+// command its setup handed it, otherwise the command minus the clean-exit
+// wrapper.
 func innerCommand(cmd []string) []string {
-	if len(cmd) > 5 && cmd[0] == "sh" && cmd[1] == "-c" && cmd[2] == cleanExitScript {
-		return cmd[5:]
-	}
-	return cmd
+	return TabAttachCommand(cmd)
 }
 
 func TestRemoveSandboxRunsSbxRm(t *testing.T) {

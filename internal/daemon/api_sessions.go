@@ -170,6 +170,17 @@ func (d *Daemon) sandboxLister() *sbx.ListCache {
 	return d.sbxList
 }
 
+// SandboxAlive reports whether the named sandbox exists, from the daemon's
+// cached `sbx ls` (see listSandboxes): the probe the daemon's reconciled
+// sessions and the TUI's ACP watcher share with the API, so that however
+// many sessions are watched, liveness costs one `sbx ls` per cache TTL. The
+// contract is sbx.Alive's: alive=false is only authoritative with a nil err.
+func (d *Daemon) SandboxAlive(ctx context.Context, name string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sbxListTimeout)
+	defer cancel()
+	return d.sandboxLister().Alive(ctx, name)
+}
+
 // sbxListTimeout bounds the API's `sbx ls`, retries included.
 const sbxListTimeout = 10 * time.Second
 

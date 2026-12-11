@@ -78,3 +78,32 @@ func TestListCacheSharesOneCall(t *testing.T) {
 		t.Errorf("sbx ran %d times for 8 concurrent callers, want 1", n)
 	}
 }
+
+// ListCache.Alive answers from the cached list: many probes, one `sbx ls`;
+// a failed list is inconclusive, never "gone".
+func TestListCacheAlive(t *testing.T) {
+	var calls atomic.Int32
+	var fail atomic.Bool
+	c := &ListCache{Client: Client{Attempts: 1, Run: func(context.Context, string, ...string) ([]byte, []byte, error) {
+		calls.Add(1)
+		if fail.Load() {
+			return nil, nil, errors.New("exit 1")
+		}
+		return []byte(`[{"name":"a"},{"name":"b"}]`), nil, nil
+	}}}
+	ctx := context.Background()
+	for _, name := range []string{"a", "b", "a", "gone"} {
+		alive, err := c.Alive(ctx, name)
+		if err != nil || alive != (name != "gone") {
+			t.Errorf("Alive(%s) = %v, %v", name, alive, err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Errorf("sbx ran %d times for 4 probes, want 1", calls.Load())
+	}
+	fail.Store(true)
+	c.Invalidate()
+	if alive, err := c.Alive(ctx, "a"); err == nil || alive {
+		t.Errorf("failed list: Alive = %v, %v; want an error", alive, err)
+	}
+}

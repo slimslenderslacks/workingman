@@ -15,7 +15,8 @@ import (
 
 // renderProjectDetail draws the optional right column ("tr", hidden by
 // default): a curated dashboard for the currently-selected project — its
-// status and what's watching it, and its task graph. Unlike the raw YAML this
+// status and what's watching it, the git changes in its workspace, and its
+// task graph. Unlike the raw YAML this
 // pane used to show, everything here is derived from data the TUI already has
 // (ProjectView/TaskView from ScanProjects); the underlying files under
 // ~/orch/<project> are always a terminal away, so this pane summarizes
@@ -40,7 +41,7 @@ func (m model) renderProjectDetail(width, height int) string {
 	if !ok {
 		return style.Render(clampLines(dimStyle.Render("(none)"), innerHeight))
 	}
-	body := renderProjectDetailBody(v, innerWidth)
+	body := renderProjectDetailBody(v, innerWidth, m.projectGitLines(v.Path, innerWidth))
 	return style.Render(clampLines(body, innerHeight))
 }
 
@@ -60,11 +61,13 @@ func (m model) selectedProject() (ProjectView, bool) {
 
 // renderProjectDetailBody composes the panel's full content, most important
 // information first: header/status, then anything actively worth flagging
-// (archive/cron/watching-PR/blocked), then the task graph. Sections are joined
+// (archive/cron/watching-PR/blocked), then the git changes in its workspace
+// (git, from projectGitLines; nil leaves the section out), then the task
+// graph. Sections are joined
 // and handed to clampLines by the caller, so on a short pane the LEAST
 // essential section (the task graph) is what gets cut off first, never the
 // header.
-func renderProjectDetailBody(v ProjectView, width int) string {
+func renderProjectDetailBody(v ProjectView, width int, git []string) string {
 	if v.LoadErr != "" {
 		var lines []string
 		for _, l := range wrapDisplayWidth("parse error: "+v.LoadErr, width) {
@@ -82,6 +85,9 @@ func renderProjectDetailBody(v ProjectView, width int) string {
 	}
 	if line := renderProjectDetailWaitHint(v, width); line != "" {
 		sections = append(sections, []string{line})
+	}
+	if len(git) > 0 {
+		sections = append(sections, git)
 	}
 	sections = append(sections, renderProjectDetailTasks(v, width))
 
@@ -275,7 +281,7 @@ func renderProjectDetailWaitHint(v ProjectView, width int) string {
 func renderProjectDetailTasks(v ProjectView, width int) []string {
 	lines := []string{paneTitleStyle.Render(truncate(fmt.Sprintf("Tasks (%d)", len(v.Tasks)), width))}
 	if len(v.Tasks) == 0 {
-		lines = append(lines, dimStyle.Render("no tasks yet"))
+		lines = append(lines, dimStyle.Render(truncate("no tasks yet", width)))
 		return lines
 	}
 	for _, t := range v.Tasks {

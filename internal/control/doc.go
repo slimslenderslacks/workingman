@@ -16,6 +16,10 @@
 // on purpose, so a display toggle is never routed. [Archive] is not a file
 // write: it tears down the work stream's worktrees and wsp workspace and moves
 // its directory to the sibling <root>.backup as <name>-<YYYYMMDD-HHMMSS> (UTC).
+// The archive agent's backup mount, created by the daemon at dispatch, is a
+// different directory, <root>/<name>.backup ([DispatchBackupDir]); the daemon
+// removes it once the archive has succeeded, and only while it is empty
+// ([RemoveDispatchBackupDir], [DispatchBackupLeftovers] for older leftovers).
 //
 // The create-only actions add a file the daemon reacts to, as a human dropping
 // it would: [NewProject] writes <root>/<name>/project.md, [QueueIntake] writes

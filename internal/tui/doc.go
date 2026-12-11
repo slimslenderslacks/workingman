@@ -16,7 +16,8 @@
 // ctrl+k/ctrl+l move focus between:
 //
 //   - Sessions (left, toggled by "tl") — live agent sessions from the
-//     daemon's feed. Enter or a click attaches: an ACP session opens its tab
+//     daemon's feed, one compact box each: the agent, its project/task, and
+//     its status and age. Enter or a click attaches: an ACP session opens its tab
 //     in the ACP view, any other session focuses its terminal tab. Agents opened
 //     in terminal tabs (`:session`, concierge sandboxes) are listed too, as
 //     "interactive" rows marked running or exited.
@@ -42,7 +43,26 @@
 //     ready task whose dependencies have committed but which overlaps a task
 //     in flight, "deferred: overlaps <task> (<glob/area>)".
 //   - Project detail (right, toggled by "tr", hidden by default) — a
-//     dashboard of the selected project: status, badges, repos and task graph.
+//     dashboard of the selected project: status, badges, repos, the git
+//     changes in its workspace, and the task graph. The git section
+//     (project_git.go) has one line per repo checkout ("workingman  3
+//     commits · 5 files +120 −14 · 2 uncommitted", or a dim "clean") against
+//     the repo's default branch, and lists each file with its +/− counts and
+//     last commit subject when a repo changed at most five. It is gathered
+//     off the render path — a slow tick runs git for the selected project
+//     while the pane is visible and caches the result per project for 15s —
+//     through a [WorkspaceResolver] (the daemon's workspace resolution);
+//     standalone `orch tui` has none and shows no git section.
+//
+// Below the columns, across the full width and above the footer, the status
+// panel (status_panel.go) summarizes the focused pane's selection: the
+// agent's project, task, status, sandbox, harness, model, mounts and MCPs;
+// the work stream's status, blocked reason, branch, repos, task counts and
+// running tasks; or the task's status, attempts, dependencies, failure or
+// blocked reason, touches and summary. It is three rows (a rule naming the
+// item, then up to two lines of `key: value` pairs) and is also shown in the
+// zoomed layout; it is dropped when the terminal is too short to keep one
+// row of work-stream cards above it, and hidden by the full-screen views.
 //
 // Overlays sit on top of the columns: "z" zooms the focused pane, ":" opens
 // the command picker (dir, session, wolf, orch, workspace, review, cleanup, stop,
@@ -59,6 +79,13 @@
 // task, "y" copies the raw YAML (the Tasks pane's own "y" copies the path),
 // "e" opens the file in $EDITOR (else $PAGER, else less) through
 // tea.ExecProcess, and esc or enter close it. See docs/reference/tui.md.
+//
+// Enter on the Work streams pane opens the same viewer on the selected
+// project's project.yaml (project_viewer.go), with the same keys: its formatted
+// view (status, blocked reason, branch, repos, task counts, the task list,
+// timestamps) renders from the refreshed [ProjectView], and n/p step through
+// the work streams. The two are one file viewer parameterised by a fileViewer,
+// so they can't drift.
 //
 // "I" opens the post-office inbox (inbox.go) from every mode that isn't
 // typing text: the messages agents sent the operator, which can be answered
@@ -81,6 +108,7 @@
 //     polling [WatchProjects], plus selection helpers.
 //   - sessions.go — [SessionView] and sessions-pane selection.
 //   - project_detail.go — the right-column dashboard.
+//   - status_panel.go — the full-width status panel for the selection.
 //   - command_picker.go — the ":" menu and dispatch of each command.
 //   - control.go — thin wrappers over internal/control, which holds the
 //     project-file writes behind :wolf, :review, :cleanup, :stop/:start,
@@ -158,6 +186,9 @@
 //   - [InteractiveLauncher] — interface for :session, :orch and :workspace; implemented in
 //     cmd/orch over the daemon's OpenInteractiveSession/OpenTaskSession/OpenOrchDirTab/
 //     OpenWorkspaceDirTab/OpenTaskWorktreeDirTab.
+//   - [WorkspaceResolver] — optional interface on the InteractiveLauncher
+//     mapping a project to its workspace directory for the detail pane's git
+//     summary; implemented in cmd/orch over the daemon's WorkspaceDir.
 //   - [InteractiveManager] — interface for restarting and deleting an exited
 //     interactive agent; implemented in cmd/orch over the daemon's
 //     RestartInteractiveSession/DeleteInteractiveSession.

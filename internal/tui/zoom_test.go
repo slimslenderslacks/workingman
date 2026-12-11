@@ -44,11 +44,11 @@ func TestZoomTogglesFocusedPaneOnly(t *testing.T) {
 
 	// Panes no longer carry titles, so identify each by content unique to it:
 	// the projects card's "no tasks" breakdown, the tasks pane's "(none)"
-	// empty state, and the sessions table's "sandbox" column header.
+	// empty state, and the sessions box's selected-marker header.
 	const (
 		projectsSig = "no tasks"
 		tasksSig    = "(none)"
-		sessionsSig = "sandbox"
+		sessionsSig = sessionMarkerSelected + "task"
 	)
 
 	// Normal layout shows every pane.

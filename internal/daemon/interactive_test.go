@@ -191,7 +191,7 @@ func TestInteractiveSessionBannerWarnsAboutSharedTree(t *testing.T) {
 	if spec.Workspace != e.shared {
 		t.Errorf("cwd = %q, want the shared workspace %q", spec.Workspace, e.shared)
 	}
-	cmd := strings.Join(spec.Command, " ")
+	cmd := tabCommand(spec)
 	for _, want := range []string{"printf", "shared workspace of " + wtBranch, "block the next integration", "while an integration is in flight"} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("session command lacks %q:\n%s", want, cmd)
@@ -239,7 +239,7 @@ func TestOpenTaskSessionUsesWorktreeAsCwd(t *testing.T) {
 	if spec.Workspace != root {
 		t.Errorf("cwd = %q, want the task worktree %q", spec.Workspace, root)
 	}
-	cmd := strings.Join(spec.Command, " ")
+	cmd := tabCommand(spec)
 	for _, want := range []string{"task stuck's worktree", worktree.BranchName(wtBranch, "stuck")} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("task session command lacks %q:\n%s", want, cmd)
@@ -294,4 +294,14 @@ func TestConciergeExitNotice(t *testing.T) {
 			t.Errorf("notice %q lacks %q", n, want)
 		}
 	}
+}
+
+// tabCommand is what a tab runs, joined: its command (banner, notice) and,
+// for a sandbox tab, the attach command its setup handed over.
+func tabCommand(spec agent.Spec) string {
+	cmd := strings.Join(spec.Command, " ")
+	if attach := strings.Join(runner.TabAttachCommand(spec.Command), " "); !strings.HasSuffix(cmd, attach) {
+		cmd += " " + attach
+	}
+	return cmd
 }

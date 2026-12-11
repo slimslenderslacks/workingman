@@ -62,8 +62,10 @@ func TestOpenConciergeSandboxOpensIxTab(t *testing.T) {
 	if spec.Workspace != ws {
 		t.Errorf("cwd = %q, want %q", spec.Workspace, ws)
 	}
-	cmd := strings.Join(spec.Command, " ")
-	for _, want := range []string{" run --name ix-demo", "--resume " + sessionUUID("concierge/demo"), "--model haiku", "built by the concierge"} {
+	cmd := tabCommand(spec)
+	// A sandbox just created has no transcript: the conversation starts, with
+	// no probe for one to resume.
+	for _, want := range []string{" run --name ix-demo", "--session-id " + sessionUUID("concierge/demo"), "--model haiku", "built by the concierge"} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("command lacks %q:\n%s", want, cmd)
 		}

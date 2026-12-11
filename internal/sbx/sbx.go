@@ -55,22 +55,16 @@ func (q Client) List(ctx context.Context) ([]Sandbox, error) {
 // `sbx ls --json`, run through a Client with the default retries under
 // DefaultLockPath (its callers, the TUI's ACP watcher and the daemon's
 // session reconciliation, have no sessions root of their own at hand).
+// Every caller in the process shares one [ListCache], so many sessions
+// probing at once run `sbx ls` once per DefaultListTTL instead of once each,
+// and do not queue on the sbx lock behind each other.
 //
 // The boolean is only meaningful when err is nil: alive=false with a nil
 // error means the sandbox is authoritatively absent. A non-nil error means
 // the query itself could not run (sbx missing, transient failure) and is
 // inconclusive — callers must not treat that as "gone".
 func Alive(ctx context.Context, name string) (bool, error) {
-	list, err := Client{LockPath: DefaultLockPath()}.List(ctx)
-	if err != nil {
-		return false, err
-	}
-	for _, s := range list {
-		if s.Name == name {
-			return true, nil
-		}
-	}
-	return false, nil
+	return shared.Alive(ctx, name)
 }
 
 // Remove runs `sbx rm --force name`, retried and serialized like the other

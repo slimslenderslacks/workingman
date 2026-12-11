@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,10 +16,71 @@ import (
 )
 
 // The task viewer is the full-screen view of one task.yaml, opened with enter
-// on the Tasks pane and closed with esc or enter, which return to the mode it
-// was opened from (taskViewPrevMode). Its formatted view renders from the
-// TaskView the TUI already refreshes, so it follows an agent rewriting the
-// file; the raw view (`r`) shows the file itself, re-read on every refresh.
+// on the Tasks pane, and the project viewer (project_viewer.go) the same for
+// one project.yaml, opened with enter on the Work streams pane. Both are one
+// file viewer, parameterised by a fileViewer, so their keys, scrolling, raw
+// view, editor and chrome can't drift. esc or enter close it, returning to the
+// mode it was opened from (taskViewPrevMode). Its formatted view renders from
+// the TaskView or ProjectView the TUI already refreshes, so it follows an agent
+// rewriting the file; the raw view (`r`) shows the file itself, re-read on
+// every refresh. The viewer's state is the model's taskView* fields, which
+// serve whichever viewer is open.
+
+// fileViewer is what the task and project viewers differ in.
+type fileViewer struct {
+	// noun names the viewed kind ("task", "project") in the hints and the
+	// gone message; title heads the view ("Task", "Project").
+	noun, title string
+	// paths is what n/p step through, in display order; selected is the
+	// selection n/p move in the pane the viewer was opened from, and
+	// sel sets it.
+	paths    func(m model) []string
+	selected func(m model) string
+	sel      func(m model, path string) model
+	// name is the viewed item's display name, and formatted its formatted
+	// body; both report false once it has left the snapshot.
+	name      func(m model) (string, bool)
+	formatted func(m model, width int) ([]string, bool)
+}
+
+// fileViewer is the viewer for the open viewer mode.
+func (m model) fileViewer() fileViewer {
+	if m.mode == modeProjectView {
+		return projectFileViewer()
+	}
+	return taskFileViewer()
+}
+
+func taskFileViewer() fileViewer {
+	return fileViewer{
+		noun:  "task",
+		title: "Task",
+		paths: func(m model) []string {
+			tasks := m.selectedProjectTasks()
+			paths := make([]string, len(tasks))
+			for i, t := range tasks {
+				paths[i] = t.Path
+			}
+			return paths
+		},
+		selected: func(m model) string { return m.taskSel },
+		sel: func(m model, path string) model {
+			m.taskSel = path
+			return m
+		},
+		name: func(m model) (string, bool) {
+			t, ok := m.viewedTask()
+			return t.Name, ok
+		},
+		formatted: func(m model, width int) ([]string, bool) {
+			t, ok := m.viewedTask()
+			if !ok {
+				return nil, false
+			}
+			return taskViewFormatted(t, m.selectedProjectTasks(), width, time.Now()), true
+		},
+	}
+}
 
 // taskEditorCommand builds the command `e` runs on a task file. A var so tests
 // can see the command without spawning an editor.
@@ -46,26 +108,32 @@ type taskEditorDoneMsg struct{ err error }
 // openTaskViewer switches to the viewer on the selected task, remembering the
 // mode to return to. A no-op with no task selected.
 func (m model) openTaskViewer() model {
-	if m.taskSel == "" {
+	return m.openFileViewer(modeTaskView, m.taskSel)
+}
+
+// openFileViewer switches to the viewer mode on path, remembering the mode to
+// return to. A no-op with nothing selected (path empty).
+func (m model) openFileViewer(mode uiMode, path string) model {
+	if path == "" {
 		return m
 	}
 	m.taskViewPrevMode = m.mode
-	m.mode = modeTaskView
+	m.mode = mode
 	m.pendingKey = ""
 	m.statusMsg = ""
-	return m.showTaskInViewer(m.taskSel)
+	return m.showInViewer(path)
 }
 
-// showTaskInViewer points the viewer at path, from the top.
-func (m model) showTaskInViewer(path string) model {
+// showInViewer points the viewer at path, from the top.
+func (m model) showInViewer(path string) model {
 	m.taskViewPath = path
 	m.taskViewScroll = 0
 	m.taskViewMsg, m.taskViewErr = "", ""
 	return m.reloadTaskViewRaw()
 }
 
-// closeTaskViewer returns to the mode the viewer was opened from.
-func (m model) closeTaskViewer() model {
+// closeFileViewer returns to the mode the viewer was opened from.
+func (m model) closeFileViewer() model {
 	m.mode = m.taskViewPrevMode
 	m.taskViewPath = ""
 	m.taskViewRawText, m.taskViewRawErr = "", ""
@@ -100,14 +168,15 @@ func (m model) viewedTask() (TaskView, bool) {
 	return TaskView{}, false
 }
 
-// handleTaskViewKey processes a keystroke in the task viewer.
-func (m model) handleTaskViewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+// handleFileViewKey processes a keystroke in the task or project viewer.
+func (m model) handleFileViewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.taskViewMsg, m.taskViewErr = "", ""
+	fv := m.fileViewer()
 	bodyH := m.taskViewBodyHeight()
-	maxTop := max(len(m.taskViewLines(m.taskViewWrapWidth()))-bodyH, 0)
+	maxTop := max(len(m.fileViewLines(fv, m.taskViewWrapWidth()))-bodyH, 0)
 	switch msg.String() {
 	case "esc", "enter":
-		return m.closeTaskViewer(), nil
+		return m.closeFileViewer(), nil
 	case "j":
 		m.taskViewScroll = min(m.taskViewScroll+1, maxTop)
 	case "k":
@@ -121,13 +190,13 @@ func (m model) handleTaskViewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if msg.String() == "p" {
 			delta = -1
 		}
-		next := moveTaskSelection(m.selectedProjectTasks(), m.taskSel, delta)
+		next := movePathSelection(fv.paths(m), fv.selected(m), delta)
 		if next == "" {
 			break
 		}
-		m.taskSel = next
+		m = fv.sel(m, next)
 		if next != m.taskViewPath {
-			m = m.showTaskInViewer(next)
+			m = m.showInViewer(next)
 		}
 	case "r":
 		m.taskViewRaw = !m.taskViewRaw
@@ -155,6 +224,22 @@ func (m model) handleTaskViewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// movePathSelection is moveTaskSelection over plain paths: current shifted
+// by delta, clamped to the list, or an end of it when current isn't listed.
+func movePathSelection(paths []string, current string, delta int) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	idx := slices.Index(paths, current)
+	if idx < 0 {
+		if delta >= 0 {
+			return paths[0]
+		}
+		return paths[len(paths)-1]
+	}
+	return paths[min(max(idx+delta, 0), len(paths)-1)]
+}
+
 // handleTaskEditorDone reports an editor failure and picks up any edit in the
 // raw view.
 func (m model) handleTaskEditorDone(msg taskEditorDoneMsg) model {
@@ -177,14 +262,14 @@ func (m model) taskViewBodyHeight() int {
 
 func (m model) taskViewWrapWidth() int { return max(m.width-1, 1) }
 
-// taskViewLines is the body: the raw file in the raw view, else the formatted
-// fields. Both say so when the task has gone.
-func (m model) taskViewLines(width int) []string {
-	t, ok := m.viewedTask()
+// fileViewLines is the body: the raw file in the raw view, else the formatted
+// fields. Both say so when the viewed item has gone.
+func (m model) fileViewLines(fv fileViewer, width int) []string {
+	formatted, ok := fv.formatted(m, width)
 	if !ok {
-		return []string{statusErrStyle.Render(truncate("task no longer exists (archived or renamed)", width)),
+		return []string{statusErrStyle.Render(truncate(fv.noun+" no longer exists (archived or renamed)", width)),
 			dimStyle.Render(truncate(m.taskViewPath, width)),
-			"", dimStyle.Render(truncate("n/p: another task  •  esc: close", width))}
+			"", dimStyle.Render(truncate("n/p: another "+fv.noun+"  •  esc: close", width))}
 	}
 	if m.taskViewRaw {
 		if m.taskViewRawErr != "" {
@@ -196,7 +281,7 @@ func (m model) taskViewLines(width int) []string {
 		}
 		return lines
 	}
-	return taskViewFormatted(t, m.selectedProjectTasks(), width, time.Now())
+	return formatted
 }
 
 // taskViewFormatted is the formatted view of t: a header block of short
@@ -316,24 +401,25 @@ func taskViewDeps(t TaskView, tasks []TaskView) string {
 	return out
 }
 
-// renderTaskView paints the full-screen task viewer. It is what View returns
-// while m.mode is modeTaskView.
-func (m model) renderTaskView() string {
+// renderFileView paints the full-screen task or project viewer. It is what
+// View returns while m.mode is modeTaskView or modeProjectView.
+func (m model) renderFileView() string {
 	width, height := m.width, m.height
+	fv := m.fileViewer()
 	name := strings.TrimSuffix(filepath.Base(m.taskViewPath), ".yaml")
-	if t, ok := m.viewedTask(); ok {
-		name = t.Name
+	if n, ok := fv.name(m); ok {
+		name = n
 	}
-	title := titleStyle.Render("Task " + name)
+	title := titleStyle.Render(fv.title + " " + name)
 	if m.taskViewRaw {
 		title += "  " + hintStyle.Render("(raw)")
 	}
 	if b := m.inboxBadge(); b != "" {
 		title += "  " + b
 	}
-	tasks := m.selectedProjectTasks()
-	if i := taskIndex(tasks, m.taskViewPath); i >= 0 {
-		title += "  " + hintStyle.Render(fmt.Sprintf("%d/%d", i+1, len(tasks)))
+	paths := fv.paths(m)
+	if i := slices.Index(paths, m.taskViewPath); i >= 0 {
+		title += "  " + hintStyle.Render(fmt.Sprintf("%d/%d", i+1, len(paths)))
 	}
 	closeHint := hintStyle.Render("esc/enter close")
 	gap := max(width-lipgloss.Width(title)-lipgloss.Width(closeHint)-1, 1)
@@ -341,7 +427,7 @@ func (m model) renderTaskView() string {
 	rule := dimStyle.Render(inboxRule("", width))
 
 	bodyH := m.taskViewBodyHeight()
-	body := m.taskViewLines(m.taskViewWrapWidth())
+	body := m.fileViewLines(fv, m.taskViewWrapWidth())
 	maxTop := max(len(body)-bodyH, 0)
 	top := min(m.taskViewScroll, maxTop)
 	body = body[top:min(top+bodyH, len(body))]
@@ -360,7 +446,7 @@ func (m model) renderTaskView() string {
 	if m.taskViewRaw {
 		toggle = "r formatted"
 	}
-	hint := "j/k scroll  •  ^f/^b page  •  n/p next/prev task  •  " + toggle + "  •  y copy yaml  •  e edit  •  esc/enter close"
+	hint := "j/k scroll  •  ^f/^b page  •  n/p next/prev " + fv.noun + "  •  " + toggle + "  •  y copy yaml  •  e edit  •  esc/enter close"
 
 	parts := []string{header, rule}
 	parts = append(parts, body...)

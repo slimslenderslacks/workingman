@@ -12,6 +12,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/slimslenderslacks/work/internal/agent"
+	"github.com/slimslenderslacks/work/internal/lifecycle"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/task"
@@ -842,7 +843,18 @@ func (d *Daemon) startSession(key string, plan runner.Plan, onEnd func(error)) e
 // session was actually tracked. It is false (with a nil error) when another
 // session claimed key first and the freshly started one was closed again.
 func (d *Daemon) startSessionTracked(key string, plan runner.Plan, onEnd func(error)) (bool, error) {
-	sess, cfg, err := d.runner.StartConfigured(d.ctx, plan)
+	return d.startSessionTrace(nil, key, plan, onEnd)
+}
+
+// startSessionTrace is startSessionTracked timed on tr, the launch's
+// lifecycle trace (internal/lifecycle); nil begins one now, at dispatch. The
+// runner and the acp-wrapper add their phases to it; session_tracked marks
+// the daemon registering the session.
+func (d *Daemon) startSessionTrace(tr *lifecycle.Trace, key string, plan runner.Plan, onEnd func(error)) (bool, error) {
+	if tr == nil {
+		tr = d.newLifecycleTrace(plan.Kind.String(), "", nil)
+	}
+	sess, cfg, err := d.runner.StartConfigured(lifecycle.With(d.ctx, tr), plan)
 	if err != nil {
 		d.audit.Log("session_start_error",
 			"kind", plan.Kind.String(),
@@ -855,6 +867,7 @@ func (d *Daemon) startSessionTracked(key string, plan runner.Plan, onEnd func(er
 		_ = sess.Close()
 		return false, nil
 	}
+	tr.Mark("session_tracked")
 	return true, nil
 }
 
@@ -1311,6 +1324,7 @@ func (d *Daemon) launchTaskAgent(projectPath string, p *project.Project, t *task
 		Areas:       t.Areas,
 	}
 	key := taskSessionKey(projectPath, t.Name)
+	tr := d.newLifecycleTrace(agent.TaskAgent.String(), "", nil)
 	release := func(why string) {
 		d.releaseRunningTask(plan.TaskPath, why)
 		d.releaseToken(plan.TaskPath)
@@ -1319,16 +1333,20 @@ func (d *Daemon) launchTaskAgent(projectPath string, p *project.Project, t *task
 		// Its token is the live session's (tokens are per task), which gives
 		// it back when it ends.
 		d.audit.Log("session_skip_duplicate", "path", projectPath, "kind", agent.TaskAgent.String(), "task", t.Name)
+		tr.End(errors.New("skipped: a session for the task is already live"))
 		return
 	}
 	// Cut (or reuse) the task's own worktree and point the plan at it
 	// (docs/explanation/parallel-task-worktrees.md W4). A failure is a failed launch: the
 	// task goes back to ready and the project blocks for the wolf.
+	span := tr.Begin("worktree_prep")
 	wtMu := d.worktreeLock(projectPath)
 	wtMu.Lock()
 	err := d.prepareTaskWorktree(projectPath, p, t, &plan)
 	wtMu.Unlock()
+	span.End(err)
 	if err != nil {
+		tr.End(err)
 		repo := ""
 		var wce *worktreeCreateError
 		if errors.As(err, &wce) {
@@ -1340,7 +1358,7 @@ func (d *Daemon) launchTaskAgent(projectPath string, p *project.Project, t *task
 			fmt.Sprintf("could not prepare the worktree for task %q: %v", t.Name, err))
 		return
 	}
-	tracked, err := d.startSessionTracked(key, plan, func(error) {
+	tracked, err := d.startSessionTrace(tr, key, plan, func(error) {
 		d.afterTaskSession(projectPath, plan.TaskPath, p)
 		d.resumeDrainedCleanup(projectPath)
 		d.revisitIfUnread(projectPath)

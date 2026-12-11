@@ -205,21 +205,16 @@ func TestRenderSessionBoxShowsAge(t *testing.T) {
 	}
 }
 
-// A wide box must show long task/sandbox names in full — each field gets its
-// own line, so there's no column width to shrink them to begin with.
-func TestRenderSessionBoxShowsFullFieldsWhenWide(t *testing.T) {
-	longSandbox := "entra-eval-marp-entra-presentation"
+// A wide box shows the project and task in full on its second line.
+func TestRenderSessionBoxShowsFullTargetWhenWide(t *testing.T) {
 	longTask := "marp-entra-presentation"
 	view := SessionView{
 		ID: "a", AgentName: "task", Project: "entra-eval", TaskName: longTask,
-		Status: "running", SandboxName: longSandbox,
+		Status: "running", SandboxName: "entra-eval-marp-entra-presentation",
 	}
 	got := renderSessionBox(view, 200, time.Time{}, false)
-	if !strings.Contains(got, longSandbox) {
-		t.Errorf("wide box should show the full sandbox name; got:\n%s", got)
-	}
-	if !strings.Contains(got, longTask) {
-		t.Errorf("wide box should show the full task name; got:\n%s", got)
+	if !strings.Contains(got, "entra-eval/"+longTask) {
+		t.Errorf("wide box should show project/task in full; got:\n%s", got)
 	}
 }
 
@@ -296,16 +291,22 @@ func TestRenderSessionBoxInteractiveBadge(t *testing.T) {
 	}
 }
 
-// TestRenderSessionBoxShowsEveryFieldLabel pins the "as much of it as
-// possible is readable" requirement: every field gets its own labeled line
-// in the box, rather than a table row that has to shrink or drop columns.
-func TestRenderSessionBoxShowsEveryFieldLabel(t *testing.T) {
-	view := SessionView{ID: "a", AgentName: "task", Project: "alpha", Status: "running"}
-	box := renderSessionBox(view, 40, time.Time{}, false)
-	for _, label := range []string{"project:", "task:", "status:", "sandbox:", "harness:", "model:", "mounts:", "mcps:", "dynamic:"} {
-		if !strings.Contains(box, label) {
-			t.Errorf("box missing field label %q; got:\n%s", label, box)
+// The box is compact: the sandbox config lives in the status panel, so the
+// box must not spend rows on it.
+func TestRenderSessionBoxIsCompact(t *testing.T) {
+	view := SessionView{
+		ID: "a", AgentName: "task", Project: "alpha", TaskName: "scaffold", Status: "running",
+		SandboxName: "alpha-scaffold", Harness: "org/claude-code-acp:0.90.0", Model: "claude-opus-5-5",
+		Mounts: []string{"/ws/alpha"}, MCPs: []string{"github"}, MCPDynamic: true,
+	}
+	box := renderSessionBox(view, 60, time.Time{}, false)
+	for _, gone := range []string{"sandbox:", "harness", "claude-opus-5-5", "mounts", "github", "dynamic"} {
+		if strings.Contains(box, gone) {
+			t.Errorf("compact box should leave %q to the status panel; got:\n%s", gone, box)
 		}
+	}
+	if !strings.Contains(box, "alpha/scaffold") {
+		t.Errorf("box missing project/task; got:\n%s", box)
 	}
 }
 
@@ -314,15 +315,13 @@ func TestRenderSessionBoxShowsEveryFieldLabel(t *testing.T) {
 // hit-testing lines up with what's drawn.
 func TestRenderSessionBoxHasFixedHeight(t *testing.T) {
 	views := []SessionView{
-		{ID: "a", AgentName: "wolf", Project: "alpha", Status: "running", Interactive: true},
+		{ID: "a", AgentName: "wolf", Status: "running", Interactive: true},
+		{ID: "b", AgentName: "wolf", Project: "alpha", Status: "running", Interactive: true},
 		{
-			ID: "b", AgentName: "task", Project: "alpha", TaskName: "scaffold", Status: "running",
+			ID: "c", AgentName: "task", Project: "alpha", TaskName: "scaffold", Status: "running",
 			SandboxName: "alpha-scaffold", Harness: "org/claude-code-acp:0.90.0", Model: "claude-opus-5-5",
 			Mounts: []string{"/ws/alpha", "/orch/alpha:ro"}, MCPs: []string{"github", "gmail"}, MCPDynamic: true,
 		},
-	}
-	if got := len(sessionBoxFields(SessionView{}, time.Time{})); got != sessionBoxContentRows-1 {
-		t.Errorf("sessionBoxFields has %d rows, want sessionBoxContentRows-1 = %d", got, sessionBoxContentRows-1)
 	}
 	for _, v := range views {
 		for _, selected := range []bool{false, true} {
@@ -335,66 +334,20 @@ func TestRenderSessionBoxHasFixedHeight(t *testing.T) {
 	}
 }
 
-func TestRenderSessionBoxShowsSandboxConfig(t *testing.T) {
-	view := SessionView{
-		ID: "a", AgentName: "task", Project: "alpha", Status: "running",
-		SandboxName: "alpha-scaffold",
-		Harness:     "slimslenderslacks/claude-code-acp:0.90.0",
-		Model:       "claude-opus-5-5",
-		Mounts:      []string{"/Users/me/ws/alpha", "/Users/me/orch/alpha:ro"},
-		MCPs:        []string{"github", "gmail"},
-		MCPDynamic:  true,
+func TestSessionTargetLabel(t *testing.T) {
+	cases := []struct {
+		v    SessionView
+		want string
+	}{
+		{SessionView{Project: "alpha", TaskName: "scaffold"}, "alpha/scaffold"},
+		{SessionView{Project: "alpha"}, "alpha"},
+		{SessionView{TaskName: "scaffold"}, "scaffold"},
+		{SessionView{}, "—"},
 	}
-	box := renderSessionBox(view, 80, time.Time{}, false)
-	for _, want := range []string{
-		"harness:claude-code-acp:0.90.0",
-		"model:  claude-opus-5-5",
-		"mounts: alpha, alpha:ro",
-		"mcps:   github, gmail",
-		"dynamic:on",
-	} {
-		if !strings.Contains(box, want) {
-			t.Errorf("box missing %q; got:\n%s", want, box)
+	for _, c := range cases {
+		if got := sessionTargetLabel(c.v); got != c.want {
+			t.Errorf("sessionTargetLabel(%+v) = %q, want %q", c.v, got, c.want)
 		}
-	}
-	if strings.Contains(box, "slimslenderslacks/") {
-		t.Errorf("harness should drop the image's org prefix; got:\n%s", box)
-	}
-
-	view.MCPDynamic = false
-	if box := renderSessionBox(view, 80, time.Time{}, false); !strings.Contains(box, "dynamic:off") {
-		t.Errorf("sandboxed session without dynamic MCPs should show off; got:\n%s", box)
-	}
-}
-
-// A session that doesn't run in a sandbox shows em-dashes for all the
-// sandbox-config rows rather than blank values or a misleading "off".
-func TestRenderSessionBoxDashesSandboxConfigWhenUnset(t *testing.T) {
-	view := SessionView{ID: "a", AgentName: "wolf", Project: "alpha", Status: "running", Interactive: true}
-	box := renderSessionBox(view, 40, time.Time{}, false)
-	for _, label := range []string{"harness:", "model:", "mounts:", "mcps:", "dynamic:"} {
-		if !strings.Contains(box, padCell(label, sessionBoxLabelWidth)+"—") {
-			t.Errorf("unsandboxed box should dash %q; got:\n%s", label, box)
-		}
-	}
-}
-
-// Long mount/MCP lists truncate to the box instead of overflowing its border.
-func TestRenderSessionBoxTruncatesLongLists(t *testing.T) {
-	view := SessionView{
-		ID: "a", AgentName: "task", Project: "alpha", Status: "running", SandboxName: "s",
-		Mounts: []string{"/a/workspace-one", "/b/workspace-two", "/c/workspace-three"},
-		MCPs:   []string{"github", "gmail", "slack", "linear", "notion"},
-	}
-	const width = 34
-	box := renderSessionBox(view, width, time.Time{}, false)
-	for _, line := range strings.Split(box, "\n") {
-		if got := lipgloss.Width(line); got > width {
-			t.Errorf("box line %q width = %d, want <= %d", line, got, width)
-		}
-	}
-	if !strings.Contains(box, "mounts: workspace-one") || !strings.Contains(box, "mcps:   github") {
-		t.Errorf("truncated lists should keep their leading entries; got:\n%s", box)
 	}
 }
 
@@ -412,23 +365,6 @@ func TestSessionMountsLabel(t *testing.T) {
 		if got := sessionMountsLabel(c.mounts); got != c.want {
 			t.Errorf("sessionMountsLabel(%v) = %q, want %q", c.mounts, got, c.want)
 		}
-	}
-}
-
-func TestRenderSessionBoxShowsSandboxNameForACP(t *testing.T) {
-	acp := SessionView{
-		ID: "a", AgentName: "task", Project: "alpha", TaskName: "scaffold",
-		Status: "running", SandboxName: "alpha-scaffold",
-	}
-	legacy := SessionView{
-		ID: "b", AgentName: "wolf", Project: "bravo", Status: "running",
-		Interactive: true,
-	}
-	if got := renderSessionBox(acp, 40, time.Time{}, false); !strings.Contains(got, "alpha-scaffold") {
-		t.Errorf("ACP box should expose sandbox name; got:\n%s", got)
-	}
-	if got := renderSessionBox(legacy, 40, time.Time{}, false); !strings.Contains(got, "—") {
-		t.Errorf("non-ACP box should render an em-dash in the sandbox field; got:\n%s", got)
 	}
 }
 
@@ -457,7 +393,7 @@ func terminalView(status string) SessionView {
 func TestRenderSessionBoxShowsInteractiveTabSessionStatus(t *testing.T) {
 	for _, status := range []string{"running", "exited"} {
 		out := renderSessionBox(terminalView(status), 60, time.Now(), false)
-		for _, want := range []string{"interactive", "ix-demo", status, "demo", "haiku"} {
+		for _, want := range []string{"interactive", "concierge", status} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%s box lacks %q:\n%s", status, want, out)
 			}

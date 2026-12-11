@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -74,7 +75,8 @@ func TestACPLaunchForwardsExtraCACertsOnlyWhenSet(t *testing.T) {
 				if _, err := r.Start(context.Background(), plan); err != nil {
 					t.Fatalf("Start (ca=%q): %v", ca, err)
 				}
-				return acp.last.Command
+				// The lifecycle id and start differ per launch.
+				return withoutFlag(withoutFlag(acp.last.Command, "--lifecycle-id"), "--lifecycle-start")
 			}
 
 			off := launch("")
@@ -242,8 +244,9 @@ func TestDefaultSandboxCreatorExtraCAFailureDiscardsGateway(t *testing.T) {
 	}
 }
 
-// The `:session` path installs the extra CA after create's policies (before
-// the gateway is recorded), and on reuse; off, there is no install exec.
+// The `:session` path installs the extra CA after create's policies, and on
+// reuse, as the first step of the one sandbox_prepare exec; off, there is no
+// CA step.
 func TestSessionSandboxInstallsExtraCA(t *testing.T) {
 	caPath, caPEM := writeRunnerTestCA(t)
 	for _, tc := range []struct{ name, ls string }{
@@ -264,31 +267,63 @@ func TestSessionSandboxInstallsExtraCA(t *testing.T) {
 				}); err != nil {
 					t.Fatalf("ca=%q: %v", ca, err)
 				}
-				var installs [][]string
+				cmds := fs.snapshot()
 				lastPolicy, install := -1, -1
-				for i, c := range fs.cmds {
+				for i, c := range cmds {
 					if len(c) > 1 && c[1] == "policy" {
 						lastPolicy = i
 					}
 					if len(c) > 6 && c[1] == "exec" && c[6] == sbx.ExtraCAScript {
-						installs = append(installs, c)
+						t.Errorf("ca=%q: a separate install exec: %q", ca, c)
+					}
+				}
+				steps, names := fs.stepsCmd()
+				for i, c := range cmds {
+					if reflect.DeepEqual(c, steps) {
 						install = i
 					}
 				}
 				if ca == "" {
-					if installs != nil {
-						t.Errorf("off: install calls %q", installs)
+					if slices.Contains(names, stepExtraCA) {
+						t.Errorf("off: steps %v", names)
 					}
 					continue
 				}
-				want := append([]string{"/bin/sbx"}, sbx.ExtraCAInstallArgs("session-widget", caPEM)...)
-				if len(installs) != 1 || !reflect.DeepEqual(installs[0], want) {
-					t.Errorf("install calls = %q, want [%q]", installs, want)
+				if len(names) == 0 || names[0] != stepExtraCA {
+					t.Fatalf("steps = %v, want %s first", names, stepExtraCA)
+				}
+				// name, script, arg of the first step follow the steps script.
+				want := sbx.ExtraCAInstallArgs("session-widget", caPEM)
+				if steps[9] != sbx.ExtraCAScript || steps[10] != want[len(want)-1] {
+					t.Errorf("CA step = %q", steps[8:11])
 				}
 				if install < lastPolicy {
-					t.Errorf("install (#%d) ran before the gateway policies (#%d): %q", install, lastPolicy, fs.cmds)
+					t.Errorf("install (#%d) ran before the gateway policies (#%d): %q", install, lastPolicy, cmds)
 				}
 			}
 		})
+	}
+}
+
+// A failed CA install fails the launch with the bundle, the sandbox and the
+// script's output; so does a steps exec that could not run at all.
+func TestSessionSandboxExtraCAFailure(t *testing.T) {
+	caPath, _ := writeRunnerTestCA(t)
+	for _, fs := range []*fakeSbx{{failCA: true}, {failExec: true}} {
+		gwSrv, _ := newGatewayServer(t)
+		r := &Runner{
+			Launcher: &fakeLauncher{}, SbxPath: "/bin/sbx",
+			SessionsRoot: filepath.Join(t.TempDir(), "sessions"), MCPGatewayURL: gwSrv.URL,
+			ExtraCACerts: caPath, sbxRun: fs.run,
+		}
+		_, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
+			SandboxName: "session-widget", Workspaces: []string{"/ws/widget"}, Cwd: "/ws/widget", Name: "session-widget",
+		})
+		if err == nil || !strings.Contains(err.Error(), `install extra CA (`+caPath+`) into sandbox "session-widget"`) {
+			t.Errorf("failCA=%v failExec=%v: err = %v", fs.failCA, fs.failExec, err)
+		}
+		if fs.failCA && !strings.Contains(err.Error(), "sudo: a password is required") {
+			t.Errorf("err lacks the script output: %v", err)
+		}
 	}
 }

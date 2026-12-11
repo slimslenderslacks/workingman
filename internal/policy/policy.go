@@ -92,6 +92,56 @@ func (r Rule) RemoveCLIArgs(sandboxName string) []string {
 	}
 }
 
+// Batch is a run of consecutive rules applied with one `sbx policy` call.
+type Batch struct {
+	Rules []Rule
+}
+
+// CLIArgs is the batch's `sbx policy` argv: one rule's CLIArgs, or for
+// several network rules their resources comma-joined, which `sbx policy
+// allow|deny network` takes as one argument (as sbx-create.sh does).
+func (b Batch) CLIArgs(sandboxName string) []string {
+	args := b.Rules[0].CLIArgs(sandboxName)
+	res := make([]string, len(b.Rules))
+	for i, r := range b.Rules {
+		res[i] = r.Resource
+	}
+	args[len(args)-1] = strings.Join(res, ",")
+	return args
+}
+
+// Resources is the batch's resources, comma-joined, for messages.
+func (b Batch) Resources() string {
+	res := make([]string, len(b.Rules))
+	for i, r := range b.Rules {
+		res[i] = r.Resource
+	}
+	return strings.Join(res, ",")
+}
+
+// Batches groups rules for applying with as few `sbx policy` calls as
+// possible without changing their order: consecutive network rules with the
+// same action share a call. Filesystem rules, and resources holding a comma,
+// stay one per call.
+func Batches(rules []Rule) []Batch {
+	var out []Batch
+	for _, r := range rules {
+		if n := len(out); n > 0 && batchable(r) {
+			last := &out[n-1]
+			if prev := last.Rules[0]; batchable(prev) && prev.Action == r.Action {
+				last.Rules = append(last.Rules, r)
+				continue
+			}
+		}
+		out = append(out, Batch{Rules: []Rule{r}})
+	}
+	return out
+}
+
+func batchable(r Rule) bool {
+	return r.Kind == KindNetwork && r.Resource != "" && !strings.Contains(r.Resource, ",")
+}
+
 // ListCLIArgs returns the argv that lists the named sandbox's policy rules:
 // ["policy", "ls", "--sandbox", <sandboxName>].
 func ListCLIArgs(sandboxName string) []string {

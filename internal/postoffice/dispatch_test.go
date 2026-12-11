@@ -540,14 +540,12 @@ func TestDispatchRecoversOnStartup(t *testing.T) {
 	// Arrived while the daemon was down.
 	fresh := putRequest(t, e.s)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go e.d.Run(ctx)
+	stop := runDispatcher(t, e.d)
 	deadline := time.Now().Add(3 * time.Second)
 	for len(sig.Sent()) < 2 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	cancel()
+	stop()
 	got := sig.Sent()
 	if len(got) != 2 {
 		t.Fatalf("sent %+v, want a closing note and the new request", got)
@@ -562,14 +560,29 @@ func TestDispatchRecoversOnStartup(t *testing.T) {
 	}
 }
 
+// runDispatcher runs d in the background until the returned stop is called
+// or the test ends. stop waits for Run to return, so no Sync is still writing
+// to the store when the test's TempDir is removed.
+func runDispatcher(t *testing.T, d *Dispatcher) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.Run(ctx)
+	}()
+	var once sync.Once
+	stop = func() { once.Do(func() { cancel(); <-done }) }
+	t.Cleanup(stop)
+	return stop
+}
+
 func TestDispatchWatchesInbox(t *testing.T) {
 	sig := channeltest.New("signal")
 	e := newDispatchEnv(t, routes(Topic, "signal"), sig)
 	e.s.Now = nil // real time, so Watch and the clock agree
 	e.d.cfg.Now = time.Now
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go e.d.Run(ctx)
+	runDispatcher(t, e.d)
 	time.Sleep(50 * time.Millisecond)
 	m := putRequest(t, e.s)
 	deadline := time.Now().Add(DefaultInboxPoll + 3*time.Second)

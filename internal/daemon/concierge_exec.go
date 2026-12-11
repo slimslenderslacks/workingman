@@ -20,6 +20,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/slimslenderslacks/work/internal/audit"
+	"github.com/slimslenderslacks/work/internal/lifecycle"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/sbx"
 	"github.com/slimslenderslacks/work/internal/task"
@@ -201,9 +202,16 @@ func (e *conciergeExecutor) handle(ctx context.Context, name string) {
 	if e.stillWriting(id, path) {
 		return
 	}
+	// The sandbox's lifecycle trace starts here, at pickup: waiting for the
+	// one-launch-at-a-time lock is part of what the requester waits for.
+	tr := e.d.newLifecycleTrace("concierge", "", e.now)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	res := e.process(ctx, id, path, resultPath)
+	res := e.process(lifecycle.With(ctx, tr), id, path, resultPath)
+	// A request turned down before the launch never reached the runner.
+	if res.Status != conciergeOpened && res.Status != conciergeAlreadyOpen {
+		tr.End(errors.New(string(res.Status) + ": " + res.Detail))
+	}
 	res.At = e.now().UTC()
 	if res.Warnings == nil {
 		res.Warnings = []string{}
@@ -314,6 +322,7 @@ func (e *conciergeExecutor) process(ctx context.Context, id, path, resultPath st
 		e.log.Log("concierge_rejected", "id", id, "error", err.Error())
 		return reject(id, "%v", err)
 	}
+	lifecycle.From(ctx).Mark("request_checked")
 
 	name := conciergeSandboxPrefix + norm.Name
 	_ = writeYAMLAtomic(resultPath, conciergeResult{ID: id, Status: conciergePending,

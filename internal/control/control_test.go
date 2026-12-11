@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -496,5 +497,87 @@ func TestArchiveSameSecondCollisionGetsUniqueSuffix(t *testing.T) {
 		if dests[i] != want[i] {
 			t.Errorf("archive %d = %s, want %s", i+1, dests[i], want[i])
 		}
+	}
+}
+
+func TestDispatchBackupDir(t *testing.T) {
+	if got := DispatchBackupDir("/home/u/orch/proj"); got != "/home/u/orch/proj.backup" {
+		t.Errorf("DispatchBackupDir = %q", got)
+	}
+}
+
+func TestRemoveDispatchBackupDir(t *testing.T) {
+	root := t.TempDir()
+
+	empty := filepath.Join(root, "empty.backup")
+	if err := os.Mkdir(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := RemoveDispatchBackupDir(empty); !removed || err != nil {
+		t.Errorf("empty: removed=%v err=%v, want removed", removed, err)
+	}
+	if _, err := os.Stat(empty); !os.IsNotExist(err) {
+		t.Errorf("empty dir still there: %v", err)
+	}
+
+	if removed, err := RemoveDispatchBackupDir(filepath.Join(root, "missing.backup")); removed || err != nil {
+		t.Errorf("missing: removed=%v err=%v, want a no-op", removed, err)
+	}
+
+	full := filepath.Join(root, "full.backup")
+	if err := os.MkdirAll(filepath.Join(full, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := RemoveDispatchBackupDir(full)
+	if removed || !errors.Is(err, ErrBackupDirNotEmpty) {
+		t.Errorf("non-empty: removed=%v err=%v, want ErrBackupDirNotEmpty", removed, err)
+	}
+	if _, err := os.Stat(filepath.Join(full, "sub")); err != nil {
+		t.Errorf("non-empty dir touched: %v", err)
+	}
+
+	file := filepath.Join(root, "file.backup")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := RemoveDispatchBackupDir(file); removed || err == nil {
+		t.Errorf("file: removed=%v err=%v, want an error", removed, err)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Errorf("file removed: %v", err)
+	}
+}
+
+func TestDispatchBackupLeftovers(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "orch")
+	for _, d := range []string{
+		// Archived: leftovers.
+		"kipz.backup", "rex.backup", "dup.backup",
+		// Not archived (pending or failed archive): kept.
+		"live.backup",
+		// Only "foo-bar" is archived, which is not an archive of "foo".
+		"foo.backup",
+		// Not a dispatch backup dir at all.
+		"kipz", ".backup",
+	} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, a := range []string{"kipz-20261202-190330", "rex-20261101-010203", "dup-20261202-190330-2", "foo-bar-20261202-190330", "live-notatimestamp"} {
+		if err := os.MkdirAll(filepath.Join(BackupRoot(root), a), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := DispatchBackupLeftovers(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(root, "dup.backup"), filepath.Join(root, "kipz.backup"), filepath.Join(root, "rex.backup")}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("leftovers = %v, want %v", got, want)
+	}
+	if !HasArchive(root, "foo-bar") || HasArchive(root, "foo") || HasArchive(root, "live") {
+		t.Errorf("HasArchive matched the wrong names")
 	}
 }
