@@ -57,7 +57,7 @@ on the second line is cut with `…`. Because the full detail lives here, each
 agent box in the sessions column shows only the agent, its project/task and
 its status. The panel stays when a pane is zoomed (`z`). It is left out when
 the terminal is too short (under 14 rows), and in the full-screen views (ACP
-view, inbox, task viewer, `:` menu). Clicking on it does nothing.
+view, inbox, task and project viewers, `:` menu). Clicking on it does nothing.
 
 ## ACP view keys
 
@@ -198,6 +198,21 @@ deleted), the viewer says so; `n`/`p` move to another task.
 [Selecting and copying text](#selecting-and-copying-text)). `$EDITOR` and
 `$PAGER` may include arguments, such as `code -w`.
 
+## Project viewer keys
+
+`enter` on the Work streams pane opens the selected work stream's
+`~/orch/<project>/project.yaml` full screen, in the same viewer as tasks with
+exactly the same keys: `j`/`k`, `ctrl-f`/`ctrl-b`, `r`, `y`, `e`, and
+`esc`/`enter` to close. `n`/`p` step through the work streams in the
+gallery's order, moving the Work streams selection. The formatted view shows
+name, status, branch, repos (and repos still to be created), task counts,
+running and integrating tasks, commit queue, task limit, cron schedule, open
+pull requests, flags (archiving, hidden, watching PR review), created and
+updated times and the file path; then sections for the description, blocked
+reason and parallelism note, and the task list. A project.yaml that doesn't
+parse shows its parse error instead. Like the task viewer it follows the file
+live, and says so if the work stream goes away.
+
 ## Selecting and copying text
 
 The TUI starts in **select mode**. It does not capture the mouse, so the
@@ -209,7 +224,7 @@ action has a key equivalent, so you lose nothing without the mouse.
 | Key | Effect |
 |-----|--------|
 | `m` | toggle **mouse mode**: clicks focus panes, select cards and task rows, and attach sessions. Press `m` again for select mode |
-| `y` | copy the focused pane's selection to the clipboard: a session's tab name, a work stream's directory, a task's file path, or the detail pane's text. In the ACP view, the selected tab's transcript; in the [task viewer](#task-viewer-keys), the task's raw YAML |
+| `y` | copy the focused pane's selection to the clipboard: a session's tab name, a work stream's directory, a task's file path, or the detail pane's text. In the ACP view, the selected tab's transcript; in the [task viewer](#task-viewer-keys) or [project viewer](#project-viewer-keys), the file's raw YAML |
 
 The footer shows the current mode. In mouse mode, most terminals still let you
 select text by holding a modifier while dragging: Shift in most terminals

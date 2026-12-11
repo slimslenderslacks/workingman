@@ -71,6 +71,13 @@
 // "e" opens the file in $EDITOR (else $PAGER, else less) through
 // tea.ExecProcess, and esc or enter close it. See docs/reference/tui.md.
 //
+// Enter on the Work streams pane opens the same viewer on the selected
+// project's project.yaml (project_viewer.go), with the same keys: its formatted
+// view (status, blocked reason, branch, repos, task counts, the task list,
+// timestamps) renders from the refreshed [ProjectView], and n/p step through
+// the work streams. The two are one file viewer parameterised by a fileViewer,
+// so they can't drift.
+//
 // "I" opens the post-office inbox (inbox.go) from every mode that isn't
 // typing text: the messages agents sent the operator, which can be answered
 // (typed, or 1-9 for an option) or dismissed there, plus read-only rows for

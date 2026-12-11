@@ -56,6 +56,11 @@ const (
 	// opened with enter on the Tasks pane and closed with esc or enter, which
 	// return to the mode it was opened from (taskViewPrevMode).
 	modeTaskView
+	// modeProjectView is the full-screen project.yaml viewer
+	// (project_viewer.go), opened with enter on the Work streams pane. It is
+	// the task viewer's file viewer on the selected project: the same keys,
+	// state and close behaviour.
+	modeProjectView
 )
 
 type projectsMsg struct {
@@ -228,7 +233,8 @@ type model struct {
 	// file, taskViewScroll the body's scroll offset and taskViewRaw whether
 	// it shows the raw file (taskViewRawText, or the read error
 	// taskViewRawErr) instead of the formatted fields. taskViewMsg and
-	// taskViewErr are the last action's result and error.
+	// taskViewErr are the last action's result and error. The project
+	// viewer (modeProjectView) uses the same fields, on a project.yaml.
 	taskViewPath     string
 	taskViewPrevMode uiMode
 	taskViewScroll   int
@@ -406,8 +412,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleCommandPickerKey(msg)
 		case modeConfirmDeleteAgent:
 			return m.handleConfirmDeleteKey(msg)
-		case modeTaskView:
-			return m.handleTaskViewKey(msg)
+		case modeTaskView, modeProjectView:
+			return m.handleFileViewKey(msg)
 		}
 		return m.handleNormalKey(msg)
 	}
@@ -552,6 +558,8 @@ func (m model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.attachSelected()
 		case paneTasks:
 			return m.openTaskViewer(), nil
+		case paneProjects:
+			return m.openProjectViewer(), nil
 		}
 	case "r":
 		// Restart an exited interactive agent in the agents pane.
@@ -2178,8 +2186,8 @@ func (m model) View() string {
 	if m.mode == modeInbox {
 		return m.renderInboxView()
 	}
-	if m.mode == modeTaskView {
-		return m.renderTaskView()
+	if m.mode == modeTaskView || m.mode == modeProjectView {
+		return m.renderFileView()
 	}
 
 	// The ACP tab view takes over the whole window when open.
@@ -2812,6 +2820,10 @@ func (m model) renderFooter() string {
 		}
 		if m.focus == paneProjects {
 			base += "  •  :"
+			if m.projSel != "" {
+				// Leading, like the Tasks pane's, so it survives truncation.
+				base = "enter: view work stream  •  " + base
+			}
 		}
 		if m.focus == paneTasks {
 			// Leading, like manageHint, so it survives truncation.
