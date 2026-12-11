@@ -105,6 +105,7 @@ type AskOption func(*askConfig)
 type askConfig struct {
 	progress  ProgressFunc
 	finalOnly bool
+	meta      map[string]any
 }
 
 // OnProgress reports streamed text while a long turn runs.
@@ -113,6 +114,10 @@ func OnProgress(fn ProgressFunc) AskOption { return func(c *askConfig) { c.progr
 // FinalSegmentOnly returns just the assistant text after the turn's last tool
 // call, dropping the "let me check…" narration that precedes tool use.
 func FinalSegmentOnly() AskOption { return func(c *askConfig) { c.finalOnly = true } }
+
+// WithMeta sends meta as the prompt request's _meta, e.g. the sender
+// attribution keys acpclient.MetaSender and acpclient.MetaInjected.
+func WithMeta(meta map[string]any) AskOption { return func(c *askConfig) { c.meta = meta } }
 
 // Conversation is a live attachment to one session's ACP conversation. It is safe
 // for concurrent use; Ask calls are serialized (ErrBusy), Events is a single
@@ -266,7 +271,7 @@ func (c *Conversation) Ask(ctx context.Context, text string, options ...AskOptio
 		return "", err
 	}
 
-	stop, err := client.Prompt(ctx, text)
+	stop, err := client.PromptMeta(ctx, text, cfg.meta)
 	if err != nil {
 		switch {
 		case ctx.Err() != nil:

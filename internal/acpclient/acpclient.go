@@ -482,6 +482,12 @@ func (c *Client) Cancel() error {
 // the turn starts and a StateCompleted Event when it ends. Connect must have
 // succeeded first. A dropped connection mid-turn returns ErrConnectionClosed.
 func (c *Client) Prompt(ctx context.Context, text string) (stopReason string, err error) {
+	return c.PromptMeta(ctx, text, nil)
+}
+
+// PromptMeta is Prompt with meta sent as the request's _meta (e.g. MetaSender,
+// MetaInjected); nil or empty sends none.
+func (c *Client) PromptMeta(ctx context.Context, text string, meta map[string]any) (stopReason string, err error) {
 	c.mu.Lock()
 	sessionID := c.sessionID
 	c.mu.Unlock()
@@ -495,6 +501,7 @@ func (c *Client) Prompt(ctx context.Context, text string) (stopReason string, er
 	params := promptParams{
 		SessionID: sessionID,
 		Prompt:    []contentBlock{textBlock(text)},
+		Meta:      meta,
 	}
 	var res promptResult
 	if err := c.call(ctx, methodPrompt, params, &res); err != nil {
