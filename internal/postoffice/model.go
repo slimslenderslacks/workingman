@@ -178,6 +178,17 @@ func (m Message) Validate() error {
 	case !m.ExpiresAt.After(m.CreatedAt):
 		return errors.New("postoffice: expires_at must be after created_at")
 	}
+	if IsSessionRecipient(m.Recipient) {
+		if err := ValidSessionID(m.Recipient[len(RecipientSessionPrefix):]); err != nil {
+			return err
+		}
+		if m.Kind != SessionPromptKind {
+			return fmt.Errorf("postoffice: a session prompt must be a %s", SessionPromptKind)
+		}
+		if len(m.Options) > 0 {
+			return errors.New("postoffice: session prompts take no options")
+		}
+	}
 	for i, o := range m.Options {
 		if strings.TrimSpace(o) == "" {
 			return fmt.Errorf("postoffice: option %d is empty", i+1)
@@ -198,7 +209,7 @@ type Draft struct {
 	Subject   string // defaults to the first line of Body
 	Body      string
 	Options   []string
-	ExpiresIn time.Duration // zero means the kind's default; clamped to [MinExpiry, MaxExpiry]
+	ExpiresIn time.Duration // zero means the kind's (or a session prompt's) default; clamped to [MinExpiry, MaxExpiry]
 	InReplyTo string
 }
 
@@ -213,6 +224,9 @@ func NewMessage(d Draft, now time.Time) (Message, error) {
 		expiry = DefaultRequestExpiry
 		if d.Kind == KindNotification {
 			expiry = DefaultNotificationExpiry
+		}
+		if IsSessionRecipient(d.Recipient) {
+			expiry = DefaultSessionPromptExpiry
 		}
 	}
 	expiry = min(max(expiry, MinExpiry), MaxExpiry)
@@ -241,9 +255,15 @@ func NewMessage(d Draft, now time.Time) (Message, error) {
 }
 
 // NormalizeRecipient maps "", "operator" (any case, trimmed) to
-// RecipientOperator and lower-cases and trims anything else.
+// RecipientOperator and lower-cases and trims anything else, except that a
+// session recipient ("session:<id>", prefix in any case) keeps its id as it
+// is: only the prefix is lower-cased.
 func NormalizeRecipient(r string) string {
-	r = strings.ToLower(strings.TrimSpace(r))
+	r = strings.TrimSpace(r)
+	if IsSessionRecipient(r) {
+		return SessionRecipient(r[len(RecipientSessionPrefix):])
+	}
+	r = strings.ToLower(r)
 	if r == "" {
 		return RecipientOperator
 	}

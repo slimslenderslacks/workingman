@@ -8,13 +8,18 @@
 // Usage:
 //
 //	post-office [serve] [--listen 127.0.0.1:7077] [--dir DIR] [--sessions-root DIR]
-//	            [--gateways-dir DIR] [--max-wait 50s]
+//	            [--gateways-dir DIR] [--max-wait 50s] [--session-prompt-senders LIST]
 //	post-office setup [--dir DIR] [--rotate] [--print]
 //
 // setup creates the bearer token (DIR/token, 0600) if there is none, or a
 // new one with --rotate, and says where the standalone-codemode catalog
 // entry reads it from. serve refuses to start without a token, and takes
 // DIR/post-office.lock so only one copy runs.
+//
+// --session-prompt-senders is a comma-separated list of agent kinds or
+// sandbox names that may prompt another session (recipient
+// session:<session-id>), beyond the operator, the wolf and the workingman
+// agent.
 package main
 
 import (
@@ -28,6 +33,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -141,6 +147,7 @@ func serve(ctx context.Context, args []string, logOut io.Writer) error {
 	p.flags(fs, true)
 	listen := fs.String("listen", DefaultListen, "address to serve /mcp on")
 	maxWait := fs.Duration("max-wait", mcpserver.DefaultMaxWait, "longest a single tool call blocks waiting for an answer")
+	promptSenders := fs.String("session-prompt-senders", "", "comma-separated agent kinds or sandbox names that may also prompt sessions, beyond the operator, the wolf and the workingman agent")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -176,8 +183,9 @@ func serve(ctx context.Context, args []string, logOut io.Writer) error {
 			Gateways: mcpgateway.Store{Dir: p.gateways},
 			Sessions: session.Store{Root: p.sessions},
 		},
-		MaxWait: *maxWait,
-		Logf:    logger.Printf,
+		SessionPromptSenders: splitList(*promptSenders),
+		MaxWait:              *maxWait,
+		Logf:                 logger.Printf,
 	})
 	if err != nil {
 		return err
@@ -220,4 +228,15 @@ func serve(ctx context.Context, args []string, logOut io.Writer) error {
 	}
 	logger.Printf("post-office: stopped")
 	return err
+}
+
+// splitList splits a comma-separated flag value, dropping empty entries.
+func splitList(v string) []string {
+	var out []string
+	for _, e := range strings.Split(v, ",") {
+		if e = strings.TrimSpace(e); e != "" {
+			out = append(out, e)
+		}
+	}
+	return out
 }

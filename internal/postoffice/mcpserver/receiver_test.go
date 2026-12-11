@@ -79,9 +79,10 @@ func TestReceiverToolsListedOnlyForRecipients(t *testing.T) {
 	// A gateway whose record is not saved yet (the gateway attaching
 	// post-office during POST /gateways) cannot be told apart, and keeps
 	// the list it gets: it sees everything, and calls are checked.
+	everything := []string{"cancel_request", "check_response", "list_inbox", "list_requests", "next_message", "prompt_session", "reply", "send_notification", "send_request", "wait_for_response"}
 	names, _ = toolNames(t, e.connect("gw-pending"))
-	if !slices.Equal(names, allTools) {
-		t.Fatalf("unidentified tools = %v, want %v", names, allTools)
+	if !slices.Equal(names, everything) {
+		t.Fatalf("unidentified tools = %v, want %v", names, everything)
 	}
 }
 
