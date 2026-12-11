@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/project"
+	"github.com/slimslenderslacks/work/internal/sbx"
 )
 
 // safeBuf is a thread-safe buffer for tests that race the daemon goroutine.
@@ -407,6 +409,19 @@ func newDaemon(t *testing.T, roots []string, a *audit.Logger, opts ...Option) (*
 		// Problem notifications must never reach the real post-office store.
 		if d.problemSink == nil {
 			d.problemSink = discardSink{}
+		}
+		// Liveness probes (reconciled sessions' Wait loops, the API) must never
+		// run the host's sbx or write its lock under a test's TempDir: an adopted
+		// session probes from a goroutine that outlives the test. A test's fake
+		// sbx (runner.SbxPath) still answers; without one the probe is
+		// inconclusive, as when sbx is missing.
+		if d.sbxList == nil {
+			d.sbxList = &sbx.ListCache{Client: sbx.Client{Attempts: 1, Run: func(ctx context.Context, _ string, args ...string) ([]byte, []byte, error) {
+				if d.runner == nil || d.runner.SbxPath == "" {
+					return nil, nil, errors.New("sbx not available in tests")
+				}
+				return sbx.ExecOutput(ctx, d.runner.SbxPath, args...)
+			}}}
 		}
 		t.Cleanup(func() { _ = d.watcher.Close() })
 	}

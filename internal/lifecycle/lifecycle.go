@@ -1,15 +1,3 @@
-// Package lifecycle times how a sandbox session comes up, phase by phase, as
-// one grep/awk-friendly daemon.log line per phase (see
-// docs/explanation/sandbox-lifecycle-log.md):
-//
-//	sandbox lifecycle: id=lc-3f9a01c2 kind=concierge sandbox=ix-foo event=phase phase=sandbox_create offset_ms=812 duration_ms=4210 outcome=ok
-//
-// A Trace is started where the request is picked up (a concierge request, a
-// `:session`, a task dispatch) and carried down in the context, so the
-// runner, the session setup and the acp-wrapper add their phases to it
-// without new parameters. Every method is a no-op on a nil *Trace, so code
-// on the path can call From(ctx).Begin(...) whether or not a trace is
-// running. Logging never changes what the traced code does.
 package lifecycle
 
 import (
