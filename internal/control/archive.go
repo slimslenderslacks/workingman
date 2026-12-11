@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/project"
@@ -234,4 +236,99 @@ func removeWorkspaceOrch(wsp WorkspaceRemover, branch string) error {
 		return err
 	}
 	return os.RemoveAll(dir)
+}
+
+// ErrBackupDirNotEmpty is returned by [RemoveDispatchBackupDir] when the
+// directory it was asked to remove holds something. Nothing writes there
+// today, so contents are unexpected and are never deleted.
+var ErrBackupDirNotEmpty = errors.New("backup dir not empty")
+
+// DispatchBackupDir is the directory the daemon creates for an archive
+// agent's backup mount: BackupRoot of the project directory, i.e.
+// <root>/<name>.backup beside the project in the orch root. It is not where
+// [Archive] puts the project (that is BackupRoot(root)), so once the archive
+// has succeeded it is a leftover; see [RemoveDispatchBackupDir].
+func DispatchBackupDir(projectDir string) string {
+	return BackupRoot(projectDir)
+}
+
+// RemoveDispatchBackupDir removes dir, a [DispatchBackupDir], if it is an
+// empty directory. It reports whether it removed anything: a dir that does not
+// exist is (false, nil); one with contents is left alone and reported as
+// [ErrBackupDirNotEmpty]; a path that is not a directory is an error. os.Remove
+// refuses a non-empty directory, so an entry that lands between the check and
+// the removal is never deleted either.
+func RemoveDispatchBackupDir(dir string) (bool, error) {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !info.IsDir() {
+		return false, fmt.Errorf("%s is not a directory", dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	if len(entries) > 0 {
+		return false, fmt.Errorf("%s: %w (%d entries)", dir, ErrBackupDirNotEmpty, len(entries))
+	}
+	if err := os.Remove(dir); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// archiveSuffix matches what [ArchiveDest] appends to a project name:
+// -<YYYYMMDD-HHMMSS>, plus -<n> on a same-second collision.
+var archiveSuffix = regexp.MustCompile(`^-\d{8}-\d{6}(-\d+)?$`)
+
+// HasArchive reports whether root's backup root holds an archive of the
+// project called name (<root>.backup/<name>-<YYYYMMDD-HHMMSS>[-n]). The
+// suffix is matched exactly, so an archive of "foo-bar" does not count as one
+// of "foo".
+func HasArchive(root, name string) bool {
+	entries, err := os.ReadDir(BackupRoot(root))
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		rest, ok := strings.CutPrefix(e.Name(), name)
+		if ok && e.IsDir() && archiveSuffix.MatchString(rest) {
+			return true
+		}
+	}
+	return false
+}
+
+// DispatchBackupLeftovers lists the [DispatchBackupDir]s directly under root
+// whose project has been archived ([HasArchive]): <root>/<name>.backup
+// directories left by archives that ran before the daemon removed them. It
+// does not look inside them; [RemoveDispatchBackupDir] removes only the empty
+// ones.
+func DispatchBackupLeftovers(root string) ([]string, error) {
+	if root == "" {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".backup")
+		if !ok || name == "" || !e.IsDir() {
+			continue
+		}
+		if HasArchive(root, name) {
+			out = append(out, filepath.Join(root, e.Name()))
+		}
+	}
+	return out, nil
 }

@@ -79,9 +79,15 @@ with the project still in place. The daemon drops the project on its next scan,
 so the move is the only cleanup needed. If the cleanup fails or is incomplete
 (`archive_incomplete`), nothing is archived and the project stays where it is.
 
-The cleanup agent's sandbox mounts the backup root (`<root>.backup/`)
-read-write, next to the workspace and the orch directory. The daemon creates
-the backup root first if it doesn't exist.
+The cleanup agent's sandbox mounts a backup directory read-write, next to the
+workspace and the orch directory: `<root>/<name>.backup`, which the daemon
+creates at dispatch. The archive itself goes to `<root>.backup/`, so after a
+successful archive the daemon removes `<root>/<name>.backup` again (audit
+`archive_backup_dir_removed`). A failed archive keeps it. The daemon only
+removes it while it is empty; if something was written there it is left in
+place with a warning (`archive_backup_dir_kept`). At startup the daemon also
+removes any empty `<root>/<name>.backup` whose project already has an archive
+in `<root>.backup/`, left by archives from before this cleanup existed.
 
 ## Failure notifications
 

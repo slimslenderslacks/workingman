@@ -522,6 +522,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		if err != nil {
 			d.audit.Log("project_file_migrate_error", "root", r, "err", err.Error())
 		}
+		// Also before the watch: archives from before the daemon cleaned up
+		// after itself left an empty <root>/<name>.backup behind.
+		d.sweepDispatchBackupDirs(r)
 		if err := d.addTree(r); err != nil {
 			return fmt.Errorf("daemon: watch %s: %w", r, err)
 		}

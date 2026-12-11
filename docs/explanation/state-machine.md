@@ -854,7 +854,9 @@ The contract, end to end:
    archived. Failures notify the operator through post-office
    (`cleanup_launch_failed`, `cleanup_incomplete`, `archive_failed`), as does a
    project becoming `blocked`. The archive agent's sandbox also mounts
-   `<root>.backup/` read-write (`Plan.WritableMounts`).
+   `<root>/<name>.backup` read-write (`Plan.WritableMounts`), which a
+   successful archive removes again while it is empty (`archive_backup.go`);
+   the daemon sweeps empty leftovers of already-archived projects at startup.
 
 Whether the archive agent actually needs to push is decided per-repo by a
 **two-step upstream-then-count check**, specified in its prompt template

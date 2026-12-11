@@ -684,6 +684,86 @@ func TestSuccessfulCleanupArchivesProject(t *testing.T) {
 	if d.cleanupReserved(filepath.Join(dir, project.FileName)) {
 		t.Errorf("cleanup reservation leaked")
 	}
+	// The dispatch backup dir (<root>/proj.backup) the agent's mount needed
+	// goes with the project.
+	if !strings.Contains(buf.String(), "archive_backup_dir_removed") {
+		t.Errorf("no archive_backup_dir_removed:\n%s", buf.String())
+	}
+	if _, err := os.Stat(dir + ".backup"); !os.IsNotExist(err) {
+		t.Errorf("dispatch backup dir left in the root after archive: %v", err)
+	}
+}
+
+// TestSuccessfulCleanupKeepsNonEmptyBackupDir: the dispatch backup dir is only
+// ever removed empty. Contents are unexpected, so they stay, with a warning
+// and an audit event, while the archive itself still succeeds.
+func TestSuccessfulCleanupKeepsNonEmptyBackupDir(t *testing.T) {
+	stubRoot := t.TempDir()
+	d, lch, buf, _ := archiveTestDaemonWith(t, workspace.NewStub(stubRoot), stubRoot)
+	stray := filepath.Join(d.roots[0], "proj.backup", "stray.txt")
+	if err := os.MkdirAll(filepath.Dir(stray), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stray, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	runCleanup(t, d, lch, buf, true)
+
+	if ok, snap := waitFor(t, buf, "archive_backup_dir_kept"); !ok {
+		t.Fatalf("no archive_backup_dir_kept.\naudit:\n%s", snap)
+	}
+	if !strings.Contains(buf.String(), "archived") {
+		t.Errorf("archive did not succeed:\n%s", buf.String())
+	}
+	if strings.Contains(buf.String(), "archive_backup_dir_removed") {
+		t.Errorf("non-empty backup dir reported removed:\n%s", buf.String())
+	}
+	if _, err := os.Stat(stray); err != nil {
+		t.Errorf("contents of the non-empty backup dir lost: %v", err)
+	}
+}
+
+// TestStartupSweepsDispatchBackupLeftovers: dispatch backup dirs left by
+// earlier archives are removed at startup when empty and their project has an
+// archive in <root>.backup/; one with contents, and one with no archive, stay.
+func TestStartupSweepsDispatchBackupLeftovers(t *testing.T) {
+	d, _, buf, _ := archiveTestDaemon(t)
+	root := d.roots[0]
+	for _, dir := range []string{"kipz.backup", "rex.backup", "full.backup/sub", "live.backup"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, a := range []string{"kipz-20261202-190330", "rex-20261101-010203", "full-20261202-190330"} {
+		if err := os.MkdirAll(filepath.Join(control.BackupRoot(root), a), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	d.sweepDispatchBackupDirs(root)
+
+	for _, gone := range []string{"kipz.backup", "rex.backup"} {
+		if _, err := os.Stat(filepath.Join(root, gone)); !os.IsNotExist(err) {
+			t.Errorf("%s not swept: %v", gone, err)
+		}
+	}
+	for _, kept := range []string{"full.backup/sub", "live.backup"} {
+		if _, err := os.Stat(filepath.Join(root, kept)); err != nil {
+			t.Errorf("%s removed: %v", kept, err)
+		}
+	}
+	out := buf.String()
+	if n := strings.Count(out, "archive_backup_dir_removed"); n != 2 {
+		t.Errorf("archive_backup_dir_removed events = %d, want 2:\n%s", n, out)
+	}
+	if !strings.Contains(out, "archive_backup_dir_kept") || !strings.Contains(out, filepath.Join(root, "full.backup")) {
+		t.Errorf("no archive_backup_dir_kept for full.backup:\n%s", out)
+	}
+	// The archives themselves are untouched.
+	if entries, _ := os.ReadDir(control.BackupRoot(root)); len(entries) != 3 {
+		t.Errorf("backup root entries = %v, want the 3 archives", entries)
+	}
 }
 
 func TestFailedCleanupDoesNotArchive(t *testing.T) {
@@ -728,5 +808,12 @@ func TestArchiveFailureKeepsProject(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "archived") {
 		t.Errorf("archived logged despite failure:\n%s", buf.String())
+	}
+	// The dispatch backup dir stays for the retry.
+	if fi, err := os.Stat(filepath.Dir(projectPath) + ".backup"); err != nil || !fi.IsDir() {
+		t.Errorf("dispatch backup dir removed after a failed archive: %v", err)
+	}
+	if strings.Contains(buf.String(), "archive_backup_dir_removed") {
+		t.Errorf("archive_backup_dir_removed logged despite failure:\n%s", buf.String())
 	}
 }
