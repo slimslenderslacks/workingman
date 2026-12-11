@@ -16,7 +16,8 @@
 // ctrl+k/ctrl+l move focus between:
 //
 //   - Sessions (left, toggled by "tl") — live agent sessions from the
-//     daemon's feed. Enter or a click attaches: an ACP session opens its tab
+//     daemon's feed, one compact box each: the agent, its project/task, and
+//     its status and age. Enter or a click attaches: an ACP session opens its tab
 //     in the ACP view, any other session focuses its terminal tab. Agents opened
 //     in terminal tabs (`:session`, concierge sandboxes) are listed too, as
 //     "interactive" rows marked running or exited.
@@ -43,6 +44,16 @@
 //     in flight, "deferred: overlaps <task> (<glob/area>)".
 //   - Project detail (right, toggled by "tr", hidden by default) — a
 //     dashboard of the selected project: status, badges, repos and task graph.
+//
+// Below the columns, across the full width and above the footer, the status
+// panel (status_panel.go) summarizes the focused pane's selection: the
+// agent's project, task, status, sandbox, harness, model, mounts and MCPs;
+// the work stream's status, blocked reason, branch, repos, task counts and
+// running tasks; or the task's status, attempts, dependencies, failure or
+// blocked reason, touches and summary. It is three rows (a rule naming the
+// item, then up to two lines of `key: value` pairs) and is also shown in the
+// zoomed layout; it is dropped when the terminal is too short to keep one
+// row of work-stream cards above it, and hidden by the full-screen views.
 //
 // Overlays sit on top of the columns: "z" zooms the focused pane, ":" opens
 // the command picker (dir, session, wolf, orch, workspace, review, cleanup, stop,
@@ -81,6 +92,7 @@
 //     polling [WatchProjects], plus selection helpers.
 //   - sessions.go — [SessionView] and sessions-pane selection.
 //   - project_detail.go — the right-column dashboard.
+//   - status_panel.go — the full-width status panel for the selection.
 //   - command_picker.go — the ":" menu and dispatch of each command.
 //   - control.go — thin wrappers over internal/control, which holds the
 //     project-file writes behind :wolf, :review, :cleanup, :stop/:start,

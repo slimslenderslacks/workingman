@@ -625,11 +625,11 @@ func (m model) moveSelectionInPane(delta int) model {
 }
 
 // tasksPaneHeight is the total height the Tasks pane is drawn at right now:
-// the whole body above the footer while it's maximized (see View), else its
-// slot in the center column.
+// the whole body above the status panel and footer while it's maximized (see
+// View), else its slot in the center column.
 func (m model) tasksPaneHeight() int {
 	if m.zoomed {
-		return max(m.height-1, 1)
+		return m.computeLayout().bodyH
 	}
 	return m.computeLayout().tasksH
 }
@@ -808,6 +808,11 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	l := m.computeLayout()
+	// The status panel and footer below the body are read-only; clicks there
+	// don't change focus or selection.
+	if msg.Y >= l.bodyH {
+		return m, nil
+	}
 
 	// Horizontal layout (left → right): sessions, center (projects/tasks),
 	// the detail dashboard. The bands here mirror View()'s
@@ -1266,11 +1271,12 @@ func renderStatus(s string) string {
 	}
 }
 
-// renderSessions draws the sessions column: one bordered box per session,
-// stacked vertically. Each box lays its fields out on their own line (see
-// renderSessionBox) rather than as table columns, so a session's project,
-// task, status, age, and sandbox are all fully readable regardless of how
-// long any one of them is.
+// renderSessions draws the sessions column: one compact bordered box per
+// session, stacked vertically. Each box carries only what tells sessions
+// apart at a glance — the agent, what it works on, and its status (see
+// renderSessionBox); the rest of the session's details are in the status
+// panel below the columns (status_panel.go), which has the full terminal
+// width to show them.
 func (m model) renderSessions(width, height int) string {
 	// lipgloss.Width/Height(N) set the *content+padding* size; borders are
 	// added outside. Caller passes the total cols/rows we want the pane to
@@ -1326,29 +1332,24 @@ var (
 					Padding(0, 1)
 )
 
-// sessionBoxLabelWidth is the width of the longest field label ("sandbox:"),
-// so every box's label column lines up regardless of which field it is.
-const sessionBoxLabelWidth = 8
-
 // sessionBoxContentRows is the header line (marker + agent, with the
-// interactive badge) plus one label:value line per field in sessionBoxFields
-// (project, task, status+age, sandbox, harness, model, mounts, mcps,
-// dynamic). Every box renders every row — empty values show an em-dash — so
-// the height is fixed and sessionBoxAtY can hit-test by simple division.
-// sessionBoxHeight adds the box's own top+bottom border on top of that,
-// mirroring cardDisplayRows for project cards.
+// interactive badge), the project/task line and the status line. Every box
+// renders every row so the height is fixed and sessionBoxAtY can hit-test by
+// simple division. sessionBoxHeight adds the box's own top+bottom border on
+// top of that, mirroring cardDisplayRows for project cards.
 const (
-	sessionBoxContentRows = 10
+	sessionBoxContentRows = 3
 	sessionBoxHeight      = sessionBoxContentRows + paneChromeRows
 )
 
-// renderSessionBox draws one session as a bordered box with its fields
-// stacked vertically instead of as table columns, so each field gets a full
-// line rather than competing for space with five others. The border itself
-// carries the selection state (pink accent vs. dim grey), matching the
-// project-card convention; the header line additionally gets the accent
-// background on selection so the marker+agent name still stands out even
-// where the border is hard to see (e.g. copy-pasted terminal output).
+// renderSessionBox draws one session as a compact bordered box: the agent,
+// then the project (and task) it works on, then its status and age. Nothing
+// else goes in — the narrow column would only truncate it — so the selected
+// session's sandbox, harness, model, mounts and MCPs are left to the status
+// panel. The border carries the selection state (pink accent vs. dim grey),
+// matching the project-card convention; the header line additionally gets the
+// accent background on selection so the marker+agent name still stands out
+// even where the border is hard to see (e.g. copy-pasted terminal output).
 func renderSessionBox(s SessionView, width int, now time.Time, selected bool) string {
 	border := sessionBoxBorder
 	if selected {
@@ -1372,47 +1373,30 @@ func renderSessionBox(s SessionView, width int, now time.Time, selected bool) st
 		header = sessionRowInteractiveStyle.Render(header)
 	}
 
-	lines := []string{header}
-	for _, f := range sessionBoxFields(s, now) {
-		// Truncate before styling so the byte-slicing in truncate never
-		// tears an ANSI escape sequence.
-		value := truncate(f.value, inner-sessionBoxLabelWidth)
-		if f.label == "status" && !selected {
-			value = sessionStatusStyle(s.Status).Render(value)
-		}
-		lines = append(lines, padCell(f.label+":", sessionBoxLabelWidth)+value)
+	// Truncate before styling so the byte-slicing in truncate never tears an
+	// ANSI escape sequence.
+	target := dimStyle.Render(truncate(sessionTargetLabel(s), inner))
+	status := truncate(sessionStatusText(s)+" · "+sessionAge(s.StartedAt, now), inner)
+	if !selected {
+		status = sessionStatusStyle(s.Status).Render(status)
 	}
-	return style.Render(strings.Join(lines, "\n"))
+	return style.Render(strings.Join([]string{header, target, status}, "\n"))
 }
 
-// sessionBoxField is one label:value row of a session box.
-type sessionBoxField struct{ label, value string }
-
-// sessionBoxFields lists a session box's label:value rows, in display order.
-// The age rides on the status row rather than getting its own line, which
-// keeps the box from growing a row for every field the sandbox config added.
-// Its length must equal sessionBoxContentRows-1 (the header is the other row).
-func sessionBoxFields(s SessionView, now time.Time) []sessionBoxField {
-	return []sessionBoxField{
-		{"project", s.Project},
-		{"task", s.TaskName},
-		{"status", sessionStatusText(s) + " · " + sessionAge(s.StartedAt, now)},
-		{"sandbox", sessionSandboxLabel(s)},
-		{"harness", orDash(sessionHarnessLabel(s.Harness))},
-		{"model", orDash(s.Model)},
-		{"mounts", orDash(sessionMountsLabel(s.Mounts))},
-		{"mcps", orDash(strings.Join(s.MCPs, ", "))},
-		{"dynamic", sessionDynamicLabel(s)},
-	}
-}
-
-// orDash returns v, or an em-dash when v is empty, so unset fields on
-// non-sandboxed sessions read as "not applicable" rather than a blank gap.
-func orDash(v string) string {
-	if v == "" {
+// sessionTargetLabel is the session box's second line: the project, with the
+// task after a slash for agents working on one, or an em-dash when the
+// session has neither.
+func sessionTargetLabel(s SessionView) string {
+	switch {
+	case s.Project != "" && s.TaskName != "":
+		return s.Project + "/" + s.TaskName
+	case s.Project != "":
+		return s.Project
+	case s.TaskName != "":
+		return s.TaskName
+	default:
 		return "—"
 	}
-	return v
 }
 
 // sessionHarnessLabel abbreviates a harness template image to its last path
@@ -2022,21 +2006,25 @@ const (
 // when the corresponding column is toggled off or the terminal is too
 // narrow to give it room without starving the center column; tasksH is 0
 // when the terminal is too short to fit them. bodyH is the full body
-// height (window height minus the footer) shared by all three columns —
-// left/right are sized to it directly, while the center column further
-// divides it into projectsH/tasksH via splitCenterColumn. The footer
-// spans the full width (bodyW) below the body.
+// height (window height minus the status panel and footer) shared by all
+// three columns — left/right are sized to it directly, while the center
+// column further divides it into projectsH/tasksH via splitCenterColumn.
+// The status panel (statusH rows, 0 when the terminal is too short for it;
+// see status_panel.go) and then the footer span the full width (bodyW) below
+// the body, so bodyH + statusH + 1 is the window height.
 type uiLayout struct {
 	bodyW, bodyH                        int
 	leftW, centerW, rightW              int
 	projectsH, tasksH, sessionsH, yamlH int
+	statusH                             int
 }
 
 func (m model) computeLayout() uiLayout {
 	bodyW := m.width
 	const footerH = 1
 
-	bodyH := m.height - footerH
+	statusH := statusPanelRows(m.height)
+	bodyH := m.height - footerH - statusH
 	if bodyH < 1 {
 		bodyH = 1
 	}
@@ -2083,6 +2071,7 @@ func (m model) computeLayout() uiLayout {
 		tasksH:    tasksH,
 		sessionsH: leftH,
 		yamlH:     yamlH,
+		statusH:   statusH,
 	}
 }
 
@@ -2199,19 +2188,20 @@ func (m model) View() string {
 	}
 
 	footer := m.renderFooter()
-
-	// Maximized: the focused pane fills the whole region above the footer.
-	if m.zoomed {
-		const footerH = 1
-		zoomH := m.height - footerH
-		if zoomH < 1 {
-			zoomH = 1
-		}
-		pane := m.renderFocusedPane(m.width, zoomH)
-		return lipgloss.JoinVertical(lipgloss.Left, pane, footer)
+	l := m.computeLayout()
+	// The status panel (status_panel.go) sits between the body and the
+	// footer, across the full width, in both the normal and maximized
+	// layouts; computeLayout has already taken its rows out of bodyH.
+	below := []string{footer}
+	if l.statusH > 0 {
+		below = []string{m.renderStatusPanel(m.width), footer}
 	}
 
-	l := m.computeLayout()
+	// Maximized: the focused pane fills the whole body.
+	if m.zoomed {
+		pane := m.renderFocusedPane(m.width, l.bodyH)
+		return lipgloss.JoinVertical(lipgloss.Left, append([]string{pane}, below...)...)
+	}
 
 	centerPanes := []string{m.renderProjects(l.centerW, l.projectsH)}
 	if l.tasksH > 0 {
@@ -2229,7 +2219,7 @@ func (m model) View() string {
 	}
 	body := lipgloss.JoinHorizontal(lipgloss.Top, columns...)
 
-	return lipgloss.JoinVertical(lipgloss.Left, body, footer)
+	return lipgloss.JoinVertical(lipgloss.Left, append([]string{body}, below...)...)
 }
 
 // renderFocusedPane draws whichever pane currently has focus at the given
