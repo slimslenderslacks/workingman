@@ -1,7 +1,38 @@
 #!/usr/bin/env bash
+# start.sh — run the orch daemon (with its TUI) bound to a private ssh-agent.
+#
+# Installed command names. These scripts run either from a workingman checkout
+# (./start.sh etc., as today) or from a Homebrew install, which keeps the
+# scripts under their own names in libexec and links them into bin:
+#
+#   bin (on PATH)              -> libexec script
+#   workingman-start           -> start.sh
+#   workingman-start-okta      -> start-okta.sh
+#   workingman-start-personal  -> start-personal.sh
+#   workingman-check-signing   -> check-signing.sh
+#   workingman-check-ca        -> check-ca.sh
+#   workingman-sbx-create      -> sbx-create.sh
+#   workingman-sbx-rm          -> sbx-rm.sh
+#   (none)                        ssh-agent-helper.sh (sourced, not run)
+#
+# The binaries orch, acp-wrapper, op-read and post-office go in bin under
+# those names. The scripts resolve their own directory through symlinks, so
+# they find each other in libexec. start.sh builds orch, acp-wrapper and
+# op-read only in a source checkout (go.mod and cmd/ beside it) with go on
+# PATH. Otherwise it uses $HERE/<name> if present, else <name> on PATH;
+# ORCH_BIN and ORCH_ACP_WRAPPER override both (ORCH_OP_READ likewise, see
+# ssh-agent-helper.sh). See docs/reference/setup-scripts.md.
 set -euo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
+# Resolve this script's real directory through symlinks (a brew bin link
+# points into libexec). Portable: macOS has no `readlink -f`.
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  dir="$(cd -P "$(dirname "$src")" && pwd)"
+  src="$(readlink "$src")"
+  case "$src" in /*) ;; *) src="$dir/$src" ;; esac
+done
+HERE="$(cd -P "$(dirname "$src")" && pwd)"
 
 # --check-agent (or ORCH_CHECK_AGENT=1): verify the ssh-agent from
 # SSH_AUTH_SOCK, print status, tear down an agent we own, and exit — no build, no sbx restart, no orch.
@@ -11,21 +42,35 @@ if [ "${1:-}" = "--check-agent" ]; then
   shift
 fi
 
-# Rebuild orch, acp-wrapper and op-read from source so the running binaries always match
-# HEAD. The daemon execs acp-wrapper fresh per session, so a stale binary here
-# silently changes agent behaviour (commit signing, sandbox wiring) until
-# someone remembers to `task build` — a footgun we hit more than once. go's
-# build cache makes this near-instant when nothing changed. Abort on a build
-# failure (set -e) rather than launch a stale binary; only skip when go isn't
-# on PATH, where launching the prebuilt binary beats not starting at all.
+# In a source checkout, rebuild orch, acp-wrapper and op-read so the running
+# binaries always match HEAD. The daemon execs acp-wrapper fresh per session,
+# so a stale binary here silently changes agent behaviour (commit signing,
+# sandbox wiring) until someone remembers to `task build` — a footgun we hit
+# more than once. go's build cache makes this near-instant when nothing
+# changed. Abort on a build failure (set -e) rather than launch a stale
+# binary; only skip when go isn't on PATH, where launching the prebuilt binary
+# beats not starting at all. An installed copy (no go.mod/cmd/ beside it, e.g.
+# Homebrew's libexec) has no source and just uses the prebuilt binaries.
 if [ "$CHECK_AGENT" = 1 ]; then
   :
-elif command -v go >/dev/null 2>&1; then
-  echo "building orch, acp-wrapper and op-read from source..."
-  ( cd "$HERE" && go build -o orch ./cmd/orch && go build -o acp-wrapper ./cmd/acp-wrapper && go build -o op-read ./cmd/op-read )
-else
-  echo "start: warning: go not found on PATH; launching prebuilt binaries (may be stale)" >&2
+elif [ -f "$HERE/go.mod" ] && [ -d "$HERE/cmd" ]; then
+  if command -v go >/dev/null 2>&1; then
+    echo "building orch, acp-wrapper and op-read from source..."
+    ( cd "$HERE" && go build -o orch ./cmd/orch && go build -o acp-wrapper ./cmd/acp-wrapper && go build -o op-read ./cmd/op-read )
+  else
+    echo "start: warning: go not found on PATH; launching prebuilt binaries (may be stale)" >&2
+  fi
 fi
+
+# find_bin NAME: $HERE/NAME if executable (a checkout's build output), else
+# NAME on PATH (Homebrew's bin), else nothing.
+find_bin() {
+  if [ -x "$HERE/$1" ]; then
+    printf '%s\n' "$HERE/$1"
+  else
+    command -v "$1" 2>/dev/null || true
+  fi
+}
 
 # Commit signing needs an SSH key held by an unattended ssh-agent (1Password's
 # own agent needs a human to approve every signing operation). start.sh does not
@@ -57,11 +102,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 if [ -z "${SSH_AUTH_SOCK:-}" ] || [ ! -S "$SSH_AUTH_SOCK" ]; then
-  echo "start: error: SSH_AUTH_SOCK is unset or not a socket; start via ./start-okta.sh or ./start-personal.sh, which start the private ssh-agent and load the signing key." >&2
+  echo "start: error: SSH_AUTH_SOCK is unset or not a socket; start via start-okta.sh or start-personal.sh (workingman-start-okta / workingman-start-personal when installed with Homebrew), which start the private ssh-agent and load the signing key." >&2
   exit 1
 fi
 if ! ssh-add -l >/dev/null 2>&1; then
-  echo "start: error: the ssh-agent at $SSH_AUTH_SOCK has no keys (or is unreachable); commit signing needs the key loaded. Start via ./start-okta.sh or ./start-personal.sh." >&2
+  echo "start: error: the ssh-agent at $SSH_AUTH_SOCK has no keys (or is unreachable); commit signing needs the key loaded. Start via start-okta.sh or start-personal.sh (workingman-start-okta / workingman-start-personal)." >&2
   exit 1
 fi
 echo "start: using ssh-agent at $SSH_AUTH_SOCK${AGENT_PID:+ (pid $AGENT_PID)}; loaded key:"
@@ -96,7 +141,7 @@ if command -v sbx >/dev/null 2>&1; then
   # to the private agent (--yes). Skip with ORCH_SKIP_AGENT_CHECK=1.
   if [ "${ORCH_SKIP_AGENT_CHECK:-0}" != 1 ] && [ -x "$HERE/check-signing.sh" ]; then
     if ! "$HERE/check-signing.sh" --yes; then
-      echo "start: error: sandboxd does not forward the private ssh-agent; ssh push/signing would fail. Run ./check-signing.sh --yes, or set ORCH_SKIP_AGENT_CHECK=1 to ignore." >&2
+      echo "start: error: sandboxd does not forward the private ssh-agent; ssh push/signing would fail. Run check-signing.sh --yes (workingman-check-signing --yes), or set ORCH_SKIP_AGENT_CHECK=1 to ignore." >&2
       exit 1
     fi
   fi
@@ -176,18 +221,27 @@ fi
 # a sandbox have mcp-gateway instead of okta-gateway" is one of these three.
 echo "start: acp-image=${ACP_IMAGE:-<none>} acp-kit=${ACP_KIT:-<none>} mcp-gateway-url=${WORKINGMAN_MCP_GATEWAY_URL:-<none: sandboxes keep mcp-gateway>} mcp-gateway-servers=${WORKINGMAN_MCP_GATEWAY_SERVERS:-<none>} workingman-agent-mcp-dynamic=$WORKINGMAN_AGENT_MCP_DYNAMIC extra-ca-certs=${WORKINGMAN_EXTRA_CA_CERTS:-<none>}" >&2
 
+ORCH_BIN="${ORCH_BIN:-$(find_bin orch)}"
+ORCH_ACP_WRAPPER="${ORCH_ACP_WRAPPER:-$(find_bin acp-wrapper)}"
+for b in "orch:$ORCH_BIN" "acp-wrapper:$ORCH_ACP_WRAPPER"; do
+  if [ -z "${b#*:}" ] || [ ! -x "${b#*:}" ]; then
+    echo "start: error: ${b%%:*} not found (not in $HERE, not on PATH); install workingman with Homebrew, or build it with 'task build' in a checkout." >&2
+    exit 1
+  fi
+done
+
 # Run orch as a child (not exec) so the EXIT trap can stop the private agent.
 # Forward INT/TERM to it for a clean shutdown and preserve its exit status.
 # --api=loopback serves the API and the web GUI on 127.0.0.1:7078 (open it with
 # `orch gui`). Any other arguments go to orch after the defaults, and the last
 # value of a flag wins, so `./start.sh --api=off` or `--api-listen 127.0.0.1:0`
 # overrides it.
-"$HERE/orch" \
+"$ORCH_BIN" \
   --root ~/orch \
   --audit-log ~/orch/audit.log \
   --acp-kit "$ACP_KIT" \
   --acp-image "$ACP_IMAGE" \
-  --acp-wrapper "$HERE/acp-wrapper" \
+  --acp-wrapper "$ORCH_ACP_WRAPPER" \
   --api=loopback \
   --concierge-dir-root ~/Desktop \
   --concierge-dir-root ~/dev \

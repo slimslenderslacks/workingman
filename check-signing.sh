@@ -52,7 +52,8 @@ detect_agent_sock() {
     printf '%s\n' "$cand"; return
   fi
   # Fall back to the environment of the running start.sh (ps eww prints it).
-  for pid in $(pgrep -f 'start\.sh' 2>/dev/null || true); do
+  # Run through Homebrew's bin link, its command line says workingman-start.
+  for pid in $(pgrep -f 'start\.sh|workingman-start' 2>/dev/null || true); do
     cand="$(ps eww -p "$pid" 2>/dev/null | tr ' ' '\n' | sed -n 's/^SSH_AUTH_SOCK=//p' | head -n1)"
     if [ -n "$cand" ] && [ -S "$cand" ] && [[ "$cand" != *com.apple.launchd* ]]; then
       printf '%s\n' "$cand"; return
@@ -88,7 +89,7 @@ restart_sandboxd() {
 # --- preflight ------------------------------------------------------------
 command -v sbx >/dev/null 2>&1 || fail "sbx not found on PATH"
 AGENT_SOCK="$(detect_agent_sock)"
-[ -n "$AGENT_SOCK" ] || fail "no private ssh-agent found: SSH_AUTH_SOCK is unset/the system agent and no running start.sh exports one. Start orch via ./start.sh."
+[ -n "$AGENT_SOCK" ] || fail "no private ssh-agent found: SSH_AUTH_SOCK is unset/the system agent and no running start.sh exports one. Start orch via start-okta.sh / start-personal.sh (workingman-start-okta / workingman-start-personal)."
 
 # Does the private agent itself hold the key right now? ssh-add -l exits
 # 0 (has identities), 1 (none — empty), or 2 (cannot connect).

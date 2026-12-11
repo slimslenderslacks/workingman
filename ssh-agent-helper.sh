@@ -10,7 +10,9 @@
 # no biometric prompt. The caller must set ORCH_SSH_KEY_REF (the op:// reference
 # to the openssh-format private key, in a vault the service account can read —
 # never Personal) before calling start_private_agent. ORCH_OP_READ overrides
-# the op-read binary (tests point it at a stub).
+# the op-read binary (tests point it at a stub); by default it is $HERE/op-read
+# when present (a checkout's build output), else op-read on PATH (Homebrew's
+# bin).
 #
 # op-read runs exactly once per start; the key then lives only in the private
 # agent's memory. start.sh only needs the exported SSH_AUTH_SOCK. Because the
@@ -18,7 +20,13 @@
 # ORCH_AGENT_PID and ORCH_AGENT_DIR, which tells start.sh it owns the agent and
 # must kill it (and remove the socket dir) on exit.
 
-ORCH_OP_READ="${ORCH_OP_READ:-$HERE/op-read}"
+if [ -z "${ORCH_OP_READ:-}" ]; then
+  if [ -x "$HERE/op-read" ]; then
+    ORCH_OP_READ="$HERE/op-read"
+  else
+    ORCH_OP_READ="$(command -v op-read 2>/dev/null || echo "$HERE/op-read")"
+  fi
+fi
 
 _agent_pid=""
 _agent_dir=""
@@ -51,7 +59,7 @@ start_private_agent() {
   fi
 
   if [ ! -x "$ORCH_OP_READ" ]; then
-    echo "start: error: $ORCH_OP_READ not found or not executable; cannot load the signing key. Build it with 'task op-read' (or 'go build -o op-read ./cmd/op-read')." >&2
+    echo "start: error: $ORCH_OP_READ not found or not executable; cannot load the signing key. Install workingman with Homebrew (it puts op-read on PATH), or in a checkout build it with 'task op-read' (or 'go build -o op-read ./cmd/op-read')." >&2
     exit 1
   fi
   # The key flows op-read -> pipe -> ssh-add; never a file, argv, or stdout.
