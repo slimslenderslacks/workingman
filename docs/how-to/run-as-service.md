@@ -14,13 +14,13 @@ daemon, for example
 `orch service install --root ~/orch -- --extra-ca-certs ~/.workingman/extra-ca.pem`.
 `orch service status` checks the agent and `orch service uninstall` removes it.
 
-The launchd agent does not go through `start.sh`, so it has no private
+The launchd agent does not go through `workingman-start` (start.sh), so it has no private
 ssh-agent: commit signing and ssh push fail, and the daemon logs
 `ssh_auth_sock_unusable` ([ssh-signing.md](ssh-signing.md)). It also gets none
-of start.sh's MCP gateway defaults. Pass `--mcp-gateway-url` and the other
+of `workingman-start`'s MCP gateway defaults. Pass `--mcp-gateway-url` and the other
 flags after `--`.
 
-post-office has its own launchd agent (`task post-office:install`, see
+post-office runs as its own service (`brew services start workingman`, see
 [messaging.md § Set up post-office](messaging.md#set-up-post-office)). It
 keeps serving while orch restarts.
 

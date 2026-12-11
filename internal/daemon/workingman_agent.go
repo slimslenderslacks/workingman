@@ -422,7 +422,7 @@ func (d *Daemon) beginWorkingmanAgent(ctx context.Context) {
 		// orch directly (not via start.sh) without WORKINGMAN_MCP_GATEWAY_URL
 		// is the usual way to get here.
 		d.audit.Log("workingman_agent_no_mcp_gateway",
-			"detail", "no --mcp-gateway-url / WORKINGMAN_MCP_GATEWAY_URL: the workingman agent will have the stock mcp-gateway MCP server, not okta-gateway; start orch via start.sh or set the URL")
+			"detail", "no --mcp-gateway-url / WORKINGMAN_MCP_GATEWAY_URL: the workingman agent will have the stock mcp-gateway MCP server, not okta-gateway; start orch via workingman-start or set the URL")
 	}
 	d.audit.Log("workingman_agent_enabled", "dir", d.workingman.dir,
 		"kit", d.runner.Kit, "image", d.runner.Image, "mcp_gateway_url", d.runner.MCPGatewayURL,

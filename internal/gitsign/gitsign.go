@@ -218,7 +218,7 @@ func PushProbeResult(out string) PushResult {
 }
 
 const pushNoKeyReason = "the SSH agent forwarded into the sandbox has no key (or is unreachable). " +
-	"sandboxd was probably restarted without the private ssh-agent from start.sh; run ./check-signing.sh --yes on the host."
+	"sandboxd was probably restarted without the private ssh-agent from workingman-start; run workingman-check-signing --yes on the host."
 
 func classifyPushProbe(out string) PushResult {
 	lower := strings.ToLower(out)
@@ -227,7 +227,7 @@ func classifyPushProbe(out string) PushResult {
 		return PushResult{OK: true}
 	case strings.Contains(lower, "permission denied"):
 		return PushResult{Reason: "the forwarded SSH key is not authorised by " + PushHost + " (Permission denied (publickey)). " +
-			"Load a key with push access via ORCH_SSH_KEY_REF in start.sh (check SSO authorisation)."}
+			"Load a key with push access via ORCH_SSH_KEY_REF for workingman-start-okta/-personal (check SSO authorisation)."}
 	case strings.Contains(lower, "host key verification failed"):
 		return PushResult{Reason: "host key verification failed for " + PushHost + " inside the sandbox; seed known_hosts or allow StrictHostKeyChecking=accept-new."}
 	default:

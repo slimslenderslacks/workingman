@@ -1,13 +1,16 @@
 # Setup scripts reference
 
-The environment variables and flags read or passed by `start.sh`, the
-`start-okta.sh`/`start-personal.sh`, the `acp-wrapper` binary and `sbx-create.sh`. For how to use the scripts, see
-[how-to/setup.md](../how-to/setup.md).
+The environment variables and flags read or passed by `start.sh`
+(`workingman-start`), `start-okta.sh`/`start-personal.sh`
+(`workingman-start-okta`/`workingman-start-personal`), the `acp-wrapper`
+binary and `sbx-create.sh` (`workingman-sbx-create`). For how to use the
+scripts, see [how-to/setup.md](../how-to/setup.md).
 
 ## Installed command names
 
-The scripts run either from a workingman checkout (`./start.sh` etc.) or from
-a Homebrew install. The formula keeps the scripts under their own names in
+`brew install slimslenderslacks/tap/workingman` installs everything below;
+the same scripts also run from a source checkout under their file names
+(`./start.sh` etc.). The formula keeps the scripts under their own names in
 `libexec` and links them into `bin` with `workingman-` names. It installs the
 binaries into `bin` under their own names:
 
@@ -22,6 +25,11 @@ binaries into `bin` under their own names:
 | workingman-sbx-rm | libexec/sbx-rm.sh |
 | — | libexec/ssh-agent-helper.sh (sourced by start-okta.sh / start-personal.sh, not run) |
 | orch, acp-wrapper, op-read, post-office | bin (the binaries themselves) |
+| — | share/workingman/examples (example `project.yaml` and `tasks/`) |
+| — | share/workingman/com.workingman.post-office.plist (the checkout's launchd agent, for reference; `brew services` replaces it) |
+
+`$(brew --prefix)/share/workingman` is the formula's share directory, so the
+example project is at `$(brew --prefix)/share/workingman/examples/project.yaml`.
 
 How the scripts find what they need:
 
@@ -40,14 +48,17 @@ How the scripts find what they need:
   is not found.
 - The scripts read nothing else from the checkout. `launchd/` and
   `~/.local/bin` are used only by `task post-office:install`. `examples/` is
-  only referenced by docs.
+  only referenced by docs, which point at the installed copy in
+  `$(brew --prefix)/share/workingman/examples`.
 - check-signing.sh finds the running start.sh's ssh-agent by matching
   `start.sh` or `workingman-start` in the process list.
 
-For Homebrew users, the Taskfile's `post-office:install` (which copies
+post-office runs as the formula's service: `brew services start workingman`
+runs `post-office serve --listen 127.0.0.1:7077` at login, restarts it if it
+exits, and logs to `$(brew --prefix)/var/log/workingman/post-office.log`. In
+a source checkout, the Taskfile's `post-office:install` (which copies
 post-office to `~/.local/bin` and loads `launchd/com.workingman.post-office.plist`)
-is replaced by the formula's `brew services` service, which runs
-`post-office serve --listen 127.0.0.1:7077`. post-office uses only `HOME`
+does the same with a launchd agent; use one or the other. post-office uses only `HOME`
 (for `~/.workingman/...`). It does not depend on the working directory, PATH
 or `~/.local/bin`. It does need the token from a one-time `post-office setup`:
 without one, serve refuses to start.

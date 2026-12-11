@@ -67,40 +67,42 @@ account your user), and starts the gateway with `brew services`; see
 
 You also need:
 
-- **Go 1.22+** and [**Task**](https://taskfile.dev) (`task`) to build.
 - **Commit signing**: agents sign their commits with an SSH key, so the host
   must provide an `ssh-agent` that already holds that key, in openssh format,
   with no prompts: 1Password's own agent asks a human to approve every
   signing operation, and unattended agents would hang. Workingman never reads
   a key from disk; it only needs a running agent's socket.
 
-  The easiest way is `./start-okta.sh` or `./start-personal.sh`. Each starts a
-  private ssh-agent, loads the signing key into it from 1Password (via
-  `op-read` and the service account that `standalone-codemode-setup` set up),
-  exports `SSH_AUTH_SOCK`, and runs `start.sh`. They differ only in which
-  vault holds the key (`workingman` or `workingman-personal`); see the
-  comments in each script for the keychain and token details.
+  The easiest way is `workingman-start-okta` or `workingman-start-personal`.
+  Each starts a private ssh-agent, loads the signing key into it from
+  1Password (via `op-read` and the service account that
+  `standalone-codemode-setup` set up), exports `SSH_AUTH_SOCK`, and runs
+  `workingman-start`. They differ only in which vault holds the key
+  (`workingman` or `workingman-personal`); see
+  [docs/how-to/ssh-signing.md](docs/how-to/ssh-signing.md) for the keychain
+  and token details.
 
-  To do it by hand, start an agent, load the key, and run `start.sh` with the
-  socket exported:
+  To do it by hand, start an agent, load the key, and run `workingman-start`
+  with the socket exported:
 
   ```sh
   eval "$(ssh-agent -s)"                # sets SSH_AUTH_SOCK
   ssh-add /path/to/signing-key          # openssh-format private key
   ssh-add -l                            # confirm the key is loaded
-  ./start.sh
+  workingman-start
   ```
 
-  `start.sh` takes the agent from `SSH_AUTH_SOCK` and refuses to start if it
-  is unset or holds no key. It then restarts the `sbx` daemon so that it is
+  `workingman-start` takes the agent from `SSH_AUTH_SOCK` and refuses to
+  start if it is unset or holds no key. It then restarts the `sbx` daemon so that it is
   bound to that agent; sbx exposes the agent inside each sandbox at
   `/run/ssh-agent.sock`, and the sandboxes that commit (the commit agent
   and the like) use it to sign. The private key never enters a sandbox. An
-  agent started by the `start-*.sh` scripts is stopped when `start.sh` exits;
+  agent started by `workingman-start-okta`/`-personal` is stopped when
+  `workingman-start` exits;
   one you started yourself is left running.
   See [docs/how-to/ssh-signing.md](docs/how-to/ssh-signing.md).
 - **Docker Sandboxes (`sbx`)**: its daemon running (`sbx daemon start -d`;
-  `start.sh` restarts it bound to your signing ssh-agent, see Commit signing above). Agents run in
+  `workingman-start` restarts it bound to your signing ssh-agent, see Commit signing above). Agents run in
   sandboxes created from the prebuilt images published to your docker registry.
   Default sandbox images are pulled from Docker Hub on first use, so there is nothing to install on
   the host for the agent itself 
@@ -151,23 +153,38 @@ You also need:
 
 ### Installation
 
+No Go toolchain or checkout is needed:
+
 ```sh
-task build                  # orch, acp-wrapper, op-read and post-office
-post-office setup           # once: writes ~/.workingman/post-office/token
-task post-office:install    # macOS: ~/.local/bin + launchd agent com.workingman.post-office
+brew install slimslenderslacks/tap/workingman
+post-office setup               # once: writes ~/.workingman/post-office/token
+brew services start workingman  # post-office, the agent messaging server, on 127.0.0.1:7077
 ```
+
+The formula installs the `orch`, `acp-wrapper`, `op-read` and `post-office`
+binaries and the start scripts as `workingman-start`,
+`workingman-start-okta`, `workingman-start-personal`,
+`workingman-check-signing`, `workingman-check-ca`, `workingman-sbx-create`
+and `workingman-sbx-rm`
+([docs/reference/setup-scripts.md](docs/reference/setup-scripts.md#installed-command-names)).
+Example project and task files are in `$(brew --prefix)/share/workingman/examples`.
+`brew info workingman` repeats these steps.
 
 Store the post-office token (`post-office setup --print`) as the
 standalone-codemode secret `mcp/post-office/post_office_token`
-([details](docs/how-to/messaging.md#set-up-post-office)). `start.sh` rebuilds
-`orch`, `acp-wrapper` and `op-read` on every start. To run the daemon as a
-launchd service instead, use `orch service install --root ~/orch`
+([details](docs/how-to/messaging.md#set-up-post-office)). To run the daemon
+as a launchd service instead of in a terminal, use
+`orch service install --root ~/orch`
 ([docs/how-to/run-as-service.md](docs/how-to/run-as-service.md)).
+
+`brew upgrade workingman` updates everything; run
+`brew services restart workingman` afterwards to restart post-office.
 
 ### Basic usage
 
 ```sh
-./start.sh                                  # daemon + TUI, watching ~/orch
+workingman-start-personal                   # daemon + TUI, watching ~/orch
+                                            # (or workingman-start-okta, or workingman-start with your own SSH_AUTH_SOCK)
 
 mkdir -p ~/orch/my-feature
 # EITHER
@@ -184,6 +201,17 @@ reconnect to.
 
 The full walkthrough is in
 [docs/tutorials/first-project.md](docs/tutorials/first-project.md).
+
+### Building from source
+
+For contributors working on workingman itself: building needs Go and
+[Task](https://taskfile.dev). `task build` builds the four binaries into the
+checkout, and `./start.sh` (and the other scripts, under their `.sh` names)
+rebuilds `orch`, `acp-wrapper` and `op-read` on every start when run from the
+checkout. `task post-office:install` installs post-office as a launchd agent
+in place of `brew services`. Don't run both. See [agents.md](agents.md) and
+`task --list` for the rest; releases are covered in
+[docs/how-to/release.md](docs/how-to/release.md).
 
 ## Documentation
 

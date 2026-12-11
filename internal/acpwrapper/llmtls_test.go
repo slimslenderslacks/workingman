@@ -63,8 +63,8 @@ func TestLLMTLSHintExtraCA(t *testing.T) {
 	if h := (Config{}).llmTLSHint(); !strings.Contains(h, "--extra-ca-certs / WORKINGMAN_EXTRA_CA_CERTS") {
 		t.Errorf("hint without extra CA = %q, want it to offer --extra-ca-certs", h)
 	}
-	if h := (Config{ExtraCACerts: "/home/me/ca.pem"}).llmTLSHint(); !strings.Contains(h, "./check-ca.sh /home/me/ca.pem") {
-		t.Errorf("hint with extra CA = %q, want it to point at check-ca.sh", h)
+	if h := (Config{ExtraCACerts: "/home/me/ca.pem"}).llmTLSHint(); !strings.Contains(h, "workingman-check-ca /home/me/ca.pem") {
+		t.Errorf("hint with extra CA = %q, want it to point at workingman-check-ca", h)
 	}
 }
 
@@ -95,13 +95,13 @@ func TestGitTLSPreflight(t *testing.T) {
 			name:    "cert fail with CA",
 			ca:      valid,
 			out:     gnutlsCertFail,
-			wantErr: []string{"git TLS preflight FAILED", "configured extra CA (" + valid + ": CN=Test Root, notAfter ", "wrong root or EXPIRED", "./check-ca.sh " + valid},
+			wantErr: []string{"git TLS preflight FAILED", "configured extra CA (" + valid + ": CN=Test Root, notAfter ", "wrong root or EXPIRED", "workingman-check-ca " + valid},
 		},
 		{
 			name:    "cert fail with expired CA",
 			ca:      expired,
 			out:     expiredFail,
-			wantErr: []string{"a certificate has EXPIRED; the configured extra CA (" + expired, "./check-ca.sh " + expired},
+			wantErr: []string{"a certificate has EXPIRED; the configured extra CA (" + expired, "workingman-check-ca " + expired},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -202,7 +202,7 @@ func runDaemon(args []string) {
 	if sshAgentUnusable(os.Getenv("SSH_AUTH_SOCK")) {
 		a.Log("ssh_auth_sock_unusable",
 			"path", os.Getenv("SSH_AUTH_SOCK"),
-			"detail", "SSH_AUTH_SOCK is unset or the macOS launchd agent; commit signing will fail — start orch via start.sh so it runs with the private ssh-agent")
+			"detail", "SSH_AUTH_SOCK is unset or the macOS launchd agent; commit signing will fail — start orch via workingman-start-okta/-personal so it runs with the private ssh-agent")
 	} else {
 		// Host-side git (wsp clones/fetches, applyBaseBranches' `git fetch`)
 		// must use the private agent too, never 1Password's: see

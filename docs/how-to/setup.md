@@ -1,21 +1,24 @@
 # Setup
 
-Three scripts drive the local setup:
+Three scripts drive the local setup. `brew install slimslenderslacks/tap/workingman`
+puts them on PATH (see the [Quick start](../../README.md#quick-start)):
 
-* [start.sh](#startsh) — check prerequisites (binaries, ssh agent, sbx daemon, signing) and start the orch daemon.
-* [sbx-create.sh](#sbx-createsh) — create an MCP gateway, configure secrets and network policy, then create and run a sandbox.
-* [sbx-rm.sh](#sbx-rmsh) — delete the sandbox's gateway and remove the sandbox.
-The variables and flags each script reads or passes are listed in
+* [workingman-start](#startsh) (start.sh) — check prerequisites (binaries, ssh agent, sbx daemon, signing) and start the orch daemon. `workingman-start-okta` and `workingman-start-personal` start the private ssh-agent first and then run it.
+* [workingman-sbx-create](#sbx-createsh) (sbx-create.sh) — create an MCP gateway, configure secrets and network policy, then create and run a sandbox.
+* [workingman-sbx-rm](#sbx-rmsh) (sbx-rm.sh) — delete the sandbox's gateway and remove the sandbox.
+The variables and flags each script reads or passes, and how the installed
+names map to the scripts, are listed in
 [reference/setup-scripts.md](../reference/setup-scripts.md).
+In a source checkout the same scripts run as `./start.sh` etc.
 
-On a laptop whose VPN inspects TLS, also see [Use a custom CA (VPN / TLS inspection)](custom-ca.md) and `check-ca.sh`.
+On a laptop whose VPN inspects TLS, also see [Use a custom CA (VPN / TLS inspection)](custom-ca.md) and `workingman-check-ca`.
 
 ## start.sh
 
-start.sh runs the daemon with its TUI and `--api=loopback`, so the web GUI is
+`workingman-start` runs the daemon with its TUI and `--api=loopback`, so the web GUI is
 served on `127.0.0.1:7078`; open it with `orch gui`. Its arguments are passed to orch
-after the defaults, and the last value of a flag wins: `./start.sh --api=off`
-turns the API off, and `./start.sh --api-listen 127.0.0.1:0` picks a free port
+after the defaults, and the last value of a flag wins: `workingman-start --api=off`
+turns the API off, and `workingman-start --api-listen 127.0.0.1:0` picks a free port
 (recorded in `~/.workingman/api.json`, where `orch gui` finds it). Repeatable
 flags such as `--root` add to the defaults rather than replace them.
 `--check-agent` must come first and does not start orch.
@@ -25,10 +28,10 @@ Its environment variables and the orch flags it passes are in
 
 ### checks
 
-* orch, acp-wrapper and op-read binaries are built and up to date
+* orch and acp-wrapper are found (on PATH when installed with Homebrew; rebuilt first when run from a source checkout with go)
 * make sure we have an ssh agent.sock on the host for commit signing
 * make sure we have an sbx binary on the path and a running daemon
-* the check-signing.sh script probes that we can sign something from within a sandbox (and that github will accept it), and also that we can reach and auth github.com
+* `workingman-check-signing` (check-signing.sh) probes that we can sign something from within a sandbox (and that github will accept it), and also that we can reach and auth github.com
 
 ### setup deps
 
@@ -45,11 +48,11 @@ The full signing-key setup is in [ssh-signing.md](ssh-signing.md).
 This is an interactive version of what acp-wrapper does per session: same gateway, policy and env setup, but `sbx run` attaches the sandbox to your pty instead of serving it over an ACP socket.
 
 ```
-./sbx-create.sh --name t1 [--servers github,gmail] [--no-run] [workspace...]
-./sbx-rm.sh --name t1
+workingman-sbx-create --name t1 [--servers github,gmail] [--no-run] [workspace...]
+workingman-sbx-rm --name t1
 ```
 
-`sbx-create.sh` POSTs a dynamic sub-gateway (default servers: `github`;
+`workingman-sbx-create` POSTs a dynamic sub-gateway (default servers: `github`;
 `--static` for one without `mcp-find`/`mcp-add`), creates the
 sandbox with `-e MCP_URL=http://host.docker.internal:<port>/gateways/<id>`
 from the `slimslenderslacks/claude-code-acp:0.90.0` template (`--image`,
@@ -65,8 +68,8 @@ A sandbox only sees the servers its own sub-gateway was created over. If it
 shows `<server>-authorize` for a server that `gateway authorize` reports as
 authorized, check that the sandbox's gateway includes that server (and, since
 standalone-codemode keeps gateways in memory only, that it was created after
-the gateway's last restart); otherwise recreate it with `sbx-rm.sh` +
-`sbx-create.sh`.
+the gateway's last restart); otherwise recreate it with `workingman-sbx-rm` +
+`workingman-sbx-create`.
 
 The TUI's `:session` command follows the same protocol (`runner.ensureSessionSandbox`) for the `session-<work-stream>` sandbox rooted at the work stream's workspace, except that its gateway is dynamic with no servers preselected (`{"servers": [], "dynamic": true}`).
 
@@ -93,6 +96,6 @@ The environment `sbx create` and `run` start with is in
 
 delete the gateway created for this sandbox and then `sbx rm`
 
-`sbx-rm.sh` removes the sandbox and DELETEs its gateway, from that record or,
+`workingman-sbx-rm` removes the sandbox and DELETEs its gateway, from that record or,
 without one, from the sandbox's `MCP_URL`. A gateway that is already gone is
 not an error.

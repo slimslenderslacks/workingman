@@ -14,31 +14,33 @@ What the daemon does at each step is in
 Pick a directory tree for your project files. `orch` watches this tree
 recursively, and any subdirectory with a `project.yaml` becomes a project.
 
-For day-to-day use, run `./start.sh` from the workingman checkout:
+For day-to-day use, run `workingman-start-personal` (or
+`workingman-start-okta`), installed by the Homebrew formula:
 
 ```sh
-./start.sh
+workingman-start-personal
 ```
 
 It does the following, then runs the daemon and the TUI in the foreground of
 the terminal you started it from:
 
-1. Rebuilds `orch`, `acp-wrapper` and `op-read`.
-2. Starts the private ssh-agent ([how-to/ssh-signing.md](../how-to/ssh-signing.md)).
-3. Restarts sandboxd bound to that agent.
-4. Waits for the MCP gateway.
+1. Starts the private ssh-agent and loads the signing key
+   ([how-to/ssh-signing.md](../how-to/ssh-signing.md)). With an agent of your
+   own in `SSH_AUTH_SOCK`, run `workingman-start` instead, which skips this.
+2. Restarts sandboxd bound to that agent.
+3. Waits for the MCP gateway.
 
 ACP sandboxes are created from `ACP_IMAGE` (default
 `slimslenderslacks/claude-code-acp:0.90.0`, acp-kit's prebuilt image), which
 must be loaded into sbx first (`sbx template load`, see
 [explanation/mcp-gateway.md](../explanation/mcp-gateway.md#loading-the-image)).
-start.sh watches `~/orch`.
+It watches `~/orch`.
 
 To run the bare daemon instead (no private agent, no gateway defaults):
 
 ```sh
 mkdir -p ~/orch
-./orch --root ~/orch --audit-log ~/orch/audit.log
+orch --root ~/orch --audit-log ~/orch/audit.log
 ```
 
 Repeat `--root` for multiple trees. Watch the audit log in another shell:
@@ -61,7 +63,7 @@ wsp registry add git@github.com:<org>/<repo>.git
 To try the orchestration without wsp or repos to clone:
 
 ```sh
-./orch --root ~/orch --workspace-manager=stub
+orch --root ~/orch --workspace-manager=stub
 ```
 
 Task and commit agents then run in `$TMPDIR/orch-workspaces/<branch>/`, empty
@@ -81,9 +83,14 @@ seed `description:`, fills in the rest of `project.yaml` and sets
 `status: ready`. If the description isn't enough to go on, it blocks the
 project and summons the wolf.
 
-You can also write the file yourself. Start from
-[`examples/project.yaml`](../../examples/project.yaml), or the short example in
-[reference/project-yaml.md](../reference/project-yaml.md#example).
+You can also write the file yourself. Start from the example the formula
+installs (`$(brew --prefix)/share/workingman/examples/project.yaml`, also in
+the repo as [`examples/project.yaml`](../../examples/project.yaml)), or the
+short example in [reference/project-yaml.md](../reference/project-yaml.md#example):
+
+```sh
+cp "$(brew --prefix)/share/workingman/examples/project.yaml" ~/orch/my-feature/
+```
 
 ## 3. Planning
 
@@ -147,8 +154,8 @@ step by step.
 
 ## 6. Stop
 
-Press `Ctrl-C` in the daemon's terminal. With start.sh this also shuts down the
-private ssh-agent. ACP sessions keep running for the next orch to reconnect to.
+Press `Ctrl-C` in the daemon's terminal. With `workingman-start-personal` or
+`-okta` this also shuts down the private ssh-agent. ACP sessions keep running for the next orch to reconnect to.
 Sessions in terminal tabs (the `--wolf-host` wolf) are closed, which closes
 their tabs.
 

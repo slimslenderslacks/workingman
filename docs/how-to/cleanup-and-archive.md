@@ -52,7 +52,7 @@ Because the agent pushes, the daemon allows its sandbox to reach `github.com`
 on dispatch. sbx denies network by default, and the archive agent has no task
 file to declare the rule itself. acp-wrapper also runs the same push preflight
 it runs for the commit agent, so a forwarded SSH agent with no usable key
-fails the launch loudly instead of failing mid-push. See `./check-signing.sh`
+fails the launch loudly instead of failing mid-push. See `workingman-check-signing`
 and [ssh-signing.md](ssh-signing.md).
 
 The daemon clears `cleanup:` when the session ends, whether or not it

@@ -48,30 +48,36 @@ Contents: [How it fits together](#how-it-fits-together) ·
 Once per machine:
 
 ```sh
-task build                    # builds post-office with orch, acp-wrapper and op-read
+brew install slimslenderslacks/tap/workingman   # installs post-office with orch, acp-wrapper and op-read
 post-office setup             # writes the bearer token to ~/.workingman/post-office/token
 post-office setup --print     # prints only the token
-task post-office:install      # macOS: ~/.local/bin/post-office plus launchd agent com.workingman.post-office
+brew services start workingman  # runs post-office serve --listen 127.0.0.1:7077 at login
 # or in the foreground:
 post-office serve             # http://127.0.0.1:7077/mcp
 ```
+
+In a source checkout, `task post-office:install` installs a launchd agent
+(`com.workingman.post-office`) instead of the brew service; use one or the
+other, not both.
 
 Store the token as the standalone-codemode secret
 `mcp/post-office/post_office_token`. The gateway's `post-office` catalog entry
 (in `mcp-servers.json` and `mcp-servers-personal.json`) sends it as
 `Authorization: Bearer ${post_office_token}`. If you rotate the token
-(`post-office setup --rotate`), update the secret and restart post-office.
+(`post-office setup --rotate`), update the secret and restart post-office
+(`brew services restart workingman`).
 Until both are done, every call gets 401.
 
 `post-office serve` flags: `--listen` (default `127.0.0.1:7077`), `--dir`
 (the store, default `$WORKINGMAN_POST_OFFICE_DIR` or
 `~/.workingman/post-office`), `--sessions-root`, `--gateways-dir` and
-`--max-wait` (the longest one tool call blocks, default 50 s). The launchd
-agent logs to `~/Library/Logs/workingman/post-office.log`. Only one copy runs
+`--max-wait` (the longest one tool call blocks, default 50 s). The brew
+service logs to `$(brew --prefix)/var/log/workingman/post-office.log` (the
+checkout's launchd agent to `~/Library/Logs/workingman/post-office.log`). Only one copy runs
 at a time (`post-office.lock`).
 
 orch itself needs nothing extra. It needs the MCP gateway
-(`--mcp-gateway-url`, which `start.sh` sets) so that sandboxes can reach
+(`--mcp-gateway-url`, which `workingman-start` sets) so that sandboxes can reach
 post-office at all.
 
 ## Give a task the messaging capability
