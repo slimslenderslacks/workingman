@@ -602,6 +602,10 @@ func (l interactiveLauncher) OpenWorkspaceDir(ctx context.Context, projectPath s
 	return l.d.OpenWorkspaceDirTab(ctx, projectPath)
 }
 
+func (l interactiveLauncher) WorkspaceDir(_ context.Context, projectPath string) (string, error) {
+	return l.d.WorkspaceDir(projectPath)
+}
+
 func (l interactiveLauncher) OpenTaskWorktreeDir(ctx context.Context, projectPath, taskPath string) (string, error) {
 	return l.d.OpenTaskWorktreeDirTab(ctx, projectPath, taskPath)
 }

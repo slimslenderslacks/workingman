@@ -79,7 +79,8 @@ func (m model) copySelection() (tea.Model, tea.Cmd) {
 		}
 	case paneProjectDetail:
 		if p, ok := m.selectedProject(); ok {
-			text = plainText(renderProjectDetailBody(p, max(m.width, 80)))
+			w := max(m.width, 80)
+			text = plainText(renderProjectDetailBody(p, w, m.projectGitLines(p.Path, w)))
 			what = "detail of " + p.Name
 		}
 	}

@@ -378,7 +378,7 @@ func TestTChordFallsThroughWithHiddenToggleAdded(t *testing.T) {
 
 func TestProjectDetailFlagsHiddenWorkStream(t *testing.T) {
 	v := ProjectView{Name: "bravo", Path: "/bravo", Status: project.StatusIdle, Hidden: true}
-	body := renderProjectDetailBody(v, 80)
+	body := renderProjectDetailBody(v, 80, nil)
 	if !strings.Contains(body, "hidden from the gallery") {
 		t.Errorf("detail pane should flag a hidden work stream; got:\n%s", body)
 	}

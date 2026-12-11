@@ -59,6 +59,37 @@ its status. The panel stays when a pane is zoomed (`z`). It is left out when
 the terminal is too short (under 14 rows), and in the full-screen views (ACP
 view, inbox, task and project viewers, `:` menu). Clicking on it does nothing.
 
+## Project detail pane
+
+The right-hand column (`tr` toggles it; hidden by default) is a dashboard for
+the selected work stream: its status, branch and repos, badges (hidden,
+archivable, cron, watching a PR, blocked), the parallel pipeline, then a **Git
+changes** section, then the task graph. On a short pane the task graph is cut
+first.
+
+The git section summarizes the work stream's workspace (the checkout
+`:workspace` opens; task worktrees under `.worktrees/` are not included). Each
+repo checkout gets one line, measured against the repo's default branch
+(`origin/HEAD`, else `main`/`master`):
+
+```
+Git changes
+workingman  3 commits · 5 files +120 −14 · 2 uncommitted
+  A internal/tui/project_git.go  +410 −0  tui: summarize git changes
+  M internal/tui/tui.go  +14 −0  modified, uncommitted
+hivemind  clean
+```
+
+File counts and `+`/`−` totals cover committed and uncommitted changes
+together; "uncommitted" counts the paths `git status` reports. When a repo has
+five or fewer changed files, each is listed with its kind (`A`dded,
+`M`odified, `D`eleted, `R`enamed, `?` untracked), its line counts, and the
+subject of the last commit that touched it (or "uncommitted"). The summary is
+gathered in the background while the pane is visible and refreshed every 15
+seconds; it shows `(loading…)` until the first result, and an error line if the
+workspace doesn't exist yet or git fails. Standalone `orch tui` (no daemon)
+has no git section.
+
 ## ACP view keys
 
 The ACP view (`a` in the TUI) has two scroll modes per tab, shown at the end of

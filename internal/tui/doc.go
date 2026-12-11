@@ -43,7 +43,16 @@
 //     ready task whose dependencies have committed but which overlaps a task
 //     in flight, "deferred: overlaps <task> (<glob/area>)".
 //   - Project detail (right, toggled by "tr", hidden by default) — a
-//     dashboard of the selected project: status, badges, repos and task graph.
+//     dashboard of the selected project: status, badges, repos, the git
+//     changes in its workspace, and the task graph. The git section
+//     (project_git.go) has one line per repo checkout ("workingman  3
+//     commits · 5 files +120 −14 · 2 uncommitted", or a dim "clean") against
+//     the repo's default branch, and lists each file with its +/− counts and
+//     last commit subject when a repo changed at most five. It is gathered
+//     off the render path — a slow tick runs git for the selected project
+//     while the pane is visible and caches the result per project for 15s —
+//     through a [WorkspaceResolver] (the daemon's workspace resolution);
+//     standalone `orch tui` has none and shows no git section.
 //
 // Below the columns, across the full width and above the footer, the status
 // panel (status_panel.go) summarizes the focused pane's selection: the
@@ -177,6 +186,9 @@
 //   - [InteractiveLauncher] — interface for :session, :orch and :workspace; implemented in
 //     cmd/orch over the daemon's OpenInteractiveSession/OpenTaskSession/OpenOrchDirTab/
 //     OpenWorkspaceDirTab/OpenTaskWorktreeDirTab.
+//   - [WorkspaceResolver] — optional interface on the InteractiveLauncher
+//     mapping a project to its workspace directory for the detail pane's git
+//     summary; implemented in cmd/orch over the daemon's WorkspaceDir.
 //   - [InteractiveManager] — interface for restarting and deleting an exited
 //     interactive agent; implemented in cmd/orch over the daemon's
 //     RestartInteractiveSession/DeleteInteractiveSession.

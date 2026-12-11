@@ -35,8 +35,19 @@ func (d *Daemon) OpenOrchDirTab(ctx context.Context, projectPath string) (string
 // `:workspace` command. Unlike `:session` it never provisions: it fails, without
 // opening a tab, when the workspace does not exist.
 func (d *Daemon) OpenWorkspaceDirTab(ctx context.Context, projectPath string) (string, error) {
+	dir, err := d.WorkspaceDir(projectPath)
+	if err != nil {
+		return "", err
+	}
+	return d.openDirTab(ctx, "workspace", filepath.Dir(projectPath), dir)
+}
+
+// WorkspaceDir resolves a project's multi-repo workspace directory from its
+// branch through the workspace manager, without checking that it exists.
+// Backs OpenWorkspaceDirTab and the TUI detail pane's git summary.
+func (d *Daemon) WorkspaceDir(projectPath string) (string, error) {
 	if d.runner == nil || d.runner.Workspaces == nil {
-		return "", fmt.Errorf("workspace tabs need a workspace manager (none configured)")
+		return "", fmt.Errorf("workspaces need a workspace manager (none configured)")
 	}
 	p, err := project.Load(projectPath)
 	if err != nil {
@@ -49,7 +60,7 @@ func (d *Daemon) OpenWorkspaceDirTab(ctx context.Context, projectPath string) (s
 	if err != nil {
 		return "", fmt.Errorf("resolve workspace for %q: %w", p.Branch, err)
 	}
-	return d.openDirTab(ctx, "workspace", filepath.Dir(projectPath), dir)
+	return dir, nil
 }
 
 // OpenTaskWorktreeDirTab opens a host shell in a new terminal tab whose working

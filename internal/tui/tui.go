@@ -243,6 +243,9 @@ type model struct {
 	taskViewRawErr   string
 	taskViewMsg      string
 	taskViewErr      string
+
+	// git caches the detail pane's per-project git summary (project_git.go).
+	git projectGitState
 }
 
 func newModel(projCh <-chan []ProjectView, sessCh <-chan []SessionView, attacher tabAttacher) model {
@@ -278,6 +281,9 @@ func (m model) Init() tea.Cmd {
 	}
 	if m.mouseCapture {
 		cmds = append(cmds, tea.EnableMouseCellMotion)
+	}
+	if m.git.resolver != nil {
+		cmds = append(cmds, gitTick())
 	}
 	if len(cmds) == 0 {
 		return nil
@@ -330,6 +336,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m = m.reloadTaskViewRaw()
 		}
 		return m, waitForProjects(m.projCh)
+	case gitTickMsg:
+		return m.handleGitTick()
+	case projectGitMsg:
+		return m.handleProjectGit(msg), nil
 	case sessionsMsg:
 		m.sessions = msg.views
 		m.projects = withIntegrating(m.projects, m.sessions)
@@ -2884,6 +2894,10 @@ func Run(ctx context.Context, roots []string, sessCh <-chan []SessionView, sessi
 	// runner (integrated mode). Standalone `orch tui` passes nil and those
 	// commands report they're unavailable.
 	m.interactive = interactive
+	// The detail pane's git section needs the daemon's workspace resolution.
+	if r, ok := interactive.(WorkspaceResolver); ok {
+		m.git = projectGitState{resolver: r, ctx: tuiCtx}
+	}
 	// Watch ACP sessions for the tab view when a sessions root is configured
 	// (daemon mode with --acp-image or --acp-kit). Standalone `orch tui` passes "" and gets no
 	// ACP tabs, matching its nil sessions source.
