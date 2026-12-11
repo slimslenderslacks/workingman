@@ -15,6 +15,8 @@ import (
 // A Rex tab is a "window" of a session: `rex window new` adds one, labelled with
 // the tab's title, to the session orch runs in and makes it active. A tab is
 // referenced by the window id `--json` prints, and focused with `rex window focus`.
+// OpenTab also focuses the new window explicitly, so it takes focus even when
+// `window new` leaves another window in front.
 //
 // `-s` takes a session target. REX_BLOCK names a block, not a session, so it is
 // never passed as one. Inside a Rex terminal orch passes REX_SESSION when it is
@@ -114,6 +116,13 @@ func (r *Rex) OpenTab(ctx context.Context, tab Tab) (string, error) {
 		WindowID string `json:"window_id"`
 	}
 	_ = json.Unmarshal(out, &res)
+	// With neither id nor label there is nothing to target; `window new` made
+	// the window active already.
+	if ref := (TabRef{ID: res.WindowID, Title: tab.Title}); ref != (TabRef{}) {
+		if err := r.FocusTab(ctx, ref); err != nil {
+			return res.WindowID, fmt.Errorf("%w: %w", err, ErrNotFocused)
+		}
+	}
 	return res.WindowID, nil
 }
 

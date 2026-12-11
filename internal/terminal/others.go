@@ -9,7 +9,8 @@ import (
 
 // WezTerm opens tabs with `wezterm cli`, which talks to the running WezTerm GUI
 // (WEZTERM_UNIX_SOCKET, set in every WezTerm pane). A tab is referenced by the
-// pane id `spawn` prints.
+// pane id `spawn` prints. `spawn` doesn't reliably activate the new pane, so
+// OpenTab follows it with `activate-pane`.
 type WezTerm struct {
 	// Binary is the wezterm binary. Defaults to "wezterm".
 	Binary string
@@ -50,6 +51,11 @@ func (w *WezTerm) OpenTab(ctx context.Context, tab Tab) (string, error) {
 			return pane, fmt.Errorf("wezterm: title tab %q: %w", tab.Title, err)
 		}
 	}
+	if pane != "" {
+		if err := w.FocusTab(ctx, TabRef{ID: pane, Title: tab.Title}); err != nil {
+			return pane, fmt.Errorf("%w: %w", err, ErrNotFocused)
+		}
+	}
 	return pane, nil
 }
 
@@ -65,7 +71,8 @@ func (w *WezTerm) FocusTab(ctx context.Context, ref TabRef) error {
 
 // Kitty opens tabs with kitty's remote-control protocol (`kitty @`), which
 // needs `allow_remote_control` (or a `listen_on` socket) in kitty.conf. A tab is
-// referenced by the window id `launch` prints.
+// referenced by the window id `launch` prints. `launch` switches to the new tab
+// itself unless given --keep-focus, which OpenTab never passes.
 type Kitty struct {
 	// Binary is the kitty binary. Defaults to "kitty".
 	Binary string

@@ -16,9 +16,41 @@ func TestRexOpenTab(t *testing.T) {
 	if err != nil || id != "window:01a10dd6-ce31-760a-a9e5-c273c73fdd7e" {
 		t.Fatalf("id=%q err=%v", id, err)
 	}
-	want := append([]string{"rex", "window", "new", "-s", "session:01a1-self", "--cwd", "/ws/widget", "--json", "widget", "--"}, sampleTab.Command...)
-	if !reflect.DeepEqual(rec.calls, [][]string{want}) {
-		t.Errorf("calls = %q\nwant    %q", rec.calls, [][]string{want})
+	// The new window is then focused by the id rex printed.
+	want := [][]string{
+		append([]string{"rex", "window", "new", "-s", "session:01a1-self", "--cwd", "/ws/widget", "--json", "widget", "--"}, sampleTab.Command...),
+		{"rex", "window", "focus", "-s", "session:01a1-self", "window:01a10dd6-ce31-760a-a9e5-c273c73fdd7e"},
+	}
+	if !reflect.DeepEqual(rec.calls, want) {
+		t.Errorf("calls = %q\nwant    %q", rec.calls, want)
+	}
+}
+
+func TestRexOpenTabFocusesByLabelWithoutID(t *testing.T) {
+	rec := &recorder{out: []string{"not json"}}
+	r := &Rex{Run: rec.run, Getenv: envOf(nil)}
+	if _, err := r.OpenTab(context.Background(), sampleTab); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.calls) != 2 || !reflect.DeepEqual(rec.calls[1], []string{"rex", "window", "focus", "widget"}) {
+		t.Errorf("calls = %q, want a focus by label", rec.calls)
+	}
+}
+
+func TestRexOpenTabFocusFailureKeepsTab(t *testing.T) {
+	// The window opened; failing to focus it reports ErrNotFocused with the id.
+	exit3 := exec.Command("sh", "-c", "exit 3").Run()
+	calls := 0
+	r := &Rex{Getenv: envOf(nil), Run: func(context.Context, string, ...string) ([]byte, error) {
+		calls++
+		if calls == 1 {
+			return []byte(`{"window_id":"window:new"}`), nil
+		}
+		return []byte(`Error: window target "window:new" not found`), exit3
+	}}
+	id, err := r.OpenTab(context.Background(), sampleTab)
+	if id != "window:new" || !errors.Is(err, ErrNotFocused) {
+		t.Errorf("id, err = %q, %v; want the id and ErrNotFocused", id, err)
 	}
 }
 
@@ -31,8 +63,9 @@ func TestRexOpenTabOutsideRex(t *testing.T) {
 	if err != nil || id != "" {
 		t.Fatalf("id=%q err=%v; want no id, no error", id, err)
 	}
-	if want := []string{"rex", "window", "new", "--json", "--", "bash"}; !reflect.DeepEqual(rec.calls[0], want) {
-		t.Errorf("argv = %q\nwant   %q", rec.calls[0], want)
+	// Without an id or a label there is nothing to focus.
+	if want := [][]string{{"rex", "window", "new", "--json", "--", "bash"}}; !reflect.DeepEqual(rec.calls, want) {
+		t.Errorf("calls = %q\nwant    %q", rec.calls, want)
 	}
 }
 
@@ -45,8 +78,8 @@ func TestRexBinaryFromRexBinDir(t *testing.T) {
 	}
 	r.Binary = "/custom/rex"
 	_ = r.FocusTab(context.Background(), TabRef{ID: "w"})
-	if rec.calls[1][0] != "/custom/rex" {
-		t.Errorf("explicit Binary ignored: %q", rec.calls[1][0])
+	if last := rec.calls[len(rec.calls)-1]; last[0] != "/custom/rex" {
+		t.Errorf("explicit Binary ignored: %q", last[0])
 	}
 }
 
@@ -120,7 +153,8 @@ func TestRexNeverPassesBlockAsSession(t *testing.T) {
 			if err := r.FocusTab(context.Background(), TabRef{ID: "window:abc"}); err != nil {
 				t.Fatal(err)
 			}
-			if len(rec.calls) != 2 {
+			// window new, its focus, and the explicit focus.
+			if len(rec.calls) != 3 {
 				t.Fatalf("calls = %q", rec.calls)
 			}
 			for _, c := range rec.calls {
