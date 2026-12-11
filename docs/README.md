@@ -38,7 +38,7 @@ links to the tutorials, how-tos and explanations for each.
 | [sandbox-image.md](how-to/sandbox-image.md) | Use the prebuilt sandbox image, the optional acp-kit, and when the workingman agent's sandbox is recreated. |
 | [llm-gateway.md](how-to/llm-gateway.md) | Route agents through the LLM gateway with a global sbx secret; "Self-signed certificate detected"; the TLS preflights and sbx retries. |
 | [custom-ca.md](how-to/custom-ca.md) | Make sandboxes trust a TLS-inspecting VPN's CA: export the root, enable `--extra-ca-certs`, prove it with `check-ca.sh`. |
-| [messaging.md](how-to/messaging.md) | Set up post-office, give a task the messaging capability, use the TUI inbox, Slack and the Step-Up agent. |
+| [messaging.md](how-to/messaging.md) | Set up post-office, give a task the messaging capability, use the TUI inbox, Slack and the Step-Up agent; resume a stalled agent with `orch session prompt` or `/resume`. |
 | [channels.md](how-to/channels.md) | Set up the WhatsApp, Signal and Slack channels, expose the webhook, troubleshoot and smoke-test them. |
 | [signal.md](how-to/signal.md) | Set up the Signal channel through signal-cli and bind the workingman agent and the wolf to it. |
 | [whatsapp-bridge.md](how-to/whatsapp-bridge.md) | Pair a personal WhatsApp number through the Baileys bridge backend, and what it risks. |
@@ -69,6 +69,7 @@ links to the tutorials, how-tos and explanations for each.
 | [parallel-task-worktrees.md](explanation/parallel-task-worktrees.md) | Running a project's tasks in parallel in per-task git worktrees, with the commit agent serializing integration. |
 | [channels.md](explanation/channels.md) | Channel architecture: router, conversation index, post-office delivery, observe mode, robustness and the security model. |
 | [messaging-design.md](explanation/messaging-design.md) | Design of agent messaging: message model, post-office MCP, delivery and fan-out, Slack, the TUI inbox, Step-Up. |
+| [session-prompts.md](explanation/session-prompts.md) | Sending a turn into a live agent session (`session:<id>` recipients): why a post-office recipient and not an inbox file, sender rules, the mid-turn queue and rejection rules, stalled sessions. |
 | [mcp-gateway.md](explanation/mcp-gateway.md) | How each sandbox reaches MCP servers through its own sub-gateway, and the daemon's own gateway. |
 | [concierge.md](explanation/concierge.md) | Design of the sandbox-concierge helper agent. |
 | [sandbox-lifecycle-log.md](explanation/sandbox-lifecycle-log.md) | The `sandbox lifecycle:` daemon.log lines that time each sandbox creation, and how to tabulate them. |

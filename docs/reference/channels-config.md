@@ -130,6 +130,7 @@ A message is handled by the first rule that applies.
    | `/agent` | bind the chat back to the workingman agent |
    | `/who` | show what the chat is bound to |
    | `/inbox` | list the open operator requests from agents, oldest first, with their short ids |
+   | `/resume <session-id> [text]` | send a prompt, as the operator, into a live agent session, e.g. one stalled after an API error (default text "Please continue where you left off."). Replies with the queued id, then the outcome: delivered, rejected (with the reason) or expired. With no id, lists the live sessions. See [session prompts](../how-to/messaging.md#prompt-a-live-session) |
 
    Paths such as `/etc/hosts` are not commands; they are ordinary text.
 

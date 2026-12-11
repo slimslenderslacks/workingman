@@ -36,10 +36,10 @@ summoned by a human).
 | [2](#2-planning-agent) | `planning` | no | one turn | [first-project](docs/tutorials/first-project.md), [recurring-projects](docs/how-to/recurring-projects.md) | [state-machine](docs/explanation/state-machine.md) |
 | [3](#3-task-agent) | `task` | no | one turn | [first-project](docs/tutorials/first-project.md) | [parallel-task-worktrees](docs/explanation/parallel-task-worktrees.md) |
 | [4](#4-commit-agent) | `commit` | no | one turn | — | [parallel-task-worktrees](docs/explanation/parallel-task-worktrees.md) |
-| [5](#5-wolf-agent) | `wolf` | yes | persistent, ends when unblocked | [messaging](docs/how-to/messaging.md) | [wolf-notify](docs/reference/wolf-notify.md) |
+| [5](#5-wolf-agent) | `wolf` | yes | persistent, ends when unblocked | [messaging](docs/how-to/messaging.md) | [wolf-notify](docs/reference/wolf-notify.md), [session-prompts](docs/explanation/session-prompts.md) |
 | [6](#6-archive-agent) | `archive` | no | one turn | [cleanup-and-archive](docs/how-to/cleanup-and-archive.md) | [state-machine](docs/explanation/state-machine.md) |
 | [7](#7-review-agent) | `review` | no | one turn per poll | — | [project-yaml](docs/reference/project-yaml.md) |
-| [8](#8-workingman-agent) | `workingman` | no | always on, supervised | [channels](docs/how-to/channels.md), [sandbox-image](docs/how-to/sandbox-image.md) | [observability](docs/reference/observability.md), [mcp-gateway](docs/explanation/mcp-gateway.md) |
+| [8](#8-workingman-agent) | `workingman` | no | always on, supervised | [channels](docs/how-to/channels.md), [sandbox-image](docs/how-to/sandbox-image.md) | [observability](docs/reference/observability.md), [mcp-gateway](docs/explanation/mcp-gateway.md), [session-prompts](docs/explanation/session-prompts.md) |
 | [9](#9-step-up-agent) | `step-up` | no | always on, supervised | [messaging](docs/how-to/messaging.md#step-up), [smoke test](docs/tutorials/messaging-smoke-test.md) | [messaging-design](docs/explanation/messaging-design.md) §8 |
 | [10](#10-sleepy-head-agent) | `sleepy-head` | yes | persistent, until un-summoned | [run-as-service](docs/how-to/run-as-service.md#missed-schedules-and-sleepy-head) | [state-machine](docs/explanation/state-machine.md#missed-schedules-sleepy-head-and-catch-up) |
 | [11](#11-concierge-agent) | `concierge` | yes | persistent, until un-summoned | [concierge-demo](docs/tutorials/concierge-demo.md) | [concierge](docs/explanation/concierge.md) |
@@ -539,8 +539,29 @@ worktree; resolve by hand in the worktree and set `success`; finish a partial
 publish and set `committed`), followed by the shared-branch warning: never
 move the shared branch or leave the shared tree dirty while an integration
 is in flight (any task at `success`), and route changes through a task
-worktree and the queue instead. Ends with the fixed status enums for both
+worktree and the queue instead. A "stalled agents" paragraph covers resuming
+an agent whose turn ended in an API/auth error instead of re-running it (see
+"Resuming stalled agents" below). Ends with the fixed status enums for both
 project and task.
+
+**Resuming stalled agents.** The wolf is one of the three senders allowed to
+prompt another live session (`postoffice.MaySendSessionPrompt`; design in
+[docs/explanation/session-prompts.md](docs/explanation/session-prompts.md)).
+`wolf.tmpl` tells it to spot a stalled agent from the snapshot (a `sessions[]`
+entry with `stalled: true`, or a `session_prime_turn_error` in
+`audit_events[]`) when it has `SnapshotFile`, and to take the session id from
+`acp.session_id` (`task-<task-name>` for a task agent). It resumes the agent
+with post-office `prompt_session` (`session_id`, `text`), which is
+`send_request` to `recipient: "session:<id>"`. The template explains the
+outcomes: `delivered`; `pending` while the target is mid-turn (queued, so do
+not resend; `check_response` / `cancel_request`); `rejected` with `session not
+live`; `expired` after `expires_in_minutes` (default 60). It also says when to
+prefer a resume (session live, cause transient or fixed) over a re-run
+(rejected as not live, resumes keep failing, the fix needs a new sandbox, or
+the work itself went wrong), and not to edit a stalled task's file while its
+session is live. The wolf's gateway always has post-office (`runner.EscalationKinds`).
+Without a snapshot the paragraph keeps the mechanics but drops the
+snapshot-specific detection.
 
 **Completion signal / lifecycle.** No enforced schema — the wolf just edits
 whatever files resolve the block. Whatever ends the session, the daemon's
@@ -932,6 +953,23 @@ out each TUI command's equivalent edit (stop/start via `stopped_from`, wolf,
 review/`review_now`, cleanup, hide) plus retry/unblock recipes, and says
 archiving (host-side: moves the directory, removes the wsp workspace) is not
 its job: the daemon does it itself after a successful cleanup.
+
+A "Resuming a stalled agent" section (after its post-office inbox section)
+covers session prompts ([docs/explanation/session-prompts.md](docs/explanation/session-prompts.md)).
+The workingman agent is an allowed sender (kind `workingman` in sandbox
+`workingman-agent`). It spots a stalled session from the snapshot
+(`stalled: true`, `stalled_reason`, `stalled_until`), the audit log
+(`session_prime_turn_error`, `session_stalled`) or the session's `stream.log`,
+and takes the id from `acp.session_id`. Because a resume is a change, it offers
+it and sends only on the human's yes, mentioning that they can also send
+`/resume <session-id>` themselves. It sends with post-office `prompt_session`
+(or `send_request` to `session:<id>`), cannot prompt its own session, and reads
+the same outcomes as the wolf (delivered / pending = queued mid-turn /
+rejected `session not live` / expired). Afterwards it checks that `stalled`
+cleared (`session_stall_turn_failed` means the resume failed too), and
+suggests a re-run rather than a resume in the same cases as the wolf. The
+snapshot summary in the template lists the `stalled*` session fields, and the
+audit-log description names the stall and `session_prompt_*` events.
 
 **Supervision (`internal/daemon/workingman_agent.go`).**
 `daemon.WithWorkingmanAgent(WorkingmanAgentConfig{...})` enables it; `Run`
@@ -1351,6 +1389,27 @@ such as `step-up`. Without it, those tools do not exist for the agent.
   call them. A gateway that lists tools before workingman saved its record
   (standalone-codemode attaches post-office during `POST /gateways` and keeps
   that list) sees them all; see design §4.5.
+- **Session prompts (`session:<session-id>` recipients).** Besides `operator`
+  and the registered recipients, `recipient` may be `session:<session-id>`: a
+  prompt that the daemon delivers into that live session's `agent.sock` as a
+  new `session/prompt` turn (`internal/daemon/session_prompt.go`). It must be a
+  request (`postoffice.SessionPromptKind`) with no options, expires after an
+  hour by default (`DefaultSessionPromptExpiry`), and ends `delivered`,
+  `rejected` (with `reason`), `expired` or `cancelled`; nobody answers it.
+  `prompt_session` (`session_id`, `text`, `wait_seconds`,
+  `expires_in_minutes`) is the shorthand. Only the operator, the wolf and the
+  workingman agent may send one (`postoffice.MaySendSessionPrompt`, plus
+  post-office `--session-prompt-senders`). Other callers do not see
+  `prompt_session` and are refused on `send_request`, and nobody may prompt
+  their own session. A prompt for a session that is mid-turn is queued and
+  delivered at its next idle point; one for a session that is not live is
+  rejected. The daemon re-checks the sender at delivery, attributes the turn
+  in `_meta` so it shows in the target's `stream.log`, and audits
+  `session_prompt_*`. The operator sends them with `orch session prompt` and
+  the router's `/resume`. Design and rationale:
+  [docs/explanation/session-prompts.md](docs/explanation/session-prompts.md);
+  operator guide:
+  [docs/how-to/messaging.md](docs/how-to/messaging.md#prompt-a-live-session).
 - **Where operator messages go.** Not to an agent: post-office writes them
   under `~/.workingman/post-office/`, the TUI inbox (`I`) reads them, and the
   daemon's Dispatcher sends them to every configured channel. The first answer

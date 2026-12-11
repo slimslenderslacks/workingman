@@ -17,7 +17,7 @@ Contents: [How it fits together](#how-it-fits-together) ·
 [Give a task the messaging capability](#give-a-task-the-messaging-capability) ·
 [What the agent sees](#what-the-agent-sees) · [The TUI inbox](#the-tui-inbox) ·
 [Slack and other channels](#slack-and-other-channels) · [Step-Up](#step-up) ·
-[Files](#files) · [Troubleshooting](#troubleshooting) ·
+[Prompt a live session](#prompt-a-live-session) · [Files](#files) · [Troubleshooting](#troubleshooting) ·
 [End-to-end smoke test](../tutorials/messaging-smoke-test.md)
 
 ## How it fits together
@@ -380,6 +380,85 @@ Ask Step-Up to revoke it (from any agent with post-office), or run the `sbx
 policy rm …` command from the notification and delete the rule from the
 task's `policies:` yourself.
 
+## Prompt a live session
+
+You can also send a message the other way: into a live agent session, as a new
+turn in its conversation. The main use is to **resume an agent that stalled**
+after an API or authentication error ("401 Token Expired", "Authentication
+required", an overloaded API) without killing it and losing its conversation.
+The design, and why it goes through post-office, is in
+[session-prompts.md](../explanation/session-prompts.md).
+
+**Find a stalled session.** `orch status` marks it `STALLED(<reason> since …
+until …)`. In the snapshot it is a `sessions[]` entry with `stalled: true`:
+
+```sh
+jq -r '.sessions[] | select(.stalled) | "\(.acp.session_id)  \(.stalled_reason)  \(.stalled_error)"' ~/.workingman/state/snapshot.json
+```
+
+The audit log has `session_prime_turn_error ... session=<id> err=…` for the
+failed turn and `session_stalled` when the daemon starts holding the session.
+The daemon holds a stalled session open for 2 hours, then lets it end and
+retries the task as a failed run. Session ids are `<kind>-<task or branch>`,
+for example `task-build-gdoc-sync-tool`.
+
+**Fix the cause first** if it is still there (refresh the expired token, wait
+out the outage). Otherwise the resumed turn fails the same way.
+
+**Send the prompt** from a shell:
+
+```sh
+orch session prompt task-build-gdoc-sync-tool                 # sends "Please continue where you left off."
+orch session prompt task-build-gdoc-sync-tool "The token is refreshed; carry on with the gdoc sync."
+echo "…a longer prompt…" | orch session prompt task-build-gdoc-sync-tool -
+orch session prompt --wait task-build-gdoc-sync-tool          # wait for the outcome; exit 1 unless delivered
+```
+
+It prints `queued msg_… (#…) for session …`. With `--wait` it then prints
+`delivered to …`, `rejected: <reason>` or `expired: …`. `--expires` (default
+1h) bounds how long the prompt may wait for the session to be idle.
+`--sessions-root` finds a non-default sessions root. The command refuses an
+unknown or ended session before queuing anything, and lists the live ones.
+
+Or from a chat (WhatsApp, Signal, Slack), send the router:
+
+```
+/resume task-build-gdoc-sync-tool
+/resume task-build-gdoc-sync-tool The token is refreshed; carry on.
+```
+
+The router answers `Queued #… for …` at once, then `✅ #… delivered`,
+`❌ #… was rejected: <reason>` or `⌛ #… expired before the session was
+idle`. `/resume` with no id lists the live sessions.
+
+You can also ask the workingman agent to do it ("resume the stalled gdoc
+task"). It finds the session, confirms with you, and sends the prompt. The
+wolf may resume a stalled agent of the project it is working on.
+
+**What happens next.**
+
+- The prompt is sent as you (`operator`). The daemon delivers it when the
+  session is **idle between turns**. A stalled session is idle, so it goes at
+  once. A prompt for a session that is mid-turn is **queued**, not rejected,
+  and sent when the turn ends. Several prompts to one session go in order.
+- Only **live** sessions take prompts. One that has ended, failed or never
+  existed is rejected with `session not live`, and so is a queued prompt
+  whose session ends. Re-run its task instead (`status: ready`,
+  `attempts: 0`).
+- The injected turn shows in the session's TUI tab, marked as sent by you, as
+  if you had typed it. The TUI inbox lists the prompt read-only, addressed to
+  `session:<id>`.
+- Audit events: `session_prompt_queued`, `session_prompt_injected`,
+  `session_prompt_rejected`, `session_prompt_dropped` (expired or cancelled
+  while queued), and `session_unstalled why=resumed` once the resumed turn
+  ends normally.
+
+**Who else may send.** Only you, the wolf and the workingman agent. A task
+agent calling `prompt_session` is refused. To allow another agent kind or
+sandbox, start post-office with `--session-prompt-senders <kind-or-sandbox,…>`.
+The daemon re-checks the sender at delivery and has no matching flag yet, so
+for now such prompts are still rejected with `sender not allowed`.
+
 ## Files
 
 | Path | What |
@@ -408,4 +487,8 @@ it the same way for post-office, orch and `orch tui`.
 | Nothing arrives on Slack | `orch slack status`. Is there a `post-office` (or `*`) route? Did the daemon restart after `orch slack setup`? Is the gateway's `slack` server serving tools? |
 | Slack answers take a while | Replies are polled every `poll_interval` (20 s). |
 | Step-Up never starts | post-office was not reachable when orch started (`--step-up-agent=auto`), or orch has no `--mcp-gateway-url`. See `step_up_agent_flag` and `step_up_agent_unavailable` in the audit log. |
+| `orch session prompt`: `unknown session` or `has ended` | The id is wrong or the session is gone; the message lists the live ones. Ended sessions cannot be resumed: re-run the task. |
+| A session prompt stays queued | The session is mid-turn; it is sent when the turn ends, or expires (`--expires`, default 1h). Check `session_prompt_queued` in the audit log. Is the daemon running? It is what delivers. |
+| A session prompt was rejected `session not live` | The session ended before it could be delivered (a stalled session is held for 2 h only). Re-run the task. |
+| The resumed agent fails again straight away | The cause was not fixed (look for `session_stall_turn_failed`); fix it and resume again, or re-run the task. |
 | Step-Up says a change was rejected | `~/.workingman/step-up/results/` and `audit.jsonl` give the reason: approval missing or mismatched, rate limit, deny list, invalid `config.yaml`, or the `disabled` file. |

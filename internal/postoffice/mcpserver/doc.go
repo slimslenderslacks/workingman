@@ -26,6 +26,19 @@
 //     "status: <state>" followed by "key: value" lines, a multi-line
 //     response last; the same fields are the structuredContent.
 //
+// A recipient may also be "session:<session-id>", a session prompt
+// (postoffice.SessionRecipient; docs/explanation/session-prompts.md): the
+// orch daemon delivers it into that live session as a new turn. prompt_session
+// (session_id, text) is send_request to that recipient. At send time the
+// server refuses, with status: rejected, a malformed session id, a sender
+// postoffice.MaySendSessionPrompt does not allow (the operator, the wolf and
+// the workingman agent, plus Config.SessionPromptSenders, from
+// --session-prompt-senders), a send_notification (a prompt needs an
+// outcome) and a prompt to the caller's own session. Callers who may not
+// send one do not see prompt_session in tools/list. The outcome comes back
+// through wait_for_response / check_response as status: delivered or
+// rejected with the daemon's reason.
+//
 // Registered recipients (Config.Recipients; v1 step-up → sandbox step-up)
 // also get the receiver tools (§4.5): next_message (the oldest unreceived
 // message addressed to them, marked received with a compare-and-set so it is
@@ -52,7 +65,8 @@
 // # Key types
 //
 //   - [Server] — New, Handler (streamable HTTP, stateless), Run.
-//   - [Config] — store, resolver, recipient registry, max wait, intervals.
+//   - [Config] — store, resolver, recipient registry, extra session prompt
+//     senders, max wait, intervals.
 //   - [Resolver] / [Caller] — gateway id → postoffice.Sender.
 //
 // # Collaborators

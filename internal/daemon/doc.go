@@ -96,7 +96,31 @@
 //   - stop.go: status:stopped kills every session of the project and drops
 //     its schedules.
 //   - reaper.go: the stranded-session reaper, which closes sessions whose
-//     agent finished or went idle but whose acp-wrapper never exited.
+//     agent finished or went idle but whose acp-wrapper never exited. A
+//     stalled session (stall.go) is idle on purpose and is left alone.
+//   - priming.go, stall.go: the primer, which attaches with acpchat and sends
+//     a session's opening prompt, then disconnects at the end of that turn.
+//     When the turn ends in an auth/API error (classifyTurnError: 401/token
+//     expired, "Authentication required", 5xx/overloaded, rate limit) the
+//     primer instead holds the session open, stalled, for a grace period
+//     ([WithStallGrace], default 2h) so a resume turn can be sent to it, and
+//     releases it when a later turn ends normally, the grace expires or the
+//     daemon stops (session_stalled, session_unstalled,
+//     session_stall_expired). [Daemon.SessionStalled] answers "is it
+//     stalled?"; the snapshot shows stalled, stalled_reason and stalled_at.
+//   - session_prompt.go: session prompt delivery
+//     (docs/explanation/session-prompts.md). Every open post-office request
+//     addressed to session:<session-id> is re-checked against
+//     postoffice.MaySendSessionPrompt ([WithSessionPromptSenders]) and sent
+//     into that session's agent.sock as a new session/prompt turn, adopting
+//     the existing ACP session, with sender attribution in its _meta so
+//     stream.log shows it. Only live sessions get one; a prompt for a
+//     session that is mid-turn (or not yet primed) is queued FIFO per session
+//     and sent when it is next idle, and one for an unknown or ended session
+//     is rejected. The outcome (delivered, or rejected with a reason) is
+//     claimed on the message; session_prompt_queued, session_prompt_injected,
+//     session_prompt_rejected, session_prompt_dropped and
+//     session_prompt_turn_error are audited, never with the body.
 //   - reconcile.go: at startup, adopts ACP sessions left on disk by a
 //     previous orch process so they are not dispatched twice.
 //   - interactive.go: [Daemon.OpenInteractiveSession],
@@ -205,7 +229,7 @@
 //   - [Option] — functional options for [New]: [WithRunner], [WithScheduler],
 //     [WithNotifier], [WithChannels], [WithStateFile], [WithRuntimeInfo],
 //     [WithWorkingmanAgent], [WithStepUpAgent], [WithSessionIdleTimeout],
-//     [WithReviewGateway].
+//     [WithReviewGateway], [WithStallGrace], [WithSessionPromptSenders].
 //   - [ReviewGatewayConfig] — the standalone-codemode root and record
 //     directory ([ReviewGatewayStateDir]) for the daemon's github-only
 //     gateway, given to [WithReviewGateway].
@@ -218,6 +242,11 @@
 //     attach to; cmd/orch adapts them to router.Session.
 //     [StepUpAgentSession] is the Step-Up agent's, which only the daemon's
 //     own driver attaches to.
+//   - [StallInfo] — why and since when a session is stalled, from
+//     [Daemon.SessionStalled].
+//   - [PrimeConversation], [SessionPromptConversation] — what the primer and
+//     session prompt delivery need of an attached session;
+//     *acpchat.Conversation implements both, tests substitute fakes.
 //   - [Snapshot] — the JSON state document ([ProjectSnapshot],
 //     [SessionSnapshot], [AuditEvent], ...) behind --state-file and
 //     `orch status`. Built live by [Daemon.Snapshot], from disk alone by
@@ -245,5 +274,7 @@
 // (wolf alerts), internal/policy (sandbox rules), internal/sbx (sandbox
 // liveness), internal/gitsign (push identity), internal/terminal (host
 // tabs), and internal/postoffice and internal/acpchat (the Step-Up driver
-// reads the message store and prompts the agent's session).
+// reads the message store and prompts the agent's session; session prompt
+// delivery reads session: requests, claims their outcome and prompts the
+// target session).
 package daemon

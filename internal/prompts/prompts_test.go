@@ -877,3 +877,83 @@ func TestRenderConciergeWithoutDir(t *testing.T) {
 		t.Errorf("expected a not-configured notice and no paths:\n%s", out)
 	}
 }
+
+// TestRenderWolfResumeGuidance: the wolf is told how to spot a stalled agent,
+// resume it through post-office, read the outcome, and when to re-run
+// instead; the snapshot-specific advice only appears when it has a snapshot.
+func TestRenderWolfResumeGuidance(t *testing.T) {
+	base := Data{ProjectPath: "/ws/project.yaml", Workspace: "/ws", BlockedSessionPath: "/ws/blocked-session.yaml"}
+	withSnap := base
+	withSnap.SnapshotFile = "/state/snapshot.json"
+	for _, d := range []Data{base, withSnap} {
+		out, err := Render(agent.WolfAgent, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"STALLED AGENTS",
+			"`prompt_session`",
+			"`recipient: \"session:<session-id>\"`",
+			"`task-<task-name>`",
+			"`status: delivered`", "`status: pending`", "`status: rejected`", "`status: expired`",
+			"`session not live`",
+			"mid-turn",
+			"`cancel_request`",
+			"Re-run the task instead",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("snapshot=%q: wolf missing %q", d.SnapshotFile, want)
+			}
+		}
+		snap := d.SnapshotFile != ""
+		for _, s := range []string{"`stalled: true`", "`session_prime_turn_error`", "`acp.session_id`", "`session_stall_turn_failed`"} {
+			if strings.Contains(out, s) != snap {
+				t.Errorf("snapshot=%v: mention of %s = %v", snap, s, !snap)
+			}
+		}
+		if !snap && !strings.Contains(out, "You have no state snapshot") {
+			t.Error("wolf without a snapshot should say it cannot see stalled sessions")
+		}
+	}
+}
+
+// TestRenderWorkingmanResumeGuidance: the workingman agent knows the stalled
+// snapshot fields, how to resume a session through post-office, that it must
+// confirm first, and what the outcomes mean.
+func TestRenderWorkingmanResumeGuidance(t *testing.T) {
+	out, err := Render(agent.WorkingmanAgent, Data{
+		Workspace: "/scratch", Roots: []string{"/orch"},
+		SnapshotFile: "/state/snapshot.json", AuditLog: "/logs/audit.log", SessionsRoot: "/sessions",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"## Resuming a stalled agent",
+		"`stalled: true`", "`stalled_reason`", "`stalled_until`",
+		"`session_prime_turn_error`",
+		"`acp.session_id`",
+		"`prompt_session`",
+		"`recipient: \"session:<session-id>\"`",
+		"`/resume <session-id>`",
+		"send it only when the human says yes",
+		"`status: delivered`", "`status: pending`", "`status: rejected`", "`status: expired`",
+		"`session not live`",
+		"`session_stall_turn_failed`",
+		"`session_prompt_*`",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("workingman prompt missing %q", want)
+		}
+	}
+	bare, err := Render(agent.WorkingmanAgent, Data{Workspace: "/scratch", Roots: []string{"/orch"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(bare, "`stalled: true` in the snapshot") {
+		t.Error("without a snapshot the prompt must not point at its stalled field")
+	}
+	if !strings.Contains(bare, "`prompt_session`") {
+		t.Error("the resume instructions do not depend on the snapshot")
+	}
+}
