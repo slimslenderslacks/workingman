@@ -1,0 +1,93 @@
+# GoReleaser v2 config: the prebuilt archives the Homebrew formula
+# (slimslenderslacks/homebrew-tap Formula/workingman.rb) installs. Run by
+# .github/workflows/release.yml on a v* tag; locally, `task release:snapshot`.
+# See docs/how-to/release.md.
+version: 2
+
+project_name: workingman
+
+before:
+  hooks:
+    - go mod download
+
+# One build per cmd/ directory. None of them uses cgo, so every platform is a
+# plain cross-compile. The -X names match cmd/*/version.go.
+builds:
+  - &build
+    id: orch
+    main: ./cmd/orch
+    binary: orch
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux]
+    goarch: [arm64, amd64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.commit={{ .Commit }} -X main.date={{ .Date }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+  - <<: *build
+    id: acp-wrapper
+    main: ./cmd/acp-wrapper
+    binary: acp-wrapper
+  - <<: *build
+    id: post-office
+    main: ./cmd/post-office
+    binary: post-office
+  - <<: *build
+    id: op-read
+    main: ./cmd/op-read
+    binary: op-read
+
+# One archive per OS/arch, flat (no top-level directory):
+#
+#   orch acp-wrapper post-office op-read      binaries
+#   start.sh start-okta.sh start-personal.sh  host scripts (the formula puts
+#   check-signing.sh check-ca.sh               them in libexec and links them
+#   sbx-create.sh sbx-rm.sh                    into bin as workingman-*; see
+#   ssh-agent-helper.sh                        the start.sh header)
+#   launchd/com.workingman.post-office.plist
+#   examples/...
+#   README.md
+#
+# The name template is part of the formula contract: scripts/bump-formula.sh
+# builds the same name, so change both together.
+archives:
+  - id: workingman
+    ids: [orch, acp-wrapper, post-office, op-read]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - start.sh
+      - start-okta.sh
+      - start-personal.sh
+      - ssh-agent-helper.sh
+      - check-signing.sh
+      - check-ca.sh
+      - sbx-create.sh
+      - sbx-rm.sh
+      - launchd/com.workingman.post-office.plist
+      - examples/**
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - "^Merge "
+
+release:
+  github:
+    owner: slimslenderslacks
+    name: workingman
+  # Tags with a pre-release suffix (v0.2.0-rc.1) are marked pre-release, and
+  # the workflow does not bump the formula for them.
+  prerelease: auto

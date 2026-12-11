@@ -83,6 +83,17 @@ tasks:
       - go vet ./...
       - go test -race -count=1 ./...
 
+  release:snapshot:
+    desc: Build the release archives locally into dist/ without publishing (needs goreleaser v2; docs/how-to/release.md)
+    cmds:
+      - goreleaser release --snapshot --clean
+
+  release:check:
+    desc: Validate .goreleaser.yaml and test scripts/bump-formula.sh
+    cmds:
+      - goreleaser check
+      - scripts/bump-formula_test.sh
+
   check:ca:
     desc: "Prove sandboxes work with the extra CA: probes git/curl in a throwaway sandbox without and with it (task check:ca -- /path/to/ca.pem; default $WORKINGMAN_EXTRA_CA_CERTS)"
     cmds:
@@ -100,6 +111,7 @@ tasks:
       - git diff --exit-code -- docs/reference/packages.md
 
   clean:
-    desc: Remove built binaries
+    desc: Remove built binaries and dist/
     cmds:
       - rm -f orch acp-wrapper op-read post-office
+      - rm -rf dist

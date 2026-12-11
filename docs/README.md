@@ -46,6 +46,7 @@ links to the tutorials, how-tos and explanations for each.
 | [recurring-projects.md](how-to/recurring-projects.md) | Make a project re-plan itself on a `cron:` schedule, with a stop condition. |
 | [cleanup-and-archive.md](how-to/cleanup-and-archive.md) | Retire a finished project with `:cleanup`: the cleanup agent, the automatic archive, failure notifications. |
 | [hide-work-streams.md](how-to/hide-work-streams.md) | Keep a parked work stream out of the TUI gallery with `:hide` / `:show` / `tp`. |
+| [release.md](how-to/release.md) | For maintainers: tag a release, the `HOMEBREW_TAP_GITHUB_TOKEN` secret, what the GoReleaser workflow and formula bump do. |
 
 ## Reference
 
