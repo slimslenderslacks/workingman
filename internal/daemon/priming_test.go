@@ -26,10 +26,41 @@ type fakePrimeConv struct {
 	release chan struct{}
 	done    chan struct{} // closed on the first Close
 	created bool
+	askErr  error // what Ask returns once the turn ends; nil is success
+	// events is what Events returns; send feeds it.
+	events     chan acpchat.Event
+	subscribed chan struct{} // closed on the first Events
 }
 
 func newFakePrimeConv() *fakePrimeConv {
-	return &fakePrimeConv{asked: make(chan struct{}), done: make(chan struct{})}
+	return &fakePrimeConv{
+		asked: make(chan struct{}), done: make(chan struct{}),
+		events: make(chan acpchat.Event), subscribed: make(chan struct{}),
+	}
+}
+
+func (c *fakePrimeConv) Events() <-chan acpchat.Event {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	select {
+	case <-c.subscribed:
+	default:
+		close(c.subscribed)
+	}
+	return c.events
+}
+
+// send delivers ev to the Events consumer, failing the test if nobody takes
+// it in time.
+func (c *fakePrimeConv) send(t *testing.T, ev acpchat.Event) {
+	t.Helper()
+	select {
+	case c.events <- ev:
+	case <-c.done:
+		t.Fatalf("conversation closed before %+v was delivered", ev)
+	case <-time.After(5 * time.Second):
+		t.Fatalf("nobody received %+v", ev)
+	}
 }
 
 func (c *fakePrimeConv) Ask(ctx context.Context, text string, _ ...acpchat.AskOption) (string, error) {
@@ -46,6 +77,9 @@ func (c *fakePrimeConv) Ask(ctx context.Context, text string, _ ...acpchat.AskOp
 		case <-c.done:
 			return "", acpchat.ErrClosed
 		}
+	}
+	if c.askErr != nil {
+		return "", c.askErr
 	}
 	return "ok", nil
 }
@@ -77,6 +111,7 @@ type primeEnv struct {
 	conv    *fakePrimeConv
 	attachN int
 	mu      sync.Mutex
+	cancel  context.CancelFunc // stops the daemon
 }
 
 func newPrimeEnv(t *testing.T) *primeEnv {
@@ -90,7 +125,7 @@ func newPrimeEnv(t *testing.T) *primeEnv {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.ctx = ctx
-	e := &primeEnv{d: d, buf: buf, store: session.Store{Root: root}, conv: newFakePrimeConv()}
+	e := &primeEnv{d: d, buf: buf, store: session.Store{Root: root}, conv: newFakePrimeConv(), cancel: cancel}
 	d.primePoll = 5 * time.Millisecond
 	d.primeAttach = func(ctx context.Context, ref string, opts acpchat.Options) (PrimeConversation, error) {
 		e.mu.Lock()

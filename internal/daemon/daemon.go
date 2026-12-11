@@ -273,6 +273,11 @@ type Daemon struct {
 	primeAttach   primeAttachFunc
 	primePoll     time.Duration
 	primeDiscover time.Duration
+	// stallGrace is how long the primer holds a stalled session open for a
+	// resume turn (WithStallGrace; <= 0 means the default), and stalls the
+	// sessions it is holding. See stall.go.
+	stallGrace time.Duration
+	stalls     stallTracker
 
 	// reviewGW is the daemon's own github-only MCP gateway for the PR
 	// fingerprint check; nil unless WithReviewGateway. See review_gateway.go.

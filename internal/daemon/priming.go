@@ -31,6 +31,8 @@ import (
 //     last client leaving is what ends the session (the wrapper runs
 //     --exit-when-empty), which the session-end handling then routes. A
 //     persistent kind (the wolf) stays up for the TUI and channels to join.
+//     A turn that ends in an auth/API error is the exception: the primer
+//     stays attached, the session stalled, for a resume turn (stall.go).
 //
 // The workingman, Step-Up and sleepy-head agents are not primed here: their
 // own drivers (the router, driveStepUp) give them their turns.
@@ -54,6 +56,9 @@ const (
 type PrimeConversation interface {
 	Ask(ctx context.Context, text string, opts ...acpchat.AskOption) (string, error)
 	Created() bool
+	// Events is the observation stream holdStalled watches for a resume
+	// turn's end.
+	Events() <-chan acpchat.Event
 	Close() error
 }
 
@@ -162,8 +167,12 @@ func (d *Daemon) prime(key string, sess agent.Session, kind agent.Kind, store se
 		d.audit.Log("session_prime_turn_ended", fields("reason", "session gone")...)
 	default:
 		d.audit.Log("session_prime_turn_error", fields("err", err.Error())...)
+		if reason, ok := classifyTurnError(err); ok {
+			d.holdStalled(fields, id, conv, reason, err)
+		}
 	}
-	// The deferred Close is the end-of-turn disconnect.
+	// The deferred Close is the end-of-turn disconnect (after a stall, the
+	// release).
 }
 
 // awaitRunning polls session.json until the wrapper marks the session

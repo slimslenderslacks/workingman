@@ -182,6 +182,29 @@ Optional fields are omitted when empty.
 | `sandbox_name` | the `sbx` sandbox (ACP sessions) |
 | `tab_name` | session name of the terminal tab a non-ACP session runs in (see `docs/explanation/terminal-tabs.md`) |
 | `acp` | ACP-backed sessions: `{session_id, session_dir, socket_path, status}`; `socket_path` is `<session_dir>/agent.sock`, `status` is from `session.json` |
+| `stalled` | true while the daemon holds the session open after its opening turn ended in an auth/API error (expired token, `Authentication required`, API 5xx, overloaded, rate limit), waiting for another client to send a resume turn. Always false in an offline snapshot. See [Stalled sessions](#stalled-sessions) |
+| `stalled_reason` | stalled sessions: the error's category, `auth`, `rate_limit`, `overloaded` or `api_error` |
+| `stalled_error` | stalled sessions: the turn error's text |
+| `stalled_at`, `stalled_until` | stalled sessions: when the turn failed, and when the daemon stops holding the session (the grace period, 2h by default; a failed resume turn restarts it) |
+
+#### Stalled sessions
+
+A one-shot session normally ends when the daemon's primer disconnects at the
+end of its opening turn. When that turn fails with an auth/API error, the
+primer stays attached instead, so the agent and its conversation survive for a
+resume turn ("please continue") from another client. It lets go, and the
+session ends as usual, when a later turn on the session ends normally, when the
+grace period runs out, when the session ends, or when the daemon stops. The
+reaper does not idle-reap a session while it is stalled. Audit events:
+
+| event | extra fields |
+|---|---|
+| `session_stalled` | `reason`, `err`, `grace` |
+| `session_stall_turn_failed` | `stop`: a resume turn ended with `error` or `cancelled`; the grace period restarts |
+| `session_unstalled` | `why`: `resumed` (with `stop`, the resume turn's stopReason) or `session_gone` |
+| `session_stall_expired` | `reason`, `stalled_for` |
+
+All carry `key`, `session` and `kind`, like the `session_prime*` events.
 
 ### `interactive_sessions[]`
 

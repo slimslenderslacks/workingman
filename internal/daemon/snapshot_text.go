@@ -79,6 +79,16 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 		} else if ss.TabName != "" {
 			line += "  tab=" + ss.TabName
 		}
+		if ss.Stalled {
+			line += "  STALLED(" + orDash(ss.StalledReason)
+			if ss.StalledAt != nil {
+				line += " since " + ss.StalledAt.Format(time.RFC3339)
+			}
+			if ss.StalledUntil != nil {
+				line += " until " + ss.StalledUntil.Format(time.RFC3339)
+			}
+			line += ")"
+		}
 		p("%s\n", line)
 	}
 

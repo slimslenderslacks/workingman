@@ -331,6 +331,26 @@ type SessionSnapshot struct {
 	TabName string `json:"tab_name,omitempty"`
 	// ACP is set for sessions backed by an acp-wrapper.
 	ACP *ACPInfo `json:"acp,omitempty"`
+	// Stalled is true while the daemon holds the session open after a turn
+	// that ended in an auth/API error, waiting for a resume turn (stall.go).
+	// StalledReason is the error's category ("auth", "rate_limit",
+	// "overloaded", "api_error") and StalledError its text; StalledAt is
+	// when the turn failed and StalledUntil when the hold expires.
+	Stalled       bool       `json:"stalled"`
+	StalledReason string     `json:"stalled_reason,omitempty"`
+	StalledError  string     `json:"stalled_error,omitempty"`
+	StalledAt     *time.Time `json:"stalled_at,omitempty"`
+	StalledUntil  *time.Time `json:"stalled_until,omitempty"`
+}
+
+// markStalled fills in s's stalled fields from info.
+func (s *SessionSnapshot) markStalled(info StallInfo) {
+	at, until := info.At.UTC(), info.Until.UTC()
+	s.Stalled = true
+	s.StalledReason = info.Reason
+	s.StalledError = info.Err
+	s.StalledAt = &at
+	s.StalledUntil = &until
 }
 
 // ACPInfo locates an ACP session's on-disk presence.

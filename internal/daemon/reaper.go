@@ -171,6 +171,11 @@ func (d *Daemon) strandedVerdict(key string, e sessionEntry) reapVerdict {
 		}
 		return reapVerdict{}
 	}
+	if _, stalled := d.SessionStalled(e.sess.Name()); stalled {
+		// Idle on purpose: the primer is holding it open for a resume turn,
+		// for a bounded grace period of its own (stall.go).
+		return reapVerdict{}
+	}
 	if idle >= d.sessionIdleTimeout {
 		return reapVerdict{reap: true, cause: reapCauseIdleTimeout, idle: idle}
 	}
