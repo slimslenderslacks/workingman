@@ -405,7 +405,7 @@ func (s *Store) Claim(r Resolution) (Resolution, error) {
 	if err != nil {
 		return Resolution{}, err
 	}
-	if !m.Kind.Allows(r.Outcome) {
+	if !m.Allows(r.Outcome) {
 		return Resolution{}, fmt.Errorf("postoffice: a %s cannot be %s", m.Kind, r.Outcome)
 	}
 

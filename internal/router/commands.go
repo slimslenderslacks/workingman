@@ -25,6 +25,7 @@ const helpText = `Commands:
 /agent – talk to the workingman agent again
 /who – who this chat is talking to
 /inbox – open requests from agents, with the ids to answer them by
+/resume <session-id> [text] – prompt a live agent session, e.g. one stalled after an API error (default text: "Please continue where you left off.")
 
 Anything else goes to the workingman agent, or to the wolf you chose with /wolf. Reply to a wolf's message to talk to that wolf. Reply to an agent's request (❓), or send #<id> <answer>, to answer it.`
 
@@ -50,6 +51,8 @@ func (r *Router) handleCommand(c *chat, name, args string) {
 		r.cmdSleepy(c)
 	case "inbox":
 		r.cmdInbox(c)
+	case "resume":
+		r.cmdResume(c, args)
 	default:
 		r.notify(c, fmt.Sprintf("Unknown command /%s. Try /help.", name))
 	}

@@ -28,7 +28,7 @@ const sendRequestSchema = `{
   "properties": {
     "body":               {"type": "string", "maxLength": 16000, "description": "The question, with enough context for the recipient to answer without seeing your work."},
     "subject":            {"type": "string", "maxLength": 200, "description": "One-line summary. Defaults to the first line of body."},
-    "recipient":          {"type": "string", "description": "Omit for the human operator, or give an agent name such as \"step-up\" or \"workingman-agent\"."},
+    "recipient":          {"type": "string", "description": "Omit for the human operator, or give an agent name such as \"step-up\" or \"workingman-agent\", or session:<session-id> to prompt a live session (see prompt_session)."},
     "options":            {"type": "array", "items": {"type": "string", "maxLength": 100}, "maxItems": 10, "description": "Optional suggested answers. The recipient may still answer freely."},
     "wait_seconds":       {"type": "integer", "minimum": 0, "maximum": %[1]d, "default": %[2]d, "description": "How long this call waits for an answer before returning pending."},
     "expires_in_minutes": {"type": "integer", "minimum": 1, "maximum": 10080, "default": 1440, "description": "How long the request stays open before it expires."}%[3]s
@@ -58,6 +58,34 @@ const sendRequestDesc = "Ask a question that needs an answer before you can cont
 	"The request expires automatically after `expires_in_minutes` (default " +
 	"24 h). Do not send the same question twice; reuse the `request_id` you " +
 	"have. If you lose it, call `list_requests`."
+
+// promptSessionSchema takes the wait maximum and default.
+const promptSessionSchema = `{
+  "type": "object",
+  "properties": {
+    "session_id":         {"type": "string", "maxLength": 200, "description": "The target session's id, e.g. \"task-build-gdoc-sync-tool\"."},
+    "text":               {"type": "string", "maxLength": 16000, "description": "The prompt, delivered to the session as a new user turn, e.g. \"Please continue where you left off.\""},
+    "subject":            {"type": "string", "maxLength": 200, "description": "One-line summary for inbox lists and the audit log. Defaults to the first line of text."},
+    "wait_seconds":       {"type": "integer", "minimum": 0, "maximum": %[1]d, "default": %[2]d, "description": "How long this call waits for the outcome before returning pending."},
+    "expires_in_minutes": {"type": "integer", "minimum": 1, "maximum": 10080, "default": 60, "description": "How long the prompt may wait for delivery before it expires."}
+  },
+  "required": ["session_id", "text"]
+}`
+
+// promptSessionDesc takes the wait maximum.
+const promptSessionDesc = "For the operator, the wolf and the workingman agent; anyone else gets " +
+	"status: rejected. Send a prompt into another live agent session: the " +
+	"workingman daemon delivers `text` to the session as a new turn, as if the " +
+	"operator had typed it. Use it to resume a stalled agent (for example, " +
+	"after an API or authentication error) without killing it.\n\n" +
+	"This is `send_request` to recipient `session:<session_id>`. It waits up to " +
+	"`wait_seconds` (max %d) for the outcome:\n" +
+	"- `status: delivered`: the session received the prompt.\n" +
+	"- `status: rejected` with a `request_id`: the daemon refused it; `reason`\n" +
+	"  says why (for example, the session is not live).\n" +
+	"- `status: pending`: not delivered yet. Use `wait_for_response` or\n" +
+	"  `check_response` with the `request_id`, or `cancel_request` to withdraw it.\n" +
+	"- `status: expired`: it was not delivered within `expires_in_minutes`."
 
 // waitSchema takes the wait maximum and default.
 const waitSchema = `{

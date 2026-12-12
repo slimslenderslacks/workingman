@@ -268,3 +268,26 @@ func TestOnRequestHandlerDoesNotBlockReadLoopAndSeesDisconnect(t *testing.T) {
 		t.Fatal("handler ctx not cancelled on disconnect")
 	}
 }
+
+// PromptMeta sends its meta as the request's _meta, which PromptRecordLine
+// reads the sender attribution from.
+func TestPromptMetaSendsMeta(t *testing.T) {
+	c := newTestClientOpts(t, Options{}, func(a *agentConn) {
+		req := a.readRequest()
+		var p promptParams
+		_ = json.Unmarshal(req.Params, &p)
+		if p.Meta[MetaSender] != "wolf" || p.Meta[MetaInjected] != true {
+			t.Errorf("prompt _meta = %v, want sender wolf, injected", p.Meta)
+		}
+		a.result(req.ID, map[string]any{"stopReason": "end_turn"})
+		a.holdOpen()
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := c.Adopt("existing-7"); err != nil {
+		t.Fatalf("Adopt: %v", err)
+	}
+	if _, err := c.PromptMeta(ctx, "please continue", map[string]any{MetaSender: "wolf", MetaInjected: true}); err != nil {
+		t.Fatalf("PromptMeta: %v", err)
+	}
+}

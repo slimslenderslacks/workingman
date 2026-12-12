@@ -126,6 +126,9 @@
 //   - tab_attach.go — attaching to non-ACP sessions through [TabFocuser].
 //   - acpwatch.go — [WatchACPSessions]: discovers ACP sessions on disk,
 //     dials their sockets, sends the opening prompt and streams events.
+//     Replaying stream.log, it renders each recorded client prompt
+//     (acpclient.ParsePromptRecord) as a user turn, marking injected ones
+//     with their sender, and does not repeat its own opening prompt.
 //   - acptabs.go — the ACP tab view's pure state and rendering.
 //   - inbox.go — [WatchInbox], the inbox badge, view and keys.
 //   - task_tree.go — the Tasks pane's dependency-graph tree, one line per

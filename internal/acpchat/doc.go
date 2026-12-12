@@ -62,8 +62,9 @@
 //   - [Event] / [EventKind] — the observation stream: text chunks (Own tells
 //     this client's turns from other clients'), turn ends, permission requests,
 //     reconnects, session changes, and the final EventGone.
-//   - [AskOption] ([OnProgress], [FinalSegmentOnly]) and [ProgressFunc] —
-//     per-Ask streaming progress and reply trimming.
+//   - [AskOption] ([OnProgress], [FinalSegmentOnly], [WithMeta]) and
+//     [ProgressFunc] — per-Ask streaming progress, reply trimming and the
+//     prompt's _meta (sender attribution).
 //   - [PermissionRequest] / [PermissionDecision] — a tool-permission request
 //     from the agent and the answer OnPermission returns.
 //   - [ErrBusy], [ErrSessionGone], [ErrNoSession], [ErrClosed], [ErrRefused] —
@@ -79,7 +80,9 @@
 // internal/router, whose Agent interface *Conversation implements; the router
 // relays channel messages (WhatsApp, Signal) to the agent and the agent's
 // output back. See docs/explanation/channels.md. The daemon's primer (internal/daemon
-// priming.go) uses it to send a session's opening prompt, and the API's
+// priming.go) uses it to send a session's opening prompt and to hold a
+// stalled session open (stall.go), session prompt delivery (session_prompt.go)
+// to send a prompt into a live session as a new turn, and the API's
 // session relay (internal/daemon api_relay.go) to join a session a browser
 // watches: Options.OnFrame wakes the relay on each frame, and
 // [Conversation.Cancel] carries a browser's cancel.

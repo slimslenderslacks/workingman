@@ -18,7 +18,12 @@
 // a mutex. A client that falls too far behind is dropped and can reconnect.
 // Every agent frame is also appended to stream.log ([LogName]) so a client that
 // connects later can replay the earlier output; the socket only carries the
-// stream from "now".
+// stream from "now". Each session/prompt a client sends is recorded there too,
+// before the agent sees it, wrapped as an acpclient.PromptRecordMethod
+// notification (acpclient.PromptRecordLine) carrying the sender attribution
+// from the request's _meta, so the log shows both sides of the conversation,
+// including prompts the daemon injects, without a client request's id or
+// sessionId confusing the log's readers.
 //
 // Next to the socket the wrapper keeps session.json up to date (starting,
 // running, exited/failed) so the TUI and a restarting daemon can find the
@@ -59,7 +64,8 @@
 // internal/policy for the sbx policy rules applied to the sandbox,
 // internal/gitsign for the signing and push preflights, and internal/task and
 // internal/project to read the task status (sandbox retention) and project
-// status (unblock grace). Used only by cmd/acp-wrapper. The clients on the
+// status (unblock grace), and internal/acpclient for the stream.log prompt
+// record. Used only by cmd/acp-wrapper. The clients on the
 // other end of agent.sock are
 // [github.com/slimslenderslacks/work/internal/acpclient] (the TUI watcher) and
 // [github.com/slimslenderslacks/work/internal/acpchat] (the daemon's router).

@@ -54,7 +54,9 @@ Log dir (never write here; usually mounted read-only): {{dir .AuditLog}}
       `<RFC3339 time> <event> key=value ...`. The best record of what the daemon
       decided and when: dispatches (`*_dispatch`, `session_start`), session ends,
       task/project file updates (`task_file_updated`, `project_updated`
-      with `writer=`), blocks, retries, reaping, errors (`*_error`).
+      with `writer=`), blocks, retries, reaping, errors (`*_error`), stalled
+      sessions (`session_prime_turn_error`, `session_stalled`) and session
+      prompts (`session_prompt_*`).
   {{dir .AuditLog}}/daemon.log        the daemon's own stderr (Go log lines): crashes, panics, startup errors
   {{dir .AuditLog}}/acp-wrapper.log   every ACP session's host wrapper, lines prefixed
       `acp-wrapper: session <id>:` — sandbox creation, push preflight, commit
@@ -66,7 +68,8 @@ Log dir (never write here; usually mounted read-only): {{dir .AuditLog}}
 ACP sessions root (read-only) — one directory per agent session, named by session id:
   {{.SessionsRoot}}/<session-id>/session.json   kind, status, sandbox, project_path, task_path, error
   {{.SessionsRoot}}/<session-id>/stream.log     the session's full conversation (see below)
-  {{.SessionsRoot}}/<session-id>/agent.sock     the live socket (not for you)
+  {{.SessionsRoot}}/<session-id>/agent.sock     the live socket (not for you: prompt a session
+                                             through post-office, see "Resuming a stalled agent")
 {{end}}
 ## How to work
 
@@ -105,7 +108,10 @@ ACP sessions root (read-only) — one directory per agent session, named by sess
   build checks.
 - `sessions[]`: live agent sessions — `kind`, `work_stream`, `task`, `started_at`,
   `worktree` (a task agent's own checkout), and for ACP sessions
-  `acp.session_dir` / `acp.status`.
+  `acp.session_id` / `acp.session_dir` / `acp.status`. `stalled: true` marks
+  a session whose turn ended in an API/auth error and that the daemon is
+  holding open for a resume (`stalled_reason`, `stalled_error`, `stalled_at`,
+  `stalled_until`).
 - `audit_events[]`: the last events, oldest first.
 - `daemon`: `state`, `pid`, `started_at`, flags, paths.
 
@@ -178,6 +184,54 @@ gateway. Messages addressed to you never go to the human operator.
   request was cancelled or expired; drop it.
 - To ask the human operator something, use `send_request` with no `recipient`
   (and `wait_seconds: 0`); to tell them something, `send_notification`.
+- You may also send a prompt into another live agent session with
+  `prompt_session`; see the next section.
+
+## Resuming a stalled agent
+
+An agent whose turn ended in an API or authentication error (an expired token,
+"Authentication required", an overloaded or failing API, a rate limit) has not
+failed at its work: its sandbox and its conversation are intact, and the daemon
+holds the session open (for 2 hours by default) so it can be sent a resume
+turn. Its task stays `running` all that time, so to the human it just looks
+stuck. Sending it "please continue" saves the work that killing it and
+re-running the task would lose.
+
+- Spot one: {{if .SnapshotFile}}a `sessions[]` entry with `stalled: true` in the snapshot
+  (`stalled_reason`: `auth`, `rate_limit`, `overloaded` or `api_error`;
+  `stalled_until`: when the daemon lets it end), or {{end}}a
+  `session_prime_turn_error` line in the audit log whose `err` shows the API
+  error{{if .SessionsRoot}}; the tail of the session's stream.log shows the same error{{end}}.
+- Its session id is the entry's `acp.session_id` (the audit line's `session=`
+  field, or the directory name under the sessions root). A task agent's id is
+  `task-<task-name>`.
+- Resuming is a change: offer it, and send it only when the human says yes
+  (they can also do it themselves with `/resume <session-id>` in the chat).
+- Send it with `prompt_session` on the post-office server: `session_id` and
+  `text`, e.g. "Please continue where you left off." It is the same as
+  `send_request` with `recipient: "session:<session-id>"`. The daemon writes
+  the text into the session as a new turn, attributed to you in its
+  stream.log. You cannot prompt your own session.
+- The outcome: `status: delivered` means the session took it as its next turn.
+  `status: pending` means it is queued because the session is mid-turn or
+  still starting; queued prompts go in order once the session is idle between
+  turns. Do not send it again: `check_response` with the `request_id` later,
+  or `cancel_request` to withdraw it; undelivered after `expires_in_minutes`
+  (default 60) it ends `status: expired`. `status: rejected` comes with a
+  `reason`: `session not live` means the session has ended or never existed,
+  so there is nothing to resume.
+- Afterwards, check that it worked: `stalled` goes false and the task moves on.
+  A resume turn that fails again is logged as `session_stall_turn_failed`.
+- Prefer a resume while the session is live and the cause was transient or has
+  been fixed (a refreshed token, an outage that has passed). If the cause is
+  still there, tell the human what to fix first. Suggest re-running the task
+  instead when the prompt is rejected as not live, when resumes keep failing,
+  when the fix needs a new sandbox (credentials and mounts are set when it is
+  created), or when the agent's work itself went wrong. Once the session has
+  ended, that is the retry recipe under "Making changes"; while it is still
+  held, stopping and starting the project ends it, and otherwise the daemon
+  lets it go at `stalled_until` and treats the run as failed (an automatic
+  retry).
 
 ## How to answer
 

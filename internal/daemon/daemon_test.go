@@ -410,6 +410,10 @@ func newDaemon(t *testing.T, roots []string, a *audit.Logger, opts ...Option) (*
 		if d.problemSink == nil {
 			d.problemSink = discardSink{}
 		}
+		// Nor may session prompt delivery read it.
+		if d.sessionPrompts.dir == "" {
+			d.sessionPrompts.dir = t.TempDir()
+		}
 		// Liveness probes (reconciled sessions' Wait loops, the API) must never
 		// run the host's sbx or write its lock under a test's TempDir: an adopted
 		// session probes from a goroutine that outlives the test. A test's fake

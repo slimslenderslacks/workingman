@@ -273,6 +273,14 @@ type Daemon struct {
 	primeAttach   primeAttachFunc
 	primePoll     time.Duration
 	primeDiscover time.Duration
+	// stallGrace is how long the primer holds a stalled session open for a
+	// resume turn (WithStallGrace; <= 0 means the default), and stalls the
+	// sessions it is holding. See stall.go.
+	stallGrace time.Duration
+	stalls     stallTracker
+	// sessionPrompts delivers post-office prompts addressed to a session
+	// (session_prompt.go).
+	sessionPrompts sessionPromptState
 
 	// reviewGW is the daemon's own github-only MCP gateway for the PR
 	// fingerprint check; nil unless WithReviewGateway. See review_gateway.go.
@@ -544,6 +552,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.beginStepUpAgent(ctx)
 	d.beginConcierge(ctx)
 	d.beginInboxNotify(ctx)
+	d.beginSessionPrompts(ctx)
 	// Off the startup path: minting can take a while (or fail and back off),
 	// and nothing but the PR fingerprint check needs it.
 	d.startReviewGateway(ctx)

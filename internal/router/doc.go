@@ -13,7 +13,11 @@
 //  1. A reply-to a known notification goes to THAT wolf session as a prompt;
 //     the wolf's answer comes back labelled "[wolf <work-stream>]".
 //  2. Slash commands are answered by the router itself, with no LLM:
-//     /help, /status, /wolf [work-stream], /sleepy, /agent, /who, /inbox.
+//     /help, /status, /wolf [work-stream], /sleepy, /agent, /who, /inbox,
+//     and /resume <session-id> [text], which writes an operator session
+//     prompt (postoffice "session:<id>" request, default text
+//     [DefaultResumeText]) for the daemon to deliver and reports its
+//     outcome.
 //     A reply-to of a post-office request, or a "#<short id> answer"
 //     message, claims that request in the post-office store ("✅ Sent to …",
 //     or "Already answered via …" when another answer won).
@@ -53,7 +57,10 @@
 //     substitute fakes.
 //   - [Auditor] — audit-event sink; *audit.Logger implements it.
 //   - [PostOffice] — the agent-messaging store, for answers and /inbox;
-//     *postoffice.Store implements it.
+//     *postoffice.Store implements it, and its optional
+//     [SessionPromptPoster] (Put) behind /resume.
+//   - [LiveSessions] — optional Source capability: the session ids the daemon
+//     tracks, which /resume checks the id against.
 //
 // # Collaborators
 //

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -52,6 +53,10 @@ type Config struct {
 	// Recipients maps each registered agent recipient name to its sandbox
 	// (§2.4). Nil means DefaultRecipients.
 	Recipients map[string]string
+	// SessionPromptSenders names extra agent kinds or sandbox names that may
+	// send session prompts ("session:<id>" recipients), beyond the operator,
+	// the wolf and the workingman agent (postoffice.MaySendSessionPrompt).
+	SessionPromptSenders []string
 	// MaxWait caps one blocking call; zero means DefaultMaxWait. It is also
 	// the maximum of the wait_seconds and timeout_seconds schemas.
 	MaxWait time.Duration
@@ -128,7 +133,8 @@ func New(cfg Config) (*Server, error) {
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: cfg.Version}, &mcp.ServerOptions{
 		Instructions: "Send notifications and requests to the human operator or to another agent. " +
 			"Requests are durable: if send_request returns status: pending, loop on wait_for_response with the request_id. " +
-			"Registered recipients (such as step-up and workingman-agent) also receive messages with next_message and answer them with reply.",
+			"Registered recipients (such as step-up and workingman-agent) also receive messages with next_message and answer them with reply. " +
+			"The wolf and the workingman agent can prompt another live session (recipient session:<session-id>) with prompt_session.",
 	})
 	s.mcp.AddReceivingMiddleware(s.authorize)
 	s.addTools()
@@ -205,6 +211,9 @@ func (s *Server) authorize(next mcp.MethodHandler) mcp.MethodHandler {
 				if _, recipient := s.recipientOf(c); !recipient {
 					s.senderTools(lr)
 				}
+				if !postoffice.MaySendSessionPrompt(c.Sender, s.cfg.SessionPromptSenders) {
+					dropTool(lr, "prompt_session")
+				}
 			}
 			return res, lerr
 		}
@@ -240,6 +249,13 @@ func (s *Server) senderTools(lr *mcp.ListToolsResult) {
 	lr.Tools = tools
 }
 
+// dropTool removes the named tool from a tools/list result. Like
+// senderTools, it is only applied to identified callers; the tool still
+// checks every call.
+func dropTool(lr *mcp.ListToolsResult, name string) {
+	lr.Tools = slices.DeleteFunc(lr.Tools, func(t *mcp.Tool) bool { return t.Name == name })
+}
+
 // --- tools (§4.4) ------------------------------------------------------------
 
 func (s *Server) addTools() {
@@ -262,6 +278,8 @@ func (s *Server) addTools() {
 		InputSchema: json.RawMessage(fmt.Sprintf(sendRequestSchema, maxWait, def, ""))}
 	add("send_request", sendDesc+sendRequestRecipientDesc,
 		fmt.Sprintf(sendRequestSchema, maxWait, def, inReplyToProperty), typed(s.sendRequest))
+	add("prompt_session", fmt.Sprintf(promptSessionDesc, maxWait),
+		fmt.Sprintf(promptSessionSchema, maxWait, def), typed(s.promptSession))
 	add("wait_for_response", fmt.Sprintf(waitDesc, maxWait),
 		fmt.Sprintf(waitSchema, maxWait, def), typed(s.waitForResponse))
 	add("check_response", checkDesc, checkSchema, typed(s.checkResponse))
@@ -351,6 +369,10 @@ func (s *Server) sendRequest(ctx context.Context, req *mcp.CallToolRequest, c Ca
 		return rejected("body is required")
 	}
 	expires := postoffice.DefaultRequestExpiry
+	session := postoffice.IsSessionRecipient(in.Recipient)
+	if session {
+		expires = postoffice.DefaultSessionPromptExpiry
+	}
 	if in.ExpiresInMinutes != nil {
 		n := *in.ExpiresInMinutes
 		if n < 1 || n > int(postoffice.MaxExpiry/time.Minute) {
@@ -362,9 +384,13 @@ func (s *Server) sendRequest(ctx context.Context, req *mcp.CallToolRequest, c Ca
 	if r != nil {
 		return r
 	}
-	inReplyTo, note, r := s.inReplyTo(c, in.InReplyTo)
-	if r != nil {
-		return r
+	// A session prompt serves no received request unless it names one, so
+	// it is never linked automatically.
+	var inReplyTo, note string
+	if !session || strings.TrimSpace(in.InReplyTo) != "" {
+		if inReplyTo, note, r = s.inReplyTo(c, in.InReplyTo); r != nil {
+			return r
+		}
 	}
 	m, r := s.put(c, postoffice.Draft{
 		Kind: postoffice.KindRequest, Recipient: in.Recipient, Subject: in.Subject, Body: in.Body,
@@ -376,12 +402,43 @@ func (s *Server) sendRequest(ctx context.Context, req *mcp.CallToolRequest, c Ca
 	return s.await(ctx, req, m.ID, wait).set("in_reply_to", inReplyTo).set("note", note)
 }
 
+type promptSessionIn struct {
+	SessionID        string `json:"session_id"`
+	Text             string `json:"text"`
+	Subject          string `json:"subject"`
+	WaitSeconds      *int   `json:"wait_seconds"`
+	ExpiresInMinutes *int   `json:"expires_in_minutes"`
+}
+
+// promptSession is send_request to "session:<session_id>".
+func (s *Server) promptSession(ctx context.Context, req *mcp.CallToolRequest, c Caller, in promptSessionIn) *result {
+	if strings.TrimSpace(in.Text) == "" {
+		return rejected("text is required")
+	}
+	id := strings.TrimSpace(in.SessionID)
+	if postoffice.IsSessionRecipient(id) {
+		id = strings.TrimSpace(id[len(postoffice.RecipientSessionPrefix):])
+	}
+	if err := postoffice.ValidSessionID(id); err != nil {
+		return rejected("session_id: " + strings.TrimPrefix(err.Error(), "postoffice: "))
+	}
+	return s.sendRequest(ctx, req, c, sendRequestIn{
+		Body: in.Text, Subject: in.Subject, Recipient: postoffice.SessionRecipient(id),
+		WaitSeconds: in.WaitSeconds, ExpiresInMinutes: in.ExpiresInMinutes,
+	})
+}
+
 // put validates the recipient, builds the record from d with the caller as
 // sender, and writes it to the inbox. A non-nil result is the rejection.
 func (s *Server) put(c Caller, d postoffice.Draft) (postoffice.Message, *result) {
 	rcpt := postoffice.NormalizeRecipient(d.Recipient)
-	if _, ok := s.cfg.Recipients[rcpt]; rcpt != postoffice.RecipientOperator && !ok {
-		return postoffice.Message{}, rejected(fmt.Sprintf("unknown recipient %q; known: %s", strings.TrimSpace(d.Recipient), s.knownRecipients()))
+	if postoffice.IsSessionRecipient(rcpt) {
+		if r := s.sessionPrompt(c, d.Kind, rcpt); r != nil {
+			return postoffice.Message{}, r
+		}
+	} else if _, ok := s.cfg.Recipients[rcpt]; rcpt != postoffice.RecipientOperator && !ok {
+		return postoffice.Message{}, rejected(fmt.Sprintf("unknown recipient %q; known: %s, or %s<session-id> to prompt a live session",
+			strings.TrimSpace(d.Recipient), s.knownRecipients(), postoffice.RecipientSessionPrefix))
 	}
 	if self, ok := s.recipientOf(c); ok && self == rcpt {
 		return postoffice.Message{}, rejected(fmt.Sprintf("you are %q; you cannot send to yourself", rcpt))
@@ -400,6 +457,28 @@ func (s *Server) put(c Caller, d postoffice.Draft) (postoffice.Message, *result)
 		s.waiters.Wake(inboxKey(m.Recipient))
 	}
 	return m, nil
+}
+
+// sessionPrompt checks a message of kind to session recipient rcpt from
+// c. A non-nil result is the rejection.
+func (s *Server) sessionPrompt(c Caller, kind postoffice.Kind, rcpt string) *result {
+	id, ok := postoffice.ParseSessionRecipient(rcpt)
+	if !ok {
+		err := postoffice.ValidSessionID(strings.TrimSpace(rcpt[len(postoffice.RecipientSessionPrefix):]))
+		return rejected(fmt.Sprintf("malformed session recipient %q (%s); use %s<session-id>, e.g. %stask-fix-ci",
+			rcpt, strings.TrimPrefix(err.Error(), "postoffice: "), postoffice.RecipientSessionPrefix, postoffice.RecipientSessionPrefix))
+	}
+	if !postoffice.MaySendSessionPrompt(c.Sender, s.cfg.SessionPromptSenders) {
+		s.logf("post-office: reject session prompt to %s from %s (%s, %s)", id, c.Sender.Display(), c.Sender.Agent, c.Sender.Sandbox)
+		return rejected(fmt.Sprintf("only the operator, the wolf and the workingman agent may prompt another session; you are %s", c.Sender.Display()))
+	}
+	if kind != postoffice.SessionPromptKind {
+		return rejected("a session prompt expects an outcome (delivered or rejected); send it with prompt_session or send_request, not send_notification")
+	}
+	if c.Sender.SessionID != "" && c.Sender.SessionID == id {
+		return rejected(fmt.Sprintf("%s is your own session; you cannot prompt yourself", id))
+	}
+	return nil
 }
 
 func (s *Server) knownRecipients() string {
@@ -609,8 +688,10 @@ func (s *Server) state(id string) (r *result, closed bool) {
 			r.set("responder", res.Responder.Kind).set("responder_name", res.Responder.Name).set("via", res.Responder.Via)
 		}
 		r.set("option", res.Option).setBlock("response", res.Response)
-	case postoffice.OutcomeCancelled:
+	case postoffice.OutcomeCancelled, postoffice.OutcomeRejected:
 		r.set("reason", res.Reason)
+	case postoffice.OutcomeDelivered:
+		r.set("delivered_at", stamp(res.At))
 	}
 	return r, true
 }

@@ -60,6 +60,13 @@
 //     [Client.SetConfigOption] / [Client.SetModel].
 //   - [ParseStreamFrame] — decodes one line of a session's stream.log into the
 //     same Event the live read loop would emit, for scrollback replay.
+//   - [Client.PromptMeta], [MetaSender], [MetaInjected] — a prompt with sender
+//     attribution in its _meta (the daemon's injected session prompts).
+//   - [PromptRecordLine], [ParsePromptRecord], [PromptRecord],
+//     [PromptRecordMethod] — the stream.log record of a client's
+//     session/prompt, written by the acp-wrapper bridge and read by the TUI
+//     watcher's replay (a user turn, not agent output); the daemon's session
+//     prompt delivery counts one without an answer as an open turn.
 //   - [ErrConnectionClosed] — every pending call fails with it when the socket
 //     drops; the "this session is dead" signal.
 //
@@ -72,4 +79,7 @@
 // replays stream.log with ParseStreamFrame) and by
 // [github.com/slimslenderslacks/work/internal/acpchat] (the daemon-side
 // conversation, which uses DialWith + Adopt to share a session with the TUI).
+// The acp-wrapper bridge uses PromptRecordLine to log client prompts, and
+// internal/daemon the Meta keys and PromptRecordMethod for session prompt
+// delivery.
 package acpclient

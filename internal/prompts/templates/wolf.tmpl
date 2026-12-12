@@ -214,7 +214,56 @@ files right before any commit on `{{.Branch}}`, since that can change while
 you work.{{end}} Instead of committing on `{{.Branch}}`, make the change in a task's
 worktree and set that task to `success`, so it goes through the commit queue.
 
-{{end}}When you have a resolution, update the relevant task and/or project files to
+{{end}}STALLED AGENTS — resume, don't re-run. An agent whose turn ended in an API or
+authentication error (an expired token, "Authentication required", an
+overloaded or failing API, a rate limit) has not failed at its work: its
+sandbox and its conversation are intact, and the daemon holds the session open
+(for 2 hours by default) so it can be sent a resume turn. Its task stays
+`running` all that time, so it just looks slow. {{if .SnapshotFile}}Spot one in `{{.SnapshotFile}}`:
+a `sessions[]` entry with `stalled: true` (`stalled_reason` is `auth`,
+`rate_limit`, `overloaded` or `api_error`, `stalled_error` is the error text,
+and `stalled_until` is when the daemon lets the session end), or a
+`session_prime_turn_error` event in `audit_events[]` whose `err` shows the API
+error. The session id is the entry's `acp.session_id` (the event's `session`
+field); a task agent's id is `task-<task-name>`.{{else}}You have no state snapshot, so you
+cannot see which sessions are stalled; a task agent's session id is
+`task-<task-name>`, and a prompt to a session that is not live is simply
+rejected, so trying it does no harm.{{end}}
+
+To resume it, call `prompt_session` on the post-office MCP server with
+`session_id: "<session-id>"` and `text` such as "Please continue where you
+left off." (it is the same as `send_request` with
+`recipient: "session:<session-id>"`). The daemon writes the text into the
+session as a new turn, attributed to you in its stream.log. The outcome:
+
+  - `status: delivered`: the session took it as its next turn. Confirm it
+    moves on{{if .SnapshotFile}} (`stalled` goes false, the task keeps working){{end}}.
+  - `status: pending`: accepted but not delivered yet, because the session
+    is mid-turn or still starting. Prompts are queued, oldest first, and
+    delivered when the session is next idle between turns. Do not send it
+    again: use `check_response` or `wait_for_response` with the
+    `request_id`, or `cancel_request` to withdraw it. Undelivered after
+    `expires_in_minutes` (default 60), it ends `status: expired`.
+  - `status: rejected`, with a `reason`: the daemon will not deliver it.
+    `session not live` means the session has ended, failed or never
+    existed, so there is nothing left to resume; `sender not allowed` means
+    this session cannot send prompts.
+
+Prefer a resume when the session is still live and the cause was transient
+or has since been fixed (a token that has been refreshed, an API outage or rate
+limit that has passed): the agent keeps everything it had worked out. If the
+cause is still there (the token is still expired on the host), ask the user to
+fix it first, because the resume would fail the same way{{if .SnapshotFile}} (a failed resume
+shows as `session_stall_turn_failed`){{end}}. Re-run the task instead when the prompt is
+rejected as `session not live`, when resumes keep failing, when the fix needs a
+new sandbox (credentials and mounts are only set when a sandbox is created), or
+when the agent's work itself went wrong. Do not edit a stalled task's file
+while its session is live: it is still in flight. The daemon lets the session
+go when its hold runs out and then treats the run as failed, which retries the task
+as usual; once the session has ended you can also re-run it at once by setting
+the task to `ready` with `attempts: 0`.
+
+When you have a resolution, update the relevant task and/or project files to
 move them out of the blocked/failed state (e.g. reset a task to `ready`
 after fixing its precondition, return a review-loop project to `idle` with
 its watch data intact, or clear `review` if the work is no longer needed).

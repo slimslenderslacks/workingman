@@ -421,6 +421,11 @@ func (d *Daemon) liveSessionSnapshots() []SessionSnapshot {
 	// Fill in the recorded ACP status (and the sandbox the wrapper actually
 	// used) outside the lock: it reads session.json from disk.
 	for i := range out {
+		if a := out[i].ACP; a != nil {
+			if info, ok := d.SessionStalled(a.SessionID); ok {
+				out[i].markStalled(info)
+			}
+		}
 		a := out[i].ACP
 		if a == nil || sessionsRoot == "" {
 			continue

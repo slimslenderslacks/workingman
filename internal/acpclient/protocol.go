@@ -31,9 +31,9 @@ const (
 	// advertised in session/new's result.configOptions — notably the model
 	// (ConfigIDModel), which can be switched on a live session.
 	methodSetConfigOption = "session/set_config_option"
-	methodPrompt         = "session/prompt"
-	methodUpdate         = "session/update"
-	methodCancel         = "session/cancel"
+	methodPrompt          = "session/prompt"
+	methodUpdate          = "session/update"
+	methodCancel          = "session/cancel"
 	// MethodRequestPermission is the agent→client request asking the client to
 	// approve a tool call; see Options.OnRequest.
 	MethodRequestPermission = "session/request_permission"
@@ -234,6 +234,7 @@ type setModeParams struct {
 type promptParams struct {
 	SessionID string         `json:"sessionId"`
 	Prompt    []contentBlock `json:"prompt"`
+	Meta      map[string]any `json:"_meta,omitempty"`
 }
 
 // promptResult is the turn's terminal result. StopReason (e.g. "end_turn") tells

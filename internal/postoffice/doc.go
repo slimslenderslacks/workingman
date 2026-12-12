@@ -11,7 +11,8 @@
 //	inbox/<id>.json        open messages; written by post-office (write to
 //	                       inbox/.tmp, fsync, rename), apart from the orch
 //	                       daemon's Step-Up executor creating its
-//	                       notifications with Put
+//	                       notifications, and the operator's session
+//	                       prompts (`orch session prompt`, /resume), with Put
 //	outbox/<id>.json       the terminal claim; created by whoever closes the
 //	                       message first (TUI, GUI, Dispatcher, post-office)
 //	done/<day>/<id>.json   the inbox record plus its resolution; written only
@@ -73,6 +74,19 @@
 //     since a Watch value is a hint, not a diff.
 //   - [DeliveryRecord] / [Delivery] — deliveries/<id>.json; [Store.Deliveries]
 //     reads it.
+//   - Session prompts (session.go; docs/explanation/session-prompts.md) — a
+//     request whose recipient is "session:<session-id>" ([SessionRecipient],
+//     [ParseSessionRecipient], [ValidSessionID]) is a prompt for that live
+//     ACP session, which the daemon delivers as a new session/prompt turn
+//     (internal/daemon/session_prompt.go). It is always a request
+//     ([SessionPromptKind]) so the sender can wait for its outcome: the
+//     daemon claims it [OutcomeDelivered] ([DeliveredResolution]) or
+//     [OutcomeRejected] with a reason ([RejectedResolution]); it can also be
+//     cancelled or expire ([DefaultSessionPromptExpiry]), and
+//     [Message.Allows] is the outcome rule. [MaySendSessionPrompt] is the
+//     sender rule (the operator, [OperatorSender]; the wolf; the workingman
+//     agent; plus configured extras), checked by post-office at send time
+//     and again by the daemon at delivery.
 //
 // # Collaborators
 //
@@ -83,7 +97,9 @@
 // cmd/post-office writes the inbox, finalises, expires and prunes; the
 // daemon's Dispatcher and the TUI read the inbox and call Claim; the daemon's
 // API calls Claim for the GUI's answers (Via [ViaGUI]); the router
-// (internal/router) calls Claim for answers from a channel. cmd/orch starts
+// (internal/router) calls Claim for answers from a channel. The daemon's
+// session prompt delivery claims session prompts, which cmd/orch's `orch
+// session prompt` and the router's /resume write with Put. cmd/orch starts
 // the Dispatcher with the channels. Who may call what is in each method's
 // comment.
 package postoffice
