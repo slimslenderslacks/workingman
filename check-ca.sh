@@ -49,7 +49,16 @@ PEM="${PEM:-${WORKINGMAN_EXTRA_CA_CERTS:-}}"
 log()  { printf '%s\n' "$*"; }
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
+# Resolve this script's real directory through symlinks (a brew bin link
+# points into libexec, where sbx-create.sh lives).
+# Portable: macOS has no `readlink -f`.
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  dir="$(cd -P "$(dirname "$src")" && pwd)"
+  src="$(readlink "$src")"
+  case "$src" in /*) ;; *) src="$dir/$src" ;; esac
+done
+HERE="$(cd -P "$(dirname "$src")" && pwd)"
 IMAGE="${ACP_IMAGE-slimslenderslacks/claude-code-acp:0.90.0}"
 KIT="${ACP_KIT-}"
 

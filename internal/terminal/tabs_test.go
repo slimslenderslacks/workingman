@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +23,7 @@ type fakeTerm struct {
 	opened   []Tab
 	focused  []TabRef
 	focusErr error
+	openErr  error // returned by OpenTab along with the id
 	procs    []*exec.Cmd
 	exited   []chan struct{}
 	noStart  bool // accept the tab but never start its command
@@ -44,7 +46,7 @@ func (f *fakeTerm) OpenTab(_ context.Context, tab Tab) (string, error) {
 		f.procs = append(f.procs, cmd)
 		f.exited = append(f.exited, done)
 	}
-	return "id-" + tab.Title, nil
+	return "id-" + tab.Title, f.openErr
 }
 
 func (f *fakeTerm) FocusTab(_ context.Context, ref TabRef) error {
@@ -113,8 +115,35 @@ func TestTabLauncherOpensTitledTab(t *testing.T) {
 	if !strings.Contains(joined, "env ORCH_TEST=1 sleep 30") {
 		t.Errorf("wrapped command = %q", joined)
 	}
-	if sess.Name() != "wolf-feat/x" || sess.Title() != "myproj" || sess.Reused() {
-		t.Errorf("session = %q/%q reused=%v", sess.Name(), sess.Title(), sess.Reused())
+	if sess.Name() != "wolf-feat/x" || sess.Title() != "myproj" || sess.Reused() || sess.FocusErr() != nil {
+		t.Errorf("session = %q/%q reused=%v focusErr=%v", sess.Name(), sess.Title(), sess.Reused(), sess.FocusErr())
+	}
+}
+
+// A new tab that opened but didn't take focus is still opened and tracked; the
+// failed switch is reported on the session, not as an error.
+func TestTabLauncherNewTabFocusFailureDoesNotFailOpen(t *testing.T) {
+	term := &fakeTerm{openErr: fmt.Errorf("fake: focus new tab: %w", ErrNotFocused)}
+	l := newTabLauncher(t, term)
+	sess, err := l.Open(context.Background(), sleepSpec)
+	if err != nil {
+		t.Fatalf("Open: %v, want success", err)
+	}
+	if !errors.Is(sess.FocusErr(), ErrNotFocused) {
+		t.Errorf("FocusErr = %v, want ErrNotFocused", sess.FocusErr())
+	}
+	if st, err := readState(l.StateDir, sleepSpec.Name); err != nil || st.TabID != "id-myproj" {
+		t.Errorf("state = %+v, %v; want the tab tracked with its id", st, err)
+	}
+	if !l.IsOpen(sleepSpec.Name) {
+		t.Error("tab should count as open")
+	}
+
+	// Any other OpenTab error still fails the open.
+	term2 := &fakeTerm{noStart: true, openErr: errors.New("boom")}
+	l2 := newTabLauncher(t, term2)
+	if _, err := l2.Open(context.Background(), sleepSpec); err == nil || errors.Is(err, ErrNotFocused) {
+		t.Errorf("err = %v, want the open failure", err)
 	}
 }
 

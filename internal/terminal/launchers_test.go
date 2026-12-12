@@ -52,11 +52,30 @@ func TestGhosttyMacOSOpenTab(t *testing.T) {
 		`if (count of windows) is 0 then`,
 		`set w to new window with configuration cfg`,
 		`set name override of t to "widget"`,
+		// The new tab takes focus, without failing the script if it can't.
+		"\t\tset w to front window\n\t\tset t to new tab in front window",
+		"\ttry\n\t\tselect tab t\n\t\tactivate window w\n\t\tactivate\n\ton error errMsg\n",
 		`return id of t`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("script missing %q:\n%s", want, script)
 		}
+	}
+}
+
+func TestGhosttyMacOSOpenTabFocusFailureKeepsTab(t *testing.T) {
+	// The script reports a failed switch on a second line after the id.
+	rec := &recorder{out: []string{"tab-123\nGhostty got an error:\n  can't activate (-1728)\n"}}
+	g := &Ghostty{GOOS: "darwin", Run: rec.run}
+	id, err := g.OpenTab(context.Background(), sampleTab)
+	if id != "tab-123" || !errors.Is(err, ErrNotFocused) {
+		t.Fatalf("id, err = %q, %v; want the id and ErrNotFocused", id, err)
+	}
+	if !strings.Contains(err.Error(), "can't activate (-1728)") || strings.Contains(err.Error(), "\n") {
+		t.Errorf("err = %q, want the script's reason on one line", err)
+	}
+	if len(rec.calls) != 1 {
+		t.Errorf("a failed switch must not retry (that opens a second tab): %d calls", len(rec.calls))
 	}
 }
 
@@ -126,9 +145,24 @@ func TestWezTermOpenAndFocus(t *testing.T) {
 	want := [][]string{
 		append([]string{"wezterm", "cli", "spawn", "--cwd", "/ws/widget", "--"}, sampleTab.Command...),
 		{"wezterm", "cli", "set-tab-title", "--pane-id", "42", "widget"},
+		// spawn may leave the new pane inactive.
+		{"wezterm", "cli", "activate-pane", "--pane-id", "42"},
 	}
 	if !reflect.DeepEqual(rec.calls, want) {
 		t.Errorf("calls = %q\nwant    %q", rec.calls, want)
+	}
+
+	// A failed activate keeps the pane: ErrNotFocused, with its id.
+	calls := 0
+	w.Run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		calls++
+		if args[1] == "activate-pane" {
+			return []byte("no such pane"), errors.New("exit status 1")
+		}
+		return []byte("43\n"), nil
+	}
+	if id, err := w.OpenTab(context.Background(), sampleTab); id != "43" || !errors.Is(err, ErrNotFocused) {
+		t.Errorf("id, err = %q, %v; want the pane id and ErrNotFocused", id, err)
 	}
 
 	rec = &recorder{}
@@ -148,9 +182,10 @@ func TestKittyOpenAndFocus(t *testing.T) {
 	if err != nil || id != "7" {
 		t.Fatalf("id=%q err=%v", id, err)
 	}
+	// launch focuses the new tab itself: no --keep-focus, no extra call.
 	want := append([]string{"kitty", "@", "launch", "--type=tab", "--tab-title", "widget", "--cwd", "/ws/widget"}, sampleTab.Command...)
-	if !reflect.DeepEqual(rec.calls[0], want) {
-		t.Errorf("argv = %q\nwant   %q", rec.calls[0], want)
+	if !reflect.DeepEqual(rec.calls, [][]string{want}) {
+		t.Errorf("calls = %q\nwant    %q", rec.calls, [][]string{want})
 	}
 
 	rec = &recorder{}

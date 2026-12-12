@@ -38,13 +38,13 @@ To see what the VPN presents now: `openssl s_client -connect github.com:443 -ser
 It is DER, it is `CN=Okta Inc Root CA` (not the root the VPN chains to), and it
 **expired** (`notAfter=Dec 14 22:30:17 2025 GMT`). An expired anchor is useless:
 curl, git and node all refuse to chain to it. Whenever the VPN's root is
-reissued, re-export it and re-run `check-ca.sh`.
+reissued, re-export it and re-run `workingman-check-ca`.
 
 ## Enable it on this laptop
 
-* `start.sh`: `export WORKINGMAN_EXTRA_CA_CERTS=~/.workingman/extra-ca.pem` before `./start.sh` (orch reads it; start.sh echoes it).
+* `workingman-start`: `export WORKINGMAN_EXTRA_CA_CERTS=~/.workingman/extra-ca.pem` before `workingman-start` (orch reads it; the script echoes it).
 * launchd: `orch service install --root ~/orch -- --extra-ca-certs ~/.workingman/extra-ca.pem`.
-* `sbx-create.sh`: reads the same variable, or `--extra-ca-certs PEM`.
+* `workingman-sbx-create`: reads the same variable, or `--extra-ca-certs PEM`.
 
 orch exits at startup if the file is unreadable or holds no PEM certificate,
 and warns about expired certs. Every launch then installs the CA into the
@@ -57,23 +57,25 @@ sandbox (`/usr/local/share/ca-certificates/workingman-extra-ca.crt` +
 
 The flag wins over the environment variable. orch writes the effective value
 to the audit log as `extra_ca_config` and to the state snapshot as
-`extra_ca_certs`. `start.sh` passes no flag (orch reads the variable itself);
-`./start-okta.sh` exports `WORKINGMAN_EXTRA_CA_CERTS=~/.workingman/extra-ca.pem`
-and then runs start.sh.
+`extra_ca_certs`. `workingman-start` passes no flag (orch reads the variable itself);
+`workingman-start-okta` exports `WORKINGMAN_EXTRA_CA_CERTS=~/.workingman/extra-ca.pem`
+and then runs `workingman-start`.
 
 The LLM and git TLS preflights that catch a missing CA are described in
 [llm-gateway.md](llm-gateway.md#what-every-launch-checks).
 
-## Prove it: check-ca.sh
+## Prove it: workingman-check-ca
 
 ```bash
-./check-ca.sh ~/.workingman/extra-ca.pem   # or: task check:ca -- ~/.workingman/extra-ca.pem
-./check-ca.sh                              # uses $WORKINGMAN_EXTRA_CA_CERTS
+workingman-check-ca ~/.workingman/extra-ca.pem
+workingman-check-ca                              # uses $WORKINGMAN_EXTRA_CA_CERTS
 ```
 
+(In a source checkout: `./check-ca.sh` or `task check:ca -- <pem>`.)
+
 * prints each cert's subject, issuer, notAfter and SHA-256, and flags expired ones loudly
-* creates a throwaway probe sandbox `ca-probe-<pid>` like the daemon (`sbx create claude -t $ACP_IMAGE --pull missing`, plus `--kit $ACP_KIT` when set; sbx-create.sh's defaults) and allows `github.com,api.anthropic.com` for it
-* runs `git ls-remote https://github.com/slimslenderslacks/workingman HEAD`, `curl https://github.com` and `curl https://api.anthropic.com` **without** the CA, installs it with the daemon's script (from sbx-create.sh's heredoc; run twice to check idempotence), then runs them again **with** it
+* creates a throwaway probe sandbox `ca-probe-<pid>` like the daemon (`sbx create claude -t $ACP_IMAGE --pull missing`, plus `--kit $ACP_KIT` when set; `workingman-sbx-create`'s defaults) and allows `github.com,api.anthropic.com` for it
+* runs `git ls-remote https://github.com/slimslenderslacks/workingman HEAD`, `curl https://github.com` and `curl https://api.anthropic.com` **without** the CA, installs it with the daemon's script (from `sbx-create.sh`'s heredoc; run twice to check idempotence), then runs them again **with** it
 * if `sbx stop` exists, stops the probe and re-probes without re-installing (informational)
 * prints a probe × without/with table and removes the probe sandbox on exit
 

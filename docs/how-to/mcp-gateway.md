@@ -30,7 +30,7 @@ your user; op-read uses the same item for commit signing), sets `OP_VAULT` in
 `$(brew --prefix)/etc/standalone-codemode/gateway.env`, and starts the service.
 It is safe to run again. Without `--vault` it uses a vault named `workingman`,
 creating it if needed. The tap's README covers setting this up by hand.
-`gateway.env` also sets `PORT`, which defaults to 3333, the port `start.sh`
+`gateway.env` also sets `PORT`, which defaults to 3333, the port `workingman-start`
 expects.
 
 The catalog, `$(brew --prefix)/etc/standalone-codemode/catalog.yaml`, decides
@@ -49,22 +49,22 @@ curl -fsS http://localhost:3333/healthz
 ```
 
 standalone-codemode listens only after it has attached its whole catalog, so
-right after a restart it refuses connections for a while. start.sh waits for
+right after a restart it refuses connections for a while. `workingman-start` waits for
 `/healthz` for up to `WORKINGMAN_MCP_GATEWAY_WAIT` seconds (default 120), and
 acp-wrapper waits up to `--mcp-gateway-wait` (default 2m) on each launch.
 
 ## 2. Point orch at it
 
-`./start.sh` does this for you. It defaults `WORKINGMAN_MCP_GATEWAY_URL` to
+`workingman-start` (and `workingman-start-okta`/`-personal`, which run it) does this for you. It defaults `WORKINGMAN_MCP_GATEWAY_URL` to
 `http://localhost:3333` and `WORKINGMAN_MCP_GATEWAY_SERVERS` to `github`, and
 warns if nothing answers at `<url>/healthz`. Set `WORKINGMAN_MCP_GATEWAY_URL=""`
 to run without the gateway.
 
-These defaults exist only in `start.sh`. If you run `./orch` directly, you get
+These defaults exist only in `workingman-start`. If you run `orch` directly, you get
 no gateway unless you pass the flags or export the variables:
 
 ```sh
-./orch --root ~/orch --acp-image slimslenderslacks/claude-code-acp:0.90.0 \
+orch --root ~/orch --acp-image slimslenderslacks/claude-code-acp:0.90.0 \
   --mcp-gateway-url http://localhost:3333 \
   --mcp-gateway-servers gmail,github     # default set for tasks without static_mcps
 # or: WORKINGMAN_MCP_GATEWAY_URL / WORKINGMAN_MCP_GATEWAY_SERVERS
@@ -119,5 +119,5 @@ in the meantime as unverified polls. Lifecycle, backoff and audit events:
 ## Create a sandbox by hand
 
 To get the same wiring for a sandbox you start yourself, outside the daemon,
-use `sbx-create.sh` / `sbx-rm.sh`: see
+use `workingman-sbx-create` / `workingman-sbx-rm`: see
 [setup.md § sbx-create.sh](setup.md#sbx-createsh).

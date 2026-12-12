@@ -1,9 +1,10 @@
 # Set up commit signing and push (private ssh-agent)
 
-`./start.sh` starts a **private `ssh-agent`** for the daemon and loads the
+`workingman-start-okta` and `workingman-start-personal` (start-okta.sh /
+start-personal.sh) start a **private `ssh-agent`** for the daemon, load the
 signing key into it straight from 1Password, so the key is never written to
-disk. It then exports the agent's `SSH_AUTH_SOCK`, and sbx forwards it into
-every sandbox.
+disk, export the agent's `SSH_AUTH_SOCK` and run `workingman-start`
+(start.sh). sbx forwards the agent into every sandbox.
 
 The same agent is used for commit signing and for `git push` over ssh remotes
 (wsp repos use `git@host:org/repo.git`), so the commit agent's push depends on
@@ -19,16 +20,16 @@ listed in [reference/setup-scripts.md § start.sh](../reference/setup-scripts.md
 
 ## 1. Put the key where the service account can read it
 
-The key is read by `op-read` (`cmd/op-read`, built by start.sh and
-`task build`). op-read resolves the `op://` reference `ORCH_SSH_KEY_REF` with
+The key is read by `op-read`, which the Homebrew formula installs with orch. op-read resolves the `op://` reference `ORCH_SSH_KEY_REF` with
 the **1Password Go SDK**, authenticated as a **1Password service account**.
 There is no `op` CLI, no `op signin` and no biometric prompt. It pipes the
 openssh-format key straight into `ssh-add -`.
 
-The default reference is
-`op://workingman/SSH github/private key?ssh-format=openssh`, which is the
-item **"SSH github"** in vault **"workingman"**.
-`./start-personal.sh` uses the `workingman-personal` vault instead.
+The default reference is the item **"SSH github"** in vault
+**"workingman-okta"** for `workingman-start-okta`
+(`op://workingman-okta/SSH github/private key?ssh-format=openssh`) and in
+vault **"workingman-personal"** for `workingman-start-personal` (see
+[reference/setup-scripts.md](../reference/setup-scripts.md#start-oktash-and-start-personalsh)).
 
 A service account can never see a *Personal* (Private) vault. Move or copy
 the SSH key item into a shared vault and grant the service account read access
@@ -60,30 +61,30 @@ token is far longer. To store it in another keychain file, put its name after
 To look the token up somewhere else, set `OP_SA_KEYCHAIN_SERVICE` and
 `OP_SA_KEYCHAIN_ACCOUNT`, or set `OP_SA_KEYCHAIN` to a keychain name or path
 (for example `jim.clark.keychain-db`) instead of the default search list.
-If start.sh finds no token, it fails at startup with a message saying how to
+If the start script finds no token, it fails at startup with a message saying how to
 provide one.
 
 ## 3. Check it
 
 ```sh
-./start.sh --check-agent   # start the private agent, load the key, print status, tear down
-./check-signing.sh         # diagnose sandboxd forwarding an empty agent
-./check-signing.sh --yes   # ...and restart sandboxd with the private agent's socket
+workingman-start-personal --check-agent   # start the private agent, load the key, print status, tear down
+workingman-check-signing                  # diagnose sandboxd forwarding an empty agent
+workingman-check-signing --yes            # ...and restart sandboxd with the private agent's socket
 ```
 
 ## How it behaves
 
-- The agent lives as long as `start.sh`. When the script exits, the agent is
+- The agent lives as long as `workingman-start`. When it exits, the agent is
   killed and its socket directory is removed.
 - If orch is started without the agent (`SSH_AUTH_SOCK` unset, or under the
   macOS launchd agent), the daemon logs an `ssh_auth_sock_unusable` audit
   event, and commit signing and ssh push will fail. orch never falls back to
   1Password's agent.
-- **1Password is read once per daemon lifetime.** start.sh's `op-read` is the
+- **1Password is read once per daemon lifetime.** the start script's `op-read` is the
   only 1Password call in workingman. After that the key exists only in the
   private agent's memory. Per-session preflights, commits, pushes and
-  check-signing.sh's sandboxd restart all reuse that agent and never reach
-  1Password. To fix an empty *private* agent, restart start.sh, which does one
+  `workingman-check-signing`'s sandboxd restart all reuse that agent and never reach
+  1Password. To fix an empty *private* agent, restart `workingman-start-personal` (or `-okta`), which does one
   new `op-read`.
 - orch makes its own host-side git and ssh (wsp clones and fetches,
   `git fetch`) use the private agent. It sets

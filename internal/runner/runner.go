@@ -1047,6 +1047,7 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 	if err != nil {
 		return nil, cfg, fmt.Errorf("runner: launch: %w", err)
 	}
+	r.auditTabFocus(spec.Name, sess)
 	if r.Audit != nil {
 		r.Audit.Log("session_started",
 			"kind", p.Kind.String(),
@@ -1287,7 +1288,18 @@ func (r *Runner) openInteractiveTab(ctx context.Context, spec InteractiveSpec, c
 	if ts == nil {
 		return namedSession(spec.Name), nil
 	}
+	r.auditTabFocus(spec.Name, ts)
 	return ts, nil
+}
+
+// auditTabFocus records that a newly opened tab could not take focus
+// (terminal.TabSession.FocusErr). The tab is open; only the switch failed.
+func (r *Runner) auditTabFocus(name string, sess agent.Session) {
+	f, ok := sess.(interface{ FocusErr() error })
+	if !ok || f.FocusErr() == nil {
+		return
+	}
+	r.audit("tab_focus_failed", "name", name, "error", f.FocusErr().Error())
 }
 
 // namedSession is the agent.Session of a tab opener that returned none.

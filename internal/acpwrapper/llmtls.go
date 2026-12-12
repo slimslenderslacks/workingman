@@ -85,7 +85,7 @@ func (c Config) llmTLSHint() string {
 	if c.ExtraCACerts == "" {
 		return hint + ". Alternatively, install the network's CA into every sandbox: export the current corporate root (docs/explanation/sandbox-custom-ca.md §1.4) and set --extra-ca-certs / " + sbx.ExtraCAEnv
 	}
-	return hint + ". The configured extra CA (" + c.extraCADescription() + ") does not validate it either: it is the wrong root or expired; re-export it (docs/explanation/sandbox-custom-ca.md §1.4) and run ./check-ca.sh " + c.ExtraCACerts
+	return hint + ". The configured extra CA (" + c.extraCADescription() + ") does not validate it either: it is the wrong root or expired; re-export it (docs/explanation/sandbox-custom-ca.md §1.4) and run workingman-check-ca " + c.ExtraCACerts
 }
 
 // gitProbeURL is the repository gitTLSPreflight runs `git ls-remote` against.
@@ -144,7 +144,7 @@ func (c Config) gitTLSHint(detail string) string {
 	if c.ExtraCACerts == "" {
 		return "the network re-signs github.com with a CA the sandbox does not hold (VPN TLS inspection). Export the current corporate root (docs/explanation/sandbox-custom-ca.md §1.4) and set --extra-ca-certs / " + sbx.ExtraCAEnv
 	}
-	hint := "the configured extra CA (" + c.extraCADescription() + ") does not validate github.com's chain: it is the wrong root or EXPIRED. Re-export it (docs/explanation/sandbox-custom-ca.md §1.4) and run ./check-ca.sh " + c.ExtraCACerts
+	hint := "the configured extra CA (" + c.extraCADescription() + ") does not validate github.com's chain: it is the wrong root or EXPIRED. Re-export it (docs/explanation/sandbox-custom-ca.md §1.4) and run workingman-check-ca " + c.ExtraCACerts
 	if strings.Contains(strings.ToLower(detail), "expired") || c.extraCAExpired(time.Now()) {
 		hint = "a certificate has EXPIRED; " + hint
 	}

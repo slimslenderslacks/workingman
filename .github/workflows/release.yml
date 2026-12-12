@@ -1,0 +1,95 @@
+name: release
+
+# A v* tag publishes a GitHub release of the prebuilt archives
+# (.goreleaser.yaml), then points the Homebrew formula in
+# slimslenderslacks/homebrew-tap at it. See docs/how-to/release.md.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: goreleaser
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # GoReleaser needs the full history and tags for the changelog and
+          # the previous tag.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: arduino/setup-task@v2
+        with:
+          version: 3.x
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: task test
+        run: task test
+
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: checksums
+          path: dist/checksums.txt
+          if-no-files-found: error
+
+  bump-formula:
+    name: bump homebrew-tap formula
+    needs: release
+    # Pre-releases (v0.2.0-rc.1) are published but not pushed to brew users.
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: workingman
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: checksums
+          path: dist
+
+      # HOMEBREW_TAP_GITHUB_TOKEN: a token with contents:write on
+      # slimslenderslacks/homebrew-tap (GITHUB_TOKEN can't write other repos).
+      - uses: actions/checkout@v7
+        with:
+          repository: slimslenderslacks/homebrew-tap
+          ref: main
+          path: homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+
+      - name: bump Formula/workingman.rb
+        run: workingman/scripts/bump-formula.sh homebrew-tap/Formula/workingman.rb "$GITHUB_REF_NAME" dist/checksums.txt
+
+      - name: push to the tap's main
+        working-directory: homebrew-tap
+        run: |
+          if git diff --quiet; then
+            echo "Formula/workingman.rb already at $GITHUB_REF_NAME"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "workingman ${GITHUB_REF_NAME#v}"
+          git push origin HEAD:main

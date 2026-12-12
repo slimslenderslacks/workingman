@@ -1391,7 +1391,7 @@ func TestPushPreflightError(t *testing.T) {
 	// loudly with an actionable message.
 	push := Config{Kind: "commit", Push: true, SandboxName: "acp-s", SbxPath: "sbx"}
 	err := pushPreflightError(context.Background(), fail, push)
-	if err == nil || !strings.Contains(err.Error(), "check-signing.sh") {
+	if err == nil || !strings.Contains(err.Error(), "workingman-check-signing") {
 		t.Errorf("pushing session with dead agent: err = %v, want actionable error", err)
 	}
 	// A pushing session with a working push passes.

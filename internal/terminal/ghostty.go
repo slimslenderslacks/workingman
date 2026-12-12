@@ -52,7 +52,14 @@ func (g *Ghostty) OpenTab(ctx context.Context, tab Tab) (string, error) {
 		return "", fmt.Errorf("ghostty: open tab %q: %s%s", tab.Title, oneLine(err), g.openHint())
 	}
 	if g.goos() == "darwin" {
-		return strings.TrimSpace(string(out)), nil
+		// The script prints the tab id, then why the switch to it failed (if
+		// it did) on a second line.
+		id, focusErr, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+		id = strings.TrimSpace(id)
+		if focusErr = strings.TrimSpace(focusErr); focusErr != "" {
+			return id, fmt.Errorf("ghostty: focus new tab %q: %s: %w", tab.Title, strings.Join(strings.Fields(focusErr), " "), ErrNotFocused)
+		}
+		return id, nil
 	}
 	return "", nil
 }
@@ -101,7 +108,10 @@ func (g *Ghostty) osascript() string {
 }
 
 // ghosttyOpenScript is the AppleScript that opens tab in the frontmost Ghostty
-// window and prints the new tab's stable id. The surface configuration's
+// window, switches to it (selects it, brings its window and Ghostty to the
+// front) and prints the new tab's stable id. A failed switch doesn't fail the
+// script, which would retry and open a second tab: its error follows the id on
+// a second line. The surface configuration's
 // command is a shell command line (Ghostty runs it through the user's shell),
 // hence the shellJoin. The title is set as a name override so the program
 // running in the tab can't retitle it with an escape sequence.
@@ -127,13 +137,22 @@ func ghosttyScript(tab Tab, newWindow bool) string {
 	b.WriteString("\t\tset w to new window with configuration cfg\n")
 	b.WriteString("\t\tset t to selected tab of w\n")
 	b.WriteString("\telse\n")
-	// `new tab` needs its window named: bare, it can fail with -1708.
+	// `new tab` needs its window named: bare, it can fail with -1708. A tab
+	// has no window property, so keep the window for `activate window`.
+	b.WriteString("\t\tset w to front window\n")
 	b.WriteString("\t\tset t to new tab in front window with configuration cfg\n")
 	b.WriteString("\tend if\n")
 	if tab.Title != "" {
 		fmt.Fprintf(&b, "\tset name override of t to %s\n", appleScriptString(tab.Title))
 	}
-	b.WriteString("\tactivate\n")
+	// Switch to the new tab as ghosttyFocusScript does.
+	b.WriteString("\ttry\n")
+	b.WriteString("\t\tselect tab t\n")
+	b.WriteString("\t\tactivate window w\n")
+	b.WriteString("\t\tactivate\n")
+	b.WriteString("\ton error errMsg\n")
+	b.WriteString("\t\treturn (id of t) & linefeed & errMsg\n")
+	b.WriteString("\tend try\n")
 	b.WriteString("\treturn id of t\n")
 	b.WriteString("end tell")
 	return b.String()

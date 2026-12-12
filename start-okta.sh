@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
+# Resolve this script's real directory through symlinks (a brew bin link
+# points into libexec, where ssh-agent-helper.sh and start.sh live).
+# Portable: macOS has no `readlink -f`.
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  dir="$(cd -P "$(dirname "$src")" && pwd)"
+  src="$(readlink "$src")"
+  case "$src" in /*) ;; *) src="$dir/$src" ;; esac
+done
+HERE="$(cd -P "$(dirname "$src")" && pwd)"
 
 export WORKINGMAN_EXTRA_CA_CERTS=~/.workingman/extra-ca.pem
 

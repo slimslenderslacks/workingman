@@ -1,8 +1,67 @@
 # Setup scripts reference
 
-The environment variables and flags read or passed by `start.sh`, the
-`start-okta.sh`/`start-personal.sh`, the `acp-wrapper` binary and `sbx-create.sh`. For how to use the scripts, see
-[how-to/setup.md](../how-to/setup.md).
+The environment variables and flags read or passed by `start.sh`
+(`workingman-start`), `start-okta.sh`/`start-personal.sh`
+(`workingman-start-okta`/`workingman-start-personal`), the `acp-wrapper`
+binary and `sbx-create.sh` (`workingman-sbx-create`). For how to use the
+scripts, see [how-to/setup.md](../how-to/setup.md).
+
+## Installed command names
+
+`brew install slimslenderslacks/tap/workingman` installs everything below;
+the same scripts also run from a source checkout under their file names
+(`./start.sh` etc.). The formula keeps the scripts under their own names in
+`libexec` and links them into `bin` with `workingman-` names. It installs the
+binaries into `bin` under their own names:
+
+| Command in `bin` (on PATH) | Installed as |
+| --- | --- |
+| workingman-start | libexec/start.sh |
+| workingman-start-okta | libexec/start-okta.sh |
+| workingman-start-personal | libexec/start-personal.sh |
+| workingman-check-signing | libexec/check-signing.sh |
+| workingman-check-ca | libexec/check-ca.sh |
+| workingman-sbx-create | libexec/sbx-create.sh |
+| workingman-sbx-rm | libexec/sbx-rm.sh |
+| — | libexec/ssh-agent-helper.sh (sourced by start-okta.sh / start-personal.sh, not run) |
+| orch, acp-wrapper, op-read, post-office | bin (the binaries themselves) |
+| — | share/workingman/examples (example `project.yaml` and `tasks/`) |
+| — | share/workingman/com.workingman.post-office.plist (the checkout's launchd agent, for reference; `brew services` replaces it) |
+
+`$(brew --prefix)/share/workingman` is the formula's share directory, so the
+example project is at `$(brew --prefix)/share/workingman/examples/project.yaml`.
+
+How the scripts find what they need:
+
+- Each script resolves its own directory (`HERE`) through symlinks (a portable
+  loop, since macOS has no `readlink -f`), so a `bin` link still finds its
+  siblings in `libexec`. start-okta.sh and start-personal.sh source
+  `ssh-agent-helper.sh` and exec `start.sh`, start.sh runs `check-signing.sh`,
+  and check-ca.sh reads the CA install script from `sbx-create.sh`.
+- start.sh runs `go build` for orch, acp-wrapper and op-read only in a source
+  checkout (`go.mod` and `cmd/` next to it) with go on PATH. A checkout
+  without go warns and uses the prebuilt binaries. An installed copy never
+  builds and never warns.
+- Binaries: `ORCH_BIN` / `ORCH_ACP_WRAPPER` / `ORCH_OP_READ` if set, else
+  `$HERE/<name>` if executable (a checkout's build output), else `<name>` on
+  PATH (Homebrew's `bin`). start.sh exits with an error if orch or acp-wrapper
+  is not found.
+- The scripts read nothing else from the checkout. `launchd/` and
+  `~/.local/bin` are used only by `task post-office:install`. `examples/` is
+  only referenced by docs, which point at the installed copy in
+  `$(brew --prefix)/share/workingman/examples`.
+- check-signing.sh finds the running start.sh's ssh-agent by matching
+  `start.sh` or `workingman-start` in the process list.
+
+post-office runs as the formula's service: `brew services start workingman`
+runs `post-office serve --listen 127.0.0.1:7077` at login, restarts it if it
+exits, and logs to `$(brew --prefix)/var/log/workingman/post-office.log`. In
+a source checkout, the Taskfile's `post-office:install` (which copies
+post-office to `~/.local/bin` and loads `launchd/com.workingman.post-office.plist`)
+does the same with a launchd agent; use one or the other. post-office uses only `HOME`
+(for `~/.workingman/...`). It does not depend on the working directory, PATH
+or `~/.local/bin`. It does need the token from a one-time `post-office setup`:
+without one, serve refuses to start.
 
 ## start.sh
 
@@ -15,6 +74,8 @@ Environment variables:
 | AGENT_PID | ssh agent pid; set from ORCH_AGENT_PID, killed on exit only if handed over |
 | ORCH_AGENT_PID / ORCH_AGENT_DIR | exported by start-okta.sh / start-personal.sh to hand start.sh ownership of the private agent they started; absent for an agent you supply yourself |
 | ORCH_PID | orch daemon pid |
+| ORCH_BIN | orch binary; default `$HERE/orch` if executable, else `orch` on PATH |
+| ORCH_ACP_WRAPPER | acp-wrapper binary passed as `--acp-wrapper`; default `$HERE/acp-wrapper` if executable, else `acp-wrapper` on PATH |
 | SSH_AUTH_SOCK | required: socket of a running ssh-agent holding the signing key (exported by start-okta.sh / start-personal.sh); sandboxd is bound to it |
 | ACP_IMAGE | slimslenderslacks/claude-code-acp:0.90.0 (pulled from Docker Hub on first use; `""` with no ACP_KIT turns ACP off) |
 | ACP_KIT | unset (none). Optional sbx kit layered onto every sandbox; the image does not need one |
@@ -30,7 +91,7 @@ Environment variables:
 | --audit-log | ~/orch/audit.log |
 | --acp-image | ACP_IMAGE |
 | --acp-kit | ACP_KIT (empty by default) |
-| --acp-wrapper | $HERE/acp-wrapper |
+| --acp-wrapper | ORCH_ACP_WRAPPER |
 | --extra-ca-certs | not passed; defaults to `$WORKINGMAN_EXTRA_CA_CERTS` (empty = off). Validated at startup: orch exits if the file is unreadable or holds no PEM certificate, and warns (subject + notAfter) about expired ones. Under launchd, pass it as a daemon flag: `orch service install --root ~/orch -- --extra-ca-certs ~/.workingman/extra-ca.pem` |
 
 ## start-okta.sh and start-personal.sh
@@ -45,7 +106,7 @@ Environment variables:
 | Variable | Description / default |
 | --- | --- |
 | ORCH_SSH_KEY_REF | op:// reference to the openssh-format signing key; default `op://workingman/SSH github/private key?ssh-format=openssh` (must be in a vault the service account can read — never Personal) |
-| ORCH_OP_READ | op-read binary that resolves ORCH_SSH_KEY_REF; default `$HERE/op-read` |
+| ORCH_OP_READ | op-read binary that resolves ORCH_SSH_KEY_REF; default `$HERE/op-read` if executable, else `op-read` on PATH |
 | OP_SERVICE_ACCOUNT_TOKEN | 1Password service account token; when unset, read from the macOS keychain |
 | OP_SA_KEYCHAIN_SERVICE / OP_SA_KEYCHAIN_ACCOUNT / OP_SA_KEYCHAIN | keychain item holding the token; default service `workingman:service_account`, account `jim.clark`, default keychain search list |
 

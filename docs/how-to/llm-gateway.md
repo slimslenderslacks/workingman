@@ -66,7 +66,7 @@ The first command should print `"global"`.
   from inside the sandbox. A rejected certificate fails the launch
   (`git TLS preflight FAILED`) with a hint to set `--extra-ca-certs` /
   `WORKINGMAN_EXTRA_CA_CERTS`, or saying that the configured CA is wrong or
-  expired. `./check-ca.sh` tests a CA end to end ([custom-ca.md](custom-ca.md)).
+  expired. `workingman-check-ca` tests a CA end to end ([custom-ca.md](custom-ca.md)).
 
 ## `sbx ls --json` / `sbx secret ls --json` retries
 

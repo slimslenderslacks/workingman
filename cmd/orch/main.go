@@ -56,6 +56,7 @@ const usageHeader = `usage: orch --root <dir> [flags]        run the daemon, wit
        orch signal <subcommand>         set up and check the Signal channel (see docs/how-to/channels.md)
        orch slack <subcommand>          set up and check the Slack channel (see docs/how-to/channels.md)
        orch service install|uninstall|status   run the daemon in the background via launchd (macOS)
+       orch version                     print the version, commit and build date (also --version)
 
 whatsapp subcommands:
   setup    configure the Business Cloud API channel: credentials, owner allowlist, webhook
@@ -79,6 +80,10 @@ Run "orch <subcommand> -h" for a subcommand's flags. Daemon flags:
 
 func main() {
 	args := os.Args[1:]
+	if len(args) > 0 && (args[0] == "version" || args[0] == "--version" || args[0] == "-version") {
+		fmt.Fprintln(os.Stdout, versionLine("orch"))
+		return
+	}
 	if len(args) > 0 && args[0] == "tui" {
 		runTUI(args[1:])
 		return
@@ -201,7 +206,7 @@ func runDaemon(args []string) {
 	if sshAgentUnusable(os.Getenv("SSH_AUTH_SOCK")) {
 		a.Log("ssh_auth_sock_unusable",
 			"path", os.Getenv("SSH_AUTH_SOCK"),
-			"detail", "SSH_AUTH_SOCK is unset or the macOS launchd agent; commit signing will fail — start orch via start.sh so it runs with the private ssh-agent")
+			"detail", "SSH_AUTH_SOCK is unset or the macOS launchd agent; commit signing will fail — start orch via workingman-start-okta/-personal so it runs with the private ssh-agent")
 	} else {
 		// Host-side git (wsp clones/fetches, applyBaseBranches' `git fetch`)
 		// must use the private agent too, never 1Password's: see

@@ -16,6 +16,21 @@ the terminal orch runs in**:
 The tab title is always the project's (work stream's) name. The session name
 is the key orch uses to track the tab.
 
+## New tabs take focus
+
+Every tab orch opens, whichever path opens it (`:session`, `:orch`,
+`:workspace`, a concierge `ix-` sandbox, the host wolf, a non-ACP agent),
+becomes the selected tab and brings its window and the terminal to the front,
+where the terminal allows it. All of them go through `terminal.TabLauncher`,
+so this is done once, in each terminal's `OpenTab` (see
+[Per-terminal mechanics](#per-terminal-mechanics)). Ghostty on Linux can't
+switch tabs from the outside, so there the new tab only gets whatever focus
+Ghostty gives it.
+
+If the tab opens but switching to it fails, the open still succeeds: the tab
+is tracked as usual and the runner writes a `tab_focus_failed` audit line with
+the reason.
+
 ## One tab per session
 
 If a session's tab is already open, orch doesn't open a second one. Running
@@ -121,10 +136,17 @@ tell application "Ghostty"
 		set w to new window with configuration cfg
 		set t to selected tab of w
 	else
+		set w to front window
 		set t to new tab in front window with configuration cfg
 	end if
 	set name override of t to "my-project"
-	activate
+	try
+		select tab t
+		activate window w
+		activate
+	on error errMsg
+		return (id of t) & linefeed & errMsg
+	end try
 	return id of t
 end tell
 ```
@@ -142,6 +164,11 @@ end tell
 - The title is set as a *name override*, so the program in the tab can't
   retitle it with an escape sequence.
 - orch keeps the returned stable tab id.
+- The new tab takes focus the same way an existing one is focused (below):
+  `select tab`, `activate window`, `activate`. A tab has no `window` property,
+  so the script keeps the window it added the tab to. The focus steps run in a
+  `try`, so a failed switch doesn't fail the script (which would trigger the
+  retry and open a second tab); the error comes back on a line after the id.
 
 To focus a tab, orch walks `windows` → `tabs`, matching on `id` (or on `name`
 when no id was recorded). Then it runs `select tab`, `activate window`, and
@@ -161,18 +188,23 @@ ghostty +new-tab --working-directory=<dir> --title=<project> -e <command…>
 
 This needs a GTK build of Ghostty with D-Bus activation set up (see Ghostty's
 `+new-tab --help`). The CLI has no way to select an existing tab, so focusing
-is unsupported. The duplicate-tab warning still fires, telling you to switch
-to the open tab yourself.
+is unsupported, both for an existing tab and for the new one (Ghostty
+decides whether `+new-tab` brings it forward). The duplicate-tab warning still
+fires, telling you to switch to the open tab yourself.
 
 ### WezTerm
 
 - Open: `wezterm cli spawn --cwd <dir> -- <command…>`, then
-  `wezterm cli set-tab-title --pane-id <id> <project>`.
+  `wezterm cli set-tab-title --pane-id <id> <project>`, then
+  `wezterm cli activate-pane --pane-id <id>`, because `spawn` doesn't
+  reliably make the new pane active.
 - Focus: `wezterm cli activate-pane --pane-id <id>`.
 
 ### kitty
 
 - Open: `kitty @ launch --type=tab --tab-title <project> --cwd <dir> <command…>`.
+  `launch` switches to the new tab unless it's given `--keep-focus`, which orch
+  never passes, so no extra focus step is needed.
 - Focus: `kitty @ focus-window --match id:<id>`.
 
 This needs remote control enabled (`allow_remote_control yes`, or a
@@ -186,7 +218,10 @@ the session it is running in rather than opening a new app window.
 
 - Open: `rex window new [-s $REX_SESSION] --cwd <dir> --json <project> -- <command…>`.
   The new window is labelled with the project name and becomes the session's
-  active window. orch keeps the `window_id` from the JSON output.
+  active window. orch keeps the `window_id` from the JSON output, then runs
+  `rex window focus [-s $REX_SESSION] <window-id>` (or the label, without an
+  id) so the new window takes focus even if `window new` left another one in
+  front.
 - Focus: `rex window focus [-s $REX_SESSION] <window-id>`, or the window's label
   (the project name) when no id was recorded.
 
@@ -208,7 +243,8 @@ the targeted session: a window that was closed, moved to another session, or
 
 Adding another terminal means implementing `terminal.Launcher`
 (`Name`/`OpenTab`/`FocusTab`) and registering it in `terminal.ForName` and
-`terminal.Detect`.
+`terminal.Detect`. Its `OpenTab` should also switch to the new tab, returning
+the id with an error wrapping `ErrNotFocused` when only that switch fails.
 
 ## Code map
 
@@ -219,10 +255,12 @@ Adding another terminal means implementing `terminal.Launcher`
 - `internal/terminal/detect.go`: `Detect`, `Settings`/`LoadSettings`, and
   `Resolve`.
 - `internal/terminal/tabs.go`: `TabLauncher` (the `agent.Launcher` the
-  runner uses), `TabSession`, and `AlreadyOpenError`.
+  runner uses), `TabSession` (with `FocusErr` for a new tab that couldn't take
+  focus), and `AlreadyOpenError`.
 - `internal/runner/runner.go`: `Start` sets `agent.Spec.Title` to the project
-  name. `LaunchInteractive` calls `TabLauncher.Open` and passes an
-  `*AlreadyOpenError` back up.
+  name. `LaunchInteractive` (the TUI commands and the concierge) calls
+  `TabLauncher.Open` and passes an `*AlreadyOpenError` back up. Both write
+  `tab_focus_failed` when a new tab couldn't take focus.
 - `internal/tui/interactive.go`: `handleInteractiveLaunched` shows the
   duplicate-tab warning.
 - `internal/tui/tab_attach.go`: enter or click on a session row calls
@@ -235,7 +273,7 @@ Build with `go build -o orch ./cmd/orch` and start orch from Ghostty
 
 1. **New tab.** Select a work stream whose workspace exists and run
    `:workspace`. Expect a new Ghostty tab titled with the work stream's name,
-   running bash at its wsp workspace root. The footer reads
+   running bash at its wsp workspace root, selected and in front. The footer reads
    `opened workspace in a new tab → workspace-<work-stream>`.
 2. **Duplicate.** Switch back to orch's tab and run `:workspace` again. Expect no new
    tab: Ghostty switches to the existing one, and orch's footer shows the

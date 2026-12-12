@@ -18,6 +18,14 @@
 // setting in ~/.config/workingman/settings.yaml ([Settings]); otherwise an
 // error that explains how to set it.
 //
+// Every new tab takes focus where the terminal allows it: OpenTab switches to
+// the tab it opened (Ghostty's open script selects it and activates its window,
+// WezTerm follows `spawn` with `activate-pane`, kitty's `launch` focuses by
+// itself, Rex follows `window new` with `window focus`). Ghostty's Linux CLI
+// can't switch tabs. A tab that opened but couldn't take focus is still opened
+// and tracked: OpenTab wraps [ErrNotFocused], and TabLauncher reports it as
+// [TabSession.FocusErr] (which internal/runner audits) instead of failing.
+//
 // [TabLauncher] adds session tracking on top. It adapts a Launcher to
 // agent.Launcher and allows only one tab per session name: launching a session
 // whose tab is still open focuses that tab instead. Tracking is file-based, in
@@ -33,9 +41,10 @@
 //     also reports an already-open tab, and [TabLauncher.Focus] switches to a
 //     session's tab by name.
 //   - [TabSession] — the agent.Session for a command in a tab. Wait polls the
-//     pid; Close sends SIGHUP.
+//     pid; Close sends SIGHUP; FocusErr says why a new tab didn't take focus.
 //   - [AlreadyOpenError], [ErrFocusUnsupported], [ErrTabNotFound] — errors
-//     the TUI turns into footer warnings.
+//     the TUI turns into footer warnings. [ErrNotFocused] — a new tab opened
+//     but couldn't take focus.
 //
 // # Collaborators
 //

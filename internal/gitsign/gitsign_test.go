@@ -133,7 +133,7 @@ func TestPushPreflight(t *testing.T) {
 		reason string
 	}{
 		{"authenticated", mk(keyOut, nil, "Hi u! You've successfully authenticated, but GitHub does not provide shell access."), true, ""},
-		{"empty agent", mk("The agent has no identities.", errors.New("exit status 1"), ""), false, "check-signing.sh"},
+		{"empty agent", mk("The agent has no identities.", errors.New("exit status 1"), ""), false, "workingman-check-signing"},
 		{"denied", mk(keyOut, nil, "git@github.com: Permission denied (publickey)."), false, "not authorised"},
 		{"hostkey", mk(keyOut, nil, "Host key verification failed."), false, "host key"},
 		{"unreachable", mk(keyOut, nil, "ssh: connect to host github.com port 22: Connection timed out"), false, "sbx policy"},
@@ -156,7 +156,7 @@ func TestPushProbeScript(t *testing.T) {
 		reason           string
 	}{
 		{"authenticated", "256 SHA256:abc key (ED25519)", "Hi u! You've successfully authenticated, but GitHub does not provide shell access.", true, ""},
-		{"empty agent", "The agent has no identities.", "Hi u! You've successfully authenticated", false, "check-signing.sh"},
+		{"empty agent", "The agent has no identities.", "Hi u! You've successfully authenticated", false, "workingman-check-signing"},
 		{"denied", "256 SHA256:abc key (ED25519)", "git@github.com: Permission denied (publickey).", false, "not authorised"},
 	} {
 		bin := t.TempDir()

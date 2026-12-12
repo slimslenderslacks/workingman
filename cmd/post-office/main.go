@@ -10,6 +10,7 @@
 //	post-office [serve] [--listen 127.0.0.1:7077] [--dir DIR] [--sessions-root DIR]
 //	            [--gateways-dir DIR] [--max-wait 50s] [--session-prompt-senders LIST]
 //	post-office setup [--dir DIR] [--rotate] [--print]
+//	post-office version (or --version)
 //
 // setup creates the bearer token (DIR/token, 0600) if there is none, or a
 // new one with --rotate, and says where the standalone-codemode catalog
@@ -48,6 +49,10 @@ const DefaultListen = postoffice.DefaultAddr
 
 func main() {
 	args := os.Args[1:]
+	if len(args) > 0 && (args[0] == "version" || args[0] == "--version" || args[0] == "-version") {
+		fmt.Fprintln(os.Stdout, versionLine("post-office"))
+		return
+	}
 	cmd := "serve"
 	if len(args) > 0 && (args[0] == "serve" || args[0] == "setup") {
 		cmd, args = args[0], args[1:]

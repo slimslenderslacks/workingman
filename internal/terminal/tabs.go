@@ -91,7 +91,9 @@ func (l *TabLauncher) Launch(ctx context.Context, spec agent.Spec) (agent.Sessio
 	return sess, err
 }
 
-// Open opens spec in a new tab titled spec.Title (spec.Name when empty). When
+// Open opens spec in a new tab titled spec.Title (spec.Name when empty) and
+// switches to it where the terminal allows that; a failed switch doesn't fail
+// the open, it is reported by the session's FocusErr. When
 // the session's tab is already open it focuses that tab instead and returns its
 // Session together with an *AlreadyOpenError, so the caller can warn the user.
 func (l *TabLauncher) Open(ctx context.Context, spec agent.Spec) (*TabSession, error) {
@@ -133,6 +135,12 @@ func (l *TabLauncher) Open(ctx context.Context, spec agent.Spec) (*TabSession, e
 		Dir:     spec.Workspace,
 		Command: wrapCommand(pidPath, l.env(), spec.Command),
 	})
+	// A tab that opened but didn't take focus is still open: track it, and
+	// report the failed switch on the session rather than failing the open.
+	var focusErr error
+	if errors.Is(err, ErrNotFocused) {
+		focusErr, err = err, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +148,9 @@ func (l *TabLauncher) Open(ctx context.Context, spec agent.Spec) (*TabSession, e
 	if err := writeState(dir, spec.Name, st); err != nil {
 		return nil, err
 	}
-	return l.session(dir, spec.Name, title), nil
+	sess := l.session(dir, spec.Name, title)
+	sess.focusErr = focusErr
+	return sess, nil
 }
 
 // Focus brings the open tab of the named session to the front.
@@ -252,6 +262,7 @@ type TabSession struct {
 	poll         time.Duration
 	startTimeout time.Duration
 	reused       bool
+	focusErr     error
 	closeOnce    sync.Once
 }
 
@@ -264,6 +275,11 @@ func (s *TabSession) Title() string { return s.title }
 // Reused reports whether the session adopted an already-open tab instead of
 // opening a new one.
 func (s *TabSession) Reused() bool { return s.reused }
+
+// FocusErr is why switching to the newly opened tab failed; nil when it
+// worked, when the terminal can't switch tabs (Ghostty on Linux), or when the
+// session adopted an open tab (see AlreadyOpenError.FocusErr instead).
+func (s *TabSession) FocusErr() error { return s.focusErr }
 
 // Wait blocks until the command in the tab exits (or ctx is done), then removes
 // the session's tracking files. It fails if the tab never started its command

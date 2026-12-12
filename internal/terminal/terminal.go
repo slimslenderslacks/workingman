@@ -29,8 +29,10 @@ type TabRef struct {
 type Launcher interface {
 	// Name is the terminal's settings name ("ghostty", "wezterm", "kitty", "rex").
 	Name() string
-	// OpenTab opens a new tab titled tab.Title running tab.Command and returns
-	// the terminal's id for it ("" when the terminal reports none).
+	// OpenTab opens a new tab titled tab.Title running tab.Command, switches
+	// to it where the terminal allows that, and returns the terminal's id for
+	// it ("" when the terminal reports none). When the tab opened but the
+	// switch failed it returns the id with an error wrapping ErrNotFocused.
 	OpenTab(ctx context.Context, tab Tab) (string, error)
 	// FocusTab brings the referenced tab to the front. It returns an error
 	// wrapping ErrFocusUnsupported on terminals that cannot switch tabs from
@@ -45,6 +47,9 @@ var (
 	// ErrTabNotFound is returned (wrapped) by FocusTab when no open tab
 	// matches the reference.
 	ErrTabNotFound = errors.New("tab not found")
+	// ErrNotFocused is returned (wrapped) by OpenTab when the new tab opened
+	// but switching to it failed. The tab is open and its id is valid.
+	ErrNotFocused = errors.New("opened the tab but could not switch to it")
 )
 
 // Runner runs an external command and returns its combined output. Every

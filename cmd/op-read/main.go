@@ -6,6 +6,7 @@
 // Usage:
 //
 //	op-read 'op://<vault>/<item>/<field>[?ssh-format=openssh]'
+//	op-read --version
 //
 // start.sh runs it once per start and pipes its output straight into
 // `ssh-add -` to load the commit-signing key into the daemon's private
@@ -33,8 +34,12 @@ import (
 const timeout = 60 * time.Second
 
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
+		fmt.Fprintln(os.Stdout, versionLine("op-read"))
+		return
+	}
 	if len(os.Args) != 2 || os.Args[1] == "" || os.Args[1] == "-h" || os.Args[1] == "--help" {
-		fmt.Fprintln(os.Stderr, "usage: op-read 'op://<vault>/<item>/<field>[?ssh-format=openssh]'")
+		fmt.Fprintln(os.Stderr, "usage: op-read 'op://<vault>/<item>/<field>[?ssh-format=openssh]' | --version")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
