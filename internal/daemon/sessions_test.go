@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,8 +16,9 @@ import (
 // Close (or ctx cancellation). It avoids any terminal/process dependency so the
 // session-data tests can run unit-fast on every platform.
 type stubSession struct {
-	name string
-	done chan struct{}
+	name      string
+	done      chan struct{}
+	closeOnce sync.Once
 }
 
 func newStubSession(name string) *stubSession {
@@ -38,12 +40,10 @@ func (s *stubSession) Wait(ctx context.Context) error {
 	}
 }
 
+// Close is safe to call concurrently: the daemon's shutdown and a test (or a
+// supervisor) can both close the same session.
 func (s *stubSession) Close() error {
-	select {
-	case <-s.done:
-	default:
-		close(s.done)
-	}
+	s.closeOnce.Do(func() { close(s.done) })
 	return nil
 }
 

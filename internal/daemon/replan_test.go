@@ -77,8 +77,10 @@ func TestCronFiringRequestsReplanOnDoneProject(t *testing.T) {
 	if ok, snap := waitForWithin(t, buf, "cron_replan_requested", 4*time.Second); !ok {
 		t.Fatalf("cron firing never requested a re-plan:\n%s", snap)
 	}
+	// The re-plan (status+replan) and the run count are two separate saves, so
+	// wait for both rather than asserting on the counter between them.
 	got := waitForProject(t, projectPath, 2*time.Second, func(p *project.Project) bool {
-		return p.Status == project.StatusReady && p.Replan
+		return p.Status == project.StatusReady && p.Replan && p.CronRuns >= 1
 	})
 	if got.Status != project.StatusReady {
 		t.Errorf("status = %q, want ready so the planning agent is dispatched", got.Status)

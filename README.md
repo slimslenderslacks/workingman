@@ -51,12 +51,25 @@ workspaces), standalone-codemode (the MCP gateway, run in the background with
 `jq` for the setup scripts:
 
 ```sh
+brew install gh curl jq                        # you probably already have these installed
+brew install 1password-cli                     # if you don't have op yet
+
 brew tap docker/tap
 brew tap slimslenderslacks/tap
 brew tap jganoff/tap
-brew install docker/tap/sbx slimslenderslacks/tap/standalone-codemode gh curl jq jganoff/tap/wsp
-brew install --cask 1password-cli              # if you don't have op yet
-standalone-codemode-setup --vault workingman   # MCP gateway on port 3333
+brew install docker/tap/sbx slimslenderslacks/tap/standalone-codemode jganoff/tap/wsp 
+
+# this requires that you're signed to the op cli
+eval "$(op signin)"                            # or just "op signin" if you're using 1password desktop cli integration
+standalone-codemode-setup --vault workingman   # setup local MCP gateway for sandboxes
+standalone-codemode-gateway authorize github   # most MCPs will use a host-based ocm but github needs explicit authorization
+standalone-codemode-gateway status             # this is the available catalog (sandbox can select from this catalog at runtime)
+
+# setup sandbox runtime
+sbx login                       # will require a free docker login
+brew install slimslenderslacks/tap/workingman
+post-office setup               # once: writes ~/.workingman/post-office/token
+brew services start workingman  # post-office, the agent messaging server, on 127.0.0.1:7077
 ```
 
 `standalone-codemode-setup`, run with `op` signed in as you, creates a
@@ -64,6 +77,15 @@ standalone-codemode-setup --vault workingman   # MCP gateway on port 3333
 its token in your login keychain (service `workingman:service_account`,
 account your user), and starts the gateway with `brew services`; see
 [docs/how-to/mcp-gateway.md](docs/how-to/mcp-gateway.md).
+
+The `workingman` formula installs the `orch`, `acp-wrapper`, `op-read` and `post-office`
+binaries and the start scripts as `workingman-start`,
+`workingman-start-okta`, `workingman-start-personal`,
+`workingman-check-signing`, `workingman-check-ca`, `workingman-sbx-create`
+and `workingman-sbx-rm`
+([docs/reference/setup-scripts.md](docs/reference/setup-scripts.md#installed-command-names)).
+Example project and task files are in `$(brew --prefix)/share/workingman/examples`.
+`brew info workingman` repeats these steps.
 
 You also need:
 
@@ -151,31 +173,7 @@ You also need:
   ([docs/how-to/custom-ca.md](docs/how-to/custom-ca.md)), and messaging
   channels ([docs/how-to/channels.md](docs/how-to/channels.md)).
 
-### Installation
-
-No Go toolchain or checkout is needed:
-
-```sh
-brew install slimslenderslacks/tap/workingman
-post-office setup               # once: writes ~/.workingman/post-office/token
-brew services start workingman  # post-office, the agent messaging server, on 127.0.0.1:7077
-```
-
-The formula installs the `orch`, `acp-wrapper`, `op-read` and `post-office`
-binaries and the start scripts as `workingman-start`,
-`workingman-start-okta`, `workingman-start-personal`,
-`workingman-check-signing`, `workingman-check-ca`, `workingman-sbx-create`
-and `workingman-sbx-rm`
-([docs/reference/setup-scripts.md](docs/reference/setup-scripts.md#installed-command-names)).
-Example project and task files are in `$(brew --prefix)/share/workingman/examples`.
-`brew info workingman` repeats these steps.
-
-Store the post-office token (`post-office setup --print`) as the
-standalone-codemode secret `mcp/post-office/post_office_token`
-([details](docs/how-to/messaging.md#set-up-post-office)). To run the daemon
-as a launchd service instead of in a terminal, use
-`orch service install --root ~/orch`
-([docs/how-to/run-as-service.md](docs/how-to/run-as-service.md)).
+### Upgrading
 
 `brew upgrade workingman` updates everything; run
 `brew services restart workingman` afterwards to restart post-office.
@@ -183,7 +181,7 @@ as a launchd service instead of in a terminal, use
 ### Basic usage
 
 ```sh
-workingman-start-personal                   # daemon + TUI, watching ~/orch
+workingman-start                            # daemon + TUI, watching ~/orch
                                             # (or workingman-start-okta, or workingman-start with your own SSH_AUTH_SOCK)
 
 mkdir -p ~/orch/my-feature
