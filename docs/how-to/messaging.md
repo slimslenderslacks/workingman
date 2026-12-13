@@ -49,7 +49,7 @@ Once per machine:
 
 ```sh
 brew install slimslenderslacks/tap/workingman   # installs post-office with orch, acp-wrapper and op-read
-post-office setup             # writes the bearer token to ~/.workingman/post-office/token
+post-office setup             # writes the bearer token to ~/.workingman/post-office/token and copies it into the vault
 post-office setup --print     # prints only the token
 brew services start workingman  # runs post-office serve --listen 127.0.0.1:7077 at login
 # or in the foreground:
@@ -60,13 +60,17 @@ In a source checkout, `task post-office:install` installs a launchd agent
 (`com.workingman.post-office`) instead of the brew service; use one or the
 other, not both.
 
-Store the token as the standalone-codemode secret
-`mcp/post-office/post_office_token`. The gateway's `post-office` catalog entry
+`post-office setup` (and `orch setup`, which runs it) copies the token into
+the standalone-codemode vault (`--vault`, default `$OP_VAULT`, else
+`workingman`) as the secret `mcp/post-office/post_office_token`; `--no-vault`
+skips that. The gateway's `post-office` catalog entry
 (in `mcp-servers.json` and `mcp-servers-personal.json`) sends it as
 `Authorization: Bearer ${post_office_token}`. If you rotate the token
-(`post-office setup --rotate`), update the secret and restart post-office
-(`brew services restart workingman`).
-Until both are done, every call gets 401.
+(`post-office setup --rotate`), setup updates the vault and restarts
+post-office (`launchctl kickstart -k` of `com.workingman.post-office` or the
+`brew services` agent; when neither is loaded it says so, and you restart it
+yourself). Re-running `orch setup` puts a vault copy that has drifted back in
+sync. Until the vault and the running post-office agree, every call gets 401.
 
 `post-office serve` flags: `--listen` (default `127.0.0.1:7077`), `--dir`
 (the store, default `$WORKINGMAN_POST_OFFICE_DIR` or
@@ -487,7 +491,7 @@ it the same way for post-office, orch and `orch tui`.
 |---|---|
 | The agent has no `send_request` tool | Its task has no `static_mcps: [post-office]`, or the gateway was created before you added it. A sandbox's gateway is created with the sandbox, so recreate the sandbox. |
 | `post-office is not enabled for this sandbox` | Same: the gateway was created without `post-office`. `mcp-add` cannot fix it. |
-| Every call fails with 401 | The gateway's `mcp/post-office/post_office_token` secret does not match `~/.workingman/post-office/token`. |
+| Every call fails with 401 | The gateway's `mcp/post-office/post_office_token` secret does not match `~/.workingman/post-office/token`; re-run `orch setup`. |
 | `no live session for sandbox …` | post-office could not match the sandbox to a running session (for example `~/.workingman/sessions` is not where orch keeps it; see `--sessions-root`). |
 | The inbox shows `answered — waiting for post-office` | post-office is not running. Start it; the answer is delivered then. |
 | Nothing arrives on Slack | `orch slack status`. Is there a `post-office` (or `*`) route? Did the daemon restart after `orch slack setup`? Is the gateway's `slack` server serving tools? |

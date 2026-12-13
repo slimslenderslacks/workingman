@@ -38,11 +38,12 @@ no doc.go or no valid `Role:` line yet.
 | `internal/lifecycle` | shared | Package lifecycle times how a sandbox session comes up, phase by phase, as one grep/awk-friendly daemon.log line per phase. | — | `Options`, `OutputFunc`, `RunFunc`, `Span`, `Trace` |
 | `internal/mcpgateway` | shared | Package mcpgateway gives every sandbox workingman creates its own MCP gateway: a sub-gateway of the host's standalone-codemode gateway, minted with POST /gateways and torn down with DELETE /gateways/{id}. | `GatewayAPI`, `GatewaySource`, `SessionConn`, `ToolCaller`, `ToolLister` | `Client`, `Content`, `DaemonGateway`, `DaemonSession`, `Gateway`, `Manager`, `RPCError`, `Record`, `ServerState`, `Session`, `SessionOptions`, `Store`, `Tool`, `ToolError`, `ToolResult`, `UnknownServersError` |
 | `internal/notify` | daemon | Package notify is the daemon's user-notification interface: how an agent that needs human attention reaches a person. | `Sender`, `TopicSender` | `Async`, `Call`, `Multi`, `Noop`, `Recorder` |
-| `internal/onepassword` | daemon | Package onepassword reads secrets from 1Password through the 1Password Go SDK (github.com/1password/onepassword-sdk-go), authenticated as a service account, so nothing in workingman needs the `op` CLI, `op signin` or a biometric unlock. | `Resolver` | `KeychainItem`, `KeychainLookup`, `TokenSource` |
+| `internal/onepassword` | daemon | Package onepassword reads secrets from 1Password, and writes standalone-codemode secrets to it, through the 1Password Go SDK (github.com/1password/onepassword-sdk-go), authenticated as a service account, so nothing in workingman needs the `op` CLI, `op signin` or a biometric unlock. | `ItemStore`, `Resolver` | `Change`, `KeychainItem`, `KeychainLookup`, `TokenSource`, `Vault` |
 | `internal/pathlock` | shared | Package pathlock serializes in-process writers of the same file with one mutex per path. | — | — |
 | `internal/policy` | shared | Package policy defines the per-task sandbox policy rules (allow or deny one network or filesystem resource pattern) and turns them into `sbx policy` commands. | — | `Action`, `Batch`, `Kind`, `Rule` |
 | `internal/postoffice` | shared | Package postoffice is the agent messaging store: the message model and the file-backed Store under ~/.workingman/post-office/ that post-office, the orch daemon and the TUI share. | `Auditor`, `Outbound` | `Delivery`, `DeliveryRecord`, `Dispatcher`, `DispatcherConfig`, `DoneRecord`, `Draft`, `Kind`, `Lock`, `Message`, `Outcome`, `Resolution`, `Responder`, `Sender`, `Store`, `Waiters` |
 | `internal/postoffice/mcpserver` | daemon | Package mcpserver is the post-office MCP server: the sender tools agents use to notify and ask the operator or another agent, and the receiver tools agent recipients such as Step-Up answer them with, over the shared postoffice.Store. | — | `Caller`, `Config`, `Resolver`, `Server` |
+| `internal/postoffice/tokensync` | shared | Package tokensync keeps the post-office bearer token in the standalone-codemode vault in step with the copy on disk (~/.workingman/post-office/token), so the gateway's post-office catalog entry, which sends ${post_office_token}, holds the token post-office checks. | `Secrets` | `Launchctl`, `Restarter`, `Result` |
 | `internal/power` | daemon | Package power reports whether the host is running on AC power or battery, so the daemon can stand down while a laptop is unplugged. | `Source` | `ACSource`, `Pmset` |
 | `internal/project` | shared | Package project is the data model and on-disk format of a work stream's project.yaml, plus the two sidecar records the daemon and the wolf agent keep next to it. | — | `BlockedSession`, `CheckState`, `PRFingerprint`, `PlannedSnapshot`, `Project`, `PullRequest`, `Repo`, `Status`, `Writer` |
 | `internal/prompts` | daemon | Package prompts renders the per-kind instruction text that orch writes to .orch/instructions.md for a newly launched agent. | — | `BehindProject`, `Data`, `InFlightTask`, `IntegrationReport`, `Repo`, `RepoCommit`, `UnintegratedTask` |
@@ -113,6 +114,7 @@ graph LR
     internal_pathlock["pathlock"]
     internal_policy["policy"]
     internal_postoffice["postoffice"]
+    internal_postoffice_tokensync["postoffice/tokensync"]
     internal_project["project"]
     internal_sbx["sbx"]
     internal_session["session"]
@@ -143,8 +145,10 @@ graph LR
   cmd_orch --> internal_daemon
   cmd_orch --> internal_mcpgateway
   cmd_orch --> internal_notify
+  cmd_orch --> internal_onepassword
   cmd_orch --> internal_postoffice
   cmd_orch --> internal_postoffice_mcpserver
+  cmd_orch --> internal_postoffice_tokensync
   cmd_orch --> internal_power
   cmd_orch --> internal_router
   cmd_orch --> internal_runner
@@ -156,8 +160,10 @@ graph LR
   cmd_orch --> internal_tui
   cmd_orch --> internal_workspace
   cmd_post_office --> internal_mcpgateway
+  cmd_post_office --> internal_onepassword
   cmd_post_office --> internal_postoffice
   cmd_post_office --> internal_postoffice_mcpserver
+  cmd_post_office --> internal_postoffice_tokensync
   cmd_post_office --> internal_session
   internal_acpchat --> internal_acpclient
   internal_acpchat --> internal_session
@@ -226,6 +232,7 @@ graph LR
   internal_postoffice_mcpserver --> internal_postoffice
   internal_postoffice_mcpserver --> internal_session
   internal_postoffice_mcpserver --> internal_task
+  internal_postoffice_tokensync --> internal_onepassword
   internal_project --> internal_pathlock
   internal_prompts --> internal_agent
   internal_prompts --> internal_sbx
@@ -271,7 +278,7 @@ graph LR
   classDef tui fill:#e4f6df,stroke:#3c9a2c,color:#000
   class internal_tui tui
   classDef shared fill:#fff1cc,stroke:#c99a06,color:#000
-  class internal_acpclient,internal_control,internal_gitsign,internal_lifecycle,internal_mcpgateway,internal_pathlock,internal_policy,internal_postoffice,internal_project,internal_sbx,internal_session,internal_task,internal_terminal,internal_workspace,internal_worktree shared
+  class internal_acpclient,internal_control,internal_gitsign,internal_lifecycle,internal_mcpgateway,internal_pathlock,internal_policy,internal_postoffice,internal_postoffice_tokensync,internal_project,internal_sbx,internal_session,internal_task,internal_terminal,internal_workspace,internal_worktree shared
   classDef wrapper fill:#f3e2fb,stroke:#8e44ad,color:#000
   class internal_acpwrapper wrapper
 ```
@@ -284,8 +291,8 @@ The same graph as text: each package's internal imports and importers.
 |---|---|---|
 | `cmd/acp-wrapper` | `acpwrapper`, `gitsign`, `mcpgateway`, `policy` | — |
 | `cmd/op-read` | `onepassword` | — |
-| `cmd/orch` | `agent`, `api`, `audit`, `channels`, `channels/signal`, `channels/signal/setup`, `channels/slack`, `channels/slack/setup`, `channels/whatsapp`, `channels/whatsapp/setup`, `daemon`, `mcpgateway`, `notify`, `postoffice`, `postoffice/mcpserver`, `power`, `router`, `runner`, `sbx`, `scheduler`, `service`, `session`, `terminal`, `tui`, `workspace` | — |
-| `cmd/post-office` | `mcpgateway`, `postoffice`, `postoffice/mcpserver`, `session` | — |
+| `cmd/orch` | `agent`, `api`, `audit`, `channels`, `channels/signal`, `channels/signal/setup`, `channels/slack`, `channels/slack/setup`, `channels/whatsapp`, `channels/whatsapp/setup`, `daemon`, `mcpgateway`, `notify`, `onepassword`, `postoffice`, `postoffice/mcpserver`, `postoffice/tokensync`, `power`, `router`, `runner`, `sbx`, `scheduler`, `service`, `session`, `terminal`, `tui`, `workspace` | — |
+| `cmd/post-office` | `mcpgateway`, `onepassword`, `postoffice`, `postoffice/mcpserver`, `postoffice/tokensync`, `session` | — |
 | `internal/acpchat` | `acpclient`, `session` | `daemon`, `router` |
 | `internal/acpclient` | — | `acpchat`, `acpwrapper`, `daemon`, `tui` |
 | `internal/acpwrapper` | `acpclient`, `gitsign`, `lifecycle`, `mcpgateway`, `policy`, `project`, `sbx`, `session`, `task` | `cmd/acp-wrapper` |
@@ -308,11 +315,12 @@ The same graph as text: each package's internal imports and importers.
 | `internal/lifecycle` | — | `acpwrapper`, `daemon`, `runner` |
 | `internal/mcpgateway` | `policy` | `cmd/acp-wrapper`, `cmd/orch`, `cmd/post-office`, `acpwrapper`, `channels/slack`, `daemon`, `postoffice/mcpserver`, `runner` |
 | `internal/notify` | — | `cmd/orch`, `channels`, `daemon` |
-| `internal/onepassword` | — | `cmd/op-read` |
+| `internal/onepassword` | — | `cmd/op-read`, `cmd/orch`, `cmd/post-office`, `postoffice/tokensync` |
 | `internal/pathlock` | — | `control`, `project`, `task` |
 | `internal/policy` | — | `cmd/acp-wrapper`, `acpwrapper`, `daemon`, `mcpgateway`, `runner`, `task`, `tui` |
 | `internal/postoffice` | `audit`, `channels` | `cmd/orch`, `cmd/post-office`, `daemon`, `postoffice/mcpserver`, `router`, `tui` |
 | `internal/postoffice/mcpserver` | `mcpgateway`, `postoffice`, `session`, `task` | `cmd/orch`, `cmd/post-office` |
+| `internal/postoffice/tokensync` | `onepassword` | `cmd/orch`, `cmd/post-office` |
 | `internal/power` | — | `cmd/orch`, `daemon` |
 | `internal/project` | `pathlock` | `acpwrapper`, `control`, `daemon`, `taskgraph`, `tui` |
 | `internal/prompts` | `agent`, `sbx`, `task` | `daemon`, `runner` |

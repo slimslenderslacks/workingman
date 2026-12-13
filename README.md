@@ -68,7 +68,7 @@ standalone-codemode-gateway status             # this is the available catalog (
 # setup sandbox runtime
 sbx login                       # will require a free docker login
 brew install slimslenderslacks/tap/workingman
-orch setup                      # once: ~/.workingman/extra-ca.pem (from the keychain, if your VPN inspects TLS) + api and post-office tokens
+orch setup                      # ~/.workingman/extra-ca.pem (from the keychain, if your VPN inspects TLS) + api and post-office tokens; copies the post-office token into the workingman vault
 brew services start workingman  # post-office, the agent messaging server, on 127.0.0.1:7077
 ```
 
@@ -76,7 +76,10 @@ brew services start workingman  # post-office, the agent messaging server, on 12
 1Password service account with access to the `workingman` vault, stores
 its token in your login keychain (service `workingman:service_account`,
 account your user), and starts the gateway with `brew services`; see
-[docs/how-to/mcp-gateway.md](docs/how-to/mcp-gateway.md).
+[docs/how-to/mcp-gateway.md](docs/how-to/mcp-gateway.md). `orch setup` then
+uses that service account to copy the post-office token into the vault as
+`mcp/post-office/post_office_token`, where the gateway reads it; re-run it
+any time to bring the two back in sync.
 
 The `workingman` formula installs the `orch`, `acp-wrapper`, `op-read` and `post-office`
 binaries and the start scripts as `workingman-start`,
