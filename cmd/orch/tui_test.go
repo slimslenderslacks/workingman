@@ -29,6 +29,12 @@ func TestParseTUIFlags(t *testing.T) {
 		{name: "roots with api", args: []string{"--api", "/s.sock", "--root", "/r"}, wantErr: "--root and --api do not mix"},
 		{name: "token without api", args: []string{"--api-token", "x"}, wantErr: "need --api"},
 		{name: "stray argument", args: []string{"extra"}, wantErr: "unexpected argument"},
+		{name: "discover", args: nil, want: tuiOptions{}},
+		{name: "no-api", args: []string{"--no-api"}, want: tuiOptions{noAPI: true}},
+		{name: "api off", args: []string{"--api=off"}, want: tuiOptions{noAPI: true}},
+		{name: "no-api with roots", args: []string{"--no-api", "--root", "/r"}, want: tuiOptions{roots: []string{"/r"}, noAPI: true}},
+		{name: "api and no-api", args: []string{"--api", "/s.sock", "--no-api"}, wantErr: "--api and --no-api do not mix"},
+		{name: "token with api off", args: []string{"--api=off", "--api-token", "x"}, wantErr: "need --api"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var stderr bytes.Buffer
@@ -42,13 +48,13 @@ func TestParseTUIFlags(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.api != tc.want.api || got.token != tc.want.token || got.tokenFile != tc.want.tokenFile || strings.Join(got.roots, ",") != strings.Join(tc.want.roots, ",") {
+			if got.api != tc.want.api || got.noAPI != tc.want.noAPI || got.token != tc.want.token || got.tokenFile != tc.want.tokenFile || strings.Join(got.roots, ",") != strings.Join(tc.want.roots, ",") {
 				t.Errorf("got %+v, want %+v", got, tc.want)
 			}
 		})
 	}
 	var stderr bytes.Buffer
-	if _, err := parseTUIFlags([]string{"-h"}, &stderr); !errors.Is(err, flag.ErrHelp) || !strings.Contains(stderr.String(), "orch tui --api") {
+	if _, err := parseTUIFlags([]string{"-h"}, &stderr); !errors.Is(err, flag.ErrHelp) || !strings.Contains(stderr.String(), "orch tui --api") || !strings.Contains(stderr.String(), "--no-api") {
 		t.Errorf("-h: err = %v, usage = %q", err, stderr.String())
 	}
 }
