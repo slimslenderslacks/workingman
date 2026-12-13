@@ -27,6 +27,11 @@ import (
 //     sandbox's own interactive claude. With the ACP image that `claude` is
 //     its shim, which registers MCP_URL as the `okta-gateway` MCP server.
 //
+// A codex harness (Harness.IsCodex) differs only in the agent: `sbx create
+// codex` from the codex-acp image with sbx.CodexEnv instead of the claude
+// env, and a tab running the image's `codex` shim, which registers MCP_URL
+// (and the LLM gateway's model provider) the same way.
+//
 // An existing sandbox with the same mounts is reused (its gateway reused or
 // replaced); one with different mounts is removed and recreated.
 
@@ -52,14 +57,22 @@ func (r *Runner) sessionGatewayFor(spec InteractiveSpec) (mcpgateway.Manager, er
 }
 
 // SandboxConflictError reports that a sandbox of the requested name exists
-// with different mounts and the spec forbade recreating it (NoRecreate).
+// with different mounts, or (ExistingAgent set) runs a different agent than
+// the requested harness, and the spec forbade recreating it (NoRecreate).
 type SandboxConflictError struct {
 	Name     string
 	Existing []string
 	Wanted   []string
+	// ExistingAgent and WantedAgent are the sandbox's agent (AgentClaude,
+	// AgentCodex) and the harness's, set only for an agent conflict.
+	ExistingAgent string
+	WantedAgent   string
 }
 
 func (e *SandboxConflictError) Error() string {
+	if e.ExistingAgent != "" {
+		return fmt.Sprintf("sandbox %q exists running %s, not the requested harness's %s", e.Name, e.ExistingAgent, e.WantedAgent)
+	}
 	return fmt.Sprintf("sandbox %q exists with different mounts (existing %v, wanted %v)", e.Name, e.Existing, e.Wanted)
 }
 
@@ -110,14 +123,19 @@ func (r *Runner) sbxClient() sbx.Client {
 }
 
 // sessionEnv is the `-e` flags shared by `sbx create` and `sbx run`: MCP_URL
-// (when there is a gateway), the claude env, and ANTHROPIC_BASE_URL when sbx
-// can authenticate to the LLM gateway.
-func sessionEnv(mcpURL string, useGateway bool) []string {
+// (when there is a gateway), the agent's env (sbx.ClaudeEnv, or sbx.CodexEnv
+// for codex), and ANTHROPIC_BASE_URL when sbx can authenticate to the LLM
+// gateway.
+func sessionEnv(mcpURL string, useGateway, codex bool) []string {
 	var args []string
 	if mcpURL != "" {
 		args = append(args, "-e", mcpgateway.EnvVar+"="+mcpURL)
 	}
-	for _, kv := range sbx.ClaudeEnv {
+	env := sbx.ClaudeEnv
+	if codex {
+		env = sbx.CodexEnv
+	}
+	for _, kv := range env {
 		args = append(args, "-e", kv)
 	}
 	if useGateway {
@@ -138,6 +156,9 @@ type sessionSandbox struct {
 	mcpURL string
 	// ca is the extra CA bundle still to be installed (sandbox_prepare).
 	ca sbx.ExtraCA
+	// codex is true for a codex harness's sandbox: its conversations are
+	// Codex's, so sandbox_prepare probes for those instead.
+	codex bool
 }
 
 // ensureSessionSandbox makes the `:session` sandbox exist with exactly
@@ -268,7 +289,7 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 		return sc.global || sc.scoped
 	}
 
-	sb := sessionSandbox{ca: ca, created: !found}
+	sb := sessionSandbox{ca: ca, created: !found, codex: h.IsCodex()}
 	if !found {
 		// Mint before the sandbox exists so MCP_URL is baked into it; record
 		// once the sandbox and its policies are in place, DELETE on failure.
@@ -276,8 +297,8 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 		span := tr.Begin("gateway_prepare")
 		rec := gw.Prepare(ctx, name)
 		span.End(nil)
-		args := []string{"create", "claude", "--name", name}
-		args = append(args, sessionEnv(rec.SandboxURL, useGateway())...)
+		args := []string{"create", h.sbxAgent(), "--name", name}
+		args = append(args, sessionEnv(rec.SandboxURL, useGateway(), sb.codex)...)
 		span = tr.Begin("sandbox_create")
 		fail := func(err error) (sessionSandbox, error) {
 			span.End(err)
@@ -341,7 +362,7 @@ func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspac
 			sb.mcpURL = rec.SandboxURL
 		}
 	}
-	sb.env = sessionEnv(sb.mcpURL, useGateway())
+	sb.env = sessionEnv(sb.mcpURL, useGateway(), sb.codex)
 	return sb, nil
 }
 
@@ -352,7 +373,14 @@ const (
 	stepPersistEnv = "persist_env"
 	stepSSHAgent   = "ssh_agent"
 	stepTranscript = "transcript"
+	stepAgent      = "agent"
 )
+
+// agentProbe prints the sandbox's agent, AgentCodex or AgentClaude: only the
+// codex-acp image has codex-acp-client (the claude image and the stock
+// claude template have claude-acp-client or nothing). sbx ls does not say
+// which agent a sandbox runs, so a reused sandbox is probed for it.
+const agentProbe = `if command -v codex-acp-client >/dev/null 2>&1; then echo ` + AgentCodex + `; else echo ` + AgentClaude + `; fi`
 
 // transcriptProbe exits 0 when the conversation $1 has a transcript.
 // `claude --session-id <id>` only CREATES a conversation and fails if one
@@ -361,6 +389,12 @@ const (
 // passed as an argument, never interpolated.
 const transcriptProbe = `ls ~/.claude/projects/*/"$1".jsonl >/dev/null 2>&1`
 
+// codexTranscriptProbe exits 0 when the sandbox holds a Codex session. Codex
+// picks its own session ids, so a codex tab does not open a stable id: it
+// resumes the sandbox's latest session (`codex resume --last`) when there is
+// one.
+const codexTranscriptProbe = `find ~/.codex/sessions -name 'rollout-*.jsonl' 2>/dev/null | grep -q .`
+
 // preparedSandbox is what sandbox_prepare found.
 type preparedSandbox struct {
 	// signingOK is false when the forwarded SSH agent holds no key (only
@@ -368,6 +402,9 @@ type preparedSandbox struct {
 	signingOK bool
 	// resume is true when the conversation already has a transcript.
 	resume bool
+	// agent is the reused sandbox's agent (AgentClaude or AgentCodex), ""
+	// for a new sandbox or when the probe did not run or gave no answer.
+	agent string
 }
 
 // prepareSandbox does a launch's in-sandbox work in one `sbx exec`
@@ -390,7 +427,14 @@ func (r *Runner) prepareSandbox(ctx context.Context, name string, sb sessionSand
 	if signing {
 		steps = append(steps, sbx.Step{Name: stepSSHAgent, Script: "ssh-add -l"})
 	}
-	if convo != "" && !sb.created {
+	if !sb.created {
+		steps = append(steps, sbx.Step{Name: stepAgent, Script: agentProbe})
+	}
+	switch {
+	case sb.created:
+	case sb.codex:
+		steps = append(steps, sbx.Step{Name: stepTranscript, Script: codexTranscriptProbe})
+	case convo != "":
 		steps = append(steps, sbx.Step{Name: stepTranscript, Script: transcriptProbe, Arg: convo})
 	}
 	if len(steps) == 0 {
@@ -424,6 +468,9 @@ func (r *Runner) prepareSandbox(ctx context.Context, name string, sb sessionSand
 		p.signingOK = s.OK() && strings.Contains(s.Output, "SHA256:")
 	}
 	p.resume = res[stepTranscript].OK()
+	if s := res[stepAgent]; s.OK() && (s.Output == AgentClaude || s.Output == AgentCodex) {
+		p.agent = s.Output
+	}
 	switch {
 	case err != nil:
 		span.End(err)
@@ -446,6 +493,20 @@ func sessionAgentArgs(id string, resume bool, model string) []string {
 		args = []string{"--resume", id}
 	case id != "":
 		args = []string{"--session-id", id}
+	}
+	if m := strings.TrimSpace(model); m != "" && m != "default" {
+		args = append(args, "--model", m)
+	}
+	return args
+}
+
+// codexSessionArgs are sessionAgentArgs for a codex tab: `resume --last`
+// when the sandbox already holds a Codex session (resume), and the model
+// other than ""/"default" as `--model <model>`.
+func codexSessionArgs(resume bool, model string) []string {
+	var args []string
+	if resume {
+		args = []string{"resume", "--last"}
 	}
 	if m := strings.TrimSpace(model); m != "" && m != "default" {
 		args = append(args, "--model", m)
