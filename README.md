@@ -39,7 +39,8 @@ An agent named "the wolf" is summoned anytime the overall system appears to be s
   of the sandbox, and keeps us from even allowing an agent within a sandbox to configure itself to use MCPs.  MCP workloads are manasged _outside_ agent sandboxes.
 - **Concierge**: a helper agent that builds interactive sandboxes in
   new terminal tabs (`orch concierge` / `:concierge`). Since we never run an agent on the _host_ machine, the concierge can help you get access to a sandboxed agent with access to project resources.
-- Runs as a **launchd service** that pauses on battery.
+- Runs in the background (`orch daemon`, attach with `orch tui`) or as a
+  **launchd service** that pauses on battery.
 
 ## Quick start
 
@@ -200,6 +201,47 @@ reconnect to.
 The full walkthrough is in
 [docs/tutorials/first-project.md](docs/tutorials/first-project.md).
 
+### Running the daemon in the background
+
+`orch daemon` runs the daemon with no TUI, serving its API on the unix socket
+`~/.workingman/api.sock`. It ignores SIGHUP and never reads stdin, so it can
+be left in the background:
+
+```sh
+orch daemon --root ~/orch --acp-image <image> --audit-log ~/.workingman/logs/audit.log &
+nohup orch daemon --root ~/orch --acp-image <image> \
+  --audit-log ~/.workingman/logs/audit.log > /dev/null 2>&1 &
+```
+
+It prints its pid, the socket and its log file on startup. Log output goes to
+`daemon.log` beside `--audit-log`. That flag defaults to the relative path
+`logs/audit.log`, so give an absolute path. Stop the daemon with `kill <pid>`
+(SIGTERM or SIGINT both shut it down cleanly). A second daemon on the same
+socket is refused. `orch daemon` takes the same flags as `orch --root …`, but
+does not go through `workingman-start`. Give it an `SSH_AUTH_SOCK` that holds
+the signing key, and pass the flags you need yourself.
+
+Attach a TUI to it from any terminal:
+
+```sh
+orch tui                               # attach to the running daemon if exactly one is found
+orch tui --api ~/.workingman/api.sock  # choose a daemon (a socket, or a loopback host:port)
+orch tui --no-api --root ~/orch        # the file-based TUI, without a daemon
+```
+
+With no daemon running, `orch tui` falls back to the file-based TUI. With
+several, it lists them and asks for `--api`. An attached TUI shows the same
+projects, tasks, live state and ACP tabs as the built-in one, and its writes go
+through the API. It reads the bearer token from `~/.workingman/api/token`,
+which the daemon creates (or `orch api token` does). `--api-token`,
+`--api-token-file` and `$WORKINGMAN_API_TOKEN` override it.
+
+The launchd service (`orch service install`) is unchanged. See
+[docs/how-to/background-daemon.md](docs/how-to/background-daemon.md) for
+details and
+[docs/how-to/run-as-service.md](docs/how-to/run-as-service.md) for the
+service.
+
 ### Building from source
 
 For contributors working on workingman itself: building needs Go and
@@ -218,8 +260,9 @@ All docs are indexed in [docs/README.md](docs/README.md), organised with
 
 - [Tutorials](docs/README.md#tutorials): learning by doing, starting with
   [your first project](docs/tutorials/first-project.md).
-- [How-to guides](docs/README.md#how-to-guides): setup, the MCP and LLM
-  gateways, signing, channels, messaging, recurring projects, cleanup.
+- [How-to guides](docs/README.md#how-to-guides): setup, running the daemon in
+  the background, the MCP and LLM gateways, signing, channels, messaging,
+  recurring projects, cleanup.
 - [Reference](docs/README.md#reference): `project.yaml`, TUI keys, setup
   scripts, channels config, the state snapshot, the
   [package index](docs/reference/packages.md).
