@@ -295,6 +295,10 @@ func serveDaemon(o *daemonFlags) {
 	if apiCfg.Enabled() {
 		dopts = append(dopts, daemon.WithAPI(apiCfg))
 	}
+	if !o.headless {
+		// The integrated TUI is fed by the event publisher, API or not.
+		dopts = append(dopts, daemon.WithEventBus())
+	}
 	if o.requireAC {
 		dopts = append(dopts, daemon.WithPowerSource(power.New(), 0))
 	}
@@ -448,7 +452,10 @@ func serveDaemon(o *daemonFlags) {
 		}
 	}
 
-	tuiErr := tui.Run(ctx, tui.NewFileBackend(o.roots, sessCh, acpSessionsRoot, postOfficeDir, interactiveLauncher{d}), tabs)
+	// The TUI follows the daemon's event bus, the stream behind the API's
+	// /events, rather than polling the project roots, the sessions root and
+	// the post-office store.
+	tuiErr := tui.Run(ctx, tui.NewHubBackend(d.Events(), sessCh, acpSessionsRoot, postOfficeDir, interactiveLauncher{d}), tabs)
 
 	// TUI exited — either the user quit or ctx was already cancelled. Cancel
 	// to be sure, then wait for the daemon to wind down so its shutdown

@@ -8,11 +8,13 @@
 // [Run] is the entry point. It takes a [Backend], the one seam between the
 // model and its data: the backend's feeds deliver every snapshot the panes
 // render, and every write the operator makes goes back through it. cmd/orch
-// passes the file backend ([NewFileBackend]) in integrated mode (`orch
-// --root=...`, daemon running in the same process, which adds its sessions
-// feed, ACP sessions root and interactive launcher) and in standalone mode
-// (`orch tui`, no daemon: no sessions feed, no ACP tabs, no interactive
-// launcher). Run blocks until the user quits or ctx is cancelled.
+// passes the event backend ([NewHubBackend]) in integrated mode (`orch
+// --root=...`, daemon running in the same process: fed by the daemon's
+// in-process event bus, with its sessions feed, ACP sessions root and
+// interactive launcher) and the file backend ([NewFileBackend]) in
+// standalone mode (`orch tui`, no daemon: polling, no sessions feed, no ACP
+// tabs, no interactive launcher). Run blocks until the user quits or ctx is
+// cancelled.
 //
 // # Screens
 //
@@ -111,6 +113,11 @@
 //   - backend.go — the [Backend] seam: [Feeds], [ProjectActions], and the
 //     [LiveState] a daemon-fed backend attaches to projects and tasks.
 //   - backend_file.go — [FileBackend], the polling, file-writing backend.
+//   - backend_events.go — [EventBackend] and [NewHubBackend], the backend
+//     fed by a daemon's event stream.
+//   - events_store.go, events_wire.go — the event store: the API's
+//     resources as decoded from the stream's frames, and their rendering as
+//     the views.
 //   - projects.go — [ProjectView] and [TaskView], [ScanProjects] and the
 //     polling [WatchProjects], plus selection helpers.
 //   - sessions.go — [SessionView] and sessions-pane selection.
@@ -164,7 +171,33 @@
 // the Tasks pane rows and the task viewer; the file backend has no such
 // state and leaves them nil, which renders nothing.
 //
-// The file backend ([FileBackend]) uses five channels:
+// The event backend ([EventBackend]) replaces the file backend's three
+// pollers with the daemon's event stream, the frames GET /api/v1/events
+// sends (internal/api Hub). Its event store keeps the API's resources from
+// the frames: hello{replay:"full"} starts over and the created events that
+// follow are the state, hello{replay:"delta"} keeps it, and a reset frame
+// refetches it whole. Projects, tasks, the commit queue and the project's
+// live block become [ProjectView]s and [TaskView]s with their Live states;
+// sessions become [SessionView]s; message.created/closed/removed become
+// inbox items. The store renders once a burst of frames settles, re-reading
+// a project's files (for its repos, its tasks' ages and dependency reasons,
+// which the API does not serve) only when a frame names that project and
+// never for a live-only change. The ACP tab watcher is the file backend's,
+// woken by session.started/updated/ended instead of a 500ms tick (and every
+// 15s while a session is starting, to reap a stale one); it still dials
+// each session's agent.sock. Writes go through internal/control and the
+// post-office store as the file backend's do. The store only consumes a
+// channel of frames and a refetch func, so a client of a daemon's API
+// socket can feed it from SSE. In integrated mode the hub is the daemon's
+// own ([NewHubBackend], over daemon.Daemon.Events, which the daemon runs
+// even with --api=off), the in-process Stream resumes from the ring like an
+// SSE client when it falls behind, and the sessions pane keeps the daemon's
+// session feed, which also lists the :session terminal tabs the API leaves
+// out. The API lists only the operator's messages, so the event-fed inbox
+// has no read-only rows for messages between agents.
+//
+// The file backend ([FileBackend]), standalone `orch tui`'s, uses five
+// channels:
 //
 //   - Project files, read. [WatchProjects] re-scans the --root directories
 //     for project.yaml and tasks/*.yaml every second and sends a snapshot

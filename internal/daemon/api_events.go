@@ -43,6 +43,9 @@ type eventPublisher struct {
 	d    *Daemon
 	hub  *api.Hub
 	kick chan struct{}
+	// bus is set by WithEventBus: the publisher runs for in-process
+	// subscribers, so WithAPI(off) leaves it in place.
+	bus bool
 
 	// The previous pass's state; only the publisher goroutine touches it
 	// (and the first, synchronous pass, before the goroutine starts).
@@ -372,6 +375,12 @@ type SessionEndedEvent struct {
 	Err     string `json:"err,omitempty"`
 }
 
+// MessageRemovedEvent is message.removed's data: the message left the
+// inbox (post-office finalised or expired it), after its message.closed.
+type MessageRemovedEvent struct {
+	ID string `json:"id"`
+}
+
 // IntakeRemovedEvent is intake.removed's data.
 type IntakeRemovedEvent struct {
 	Project string `json:"project"`
@@ -511,12 +520,10 @@ func (p *eventPublisher) diff(old, cur *eventState) []api.Event {
 		if _, ok := cur.messages[k]; ok {
 			continue
 		}
-		// Finalised: it left the inbox for done/, with its resolution.
+		// Finalised: it left the inbox for done/, with its resolution. A
+		// message already closed had its message.closed with the claim.
 		o := old.messages[k].v.(MessageResource)
-		if o.State == api.MessagesClosed {
-			continue // its message.closed went out with the claim
-		}
-		if dir := p.d.postOfficeDir(); dir != "" {
+		if dir := p.d.postOfficeDir(); dir != "" && o.State != api.MessagesClosed {
 			if dr, ok, err := (&postoffice.Store{Root: dir}).Done(o.ID); err == nil && ok {
 				res := dr.Resolution
 				r := messageResource(dr.Message, &res, time.Now())
@@ -524,6 +531,8 @@ func (p *eventPublisher) diff(old, cur *eventState) []api.Event {
 				emit(api.EventMessageClosed, "", api.CauseFile, r)
 			}
 		}
+		// Either way it is no longer in the inbox.
+		emit(api.EventMessageRemoved, "", api.CauseFile, MessageRemovedEvent{ID: o.ID})
 	}
 
 	// Removals: intake files and tasks before the project they belong to.

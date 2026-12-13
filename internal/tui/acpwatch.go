@@ -257,6 +257,19 @@ func watchACPSessions(ctx context.Context, root string, interval time.Duration, 
 	if interval <= 0 {
 		interval = 500 * time.Millisecond
 	}
+	return watchACPSessionsOn(ctx, root, interval, nil, dial, probe, prompt)
+}
+
+// acpStartingRecheck is how often an event-woken watcher (wake set) looks at
+// the store again while a session sits in session.StatusStarting, so a stale
+// one is reaped after acpStartingGracePeriod even when no event arrives.
+const acpStartingRecheck = 15 * time.Second
+
+// watchACPSessionsOn is watchACPSessions' loop. It lists the store once at
+// start, then again on every tick of interval when wake is nil, or else on
+// every receive from wake (an event backend sends one per session event)
+// and, while a session is starting, every acpStartingRecheck.
+func watchACPSessionsOn(ctx context.Context, root string, interval time.Duration, wake <-chan struct{}, dial acpDialer, probe sandboxProbe, prompt string) <-chan acpTabEvent {
 	out := make(chan acpTabEvent)
 	go func() {
 		defer close(out)
@@ -281,8 +294,12 @@ func watchACPSessions(ctx context.Context, root string, interval time.Duration, 
 			wg.Wait()
 		}()
 
-		t := time.NewTicker(interval)
-		defer t.Stop()
+		var tick <-chan time.Time
+		if wake == nil {
+			t := time.NewTicker(interval)
+			defer t.Stop()
+			tick = t.C
+		}
 		for {
 			sessions, _ := store.List()
 			seen := make(map[string]bool, len(sessions))
@@ -371,10 +388,16 @@ func watchACPSessions(ctx context.Context, root string, interval time.Duration, 
 				}
 			}
 
+			var recheck <-chan time.Time
+			if wake != nil && len(starting) > 0 {
+				recheck = time.After(acpStartingRecheck)
+			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-t.C:
+			case <-tick:
+			case <-wake:
+			case <-recheck:
 			}
 		}
 	}()

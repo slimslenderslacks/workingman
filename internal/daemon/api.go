@@ -17,14 +17,43 @@ const apiShutdownGrace = 2 * time.Second
 func WithAPI(cfg api.Config) Option {
 	return func(d *Daemon) {
 		if !cfg.Enabled() {
-			d.api, d.events = nil, nil
+			d.api = nil
+			if d.events != nil && !d.events.bus {
+				d.events = nil
+			}
 			return
 		}
-		d.events = newEventPublisher(d)
+		if d.events == nil {
+			d.events = newEventPublisher(d)
+		}
 		srv := api.New(cfg, apiSource{d})
 		srv.Log = d.audit.Log
 		d.api = srv
 	}
+}
+
+// WithEventBus runs the event publisher (api_events.go) whether or not the
+// API is on, without a listener, so an in-process client (the integrated
+// TUI) can subscribe to [Daemon.Events]. With the API on as well, both share
+// the one hub, so the TUI and the GUI see the same seqs.
+func WithEventBus() Option {
+	return func(d *Daemon) {
+		if d.events == nil {
+			d.events = newEventPublisher(d)
+		}
+		d.events.bus = true
+	}
+}
+
+// Events returns the event stream's hub, the one behind GET /api/v1/events:
+// subscribe in-process with its Subscribe or Stream. Nil unless WithAPI or
+// WithEventBus started the publisher. The first state is published when Run
+// starts.
+func (d *Daemon) Events() *api.Hub {
+	if d.events == nil {
+		return nil
+	}
+	return d.events.hub
 }
 
 // API returns the daemon's API server, or nil when the API is off.
@@ -76,9 +105,4 @@ func (s apiSource) Cursor() uint64 {
 	return s.d.events.hub.Cursor()
 }
 
-func (s apiSource) Events() *api.Hub {
-	if s.d.events == nil {
-		return nil
-	}
-	return s.d.events.hub
-}
+func (s apiSource) Events() *api.Hub { return s.d.Events() }

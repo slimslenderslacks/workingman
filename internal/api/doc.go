@@ -59,7 +59,13 @@
 // streams get a heartbeat every 15 s, and [Server.Close] ends every stream.
 // List cursors and /status's cursor are the hub's seq, so a client can read
 // a list and then follow events from its cursor without a gap. [Client] is a
-// small reader for both, used by `orch status --api`.
+// small reader for both, used by `orch status --api`. In the daemon's own
+// process the hub needs no HTTP: [Hub.Subscribe] hands a client the same
+// replay, cursor and backlog a request gets, [Hub.Stream] is a client that
+// sends the frames /events would (hello included) and, dropped for falling
+// behind, resubscribes from its last seq like an SSE client reconnecting
+// with Last-Event-ID, and [Hub.State] is the state a client refetches after
+// a reset. The integrated TUI follows the daemon that way.
 //
 // Read endpoints, all GET (and HEAD): /status and /snapshot; /projects,
 // /projects/{id} and, under it, /tasks, /tasks/{name}, /graph, /intake,
@@ -153,7 +159,7 @@
 //   - [EnsureToken], [ReadToken], [TokenPath] — the token file.
 //   - [List] — the list envelope.
 //   - [Hub], [Event], [NewEvent] — the event stream's ring, fan-out and
-//     envelope.
+//     envelope; [Subscription] is an in-process subscriber.
 //   - [Relays], [RelaySession], [RelayState], [LogReader], [LogFrame],
 //     [Upstream] — what the session relay needs of the daemon; [RelayHello],
 //     [RelayFrame], [RelayTurn], [RelayEnded], [RelayError] and

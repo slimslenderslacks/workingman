@@ -314,6 +314,13 @@ func ScanProjects(roots []string) ([]ProjectView, error) {
 		}
 	}
 
+	sortProjectViews(views)
+	return views, nil
+}
+
+// sortProjectViews orders views as ScanProjects returns them: live cron
+// schedules last, then CreatedAt descending (zero last), then Path.
+func sortProjectViews(views []ProjectView) {
 	sort.Slice(views, func(i, j int) bool {
 		if views[i].CronActive != views[j].CronActive {
 			return !views[i].CronActive // cron-active projects sink to the end
@@ -331,7 +338,6 @@ func ScanProjects(roots []string) ([]ProjectView, error) {
 		// Tie-break (and stable fallback for un-stamped projects) on path.
 		return views[i].Path < views[j].Path
 	})
-	return views, nil
 }
 
 // visibleProjectViews is the gallery's display filter: every view when

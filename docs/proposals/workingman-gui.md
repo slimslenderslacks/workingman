@@ -793,6 +793,7 @@ flags), `audit`, or `daemon`.
 | `intake.created` / `intake.processed` / `intake.removed` | an `intake/*.md` appears, is renamed to `.processed`, or vanishes | intake request (without `body`) |
 | `pr.updated` | `pull_requests[]` entry or `review_poll` changes | PR |
 | `message.created` / `message.closed` | a post-office message appears or is resolved | message |
+| `message.removed` | a message leaves the inbox (post-office finalised it), after its `message.closed` | `{id}` |
 | `audit` | every audit line (only if `types` includes `audit`) | audit event (§A.1.5) |
 | `heartbeat` | every 15 s with no other traffic | `{cursor}`; mirrors the snapshot's heartbeat |
 | `reset` | the server cannot replay from the requested cursor | `{cursor}`; the client must refetch lists |
