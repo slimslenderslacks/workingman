@@ -1,6 +1,6 @@
 // Package acpwrapper is the core of the acp-wrapper binary: it runs a Claude
-// ACP agent inside an sbx sandbox and serves it to clients over a per-session
-// unix socket, agent.sock.
+// (or Codex) ACP agent inside an sbx sandbox and serves it to clients over a
+// per-session unix socket, agent.sock.
 //
 // Role: wrapper
 //
@@ -10,6 +10,18 @@
 // `sbx exec` (it speaks the Agent Client Protocol on its stdio), and listens on
 // <SessionsRoot>/<SessionID>/agent.sock. One acp-wrapper process backs one
 // session; orch's runner spawns it for each ACP agent.
+//
+// [Config].Agent selects the agent (agent.go). [AgentClaude], the default, is
+// the path above. [AgentCodex] runs `sbx create codex` from acp-kit's Codex
+// image (slimslenderslacks/codex-acp) and execs its `codex-acp-client`
+// entrypoint, a wrapper around @agentclientprotocol/codex-acp, with
+// sbx.CodexEnv instead of sbx.ClaudeEnv and the model as CODEX_MODEL. The
+// entrypoint takes the same signals as claude-acp-client: MCP_URL, which it
+// registers with `codex mcp add okta-gateway`, and ANTHROPIC_BASE_URL, on
+// which it gives Codex a model provider for the LLM gateway's Responses API.
+// The okta-gateway preflight runs it with CODEX_ACP_REGISTER_ONLY=1 and asks
+// `codex mcp get`. Everything else (mounts, policies, the MCP gateway, git
+// identity, the preflights) is shared.
 //
 // The socket bridge (bridge.go) multiplexes the agent's one stdio pair across
 // any number of clients, framed on newline-delimited JSON-RPC boundaries: one
@@ -54,6 +66,8 @@
 //     internal/mcpgateway) and sbx policies. cmd/acp-wrapper fills it from
 //     flags. [Config.SessionDir], [Config.SocketPath] and [Config.LogPath] give
 //     the on-disk layout.
+//   - [Agent] — the agent kind ([AgentClaude], [AgentCodex]; [ParseAgent]
+//     reads the --agent flag).
 //   - [Run] — the blocking main loop described above.
 //   - [SocketName], [LogName] — the file names inside a session directory.
 //
