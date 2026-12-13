@@ -5,8 +5,12 @@
 //
 // Role: tui
 //
-// [Run] is the entry point. cmd/orch calls it in integrated mode (`orch
-// --root=...`, daemon running in the same process) and in standalone mode
+// [Run] is the entry point. It takes a [Backend], the one seam between the
+// model and its data: the backend's feeds deliver every snapshot the panes
+// render, and every write the operator makes goes back through it. cmd/orch
+// passes the file backend ([NewFileBackend]) in integrated mode (`orch
+// --root=...`, daemon running in the same process, which adds its sessions
+// feed, ACP sessions root and interactive launcher) and in standalone mode
 // (`orch tui`, no daemon: no sessions feed, no ACP tabs, no interactive
 // launcher). Run blocks until the user quits or ctx is cancelled.
 //
@@ -104,6 +108,9 @@
 //
 //   - tui.go — the model, Update loop, key/mouse handling, layout and
 //     rendering of the columns, and [Run].
+//   - backend.go — the [Backend] seam: [Feeds], [ProjectActions], and the
+//     [LiveState] a daemon-fed backend attaches to projects and tasks.
+//   - backend_file.go — [FileBackend], the polling, file-writing backend.
 //   - projects.go — [ProjectView] and [TaskView], [ScanProjects] and the
 //     polling [WatchProjects], plus selection helpers.
 //   - sessions.go — [SessionView] and sessions-pane selection.
@@ -112,7 +119,8 @@
 //   - command_picker.go — the ":" menu and dispatch of each command.
 //   - control.go — thin wrappers over internal/control, which holds the
 //     project-file writes behind :wolf, :review, :cleanup, :stop/:start,
-//     :hide/:show, with their preconditions and refusal text.
+//     :hide/:show, with their preconditions and refusal text; the file
+//     backend's [ProjectActions].
 //   - interactive.go — :session, :orch and :workspace through [InteractiveLauncher];
 //     from the Tasks pane, :session and :workspace open the selected task's worktree.
 //     Also :concierge, through [ConciergeSummoner]: it summons (or focuses) the
@@ -142,7 +150,21 @@
 //
 // # Talking to the daemon
 //
-// The TUI holds no handle on the daemon. It uses five channels:
+// The TUI holds no handle on the daemon; everything goes through the
+// [Backend] Run is given. [Backend.Open] returns its [Feeds] — projects,
+// sessions, ACP tab events and inbox items, any of which may be absent —
+// and the backend carries the writes: [ProjectActions] for the project
+// commands, Claim for inbox answers and dismissals, RemoveSession and
+// SendACP for ACP tabs, and Launcher for :session and the other
+// interactive commands. A write's error is shown verbatim on the status
+// line (or the inbox reply line), so a backend talking to a daemon's API can
+// pass on the API's refusal text and the TUI refuses with the GUI's words.
+// [ProjectView.Live] and [TaskView.Live] carry the daemon's in-memory state
+// (deferred, review_poll, integrating, ...) for the card, the detail pane,
+// the Tasks pane rows and the task viewer; the file backend has no such
+// state and leaves them nil, which renders nothing.
+//
+// The file backend ([FileBackend]) uses five channels:
 //
 //   - Project files, read. [WatchProjects] re-scans the --root directories
 //     for project.yaml and tasks/*.yaml every second and sends a snapshot
@@ -176,12 +198,18 @@
 //
 // # Key types
 //
-//   - [Run] — starts the program. Takes the roots, the sessions feed, the ACP
-//     sessions root, the post-office store root, an [InteractiveLauncher] and
-//     a [TabFocuser].
+//   - [Run] — starts the program over a [Backend] and a [TabFocuser].
+//   - [Backend], [Feeds], [ProjectActions] — the data-source seam: the feeds
+//     the panes render and the writes they make. Its ACP feed carries this
+//     package's tab events, so backends live in this package.
+//   - [FileBackend] / [NewFileBackend] — the file backend: the roots, the
+//     sessions feed, the ACP sessions root, the post-office store root and an
+//     [InteractiveLauncher].
 //   - [ProjectView] — read-only snapshot of one project.yaml and its tasks;
-//     what the gallery, Tasks pane and detail pane render. Built only by
-//     [ScanProjects].
+//     what the gallery, Tasks pane and detail pane render. Built by
+//     [ScanProjects] for the file backend.
+//   - [LiveState] — one piece of the daemon's live state of a project or
+//     task (the Live* constants name them), for a daemon-fed backend.
 //   - [TaskView] — one task's snapshot; [TaskView.Recency] is the Tasks pane's
 //     sort key.
 //   - [SessionView] — one live agent session, adapted from the daemon's

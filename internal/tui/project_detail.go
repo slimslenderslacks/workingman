@@ -142,13 +142,20 @@ func repoNames(repos []project.Repo) []string {
 }
 
 // renderProjectDetailBadges surfaces the "interesting things" about a
-// project that aren't obvious from its bare status: it's hidden from the
+// project that aren't obvious from its bare status: what the daemon is doing
+// about it right now (ProjectView.Live, when the backend reports it), it's
+// hidden from the
 // gallery, it's cleaned up and
 // archivable, it wakes itself up on a schedule, it's watching a pull
 // request, or it's blocked and why. Any, all, or none may apply, so the
 // caller only inserts this section when it isn't empty.
 func renderProjectDetailBadges(v ProjectView, width int) []string {
 	var lines []string
+	if live := liveSummary(v.Live); live != "" {
+		for _, l := range wrapDisplayWidth("live: "+live, width) {
+			lines = append(lines, dimStyle.Render(l))
+		}
+	}
 	if v.Hidden {
 		lines = append(lines, dimStyle.Render(truncate("⊘ hidden from the gallery — :show to restore", width)))
 	}
@@ -289,6 +296,9 @@ func renderProjectDetailTasks(v ProjectView, width int) []string {
 		row := fmt.Sprintf("%s %s  %s", taskViewGlyph(t, v.Integrating), t.Name, t.Status)
 		if hint := taskRowHint(t, v.Integrating); hint != "" {
 			row += "  · " + hint
+		}
+		if live := liveSummary(t.Live); live != "" {
+			row += "  · " + live
 		}
 		lines = append(lines, style.Render(truncate(row, width)))
 		if t.Worktree != "" && (t.Status == task.StatusFailed || t.Status == task.StatusBlocked) {

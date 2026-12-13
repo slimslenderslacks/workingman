@@ -471,7 +471,7 @@ func runDaemon(args []string) {
 		}
 	}
 
-	tuiErr := tui.Run(ctx, roots, sessCh, acpSessionsRoot, postOfficeDir, interactiveLauncher{d}, tabs)
+	tuiErr := tui.Run(ctx, tui.NewFileBackend(roots, sessCh, acpSessionsRoot, postOfficeDir, interactiveLauncher{d}), tabs)
 
 	// TUI exited — either the user quit or ctx was already cancelled. Cancel
 	// to be sure, then wait for the daemon to wind down so its shutdown
@@ -593,7 +593,7 @@ func runTUI(args []string) {
 	// mode wires the daemon's WatchSessions into the TUI).
 	// Standalone tui has no daemon/runner, so :session, :orch and :workspace are unavailable
 	// (nil launcher). Run `orch --root=...` for the integrated experience.
-	if err := tui.Run(ctx, roots, nil, "", postOfficeDir, nil, nil); err != nil {
+	if err := tui.Run(ctx, tui.NewFileBackend(roots, nil, "", postOfficeDir, nil), nil); err != nil {
 		log.Fatal(err)
 	}
 }

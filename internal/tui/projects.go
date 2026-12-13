@@ -114,6 +114,10 @@ type ProjectView struct {
 	// (withLiveState) just before rendering, so ScanProjects leaves it empty
 	// and projectViewEqual ignores it.
 	Integrating string
+	// Live is the daemon's in-memory state of the work stream (deferred,
+	// review_poll, integrating, ...), set only by a backend fed by a daemon;
+	// nil from ScanProjects, and then the views render nothing for it.
+	Live []LiveState
 }
 
 // TaskView is the snapshot the Tasks pane renders for one task: name, model,
@@ -185,6 +189,10 @@ type TaskView struct {
 	// task alone ("no touches or areas hints", or an invalid hint), "" when
 	// it need not.
 	ExclusiveReason string
+	// Live is the daemon's in-memory state of the task (running,
+	// integrating, deferred, ...), set only by a backend fed by a daemon;
+	// nil from ScanProjects, and then the views render nothing for it.
+	Live []LiveState
 	// The fields below are only shown by the full-screen task viewer
 	// (task_viewer.go), which renders from this snapshot so it refreshes live
 	// with the rest of the TUI.
@@ -761,7 +769,7 @@ func projectViewEqual(a, b ProjectView) bool {
 		a.Cron != b.Cron || a.WatchingPR != b.WatchingPR ||
 		a.Hidden != b.Hidden || a.BlockedReason != b.BlockedReason ||
 		a.MaxParallel != b.MaxParallel || a.Parallelism != b.Parallelism || !slices.Equal(a.CommitQueue, b.CommitQueue) ||
-		!a.LastUpdate.Equal(b.LastUpdate) {
+		!a.LastUpdate.Equal(b.LastUpdate) || !slices.Equal(a.Live, b.Live) {
 		return false
 	}
 	if len(a.Repos) != len(b.Repos) {
@@ -816,7 +824,8 @@ func taskViewEqual(a, b TaskView) bool {
 		!a.CompletedAt.Equal(b.CompletedAt) || a.Attempts != b.Attempts || !a.SucceededAt.Equal(b.SucceededAt) ||
 		a.Worktree != b.Worktree || a.QueuePos != b.QueuePos || a.Exclusive != b.Exclusive ||
 		a.ExclusiveReason != b.ExclusiveReason ||
-		!slices.Equal(a.WaitingOn, b.WaitingOn) || !a.Integration.equal(b.Integration) {
+		!slices.Equal(a.WaitingOn, b.WaitingOn) || !a.Integration.equal(b.Integration) ||
+		!slices.Equal(a.Live, b.Live) {
 		return false
 	}
 	if a.RequestedModel != b.RequestedModel || a.ResolvedModel != b.ResolvedModel ||
