@@ -11,6 +11,12 @@ names map to the scripts, are listed in
 [reference/setup-scripts.md](../reference/setup-scripts.md).
 In a source checkout the same scripts run as `./start.sh` etc.
 
+Run `orch setup` once first. It prepares `~/.workingman`: `extra-ca.pem` from the
+macOS keychain when the VPN's root CA is there ([custom-ca.md](custom-ca.md)), the
+orch API token (as `orch api token`) and the post-office token (as `post-office setup`).
+It is idempotent and keeps whatever already exists; everything else in `~/.workingman`
+is runtime state the daemon recreates.
+
 On a laptop whose VPN inspects TLS, also see [Use a custom CA (VPN / TLS inspection)](custom-ca.md) and `workingman-check-ca`.
 
 ## start.sh

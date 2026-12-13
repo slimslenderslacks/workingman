@@ -15,7 +15,21 @@ Laptops not on such a VPN leave the setting unset and nothing changes.
 
 ## Export the current corporate root (macOS keychain)
 
-Use the root's exact name: `-c "Okta"` also matches the expired `Okta Inc Root CA`.
+`orch setup` does this for you: it exports the keychain certificate whose
+subject CN is exactly `Okta Inc Decryption Root CA` (`--ca-name` for another
+one, `--ca-file` to import a PEM or DER file instead), drops duplicates and
+expired copies, validates the result and prints its expiry and SHA-256. It
+keeps an existing `~/.workingman/extra-ca.pem` (and says whether it matches
+the keychain); `--force` replaces it. With no such certificate in the
+keychain it skips the step, so it is safe on a laptop without the VPN.
+
+```bash
+orch setup
+orch setup --force                                  # after the VPN's root is reissued
+orch setup --ca-file corporate-ca.cer --force       # import a file instead
+```
+
+By hand, use the root's exact name: `-c "Okta"` also matches the expired `Okta Inc Root CA`.
 
 ```bash
 # What is there (label + SHA-256):

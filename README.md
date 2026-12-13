@@ -68,7 +68,7 @@ standalone-codemode-gateway status             # this is the available catalog (
 # setup sandbox runtime
 sbx login                       # will require a free docker login
 brew install slimslenderslacks/tap/workingman
-post-office setup               # once: writes ~/.workingman/post-office/token
+orch setup                      # once: ~/.workingman/extra-ca.pem (from the keychain, if your VPN inspects TLS) + api and post-office tokens
 brew services start workingman  # post-office, the agent messaging server, on 127.0.0.1:7077
 ```
 
