@@ -11,10 +11,11 @@
 // passes the event backend ([NewHubBackend]) in integrated mode (`orch
 // --root=...`, daemon running in the same process: fed by the daemon's
 // in-process event bus, with its sessions feed, ACP sessions root and
-// interactive launcher) and the file backend ([NewFileBackend]) in
-// standalone mode (`orch tui`, no daemon: polling, no sessions feed, no ACP
-// tabs, no interactive launcher). Run blocks until the user quits or ctx is
-// cancelled.
+// interactive launcher), the API backend ([NewAPIBackend]) for `orch tui
+// --api <socket>` (a TUI attached to a running daemon over its API) and the
+// file backend ([NewFileBackend]) in standalone mode (`orch tui`, no daemon:
+// polling, no sessions feed, no ACP tabs, no interactive launcher). Run
+// blocks until the user quits or ctx is cancelled.
 //
 // # Screens
 //
@@ -115,6 +116,11 @@
 //   - backend_file.go — [FileBackend], the polling, file-writing backend.
 //   - backend_events.go — [EventBackend] and [NewHubBackend], the backend
 //     fed by a daemon's event stream.
+//   - backend_api.go — [APIBackend], the backend of `orch tui --api`: the
+//     event store over the API socket, writes as API calls, and the
+//     launcher over the open-session/open-shell actions.
+//   - remote_events.go, remote_acp.go — its read side: the resource lists
+//     and the resumed SSE stream, and the ACP tabs over the session relay.
 //   - events_store.go, events_wire.go — the event store: the API's
 //     resources as decoded from the stream's frames, and their rendering as
 //     the views.
@@ -196,6 +202,24 @@
 // out. The API lists only the operator's messages, so the event-fed inbox
 // has no read-only rows for messages between agents.
 //
+// The API backend ([APIBackend]) is the same store fed over a daemon's API
+// socket (or loopback listener): [NewAPIBackend] lists the resources (GET
+// /projects, each project's tasks, /sessions, /messages), which also proves
+// the address answers and the token is good, then GET /events is read as
+// SSE, resumed with Last-Event-ID when it drops; a reset refetches the
+// lists. The sessions pane adds the daemon's interactive sessions (GET
+// /interactive-sessions, re-listed every 2s, since no event announces
+// them). ACP tabs attach through the session relay (GET
+// /sessions/{sid}/acp) instead of agent.sock, and follow its rules: the
+// TUI never sends an opening prompt, a one-shot session is only observed,
+// and typing into an interactive one sends a prompt per turn. Every write
+// is an API call — the project actions (If-Match "*"), message answer and
+// dismiss, unsummon, interactive-session restart and delete, and :session,
+// :orch and :workspace as the open-session/open-shell actions, which open
+// the tab in the daemon's terminal — and a refusal is shown in the API's
+// own words. What has no API equivalent (:concierge, the git section, a
+// dead tab's directory) says so or is left out.
+//
 // The file backend ([FileBackend]), standalone `orch tui`'s, uses five
 // channels:
 //
@@ -235,6 +259,7 @@
 //   - [Backend], [Feeds], [ProjectActions] — the data-source seam: the feeds
 //     the panes render and the writes they make. Its ACP feed carries this
 //     package's tab events, so backends live in this package.
+//   - [APIBackend] / [NewAPIBackend] — the API backend, over an api.Client.
 //   - [FileBackend] / [NewFileBackend] — the file backend: the roots, the
 //     sessions feed, the ACP sessions root, the post-office store root and an
 //     [InteractiveLauncher].

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -44,6 +43,7 @@ func (r *rootsFlag) Set(s string) error {
 const usageHeader = `usage: orch --root <dir> [flags]        run the daemon, with the TUI unless --headless
        orch daemon --root <dir> [flags] run only the daemon, API on its socket (--api=unix), e.g. in the background with &; see orch daemon -h
        orch tui --root <dir>            run only the TUI over a directory
+       orch tui --api <api.sock|host:port>  attach the TUI to a running daemon's API (see orch tui -h)
        orch status [--json]             print the running daemon's state snapshot
        orch status --api [--follow]     the same through the daemon's API, then (--follow) its live event stream
        orch setup [--ca-name n|--ca-file f|--no-ca]   prepare ~/.workingman: extra-ca.pem from the keychain, API and post-office tokens
@@ -559,38 +559,6 @@ func redirectStdlibLog(w io.Writer) func() {
 		log.SetOutput(prevOut)
 		log.SetFlags(prevFlags)
 		log.SetPrefix(prevPrefix)
-	}
-}
-
-func runTUI(args []string) {
-	fs := flag.NewFlagSet("orch tui", flag.ExitOnError)
-	var roots rootsFlag
-	fs.Var(&roots, "root", "directory to scan for project.yaml files (repeatable)")
-	// The TUI no longer shows an audit pane (tail -f the daemon's --audit-log
-	// instead); the flag is still accepted so existing invocations don't break.
-	_ = fs.String("audit-log", "", "deprecated and ignored: the TUI no longer shows the audit log; tail -f it instead")
-	sessionsRoot := fs.String("sessions-root", "", "sessions root the post-office store sits beside, for the inbox (default ~/.workingman/sessions; $WORKINGMAN_POST_OFFICE_DIR overrides the store)")
-	if err := fs.Parse(args); err != nil {
-		os.Exit(2)
-	}
-	// The inbox reads the post-office store directly, so it works here too,
-	// with no daemon.
-	postOfficeDir, err := postOfficeDirFor(*sessionsRoot)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
-
-	// The standalone `orch tui` mode has no daemon to subscribe to, so the
-	// sessions pane gets a nil source — the pane renders "(none)" in that
-	// case. To see live sessions, run `orch --root=...` (the integrated
-	// mode wires the daemon's WatchSessions into the TUI).
-	// Standalone tui has no daemon/runner, so :session, :orch and :workspace are unavailable
-	// (nil launcher). Run `orch --root=...` for the integrated experience.
-	if err := tui.Run(ctx, tui.NewFileBackend(roots, nil, "", postOfficeDir, nil), nil); err != nil {
-		log.Fatal(err)
 	}
 }
 
