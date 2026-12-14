@@ -63,6 +63,15 @@ func clientRelayDialer(c *api.Client) relayDialer {
 // to running) the event stream did not carry.
 const remoteACPRecheck = 5 * time.Second
 
+// A typed message the relay refuses because it is not connected to the
+// session yet (it attaches upstream after the client does) is sent again
+// every remoteACPPromptRetry for up to remoteACPPromptWait, rather than
+// dropped.
+const (
+	remoteACPPromptRetry = 100 * time.Millisecond
+	remoteACPPromptWait  = 5 * time.Second
+)
+
 // remoteACP is the tab view's watcher over the API.
 type remoteACP struct {
 	list func(ctx context.Context) ([]remoteSession, error)
@@ -289,22 +298,52 @@ func (r *remoteACP) follow(ctx context.Context, out chan<- acpTabEvent, id strin
 		defer acpInputs.unregister(id, inputs)
 	}
 	running := false
+	// pending is the typed message last sent until the relay reports its
+	// turn running; one refused as not connected yet waits on resend.
+	var (
+		pending  string
+		deadline time.Time
+		resend   <-chan time.Time
+	)
+	// retry schedules pending to be sent again, unless it has waited long
+	// enough.
+	retry := func() bool {
+		if pending == "" || time.Now().After(deadline) {
+			return false
+		}
+		resend = time.After(remoteACPPromptRetry)
+		return true
+	}
+	refused := func(why string) {
+		pending, resend = "", nil
+		emitACP(ctx, out, acpTabEvent{kind: acpTabPrompt, id: id, text: "⚠ not sent: " + why})
+	}
+	send := func() {
+		if err := rc.Prompt(ctx, pending); err != nil {
+			running = false
+			if !errors.Is(err, api.ErrUnavailable) || !retry() {
+				refused(err.Error())
+			}
+			return
+		}
+		// The relay reports the turn running shortly; until then the
+		// next message waits as it would behind the turn.
+		running = true
+	}
 	for {
 		in := inputs
-		if running {
+		if running || resend != nil {
 			in = nil
 		}
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case text := <-in:
-			if err := rc.Prompt(ctx, text); err != nil {
-				emitACP(ctx, out, acpTabEvent{kind: acpTabPrompt, id: id, text: "⚠ not sent: " + err.Error()})
-				continue
-			}
-			// The relay reports the turn running shortly; until then the
-			// next message waits as it would behind the turn.
-			running = true
+			pending, deadline = text, time.Now().Add(remoteACPPromptWait)
+			send()
+		case <-resend:
+			resend = nil
+			send()
 		case n := <-msgs:
 			if n.err != nil {
 				return "", n.err
@@ -321,6 +360,8 @@ func (r *remoteACP) follow(ctx context.Context, out chan<- acpTabEvent, id strin
 			case api.MsgTurn:
 				if m.State == api.TurnRunning {
 					running = true
+					// The relay took the pending message.
+					pending = ""
 					emitACP(ctx, out, acpTabEvent{kind: acpTabStream, id: id, ev: acpclient.Event{State: acpclient.StateStreaming}})
 				} else {
 					running = false
@@ -329,10 +370,14 @@ func (r *remoteACP) follow(ctx context.Context, out chan<- acpTabEvent, id strin
 					}
 				}
 			case api.MsgError:
-				// A refused prompt (a turn is running, the session is not
-				// connected yet): the relay's words, in the transcript.
+				// A refused prompt: the relay not connected to the session
+				// yet is worth waiting out; any other refusal (a turn is
+				// running, the session ended) goes, in the relay's words,
+				// into the transcript.
 				running = false
-				emitACP(ctx, out, acpTabEvent{kind: acpTabPrompt, id: id, text: "⚠ not sent: " + m.Message})
+				if m.Code != api.CodeUnavailable || !retry() {
+					refused(m.Message)
+				}
 			case api.MsgEnded:
 				return m.Reason, nil
 			}

@@ -144,11 +144,13 @@ func (f *apiFake) RelaySession(_ context.Context, id string) (api.RelaySession, 
 }
 
 // fakeRelay is a session behind the relay: a stream log, and the prompts
-// its upstream got.
+// its upstream got. attachDelay holds up the relay's upstream attach, which
+// it makes after the client attaches.
 type fakeRelay struct {
-	log        string
-	persistent bool
-	prompts    chan string
+	log         string
+	persistent  bool
+	prompts     chan string
+	attachDelay time.Duration
 }
 
 func newFakeRelay(t *testing.T, persistent bool, lines ...string) *fakeRelay {
@@ -166,6 +168,11 @@ func (r *fakeRelay) session(id string) api.RelaySession {
 		State:   func() (api.RelayState, error) { return api.RelayState{PromptCount: 1}, nil },
 		OpenLog: func(after int64) (api.LogReader, error) { return openLineLog(r.log, after) },
 		Attach: func(ctx context.Context, wake func()) (api.Upstream, error) {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(r.attachDelay):
+			}
 			return &fakeUp{prompts: r.prompts, done: make(chan struct{})}, nil
 		},
 	}
@@ -426,7 +433,15 @@ func TestNewAPIBackendFailsFast(t *testing.T) {
 	}
 }
 
-func TestAPIBackendACPTabsOverRelay(t *testing.T) {
+func TestAPIBackendACPTabsOverRelay(t *testing.T) { testACPTabsOverRelay(t, 0) }
+
+// A message typed as soon as the tab connects, while the relay is still
+// attaching to the session, is sent once it has, not dropped.
+func TestAPIBackendACPTabsOverRelaySlowAttach(t *testing.T) {
+	testACPTabsOverRelay(t, 300*time.Millisecond)
+}
+
+func testACPTabsOverRelay(t *testing.T, attachDelay time.Duration) {
 	f := newAlphaFake()
 	f.sessions = append(f.sessions,
 		map[string]any{"id": "wolf-alpha", "kind": "wolf", "persistent": true, "status": "running", "acp": map[string]any{"status": "running"}},
@@ -437,6 +452,7 @@ func TestAPIBackendACPTabsOverRelay(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}}}`+"\n",
 		`{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}`+"\n",
 	)
+	f.relays["wolf-alpha"].attachDelay = attachDelay
 	c := apiTestServer(t, f)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
