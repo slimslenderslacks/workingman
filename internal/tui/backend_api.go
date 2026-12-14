@@ -474,7 +474,21 @@ func (l apiLauncher) UnsummonAgent(ctx context.Context, who string) error {
 	return apiWriteError(err)
 }
 
-// SummonConcierge has no API equivalent.
-func (l apiLauncher) SummonConcierge(context.Context) (string, bool, error) {
-	return "", false, errNotOverAPI(":concierge")
+// SummonConcierge is POST /agents/concierge/summon. The concierge's tab then
+// arrives like any other ACP session, through the session relay.
+func (l apiLauncher) SummonConcierge(ctx context.Context) (string, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, apiRequestTimeout)
+	defer cancel()
+	res, err := l.b.Client.SummonAgent(ctx, "concierge")
+	if err := apiWriteError(err); err != nil {
+		return "", false, err
+	}
+	var body struct {
+		Session  string `json:"session"`
+		Existing bool   `json:"existing"`
+	}
+	if err := json.Unmarshal(res.Body, &body); err != nil || body.Session == "" {
+		return "", false, fmt.Errorf("the daemon's summon reply names no session: %s", strings.TrimSpace(string(res.Body)))
+	}
+	return body.Session, body.Existing, nil
 }

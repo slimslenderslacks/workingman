@@ -121,3 +121,32 @@ func TestUnsummonAPIErrors(t *testing.T) {
 		t.Errorf("body = %#v", res.Body)
 	}
 }
+
+func TestSummonAPI(t *testing.T) {
+	d, _, _ := newSummonDaemon(t)
+	src := apiSource{d: d}
+	ctx := context.Background()
+	if _, err := src.SummonAgent(ctx, api.WriteRequest{}, "wolf"); !errors.Is(err, api.ErrNotFound) {
+		t.Errorf("wolf: err = %v, want not found", err)
+	}
+	res, err := src.SummonAgent(ctx, api.WriteRequest{}, "concierge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, ok := res.Body.(Summoned)
+	if !ok || first.Session == "" || first.Existing || res.Noop {
+		t.Fatalf("first summon = %#v noop=%v", res.Body, res.Noop)
+	}
+	res, err = src.SummonAgent(ctx, api.WriteRequest{}, "concierge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, ok := res.Body.(Summoned); !ok || again.Session != first.Session || !again.Existing || !res.Noop {
+		t.Errorf("second summon = %#v noop=%v, want the running one as a no-op", res.Body, res.Noop)
+	}
+
+	off, _ := newTestDaemon(t)
+	if _, err := (apiSource{d: off}).SummonAgent(ctx, api.WriteRequest{}, "concierge"); !errors.Is(err, api.ErrInvalidState) {
+		t.Errorf("no concierge configured: err = %v, want invalid state", err)
+	}
+}

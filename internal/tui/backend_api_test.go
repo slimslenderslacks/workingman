@@ -121,6 +121,9 @@ func (f *apiFake) AnswerMessage(_ context.Context, w api.WriteRequest, id string
 func (f *apiFake) DismissMessage(_ context.Context, w api.WriteRequest, id string) (api.WriteResult, error) {
 	return f.record("dismiss "+id, w.IfMatch)
 }
+func (f *apiFake) SummonAgent(_ context.Context, w api.WriteRequest, kind string) (api.WriteResult, error) {
+	return f.record("summon "+kind, w.IfMatch)
+}
 func (f *apiFake) UnsummonAgent(_ context.Context, w api.WriteRequest, kind string) (api.WriteResult, error) {
 	return f.record("unsummon "+kind, w.IfMatch)
 }
@@ -388,9 +391,18 @@ func TestAPIBackendWrites(t *testing.T) {
 	if call, _ := f.lastCall(); call != "delete session-alpha" {
 		t.Errorf("delete sent %q", call)
 	}
-	if _, _, err := l.(ConciergeSummoner).SummonConcierge(ctx); err == nil || !strings.Contains(err.Error(), "not available over --api") {
-		t.Errorf("SummonConcierge err = %v", err)
+	f.actionResult = api.WriteResult{Body: map[string]any{"kind": "concierge", "session": "concierge-1", "existing": false}}
+	if id, existing, err := l.(ConciergeSummoner).SummonConcierge(ctx); err != nil || id != "concierge-1" || existing {
+		t.Errorf("SummonConcierge = %q, %v, %v", id, existing, err)
 	}
+	if call, _ := f.lastCall(); call != "summon concierge" {
+		t.Errorf("summon sent %q", call)
+	}
+	f.actionResult = api.WriteResult{Noop: true, Body: map[string]any{"kind": "concierge", "session": "concierge-1", "existing": true}}
+	if id, existing, err := l.(ConciergeSummoner).SummonConcierge(ctx); err != nil || id != "concierge-1" || !existing {
+		t.Errorf("SummonConcierge (running) = %q, %v, %v", id, existing, err)
+	}
+	f.actionResult = api.WriteResult{}
 	if _, err := b.Stop("/nowhere/else/project.yaml"); err == nil {
 		t.Error("a work stream the daemon does not know was stopped")
 	}

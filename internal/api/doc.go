@@ -100,7 +100,10 @@
 // /agents/{kind}/unsummon, which kills a summoned helper agent (concierge,
 // sleepy-head; or give its ACP session id), removes its sandbox and clears its
 // state (404 for none running, 409 invalid_state for an agent that cannot be
-// un-summoned). The
+// un-summoned); and POST /agents/{kind}/summon, its counterpart, which starts
+// the concierge (202, or a 200 no-op when it already runs; the body names its
+// ACP session for the relay; 404 for another kind, 409 invalid_state when the
+// daemon cannot run it). The
 // project, task and intake writes need the write scope, the inbox answers
 // the answer scope (403 without it; the bearer token has every scope).
 // Every write follows §A.4.1:

@@ -107,6 +107,12 @@ func (c *Client) DismissMessage(ctx context.Context, id string) (WriteResponse, 
 	return c.Write(ctx, http.MethodPost, Prefix+"/messages/"+url.PathEscape(id)+"/dismiss", WriteOptions{}, nil)
 }
 
+// SummonAgent starts (or finds) a helper agent the daemon runs on demand:
+// POST /agents/{kind}/summon. The body is the daemon's Summoned.
+func (c *Client) SummonAgent(ctx context.Context, kind string) (WriteResponse, error) {
+	return c.Write(ctx, http.MethodPost, Prefix+"/agents/"+url.PathEscape(kind)+"/summon", WriteOptions{}, nil)
+}
+
 // UnsummonAgent kills a summoned helper agent, by kind or ACP session id:
 // POST /agents/{kind}/unsummon.
 func (c *Client) UnsummonAgent(ctx context.Context, kind string) (WriteResponse, error) {

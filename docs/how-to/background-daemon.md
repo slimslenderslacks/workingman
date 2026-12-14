@@ -98,8 +98,9 @@ refused, so the token never leaves the machine.
 When attached, reads and the live event stream go over the API, ACP tabs go
 through the session relay, and every write (`:stop`, `:start`, `:wolf`,
 Inbox answers, `:session`, …) is an API call. A refused action shows the same
-message the web GUI gives. `:concierge` is not available over the API; run
-`orch concierge` in a shell instead.
+message the web GUI gives. `:concierge` summons the concierge through
+`POST /agents/concierge/summon` and opens its tab through the relay, as the
+built-in TUI does.
 
 ## The API token
 

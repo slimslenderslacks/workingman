@@ -62,6 +62,10 @@ func (f *fakeActions) DeleteInteractive(_ context.Context, w WriteRequest, name 
 	return f.record("delete-interactive "+name, w)
 }
 
+func (f *fakeActions) SummonAgent(_ context.Context, w WriteRequest, kind string) (WriteResult, error) {
+	return f.record("summon "+kind, w)
+}
+
 func (f *fakeActions) UnsummonAgent(_ context.Context, w WriteRequest, kind string) (WriteResult, error) {
 	return f.record("unsummon "+kind, w)
 }
