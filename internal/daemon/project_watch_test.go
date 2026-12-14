@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -419,3 +421,53 @@ func TestPollReadsAroundStalledProjectEvent(t *testing.T) {
 // old enough to be owed an event. (Backdating the mtime instead would change
 // the very stamp under test.)
 func settle() { time.Sleep(projectPollGrace + 100*time.Millisecond) }
+
+// TestPollSeedsProjectMDWhoseEventWasLost: a project.md dropped into a new
+// directory whose Create event never arrived is seeded by the poll, once.
+func TestPollSeedsProjectMDWhoseEventWasLost(t *testing.T) {
+	d, buf, pp := projectWatchDaemon(t)
+	dir := filepath.Join(filepath.Dir(pp), "new-project")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, projectSeedName), []byte("do the thing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d.pollProjectFiles()
+	if _, err := os.Stat(filepath.Join(dir, project.FileName)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("seeded inside the grace period: %v", err)
+	}
+	settle()
+	d.pollProjectFiles()
+	p, err := project.Load(filepath.Join(dir, project.FileName))
+	if err != nil {
+		t.Fatalf("no seed: %v\n%s", err, buf.String())
+	}
+	if p.Description != "do the thing" || !p.Unpopulated() {
+		t.Errorf("seed = %+v, want an unpopulated description-only seed", p)
+	}
+	d.pollProjectFiles()
+	if n := strings.Count(buf.String(), "project_seed_event_missed"); n != 1 {
+		t.Errorf("project_seed_event_missed %d times, want once:\n%s", n, buf.String())
+	}
+}
+
+// TestStartupScanSeedsProjectMD: a project.md dropped while no daemon ran is
+// seeded by the startup scan.
+func TestStartupScanSeedsProjectMD(t *testing.T) {
+	d, buf, pp := projectWatchDaemon(t)
+	dir := filepath.Join(filepath.Dir(pp), "new-project")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, projectSeedName), []byte("do the thing"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d.startupScan()
+	if _, err := project.Load(filepath.Join(dir, project.FileName)); err != nil {
+		t.Fatalf("no seed: %v\n%s", err, buf.String())
+	}
+	if !strings.Contains(buf.String(), "project_seed_created") {
+		t.Errorf("no project_seed_created:\n%s", buf.String())
+	}
+}

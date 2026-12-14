@@ -35,6 +35,10 @@ func (d *Daemon) addTree(root string) error {
 // (docs/explanation/parallel-task-worktrees.md W2): full checkouts of every repo, which
 // would exhaust the watch budget and churn the daemon with events from agents
 // editing source, and never hold a project, task or intake file.
+// projectSeedName is the free-form description a human drops into a new
+// project directory; handleProjectSeed turns it into a project.yaml seed.
+const projectSeedName = "project.md"
+
 func skipWatchDir(name string) bool {
 	return name == worktree.DirName
 }
@@ -73,6 +77,13 @@ func (d *Daemon) startupScan() {
 				if p != root && skipWatchDir(entry.Name()) {
 					return filepath.SkipDir
 				}
+				return nil
+			}
+			if filepath.Base(p) == projectSeedName {
+				// A project.md with no project.yaml beside it was dropped
+				// while no daemon was watching (or its event was lost):
+				// seed it now. The seed's own Create event dispatches it.
+				d.handleProjectSeed(p)
 				return nil
 			}
 			if filepath.Base(p) != project.FileName {
@@ -145,7 +156,7 @@ func (d *Daemon) handlerFor(path string) eventHandler {
 	if base == CatchupMarker {
 		return d.handleCatchup
 	}
-	if base == "project.md" {
+	if base == projectSeedName {
 		return d.handleProjectSeed
 	}
 	// tasks/*.yaml files are observed for audit only — lifecycle reactions

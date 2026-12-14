@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -88,12 +89,32 @@ func (d *Daemon) pollProjectFiles() {
 				}
 				return nil
 			}
-			if filepath.Base(p) == project.FileName {
+			switch filepath.Base(p) {
+			case project.FileName:
 				d.pollProjectFile(p)
+			case projectSeedName:
+				d.pollProjectSeed(p)
 			}
 			return nil
 		})
 	}
+}
+
+// pollProjectSeed seeds a project.md whose project.yaml was never written:
+// its directory's Create event was lost, so the directory is not watched
+// either. The watch is re-armed first so the seed's own Create event is seen;
+// if that one is lost too, the next poll finds the project.yaml unread.
+func (d *Daemon) pollProjectSeed(path string) {
+	dir := filepath.Dir(path)
+	if _, err := os.Stat(filepath.Join(dir, project.FileName)); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if fi, err := os.Stat(path); err != nil || time.Since(fi.ModTime()) < projectPollGrace {
+		return
+	}
+	d.audit.Log("project_seed_event_missed", "path", path)
+	d.rearmWatch(dir)
+	d.handleProjectSeed(path)
 }
 
 // pollProjectFile queues the event for path that fsnotify did not deliver, or
