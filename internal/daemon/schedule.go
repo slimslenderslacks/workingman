@@ -144,7 +144,12 @@ func (d *Daemon) releaseToken(taskPath string) {
 		return
 	}
 	d.audit.Log("cap_resumed", "deferred", strconv.Itoa(len(resume)))
+	// A handler, so shutdown waits for the passes it writes the project with.
+	if !d.beginHandler() {
+		return
+	}
 	go func() {
+		defer d.handlers.Done()
 		for _, p := range resume {
 			d.revisitProject(p)
 		}
