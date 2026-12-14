@@ -65,15 +65,37 @@ without one, serve refuses to start.
 
 ## start.sh
 
+Starts `orch daemon` in the background and returns once it prints its startup
+line. After the setup (build in a checkout, sandboxd restart, gateway wait) it
+re-runs itself under `nohup` as a detached supervisor, which runs `orch daemon`
+in the foreground, owns the private ssh-agent, and kills it when the daemon
+exits. A second start is refused while a supervisor is running, before
+sandboxd is touched.
+
+| Argument | Description |
+| --- | --- |
+| --stop | SIGTERM the supervisor (pid in `~/.workingman/start.pid`), which stops the daemon and then the private agent; waits up to ORCH_STOP_WAIT. Needs no agent. |
+| --check-agent | verify the ssh agent, print its socket and exit (no build, no sbx restart, no orch) |
+| anything else | passed to `orch daemon` after the defaults below (last value of a flag wins) |
+
+| File | Contents |
+| --- | --- |
+| ~/.workingman/start.pid | supervisor pid; removed when it exits |
+| ~/orch/start.log | supervisor and daemon stderr for the current run (previous run: start.log.prev) |
+| ~/orch/daemon.log | the daemon's log (beside --audit-log) |
+
 Environment variables:
 
 | Variable | Description / default |
 | --- | --- |
 | CHECK_AGENT | verify the ssh agent, print its socket and exit (`--check-agent`) |
-| AGENT_DIR | ssh agent socket dir; set from ORCH_AGENT_DIR, removed on exit only if handed over |
-| AGENT_PID | ssh agent pid; set from ORCH_AGENT_PID, killed on exit only if handed over |
+| AGENT_DIR | ssh agent socket dir; set from ORCH_AGENT_DIR, removed when the supervisor exits (or the launcher, if it fails before handing over) only if handed over |
+| AGENT_PID | ssh agent pid; set from ORCH_AGENT_PID, killed likewise only if handed over |
 | ORCH_AGENT_PID / ORCH_AGENT_DIR | exported by start-okta.sh / start-personal.sh to hand start.sh ownership of the private agent they started; absent for an agent you supply yourself |
-| ORCH_PID | orch daemon pid |
+| ORCH_PID | orch daemon pid (in the supervisor) |
+| ORCH_START_WAIT | seconds the launcher waits for the daemon's startup line; default 60 |
+| ORCH_STOP_WAIT | seconds `--stop` waits for the supervisor to exit; default 60 |
+| _WORKINGMAN_SUPERVISE | internal: set to 1 by the launcher for the supervisor run; never set it yourself |
 | ORCH_BIN | orch binary; default `$HERE/orch` if executable, else `orch` on PATH |
 | ORCH_ACP_WRAPPER | acp-wrapper binary passed as `--acp-wrapper`; default `$HERE/acp-wrapper` if executable, else `acp-wrapper` on PATH |
 | SSH_AUTH_SOCK | required: socket of a running ssh-agent holding the signing key (exported by start-okta.sh / start-personal.sh); sandboxd is bound to it |
@@ -85,8 +107,12 @@ Environment variables:
 
 ### orch flags passed by start.sh
 
+start.sh runs `orch daemon` (headless; the TUI attaches with `orch tui`) with:
+
 | Flag | Value |
 | --- | --- |
+| --api | loopback (API and web GUI on 127.0.0.1:7078) |
+| --concierge-dir-root | ~/Desktop, ~/dev, ~/Documents |
 | --root | ~/orch |
 | --audit-log | ~/orch/audit.log |
 | --acp-image | ACP_IMAGE |
@@ -98,7 +124,8 @@ Environment variables:
 
 Wrappers that start the private ssh-agent, load the signing key from 1Password
 with `op-read` (shared logic in `ssh-agent-helper.sh`), export `SSH_AUTH_SOCK`
-and `exec start.sh` with their arguments. They are the only 1Password
+and `exec start.sh` with their arguments, handing it the agent; the agent
+then lives until the background daemon stops. They are the only 1Password
 dependency in workingman. start-okta.sh also sets WORKINGMAN_EXTRA_CA_CERTS.
 
 Environment variables:

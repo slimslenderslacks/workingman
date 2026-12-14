@@ -124,7 +124,7 @@ You also need:
   `/run/ssh-agent.sock`, and the sandboxes that commit (the commit agent
   and the like) use it to sign. The private key never enters a sandbox. An
   agent started by `workingman-start-okta`/`-personal` is stopped when
-  `workingman-start` exits;
+  the daemon stops (`workingman-start --stop`);
   one you started yourself is left running.
   See [docs/how-to/ssh-signing.md](docs/how-to/ssh-signing.md).
 - **Docker Sandboxes (`sbx`)**: its daemon running (`sbx daemon start -d`;
@@ -185,8 +185,9 @@ You also need:
 ### Basic usage
 
 ```sh
-workingman-start                            # daemon + TUI, watching ~/orch
+workingman-start-personal                   # daemon in the background, watching ~/orch
                                             # (or workingman-start-okta, or workingman-start with your own SSH_AUTH_SOCK)
+orch tui                                    # attach a TUI (any terminal, any number of times)
 
 mkdir -p ~/orch/my-feature
 # EITHER
@@ -198,8 +199,15 @@ touch ~/orch/my-feature/project.yaml
 The project agent will try to help you fill in a blank `project.yaml`, the planning agent
 writes `tasks/*.yaml`, and task and commit agents work through them until the
 project is `done`. Press `a` in the TUI to watch the sessions and `I` for the
-Inbox. Press `Ctrl-C` to stop. ACP sessions keep running for the next orch to
-reconnect to.
+Inbox. Quitting the TUI leaves the daemon running; `workingman-start --stop`
+stops it (and the private ssh-agent). ACP sessions keep running for the next
+orch to reconnect to.
+
+`workingman-start` returns once the daemon is up. It runs `orch daemon` under
+a small detached supervisor that owns the private ssh-agent for the daemon's
+lifetime, serving the API and web GUI on loopback (`orch gui`). Startup output
+goes to `~/orch/start.log`, the daemon's log to `~/orch/daemon.log`, and a
+second `workingman-start` is refused while one is running.
 
 The full walkthrough is in
 [docs/tutorials/first-project.md](docs/tutorials/first-project.md).
@@ -222,7 +230,8 @@ It prints its pid, the socket and its log file on startup. Log output goes to
 (SIGTERM or SIGINT both shut it down cleanly). A second daemon on the same
 socket is refused. `orch daemon` takes the same flags as `orch --root …`, but
 does not go through `workingman-start`. Give it an `SSH_AUTH_SOCK` that holds
-the signing key, and pass the flags you need yourself.
+the signing key, and pass the flags you need yourself. `workingman-start` does
+all of that for you and is the usual way to get a background daemon.
 
 Attach a TUI to it from any terminal:
 

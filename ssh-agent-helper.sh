@@ -17,8 +17,9 @@
 # op-read runs exactly once per start; the key then lives only in the private
 # agent's memory. start.sh only needs the exported SSH_AUTH_SOCK. Because the
 # start-*.sh scripts `exec` start.sh, the agent is handed over by exporting
-# ORCH_AGENT_PID and ORCH_AGENT_DIR, which tells start.sh it owns the agent and
-# must kill it (and remove the socket dir) on exit.
+# ORCH_AGENT_PID and ORCH_AGENT_DIR, which tells start.sh it owns the agent.
+# start.sh passes ownership on to its background supervisor, which kills the
+# agent (and removes the socket dir) when orch daemon exits.
 
 if [ -z "${ORCH_OP_READ:-}" ]; then
   if [ -x "$HERE/op-read" ]; then

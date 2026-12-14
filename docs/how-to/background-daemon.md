@@ -7,6 +7,18 @@ tabs as the TUI built into `orch --root …`.
 
 ## Start the daemon
 
+The usual way is `workingman-start-okta` or `workingman-start-personal`
+(`./start-okta.sh` / `./start-personal.sh` in a checkout). They load the
+signing key into a private ssh-agent, do the sandboxd and gateway setup, start
+`orch daemon` in the background under a supervisor that owns that agent, and
+return once the daemon is up. Stop it with `workingman-start --stop`. Output
+goes to `~/orch/start.log` (startup) and `~/orch/daemon.log`. The daemon serves
+the API on loopback, so `orch gui` works too, and `orch tui` finds it with no
+flags. The TUI is the same whichever script started the daemon: the key and
+the extra CA only affect the daemon's environment.
+
+To run `orch daemon` by hand instead:
+
 ```sh
 orch daemon --root ~/orch --acp-image <image> --audit-log ~/.workingman/logs/audit.log &
 # or, to survive logout and keep the terminal quiet:
@@ -37,7 +49,7 @@ What it does in the background:
   answers on is replaced.
 - With `--api=off` it only prints a warning, but then nothing can attach.
 
-Like the launchd service, a daemon started this way does not go through
+Like the launchd service, a daemon started by hand does not go through
 `workingman-start`, so it has no private ssh-agent and none of that script's
 defaults. Start it from a shell where `SSH_AUTH_SOCK` points at an agent that
 holds the signing key, and pass the flags you need (`--acp-image`,
@@ -46,7 +58,10 @@ holds the signing key, and pass the flags you need (`--acp-image`,
 
 ## Stop it
 
-Send SIGINT or SIGTERM to the pid from the start line, for example
+For a daemon started by `workingman-start`, run `workingman-start --stop`. It
+signals the supervisor, which stops the daemon cleanly and then the private
+ssh-agent. Killing the `orch daemon` process directly also makes the supervisor
+clean up. For a daemon started by hand, send SIGINT or SIGTERM to the pid from the start line, for example
 `kill 12345`. Both shut the daemon down cleanly. ACP sessions keep running,
 and the next daemon reconnects to them. If you have lost the pid, use
 `pgrep -fl 'orch daemon'`. `orch tui` also prints the pid of the daemon it
@@ -66,8 +81,8 @@ Every daemon with an API listener records itself in `~/.workingman/daemons`
 
 - **One daemon running**: it attaches to it, as if `--api` named it, and
   prints `orch tui: attaching to the running daemon: pid … --api … roots …`.
-  This includes a `workingman-start` session, which serves the API on
-  loopback.
+  This includes a daemon started by `workingman-start`, which serves the
+  API on loopback.
 - **None running**: it falls back to the file-based TUI. It reads the project
   files with no daemon, so there are no ACP tabs, no live state and no
   `:session`.

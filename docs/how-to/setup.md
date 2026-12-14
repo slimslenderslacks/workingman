@@ -31,10 +31,13 @@ On a laptop whose VPN inspects TLS, also see [Use a custom CA (VPN / TLS inspect
 
 ## start.sh
 
-`workingman-start` runs the daemon with its TUI and `--api=loopback`, so the web GUI is
-served on `127.0.0.1:7078`; open it with `orch gui`. Its arguments are passed to orch
-after the defaults, and the last value of a flag wins: `workingman-start --api=off`
-turns the API off, and `workingman-start --api-listen 127.0.0.1:0` picks a free port
+`workingman-start` starts `orch daemon` in the background with `--api=loopback` and
+returns; attach with `orch tui`, and the web GUI is served on `127.0.0.1:7078` (open it
+with `orch gui`). `workingman-start --stop` stops the daemon and its private ssh-agent
+(see [background-daemon.md](background-daemon.md)). Its arguments are passed to
+`orch daemon` after the defaults, and the last value of a flag wins: `workingman-start
+--api=unix` serves the API on `~/.workingman/api.sock` instead (no web GUI; `--api=off`
+would leave nothing able to attach), and `workingman-start --api-listen 127.0.0.1:0` picks a free port
 (recorded in `~/.workingman/api.json`, where `orch gui` finds it). Repeatable
 flags such as `--root` add to the defaults rather than replace them.
 `--check-agent` must come first and does not start orch.
