@@ -94,15 +94,26 @@ Differences that matter:
 
 **Choices available today.**
 
-- *Harness*: exactly one, `task.HarnessDefault` = `"claude-acp"`
-  (`Runner.resolveHarness`: the configured `Kit` on `Image`). Anything else is
-  an error. `LaunchInteractive` hard-codes `sbx create claude` plus the
-  runner's `Kit`/`Image`, i.e. the same harness.
-- *Model*: `task.ModelDefault` = `"default"`, or any value claude's `--model`
-  accepts. `sbx.ClaudeEnv` maps the aliases `opus`, `sonnet`, `haiku` to the
-  gateway model ids (`claude-opus-5-5[1m]`, `claude-sonnet-5-5[1m]`,
-  `claude-haiku-5-5`). `acpWrapperCommand` forwards `--model` for ACP sessions;
-  interactive sessions have no model option yet.
+- *Harness*: two (`Runner.resolveHarness`). `task.HarnessDefault` =
+  `"claude-acp"`, the default: the configured `Kit` on `Image`, `sbx create
+  claude`. `task.HarnessCodex` = `"codex-acp"`: OpenAI Codex from
+  `Runner.CodexImage` (orch `--codex-image`, default
+  `docker.io/slimslenderslacks/codex-acp:0.1.0`), never with the claude kit,
+  `sbx create codex` with `sbx.CodexEnv`; an ACP session runs it through
+  `acp-wrapper --agent codex` (codex-acp-client), a concierge tab through the
+  image's interactive `codex` shim, which registers `MCP_URL` as
+  `okta-gateway` just as the claude shim does. Codex picks its own session
+  ids, so a reopened codex tab resumes the sandbox's latest Codex session
+  (`codex resume --last`) instead of a stable conversation id. Anything else
+  is an error.
+- *Model*: `task.ModelDefault` = `"default"`, or any value the agent's
+  `--model` accepts. For claude, `sbx.ClaudeEnv` maps the aliases `opus`,
+  `sonnet`, `haiku` to the gateway model ids (`claude-opus-5-5[1m]`,
+  `claude-sonnet-5-5[1m]`, `claude-haiku-5-5`). Those aliases are claude's:
+  for codex a model is a model id the LLM gateway serves to Codex, passed as
+  `codex --model` on attach (`CODEX_MODEL` for ACP sessions), and `default`
+  leaves codex-acp-client's own. `acpWrapperCommand` forwards `--model` for
+  ACP sessions; interactive sessions append it to the attach arguments.
 - *MCP*: the standalone-codemode gateway (`docs/explanation/mcp-gateway.md`) serves a
   **catalog** (`catalog.yaml`). A sandbox gets its own sub-gateway
   (`POST /gateways {"servers":[…], "dynamic":bool}`); a **static** MCP is a
@@ -121,9 +132,9 @@ confirm a complete spec; open that sandbox in a terminal tab; make re-runs
 predictable (reuse, focus, never silently destroy).
 
 Non-goals: ACP tabs for the spawned sandboxes; managing/deleting sandboxes
-after creation (the user uses `sbx`); new harnesses (the schema carries a
-`harness` field and validates against the runner's known set, which today is
-`claude-acp`); channel (WhatsApp/Signal) summoning in v1.
+after creation (the user uses `sbx`); new harnesses beyond the runner's known
+set (the schema carries a `harness` field and validates against it: today
+`claude-acp` and `codex-acp`); channel (WhatsApp/Signal) summoning in v1.
 
 ## 4. Summoning
 
@@ -239,7 +250,11 @@ compares a hash). The agent re-reads it per conversation turn that needs it.
   "generated_at": "2026-12-03T10:00:00Z",
   "harnesses": [
     {"name": "claude-acp", "default": true,
-     "kit": "…", "image": "…", "description": "claude code in the ACP sandbox image"}
+     "kit": "…", "image": "…", "description": "claude code in the ACP sandbox image"},
+    {"name": "codex-acp", "default": false,
+     "image": "docker.io/slimslenderslacks/codex-acp:0.1.0",
+     "description": "OpenAI Codex in the codex-acp sandbox image",
+     "models": "models.options are claude's and do not apply: …"}
   ],
   "models": {
     "default": "default",
@@ -275,13 +290,16 @@ compares a hash). The agent re-reads it per conversation turn that needs it.
 
 Sources:
 
-- **harnesses**: a new `Runner.Harnesses() []Harness` listing the table
-  `resolveHarness` already switches over (one entry today). The executor
-  validates `harness` against the same function, so adding a harness later
-  changes one place.
+- **harnesses**: the default harness (`Runner.DefaultHarness`) and the codex
+  one (`Runner.Harness(task.HarnessCodex)`), both from the table
+  `resolveHarness` switches over (`runner.HarnessNames`). The executor
+  validates `harness` against the same function, so adding a harness changes
+  one place. An entry's optional `models` says what `model` means for it when
+  `models.options` does not apply (codex).
 - **models**: the alias table is `sbx.ClaudeEnv` (parse the
   `ANTHROPIC_DEFAULT_*_MODEL` entries) plus `task.ModelDefault`; any other string
-  is passed through to claude's `--model` (`free_form: true`).
+  is passed through to the agent's `--model` (`free_form: true`). The aliases
+  are claude's only.
 - **MCP**: `default_static` = `Runner.MCPGatewayServers`, `session_static` =
   `Runner.SessionMCPServers`, `dynamic_default` = `!Runner.MCPGatewayStatic`,
   `dynamic_allowed` the same. **`known_servers` is best effort**: today
@@ -532,6 +550,7 @@ directory's basename.
 | sandbox exists with the same spec hash (workspaces as a set, harness, model, MCPs, dynamic) | reuse; `sbx run` re-attaches and resumes the conversation → `opened`, `reused: true` |
 | tab already open | focused → `already_open` |
 | sandbox exists, **same mounts**, different model/MCPs/dynamic/harness | model is a per-run flag, so it is simply applied on this attach (reuse). MCP set, dynamic flag and harness are baked at `sbx create`/gateway time, so a change is a **conflict** (next row) |
+| sandbox exists, same mounts, built for the other agent (claude vs codex) | `sbx ls` does not report the agent, so `sandbox_prepare` probes for it (`codex-acp-client` on PATH). With `NoRecreate` → `rejected`, nothing removed (a `SandboxConflictError` naming both agents); with `replace: true` it is removed and recreated for the requested harness. The tab is already open by then and shows the error |
 | sandbox exists, different mounts or MCP/dynamic/harness | `rejected`, `detail` lists existing vs requested; **nothing is removed** (`NoRecreate`). The agent explains and offers: pick another name, or reuse as is, or resend with `replace: true` after the user explicitly agrees |
 | `replace: true` and the sandbox is an `ix-` sandbox the daemon created | `sbx rm --force`, `gw.Release`, recreate; the conversation cannot resume because its transcript lived in the removed sandbox. The prompt requires a second confirmation that names the data loss |
 | name collides with a non-`ix-` sandbox or a reserved name | `rejected` always, even with `replace` |

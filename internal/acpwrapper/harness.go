@@ -38,6 +38,9 @@ type harnessRecord struct {
 	MCPServers []string  `json:"mcp_servers,omitempty"`
 	MCPDynamic bool      `json:"mcp_dynamic"`
 	CreatedAt  time.Time `json:"created_at"`
+	// Agent is the Config.Agent the sandbox runs; empty for claude, so a
+	// claude record reads as it did before agents had a kind.
+	Agent Agent `json:"agent,omitempty"`
 }
 
 // harnessStateDir is where harness records live: a "sandboxes" directory
@@ -72,7 +75,16 @@ func (c Config) currentHarness(sandbox string) harnessRecord {
 
 		MCPServers: slices.Clone(c.MCPGateway.Servers),
 		MCPDynamic: c.MCPGateway.Dynamic,
+		Agent:      recordedAgent(c.Agent),
 	}
+}
+
+// recordedAgent is how a harness record spells agent: empty for claude.
+func recordedAgent(a Agent) Agent {
+	if a == AgentClaude {
+		return ""
+	}
+	return a
 }
 
 func (c Config) loadHarness(sandbox string) (harnessRecord, bool) {
@@ -131,8 +143,10 @@ func (c Config) harnessDrift(sandbox string) string {
 		return fmt.Sprintf("created with kit %q, now %q", rec.Kit, cur.Kit)
 	case rec.KitDigest != cur.KitDigest:
 		return fmt.Sprintf("kit %q changed since the sandbox was created (spec.yaml %s -> %s)", cur.Kit, short(rec.KitDigest), short(cur.KitDigest))
+	case rec.Agent != cur.Agent:
+		return fmt.Sprintf("created for agent %s, now %s", orClaude(rec.Agent), orClaude(cur.Agent))
 	case rec.Image != cur.Image:
-		return fmt.Sprintf("created from image %q, now %q", orStock(rec.Image), orStock(cur.Image))
+		return fmt.Sprintf("created from image %q, now %q", c.orStock(rec.Image), c.orStock(cur.Image))
 	case !slices.Equal(rec.MCPServers, cur.MCPServers):
 		return fmt.Sprintf("created for MCP gateway servers [%s], now [%s]", strings.Join(rec.MCPServers, ","), strings.Join(cur.MCPServers, ","))
 	case rec.MCPDynamic != cur.MCPDynamic:
@@ -151,15 +165,24 @@ func short(digest string) string {
 	return digest
 }
 
-func orStock(img string) string {
+func (c Config) orStock(img string) string {
 	if img == "" {
-		return StockTemplate
+		return c.agent().sbxAgent
 	}
 	return img
 }
 
+func orClaude(a Agent) Agent {
+	if a == "" {
+		return AgentClaude
+	}
+	return a
+}
+
 // entrypointMarker is a string only a claude-acp-client new enough to register
 // okta-gateway, remove `mcp-gateway` and support register-only mode contains.
+// It is the claude agentSpec's registerOnlyEnv; codex-acp-client's is
+// CODEX_ACP_REGISTER_ONLY.
 const entrypointMarker = "CLAUDE_ACP_REGISTER_ONLY"
 
 // oktaGatewayPreflight checks, before the agent starts, that the sandbox will
@@ -172,9 +195,15 @@ const entrypointMarker = "CLAUDE_ACP_REGISTER_ONLY"
 // true when a fresh sandbox can fix it (a stale entrypoint, a failed
 // registration), false when it cannot (no MCP_URL, or an mcp-gateway entry
 // from a project's .mcp.json, which claude-acp-client never edits).
+//
+// The entrypoint, its register-only variable and the CLI asked are the
+// Agent's: claude-acp-client / CLAUDE_ACP_REGISTER_ONLY / `claude mcp get`, or
+// codex-acp-client / CODEX_ACP_REGISTER_ONLY / `codex mcp get` (whose project
+// scope is .codex/config.toml).
 func oktaGatewayPreflight(ctx context.Context, run commandFunc, c Config) (problem string, recreate bool) {
+	agent := c.agent()
 	if c.mcpURL == "" {
-		return "no MCP_URL for this sandbox, so claude-acp-client leaves the stock mcp-gateway server in place", false
+		return "no MCP_URL for this sandbox, so " + agent.entrypoint + " leaves the stock mcp-gateway server in place", false
 	}
 	exec := func(env []string, argv ...string) ([]byte, error) {
 		args := []string{"exec"}
@@ -187,19 +216,19 @@ func oktaGatewayPreflight(ctx context.Context, run commandFunc, c Config) (probl
 		args = append(append(args, c.SandboxName, "--"), argv...)
 		return run(ctx, c.SbxPath, args...)
 	}
-	check := `grep -q ` + entrypointMarker + ` "$(command -v claude-acp-client)"`
+	check := `grep -q ` + agent.registerOnlyEnv + ` "$(command -v ` + agent.entrypoint + `)"`
 	if _, err := exec(nil, "sh", "-c", check); err != nil {
-		return "the sandbox's claude-acp-client is from a kit too old to register okta-gateway and remove mcp-gateway", true
+		return "the sandbox's " + agent.entrypoint + " is from a kit too old to register okta-gateway and remove mcp-gateway", true
 	}
-	if out, err := exec([]string{mcpgateway.EnvVar + "=" + c.mcpURL, "CLAUDE_ACP_REGISTER_ONLY=1"}, "claude-acp-client"); err != nil {
-		return fmt.Sprintf("claude-acp-client register-only failed: %v: %s", err, strings.TrimSpace(string(out))), true
+	if out, err := exec([]string{mcpgateway.EnvVar + "=" + c.mcpURL, agent.registerOnlyEnv + "=1"}, agent.entrypoint); err != nil {
+		return fmt.Sprintf("%s register-only failed: %v: %s", agent.entrypoint, err, strings.TrimSpace(string(out))), true
 	}
-	out, err := exec(nil, "claude", "mcp", "get", "okta-gateway")
+	out, err := exec(nil, agent.cli, "mcp", "get", "okta-gateway")
 	if err != nil || !strings.Contains(string(out), c.mcpURL) {
 		return fmt.Sprintf("okta-gateway is not registered at %s: %s", c.mcpURL, strings.TrimSpace(string(out))), true
 	}
-	if _, err := exec(nil, "claude", "mcp", "get", "mcp-gateway"); err == nil {
-		return "the stock mcp-gateway MCP server is still configured next to okta-gateway (a project-scope .mcp.json in the workspace?)", false
+	if _, err := exec(nil, agent.cli, "mcp", "get", "mcp-gateway"); err == nil {
+		return "the stock mcp-gateway MCP server is still configured next to okta-gateway (a project-scope " + agent.projectMCPConfig + " in the workspace?)", false
 	}
 	return "", false
 }

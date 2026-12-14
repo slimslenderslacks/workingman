@@ -338,6 +338,10 @@ func (e *conciergeExecutor) process(ctx context.Context, id, path, resultPath st
 	case errors.As(err, &already):
 		res.Status, res.Detail, res.Tab = conciergeAlreadyOpen, "tab "+name+" was already open and was focused", name
 		e.log.Log("concierge_already_open", "id", id, "sandbox", name)
+	case errors.As(err, &conflict) && conflict.ExistingAgent != "":
+		res.Status = conciergeRejected
+		res.Detail = fmt.Sprintf("sandbox %s exists running %s, not the requested harness's %s; nothing was removed. Pick another name, ask for the harness it was built with, or resend with replace: true after the user agrees to lose the sandbox's conversation history", name, conflict.ExistingAgent, conflict.WantedAgent)
+		e.log.Log("concierge_rejected", "id", id, "error", res.Detail)
 	case errors.As(err, &conflict):
 		res.Status = conciergeRejected
 		res.Detail = fmt.Sprintf("sandbox %s exists with different mounts; nothing was removed. existing: %v; requested: %v. Pick another name, or resend with replace: true after the user agrees to lose the sandbox's conversation history", name, conflict.Existing, conflict.Wanted)
@@ -435,16 +439,10 @@ func (e *conciergeExecutor) takeRate() error {
 // --- choices.json (§5.1) ---
 
 type conciergeChoices struct {
-	Version     int       `json:"version"`
-	GeneratedAt time.Time `json:"generated_at"`
-	Harnesses   []struct {
-		Name        string `json:"name"`
-		Default     bool   `json:"default"`
-		Kit         string `json:"kit,omitempty"`
-		Image       string `json:"image,omitempty"`
-		Description string `json:"description"`
-	} `json:"harnesses"`
-	Models struct {
+	Version     int                    `json:"version"`
+	GeneratedAt time.Time              `json:"generated_at"`
+	Harnesses   []conciergeHarnessInfo `json:"harnesses"`
+	Models      struct {
 		Default  string               `json:"default"`
 		Options  []conciergeModelInfo `json:"options"`
 		FreeForm bool                 `json:"free_form"`
@@ -466,6 +464,21 @@ type conciergeChoices struct {
 		NameMax       int `json:"name_max"`
 	} `json:"limits"`
 }
+
+// conciergeHarnessInfo is one harness a sandbox can be built from. Models,
+// when set, says what `model` means for it where models.options (claude's
+// aliases) does not apply.
+type conciergeHarnessInfo struct {
+	Name        string `json:"name"`
+	Default     bool   `json:"default"`
+	Kit         string `json:"kit,omitempty"`
+	Image       string `json:"image,omitempty"`
+	Description string `json:"description"`
+	Models      string `json:"models,omitempty"`
+}
+
+// conciergeCodexModels is the codex harness's Models note.
+const conciergeCodexModels = "models.options are claude's and do not apply: give a model id the LLM gateway serves to Codex (passed as `codex --model`), or default for codex-acp-client's own"
 
 type conciergeModelInfo struct {
 	Name       string `json:"name"`
@@ -489,13 +502,17 @@ func (d *Daemon) Choices() conciergeChoices {
 	if r != nil {
 		h, ok := r.DefaultHarness()
 		if ok {
-			c.Harnesses = append(c.Harnesses, struct {
-				Name        string `json:"name"`
-				Default     bool   `json:"default"`
-				Kit         string `json:"kit,omitempty"`
-				Image       string `json:"image,omitempty"`
-				Description string `json:"description"`
-			}{h.Name, true, h.Kit, h.Image, "claude code in the ACP sandbox image"})
+			c.Harnesses = append(c.Harnesses, conciergeHarnessInfo{
+				Name: h.Name, Default: true, Kit: h.Kit, Image: h.Image,
+				Description: "claude code in the ACP sandbox image",
+			})
+		}
+		if h, err := r.Harness(task.HarnessCodex); err == nil {
+			c.Harnesses = append(c.Harnesses, conciergeHarnessInfo{
+				Name: h.Name, Image: h.Image,
+				Description: "OpenAI Codex in the codex-acp sandbox image",
+				Models:      conciergeCodexModels,
+			})
 		}
 		c.MCP.GatewayConfigured = true
 		c.MCP.DefaultStatic = nonNil(r.MCPGatewayServers)

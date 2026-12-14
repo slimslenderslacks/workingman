@@ -47,6 +47,12 @@ const ModelDefault = "default"
 // Task.Harness means this one.
 const HarnessDefault = "claude-acp"
 
+// HarnessCodex is OpenAI Codex in acp-kit's codex-acp sandbox image
+// (orch --codex-image, by default slimslenderslacks/codex-acp), launched
+// through `acp-wrapper --agent codex`. Opt-in: a task or concierge request
+// selects it by name.
+const HarnessCodex = "codex-acp"
+
 // MaxNameLen is the ABSOLUTE maximum length of a task name — the ceiling no
 // name may exceed regardless of project. A task name flows into the task's sbx
 // sandbox name ("<work-stream>-<task-name>"), which sbx passes to Docker as a
@@ -261,9 +267,8 @@ type Task struct {
 
 	// Harness optionally names the agent harness (sandbox template + kit) the
 	// task should run under. Empty means the daemon's configured default
-	// (HarnessDefault: claude over ACP on --acp-image), which is the only
-	// harness that works today; the field exists so a planner can later pick a
-	// different harness per task. An unknown name fails the launch.
+	// (HarnessDefault: claude over ACP on --acp-image); HarnessCodex runs
+	// Codex on --codex-image instead. An unknown name fails the launch.
 	Harness string `yaml:"harness,omitempty"`
 
 	// ResolvedHarness records the sbx template the task's sandbox was

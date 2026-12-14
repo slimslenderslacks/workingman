@@ -11,17 +11,19 @@ import (
 )
 
 // StockTemplate is what Harness reports for a sandbox created from sbx's own
-// claude template (no --template): the `sbx create claude` agent name.
+// claude template (no --template): the `sbx create claude` agent name. A
+// codex Agent reports "codex" instead.
 const StockTemplate = "claude"
 
 // Harness is the sbx template this session's sandbox is created from: the
-// TemplateImage passed as `sbx create -t`, or StockTemplate when none is set.
+// TemplateImage passed as `sbx create -t`, or the Agent's stock template
+// (StockTemplate for claude) when none is set.
 // It is what the wrapper records as the task's resolved_harness.
 func (c Config) Harness() string {
 	if img := strings.TrimSpace(c.TemplateImage); img != "" {
 		return img
 	}
-	return StockTemplate
+	return c.agent().sbxAgent
 }
 
 // claudeModelMetaKey is the _meta key claude-agent-acp attaches to every

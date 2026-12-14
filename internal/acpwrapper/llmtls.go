@@ -10,7 +10,8 @@ import (
 	"github.com/slimslenderslacks/work/internal/sbx"
 )
 
-// directAPIURL is where Claude Code goes when ANTHROPIC_BASE_URL is unset.
+// directAPIURL is where Claude Code goes when ANTHROPIC_BASE_URL is unset (a
+// codex agent's is its agentSpec's, the OpenAI API).
 const directAPIURL = "https://api.anthropic.com"
 
 // curlCertFailure is curl's exit status for "the peer's certificate could not
@@ -23,7 +24,7 @@ func (c Config) llmURL() string {
 	if c.useGateway {
 		return "https://" + gatewayHost
 	}
-	return directAPIURL
+	return c.agent().directAPIURL
 }
 
 // llmTLSPreflight checks, from inside the sandbox and through its proxy, that
@@ -79,7 +80,7 @@ func (c Config) llmTLSHint() string {
 	if c.useGateway {
 		return "the sbx proxy should re-sign " + gatewayHost + " with its own CA; check `sbx policy log` and the sandbox's CA bundle (/etc/ssl/certs/ca-certificates.crt)"
 	}
-	hint := "no sbx custom secret targeting " + gatewayHost + " applies to this sandbox, so ANTHROPIC_BASE_URL was left unset and the agent goes to " + directAPIURL +
+	hint := "no sbx custom secret targeting " + gatewayHost + " applies to this sandbox, so ANTHROPIC_BASE_URL was left unset and the agent goes to " + c.llmURL() +
 		" through the network's TLS-inspecting proxy. Configure the LLM gateway secret globally (`sbx secret ls --json` must list a custom secret with scope \"global\" and target " + gatewayHost +
 		"); a secret scoped to one sandbox is deleted by sbx when that sandbox is removed, including when acp-wrapper recreates it"
 	if c.ExtraCACerts == "" {

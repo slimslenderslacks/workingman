@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/pem"
@@ -17,8 +18,10 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/api"
+	"github.com/slimslenderslacks/work/internal/onepassword"
 	"github.com/slimslenderslacks/work/internal/postoffice"
 	"github.com/slimslenderslacks/work/internal/postoffice/mcpserver"
+	"github.com/slimslenderslacks/work/internal/postoffice/tokensync"
 	"github.com/slimslenderslacks/work/internal/sbx"
 )
 
@@ -32,6 +35,7 @@ const extraCAFile = "extra-ca.pem"
 const defaultCAName = "Okta Inc Decryption Root CA"
 
 const setupUsage = `usage: orch setup [--ca-name name | --ca-file path | --no-ca] [--force] [--sessions-root dir]
+                  [--vault name | --no-vault]
 
 Prepares ~/.workingman on this laptop. Every step is idempotent: what already
 exists is kept and reported. The steps:
@@ -42,8 +46,13 @@ exists is kept and reported. The steps:
                     has no such cert and no flag asked for one.
   api/token         the orch API's bearer token (as "orch api token")
   post-office/token the post-office MCP token (as "post-office setup")
+  vault             copy the post-office token into the 1Password vault
+                    (default %q) as %s,
+                    where the MCP gateway reads it; when the vault held a
+                    different token, update it and restart post-office
 
-To replace a token, use "orch api token --rotate" or "post-office setup --rotate".
+To replace a token, use "orch api token --rotate" or "post-office setup --rotate"
+(which also updates the vault and restarts post-office).
 
 `
 
@@ -69,16 +78,34 @@ func realKeychainExport(name string) ([]byte, error) {
 
 var errNoKeychain = errors.New("no macOS keychain on this platform")
 
-// runSetup implements `orch setup`. Returns the process exit code.
-func runSetup(args []string, stdout, stderr io.Writer) int {
-	return setupMain(args, stdout, stderr, realKeychainExport, time.Now())
+// vaultOpenFn returns the 1Password vault named name, authenticated as the
+// standalone-codemode service account; tests replace it.
+type vaultOpenFn func(ctx context.Context, name string) (tokensync.Secrets, error)
+
+// setupDeps are setupMain's outside world.
+type setupDeps struct {
+	keychain  keychainExportFn
+	openVault vaultOpenFn
+	// restart restarts the post-office service after a vault update.
+	restart tokensync.Restarter
+	getenv  func(string) string
 }
 
-func setupMain(args []string, stdout, stderr io.Writer, keychain keychainExportFn, now time.Time) int {
+// runSetup implements `orch setup`. Returns the process exit code.
+func runSetup(args []string, stdout, stderr io.Writer) int {
+	return setupMain(args, stdout, stderr, setupDeps{
+		keychain:  realKeychainExport,
+		openVault: tokensync.OpenVault,
+		restart:   tokensync.DefaultRestarter(os.Getuid()),
+		getenv:    os.Getenv,
+	}, time.Now())
+}
+
+func setupMain(args []string, stdout, stderr io.Writer, deps setupDeps, now time.Time) int {
 	fs := flag.NewFlagSet("orch setup", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, setupUsage, defaultCAName)
+		fmt.Fprintf(stderr, setupUsage, defaultCAName, onepassword.DefaultVault, tokensync.Key)
 		fs.PrintDefaults()
 	}
 	caName := fs.String("ca-name", "", "keychain certificate (exact subject CN) to export as extra-ca.pem (default "+fmt.Sprintf("%q", defaultCAName)+")")
@@ -86,6 +113,8 @@ func setupMain(args []string, stdout, stderr io.Writer, keychain keychainExportF
 	noCA := fs.Bool("no-ca", false, "skip the extra-ca.pem step (a laptop whose network does not inspect TLS)")
 	force := fs.Bool("force", false, "replace an existing extra-ca.pem")
 	sessionsRoot := fs.String("sessions-root", "", "sessions root ~/.workingman is derived from (default ~/.workingman/sessions)")
+	vaultName := fs.String("vault", onepassword.VaultName(deps.getenv), "1Password vault to copy the post-office token into (default $"+onepassword.EnvVault+", else "+fmt.Sprintf("%q", onepassword.DefaultVault)+")")
+	noVault := fs.Bool("no-vault", false, "skip copying the post-office token into the vault")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -101,6 +130,16 @@ func setupMain(args []string, stdout, stderr io.Writer, keychain keychainExportF
 	}
 	if set > 1 {
 		fmt.Fprintln(stderr, "orch setup: --ca-name, --ca-file and --no-ca are mutually exclusive")
+		return 2
+	}
+	vaultSet := false
+	fs.Visit(func(f *flag.Flag) { vaultSet = vaultSet || f.Name == "vault" })
+	if *noVault && vaultSet {
+		fmt.Fprintln(stderr, "orch setup: --vault and --no-vault are mutually exclusive")
+		return 2
+	}
+	if strings.TrimSpace(*vaultName) == "" {
+		fmt.Fprintln(stderr, "orch setup: --vault is empty")
 		return 2
 	}
 
@@ -130,7 +169,7 @@ func setupMain(args []string, stdout, stderr io.Writer, keychain keychainExportF
 	case *noCA:
 		fmt.Fprintf(stdout, "  %-18s skipped (--no-ca)\n", extraCAFile)
 	default:
-		ok, err := setupExtraCA(stdout, caPath, *caName, *caFile, *force, keychain, now)
+		ok, err := setupExtraCA(stdout, caPath, *caName, *caFile, *force, deps.keychain, now)
 		step(extraCAFile, err)
 		caReady = ok
 	}
@@ -146,22 +185,33 @@ func setupMain(args []string, stdout, stderr io.Writer, keychain keychainExportF
 	}
 
 	// 3. post-office/token
-	poCreated := false
+	var poToken string
 	{
 		poDir, err := postOfficeDirFor(*sessionsRoot)
 		if err == nil {
 			_, err = postoffice.Open(poDir)
 		}
 		var created bool
+		var tok string
 		path := mcpserver.TokenPath(poDir)
 		if err == nil {
-			_, created, err = mcpserver.EnsureToken(path, false)
+			tok, created, err = mcpserver.EnsureToken(path, false)
 		}
 		step("post-office/token", err)
 		if err == nil {
-			poCreated = created
+			poToken = tok
 			fmt.Fprintf(stdout, "  %-18s %s %s\n", "post-office/token", createdOrKept(created), path)
 		}
+	}
+
+	// 4. vault: the gateway's copy of the post-office token
+	switch {
+	case *noVault:
+		fmt.Fprintf(stdout, "  %-18s skipped (--no-vault); the gateway reads the post-office token from %s\n", "vault", tokensync.Key)
+	case poToken == "":
+		fmt.Fprintf(stdout, "  %-18s skipped (no post-office token)\n", "vault")
+	default:
+		step("vault", syncVault(stdout, *vaultName, poToken, deps))
 	}
 
 	fmt.Fprintln(stdout)
@@ -172,15 +222,27 @@ func setupMain(args []string, stdout, stderr io.Writer, keychain keychainExportF
 Check it from a throwaway sandbox with: workingman-check-ca %s
 `, sbx.ExtraCAEnv, caPath, caPath, caPath)
 	}
-	if poCreated {
-		fmt.Fprintln(stdout, `The post-office token is new: the gateway reads it from the secret
-mcp/post-office/post_office_token. Store it there from: post-office setup --print
-and restart post-office if it is running.`)
-	}
 	if failed {
 		return 1
 	}
 	return 0
+}
+
+// syncVault copies token into the vault (tokensync.Sync) and prints the
+// outcome on the "vault" line.
+func syncVault(w io.Writer, name, token string, deps setupDeps) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	v, err := deps.openVault(ctx, name)
+	if err != nil {
+		return err
+	}
+	res, err := tokensync.Sync(ctx, v, token, deps.restart)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "  %-18s %s %s/%s\n", "vault", res, name, tokensync.Key)
+	return nil
 }
 
 func createdOrKept(created bool) string {
@@ -295,7 +357,11 @@ func parseCerts(data []byte) ([]*x509.Certificate, error) {
 	if len(certs) > 0 {
 		return certs, nil
 	}
-	c, err := x509.ParseCertificate(bytes.TrimSpace(data))
+	// Raw DER first: trimming could eat a signature's last byte.
+	c, err := x509.ParseCertificate(data)
+	if err != nil {
+		c, err = x509.ParseCertificate(bytes.TrimSpace(data))
+	}
 	if err != nil {
 		return nil, errors.New("no PEM certificate and not a DER certificate")
 	}

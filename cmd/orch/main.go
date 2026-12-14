@@ -146,6 +146,7 @@ func runDaemon(args []string) {
 	stubRoot := fs.String("stub-workspace-root", "", `when --workspace-manager=stub, directory where workspaces are created (default: $TMPDIR/orch-workspaces)`)
 	acpKit := fs.String("acp-kit", "", "optional sbx kit layered onto every ACP sandbox at create time (a local kit dir or published ref). Not needed with --acp-image, whose image already has the ACP entrypoint; with no --acp-image it installs that entrypoint onto the stock claude template. Setting either flag turns ACP mode on")
 	acpImage := fs.String("acp-image", "", "prebuilt container image every ACP sandbox is created from, passed to `sbx create -t`, e.g. slimslenderslacks/claude-code-acp:0.90.0 (which bakes the ACP bridge and its claude-acp-client entrypoint). When set (or --acp-kit is), the planning/task/commit agents, the wolf and the workingman agent launch as acp-wrapper-backed ACP sessions instead of in terminal tabs running 'sbx exec claude -p'")
+	codexImage := fs.String("codex-image", runner.DefaultCodexImage, "image of the opt-in codex-acp harness (OpenAI Codex): a task's `harness: codex-acp` or a concierge request for it creates its sandbox with `sbx create codex -t <image>` and runs acp-kit's codex-acp-client (ACP sessions, via `acp-wrapper --agent codex`) or its `codex` shim (concierge tabs). Only used in ACP mode (--acp-image or --acp-kit)")
 	extraCACerts := fs.String("extra-ca-certs", os.Getenv(sbx.ExtraCAEnv), "PEM bundle of extra CAs every sandbox must trust, for a laptop whose VPN re-signs HTTPS with a corporate root (default $WORKINGMAN_EXTRA_CA_CERTS). Validated at startup: orch exits if the file is unreadable or holds no PEM certificate, and warns (subject + notAfter) about expired certs. Passed to every sandbox-creating path; empty changes nothing. See docs/explanation/sandbox-custom-ca.md")
 	acpWrapper := fs.String("acp-wrapper", "", "path to the acp-wrapper binary (default: acp-wrapper on PATH)")
 	sessionsRoot := fs.String("sessions-root", "", "root dir holding per-session dirs for ACP agents (default ~/.workingman/sessions)")
@@ -292,6 +293,7 @@ func runDaemon(args []string) {
 		r.AcpLauncher = &agent.ProcessLauncher{Stderr: acpLog}
 		r.Kit = *acpKit
 		r.Image = *acpImage
+		r.CodexImage = *codexImage
 		r.Prewarm = *prewarm
 		r.AcpWrapperPath = *acpWrapper
 		r.SessionsRoot = *sessionsRoot
@@ -416,6 +418,7 @@ func runDaemon(args []string) {
 		"terminal", terminal.Detect(os.Getenv),
 		"acp_kit", *acpKit,
 		"acp_image", *acpImage,
+		"codex_image", *codexImage,
 		"wolf_host", fmt.Sprintf("%t", *wolfHost),
 		"require_ac", fmt.Sprintf("%t", *requireAC),
 		"state_file", stateFilePath,

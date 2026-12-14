@@ -90,6 +90,14 @@ type Config struct {
 	// then needs KitPath to install the entrypoint.
 	TemplateImage string
 
+	// Agent selects the ACP agent the sandbox runs (see Agent): the sbx agent
+	// for `sbx create`, the entrypoint `sbx exec` runs (claude-acp-client or
+	// codex-acp-client), the env injected into it and the CLI the
+	// okta-gateway preflight inspects. TemplateImage should be that agent's
+	// prebuilt ACP image (slimslenderslacks/codex-acp for codex). Empty (the
+	// default) is AgentClaude.
+	Agent Agent
+
 	// Workspaces are host paths bind-mounted into the sandbox. The first is the
 	// primary one: the ACP client's working directory (`sbx exec -w`). At least
 	// one is required.
@@ -184,7 +192,9 @@ type Config struct {
 	// adapter ranks above settings.json when choosing the session's model. It
 	// may be an alias (opus/sonnet/haiku, resolved through the
 	// ANTHROPIC_DEFAULT_*_MODEL entries in claudeEnv) or a full model id.
-	// Empty leaves claude on its own default.
+	// Empty leaves claude on its own default. A codex agent gets it as
+	// CODEX_MODEL instead (sbx.CodexModelEnv), a model id the LLM gateway
+	// serves; codex-acp-client only applies it with the gateway on.
 	Model string
 
 	// MCPGateway mints this sandbox's per-sandbox standalone-codemode
@@ -469,8 +479,8 @@ const gatewayHost = sbx.LLMGatewayHost
 var claudeEnv = sbx.ClaudeEnv
 
 // execArgs builds the argv (after the sbx binary) that runs acp-kit's
-// claude-acp-client entrypoint inside the sandbox over `sbx exec`, producing an
-// ACP client on the child's stdio.
+// claude-acp-client entrypoint (codex-acp-client for a codex Agent) inside the
+// sandbox over `sbx exec`, producing an ACP client on the child's stdio.
 //
 // Unlike the daemon's interactive terminal-tab launches, this is NOT `-it`: ACP is
 // newline-delimited JSON-RPC on raw stdio, so a pty would corrupt the protocol
@@ -484,11 +494,12 @@ func (c Config) execArgs() []string {
 	if c.useGateway {
 		args = append(args, "-e", "ANTHROPIC_BASE_URL=https://"+gatewayHost)
 	}
-	for _, kv := range claudeEnv {
+	agent := c.agent()
+	for _, kv := range agent.env {
 		args = append(args, "-e", kv)
 	}
 	if m := strings.TrimSpace(c.Model); m != "" {
-		args = append(args, "-e", "ANTHROPIC_MODEL="+m)
+		args = append(args, "-e", agent.modelEnv+"="+m)
 	}
 	// Commit as the host user without a local .git/config: passing the identity
 	// as environment overrides any git config (including the base image's baked
@@ -525,7 +536,7 @@ func (c Config) execArgs() []string {
 	if cwd := c.primaryWorkspace(); cwd != "" {
 		args = append(args, "-w", cwd)
 	}
-	args = append(args, c.SandboxName, "--", "claude-acp-client")
+	args = append(args, c.SandboxName, "--", agent.entrypoint)
 	return args
 }
 
@@ -553,6 +564,12 @@ func (c *Config) normalize() error {
 	if c.UnblockGrace > 0 && strings.TrimSpace(c.ProjectPath) == "" {
 		return errors.New("acpwrapper: unblock grace needs the project path to watch")
 	}
+
+	agent, err := ParseAgent(string(c.Agent))
+	if err != nil {
+		return err
+	}
+	c.Agent = agent
 
 	if strings.TrimSpace(c.KitPath) == "" && strings.TrimSpace(c.TemplateImage) == "" {
 		return errors.New("acpwrapper: a template image (the prebuilt ACP sandbox image) or a kit path is required")
@@ -656,18 +673,18 @@ func execCommand(ctx context.Context, name string, args ...string) ([]byte, erro
 	return exec.CommandContext(ctx, name, args...).CombinedOutput()
 }
 
-// createSandbox runs `sbx create claude --name <name> [--kit <kit>]
+// createSandbox runs `sbx create <agent> --name <name> [--kit <kit>]
 // [-t <image>] <c.Workspaces...>` and then applies c.Policies in declaration order (so
 // deny-all + allow-host stacks evaluate left-to-right), followed by the MCP
 // gateway's allow rules, then installs the extra CA (ensureExtraCA) when one
-// is configured. The sandbox's gateway is POSTed before `sbx create`
+// is configured. <agent> is the Agent's sbx agent (claude, codex). The sandbox's gateway is POSTed before `sbx create`
 // and recorded after those steps succeed (DELETEd if any step fails). No `--static-mcp` flags: MCP servers reach the
 // sandbox through its per-sandbox gateway (MCP_URL) instead.
 // It is the one place that "attaches" a sandbox's workspace mounts, used both
 // for a brand-new sandbox and to repair one whose mounts must change (the
 // caller is responsible for `sbx rm --force`-ing name first in that case).
 func createSandbox(ctx context.Context, run commandFunc, c Config, name string) (string, error) {
-	args := []string{"create", "claude", "--name", name}
+	args := []string{"create", c.agent().sbxAgent, "--name", name}
 	if c.KitPath != "" {
 		args = append(args, "--kit", c.KitPath)
 	}
@@ -761,7 +778,7 @@ func createSandbox(ctx context.Context, run commandFunc, c Config, name string) 
 //  3. Different set → `sbx rm --force`, release its MCP gateway, then fall
 //     through (self-heals drift).
 //  4. No sandbox named c.SandboxName, or it was just removed by (3):
-//     `sbx create claude --name <name> [--kit <kit>] [-t <image>] <ws...>`, then one
+//     `sbx create <agent> --name <name> [--kit <kit>] [-t <image>] <ws...>`, then one
 //     `sbx policy <action> <kind> --sandbox <name> <resource>` per rule in
 //     c.Policies, in declaration order (so deny-all + allow-host stacks
 //     evaluate left-to-right), then the gateway's allow rules, then the

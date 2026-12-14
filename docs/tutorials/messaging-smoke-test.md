@@ -17,8 +17,8 @@ executor was built. If it is wrong, the fix is confined to
 
 ## Before you start
 
-1. [ ] post-office is set up and running: `post-office setup`, the token is
-   stored in the gateway, and `post-office serve` (or the launchd agent) is
+1. [ ] post-office is set up and running: `orch setup` (or `post-office setup`),
+   which also stores the token in the gateway's vault, and `post-office serve` (or the launchd agent) is
    up.
 2. [ ] `curl http://localhost:3333/healthz` returns 200. The gateway catalog
    has `post-office` and `slack`.

@@ -14,8 +14,18 @@ In a source checkout the same scripts run as `./start.sh` etc.
 Run `orch setup` once first. It prepares `~/.workingman`: `extra-ca.pem` from the
 macOS keychain when the VPN's root CA is there ([custom-ca.md](custom-ca.md)), the
 orch API token (as `orch api token`) and the post-office token (as `post-office setup`).
-It is idempotent and keeps whatever already exists; everything else in `~/.workingman`
-is runtime state the daemon recreates.
+It then copies the post-office token into the 1Password vault the MCP gateway uses
+(`--vault`, default `$OP_VAULT`, else `workingman`) as `mcp/post-office/post_office_token`,
+authenticating as the service account `standalone-codemode-setup` created
+([mcp-gateway.md](mcp-gateway.md)). Its `vault` line says what happened: `copied` (the
+vault had no token), `in sync` (nothing written), or `updated, restarted post-office`
+(the vault held a different token, e.g. after `post-office setup --rotate`, so it is
+replaced and the post-office launchd agent, `com.workingman.post-office` or the
+`brew services` one, is restarted to match). A vault error fails the step and the
+command exits non-zero; `--no-vault` skips it.
+It is idempotent and keeps whatever already exists, so re-running it is how the
+vault copy is refreshed; everything else in `~/.workingman` is runtime state the
+daemon recreates.
 
 On a laptop whose VPN inspects TLS, also see [Use a custom CA (VPN / TLS inspection)](custom-ca.md) and `workingman-check-ca`.
 

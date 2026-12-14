@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -16,7 +18,9 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/api"
+	"github.com/slimslenderslacks/work/internal/onepassword"
 	"github.com/slimslenderslacks/work/internal/postoffice/mcpserver"
+	"github.com/slimslenderslacks/work/internal/postoffice/tokensync"
 )
 
 // testCA returns a self-signed CA certificate with the given CN, valid until
@@ -51,18 +55,53 @@ func pemOf(ders ...[]byte) []byte {
 	return b.Bytes()
 }
 
+// fakeVault is a 1Password vault: its secrets by vault name and key.
+type fakeVault struct {
+	secrets map[string]string // "vault/key" -> value
+	writes  int
+	opened  []string
+	openErr error
+	setErr  error
+}
+
+type fakeVaultHandle struct {
+	v    *fakeVault
+	name string
+}
+
+func (h fakeVaultHandle) Set(_ context.Context, key, value string) (onepassword.Change, error) {
+	if h.v.setErr != nil {
+		return onepassword.Unchanged, h.v.setErr
+	}
+	k := h.name + "/" + key
+	cur, ok := h.v.secrets[k]
+	if ok && cur == value {
+		return onepassword.Unchanged, nil
+	}
+	h.v.secrets[k] = value
+	h.v.writes++
+	if !ok {
+		return onepassword.Created, nil
+	}
+	return onepassword.Updated, nil
+}
+
 type setupEnv struct {
 	t        *testing.T
 	sessions string
 	dir      string
 	keychain []byte
 	asked    []string
+	vault    *fakeVault
+	restarts int
+	env      map[string]string
 }
 
 func newSetupEnv(t *testing.T) *setupEnv {
 	sessions := filepath.Join(t.TempDir(), ".workingman", "sessions")
 	t.Setenv("WORKINGMAN_POST_OFFICE_DIR", "")
-	return &setupEnv{t: t, sessions: sessions, dir: filepath.Dir(sessions)}
+	return &setupEnv{t: t, sessions: sessions, dir: filepath.Dir(sessions),
+		vault: &fakeVault{secrets: map[string]string{}}, env: map[string]string{}}
 }
 
 func (e *setupEnv) run(args ...string) (int, string) {
@@ -71,8 +110,32 @@ func (e *setupEnv) run(args ...string) (int, string) {
 		e.asked = append(e.asked, name)
 		return e.keychain, nil
 	}
-	code := setupMain(append(args, "--sessions-root", e.sessions), &out, &errs, kc, time.Now())
+	deps := setupDeps{
+		keychain: kc,
+		openVault: func(_ context.Context, name string) (tokensync.Secrets, error) {
+			e.vault.opened = append(e.vault.opened, name)
+			if e.vault.openErr != nil {
+				return nil, e.vault.openErr
+			}
+			return fakeVaultHandle{e.vault, name}, nil
+		},
+		restart: func(context.Context) (string, error) {
+			e.restarts++
+			return "restarted post-office (com.workingman.post-office)", nil
+		},
+		getenv: func(k string) string { return e.env[k] },
+	}
+	code := setupMain(append(args, "--sessions-root", e.sessions), &out, &errs, deps, time.Now())
 	return code, out.String() + errs.String()
+}
+
+func (e *setupEnv) poTokenPath() string {
+	return mcpserver.TokenPath(filepath.Join(e.dir, "post-office"))
+}
+
+// vaultToken is the post-office token in the default vault.
+func (e *setupEnv) vaultToken() string {
+	return e.vault.secrets[onepassword.DefaultVault+"/"+tokensync.Key]
 }
 
 func (e *setupEnv) caPath() string { return filepath.Join(e.dir, "extra-ca.pem") }
@@ -109,7 +172,7 @@ func TestSetupExportsKeychainCAAndCreatesTokens(t *testing.T) {
 	if _, err := mcpserver.ReadToken(mcpserver.TokenPath(filepath.Join(e.dir, "post-office"))); err != nil {
 		t.Errorf("post-office token: %v", err)
 	}
-	for _, want := range []string{"wrote from keychain", "WORKINGMAN_EXTRA_CA_CERTS=" + e.caPath(), "mcp/post-office/post_office_token"} {
+	for _, want := range []string{"wrote from keychain", "WORKINGMAN_EXTRA_CA_CERTS=" + e.caPath(), "copied workingman/mcp/post-office/post_office_token"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -124,8 +187,111 @@ func TestSetupExportsKeychainCAAndCreatesTokens(t *testing.T) {
 	if again, _ := api.ReadToken(api.TokenPath(e.dir)); again != apiTok {
 		t.Error("second run replaced the api token")
 	}
-	if strings.Contains(out, "post_office_token") {
-		t.Errorf("second run repeats the gateway-secret hint:\n%s", out)
+	if !strings.Contains(out, "in sync workingman/mcp/post-office/post_office_token") {
+		t.Errorf("second run does not report the vault in sync:\n%s", out)
+	}
+}
+
+func TestSetupCopiesPostOfficeTokenToVault(t *testing.T) {
+	e := newSetupEnv(t)
+
+	// First run: the vault has no token, so it gets the new disk token; the
+	// service already runs with it, so no restart.
+	code, out := e.run("--no-ca")
+	if code != 0 {
+		t.Fatalf("setup exit %d:\n%s", code, out)
+	}
+	tok, err := mcpserver.ReadToken(e.poTokenPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.vaultToken(); got != tok {
+		t.Errorf("vault token = %q, want the disk token", got)
+	}
+	if e.vault.writes != 1 || e.restarts != 0 {
+		t.Errorf("first run: %d writes, %d restarts; want 1, 0", e.vault.writes, e.restarts)
+	}
+	if !strings.Contains(out, "vault              copied workingman/"+tokensync.Key) {
+		t.Errorf("first run output:\n%s", out)
+	}
+	if strings.Contains(out, tok) {
+		t.Errorf("output leaks the token:\n%s", out)
+	}
+
+	// Re-run with nothing changed: no write, no restart.
+	code, out = e.run("--no-ca")
+	if code != 0 || !strings.Contains(out, "in sync") {
+		t.Fatalf("re-run %d:\n%s", code, out)
+	}
+	if e.vault.writes != 1 || e.restarts != 0 {
+		t.Errorf("re-run: %d writes, %d restarts; want 1, 0", e.vault.writes, e.restarts)
+	}
+
+	// Rotation: the disk token changes, so the vault is updated and
+	// post-office restarted to pick it up.
+	newTok, _, err := mcpserver.EnsureToken(e.poTokenPath(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out = e.run("--no-ca")
+	if code != 0 {
+		t.Fatalf("after rotate %d:\n%s", code, out)
+	}
+	if got := e.vaultToken(); got != newTok || newTok == tok {
+		t.Errorf("vault token after rotate = %q, want the new disk token", got)
+	}
+	if e.vault.writes != 2 || e.restarts != 1 {
+		t.Errorf("rotate: %d writes, %d restarts; want 2, 1", e.vault.writes, e.restarts)
+	}
+	if !strings.Contains(out, "updated, restarted post-office") {
+		t.Errorf("rotate output:\n%s", out)
+	}
+
+	// And once more: in sync again, no second restart.
+	if code, out = e.run("--no-ca"); code != 0 || e.restarts != 1 || e.vault.writes != 2 {
+		t.Errorf("after rotate re-run %d, %d restarts, %d writes:\n%s", code, e.restarts, e.vault.writes, out)
+	}
+}
+
+func TestSetupVaultFlags(t *testing.T) {
+	e := newSetupEnv(t)
+	e.env[onepassword.EnvVault] = "from-env"
+	if code, out := e.run("--no-ca"); code != 0 || len(e.vault.opened) != 1 || e.vault.opened[0] != "from-env" {
+		t.Errorf("$OP_VAULT: %d, opened %q\n%s", code, e.vault.opened, out)
+	}
+	if code, out := e.run("--no-ca", "--vault", "other"); code != 0 || e.vault.opened[1] != "other" || !strings.Contains(out, "copied other/") {
+		t.Errorf("--vault: %d, opened %q\n%s", code, e.vault.opened, out)
+	}
+	code, out := e.run("--no-ca", "--no-vault")
+	if code != 0 || len(e.vault.opened) != 2 || !strings.Contains(out, "skipped (--no-vault)") {
+		t.Errorf("--no-vault: %d, opened %q\n%s", code, e.vault.opened, out)
+	}
+	if code, out := e.run("--no-vault", "--vault", "x"); code != 2 || !strings.Contains(out, "mutually exclusive") {
+		t.Errorf("--no-vault --vault: %d\n%s", code, out)
+	}
+}
+
+func TestSetupVaultErrorFailsTheStep(t *testing.T) {
+	e := newSetupEnv(t)
+	e.vault.openErr = errors.New("onepassword: no 1Password service account token")
+	code, out := e.run("--no-ca")
+	if code != 1 || !strings.Contains(out, "vault              FAILED: onepassword: no 1Password service account token") {
+		t.Errorf("open error: %d\n%s", code, out)
+	}
+	// The token steps still ran.
+	tok, err := mcpserver.ReadToken(e.poTokenPath())
+	if err != nil {
+		t.Fatalf("post-office token after a vault failure: %v", err)
+	}
+
+	e.vault.openErr = nil
+	e.vault.setErr = errors.New(`onepassword: creating item "mcp/post-office/post_office_token" in 1Password vault "workingman": denied`)
+	code, out = e.run("--no-ca")
+	if code != 1 || !strings.Contains(out, "FAILED: onepassword: creating item") || strings.Contains(out, tok) {
+		t.Errorf("set error: %d\n%s", code, out)
+	}
+	if e.restarts != 0 {
+		t.Errorf("restarted after a vault failure")
 	}
 }
 
