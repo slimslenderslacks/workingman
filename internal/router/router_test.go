@@ -126,6 +126,14 @@ type richChannel struct {
 	*channeltest.Fake
 	typing atomic.Int32
 	chunk  func(string) []string
+	delay  func(channels.OutboundMessage) time.Duration // before the send is recorded
+}
+
+func (c *richChannel) Send(ctx context.Context, msg channels.OutboundMessage) (string, error) {
+	if c.delay != nil {
+		time.Sleep(c.delay(msg))
+	}
+	return c.Fake.Send(ctx, msg)
 }
 
 func (c *richChannel) Typing(context.Context, string) error { c.typing.Add(1); return nil }
@@ -768,6 +776,14 @@ func TestPermissionDuringOwnTurnBypassesTheQueue(t *testing.T) {
 		d := fn(ctx, permReq())
 		decided.Store(d.OptionID)
 		return "done: " + d.OptionID, nil
+	}
+	// Hold the acknowledgement back so the agent's reply would overtake it if
+	// the decision were delivered before the human was told.
+	h.ch.delay = func(m channels.OutboundMessage) time.Duration {
+		if strings.Contains(m.Text, "Allowed") {
+			return 50 * time.Millisecond
+		}
+		return 0
 	}
 	h.say("/wolf")
 	h.wait(1)
