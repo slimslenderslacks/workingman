@@ -290,7 +290,12 @@ func TestEventStoreProjectFiles(t *testing.T) {
 // reset, wakes the ACP watcher on session events and closes the feeds when
 // the stream ends.
 func TestRunEventStore(t *testing.T) {
-	stream := make(chan api.Event)
+	// The replay is queued before the store runs, so it is one burst however
+	// the goroutines are scheduled.
+	stream := make(chan api.Event, len(replayFrames()))
+	for _, e := range replayFrames() {
+		stream <- e
+	}
 	f := eventFeeds{
 		projects: make(chan []ProjectView, 1),
 		sessions: make(chan []SessionView, 1),
@@ -309,9 +314,6 @@ func TestRunEventStore(t *testing.T) {
 		runEventStore(ctx, newEventStore(), stream, refetch, f, time.Now)
 		close(done)
 	}()
-	for _, e := range replayFrames() {
-		stream <- e
-	}
 	if views := recvFeed(t, f.projects); len(views) != 2 {
 		t.Errorf("projects = %d", len(views))
 	}
@@ -377,14 +379,14 @@ func TestEventBackendFeeds(t *testing.T) {
 		PostOfficeRoot: poRoot,
 		ReadFiles:      true,
 	}
+	for _, e := range replayFrames() { // queued first: one burst
+		stream <- e
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	feeds := b.Open(ctx)
 	if feeds.Projects == nil || feeds.Sessions == nil || feeds.ACP == nil || feeds.Inbox == nil || feeds.Status != "" {
 		t.Fatalf("feeds = %+v", feeds)
-	}
-	for _, e := range replayFrames() {
-		stream <- e
 	}
 	if views := recvFeed(t, feeds.Projects); len(views) != 2 {
 		t.Errorf("projects = %d", len(views))

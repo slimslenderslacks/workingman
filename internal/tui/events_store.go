@@ -655,6 +655,13 @@ func runEventStore(ctx context.Context, st *eventStore, stream <-chan api.Event,
 				settle.Reset(eventsSettle)
 			}
 		case <-settle.C:
+			// Frames still queued mean the burst has not settled: select
+			// picks among ready cases at random, so a starved loop can see
+			// the timer before the rest of a replay it already holds.
+			if len(stream) > 0 {
+				settle.Reset(eventsSettle)
+				continue
+			}
 			settling = false
 			render()
 		case <-expiry:
