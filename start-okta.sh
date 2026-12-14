@@ -14,7 +14,7 @@ HERE="$(cd -P "$(dirname "$src")" && pwd)"
 
 export WORKINGMAN_EXTRA_CA_CERTS=~/.workingman/extra-ca.pem
 
-# Start the private ssh-agent, load the signing key from the "workingman-okta" vault
+# Start the private ssh-agent, load the signing key from the "workingman" vault
 # via op-read, and export SSH_AUTH_SOCK for start.sh. See ssh-agent-helper.sh.
 # A service account cannot see a Personal vault, so the item must live in a
 # shared vault granted to the service account.
@@ -35,10 +35,10 @@ export WORKINGMAN_EXTRA_CA_CERTS=~/.workingman/extra-ca.pem
 #
 #   ORCH_SSH_KEY_REF='op://<vault>/SSH github/private key?ssh-format=openssh' ./start-okta.sh
 #
-# Unset, it defaults to the "workingman-okta" vault below. start-okta.sh and
+# Unset, it defaults to the "workingman" vault below. start-okta.sh and
 # start-personal.sh both read this variable, so prefer setting it inline over
 # exporting it from a shell profile.
-DEFAULT_SSH_KEY_REF='op://workingman-okta/SSH github/private key?ssh-format=openssh'
+DEFAULT_SSH_KEY_REF='op://workingman/SSH github/private key?ssh-format=openssh'
 if [ -n "${ORCH_SSH_KEY_REF:-}" ]; then
   echo "start: using ORCH_SSH_KEY_REF from the environment: $ORCH_SSH_KEY_REF"
 else
