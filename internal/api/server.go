@@ -75,6 +75,9 @@ type Server struct {
 	stopOnce    sync.Once
 	// relays are the session relays of GET /sessions/{sid}/acp.
 	relays *relayHub
+	// Registry is the discovery registry directory Start records the
+	// listener in ([Discover]); "" is [DaemonsDir], "-" records nothing.
+	Registry string
 
 	mu       sync.Mutex
 	ln       net.Listener
@@ -82,6 +85,7 @@ type Server struct {
 	addr     string // the bound socket path or host:port
 	port     string // TCP port for the Host check; "" on a unix socket
 	infoFile string // api.json written for a port-0 listener
+	record   string // discovery record written by Start
 	done     chan struct{}
 }
 
@@ -186,18 +190,63 @@ func (s *Server) start() error {
 			s.log("api_serve_error", "addr", addr, "err", err.Error())
 		}
 	}()
+	s.register(addr)
 	return nil
 }
 
-// Close stops the listener, waits up to the context's deadline for requests
-// in flight, and removes the socket file and api.json it created.
+// register writes the listener's discovery record. A failure is logged as
+// api_registry_error: the API works without it, it is just not discovered.
+func (s *Server) register(addr string) {
+	if s.Registry == "-" {
+		return
+	}
+	dir := s.Registry
+	if dir == "" {
+		var err error
+		if dir, err = DaemonsDir(); err != nil {
+			s.log("api_registry_error", "err", err.Error())
+			return
+		}
+	}
+	d := Daemon{
+		PID: os.Getpid(), Mode: s.cfg.Mode, Addr: addr, TokenPath: s.cfg.TokenPath,
+		StartedAt: s.now().UTC(), Version: buildVersion(),
+	}
+	// Roots and sessions root come from the daemon block, which knows them.
+	var info struct {
+		StartedAt    time.Time `json:"started_at"`
+		SessionsRoot string    `json:"sessions_root"`
+		Roots        []string  `json:"roots"`
+	}
+	if b, err := json.Marshal(s.src.DaemonInfo()); err == nil && json.Unmarshal(b, &info) == nil {
+		d.SessionsRoot, d.Roots = info.SessionsRoot, info.Roots
+		if !info.StartedAt.IsZero() {
+			d.StartedAt = info.StartedAt.UTC()
+		}
+	}
+	path, err := writeRecord(dir, d)
+	if err != nil {
+		s.log("api_registry_error", "err", err.Error())
+		return
+	}
+	s.mu.Lock()
+	s.record = path
+	s.mu.Unlock()
+}
+
+// Close removes the discovery record, stops the listener, waits up to the
+// context's deadline for requests in flight, and removes the socket file
+// and api.json it created.
 func (s *Server) Close(ctx context.Context) error {
 	s.mu.Lock()
-	srv, done, addr, infoFile := s.srv, s.done, s.addr, s.infoFile
-	s.srv = nil
+	srv, done, addr, infoFile, record := s.srv, s.done, s.addr, s.infoFile, s.record
+	s.srv, s.record = nil, ""
 	s.mu.Unlock()
 	if srv == nil {
 		return nil
+	}
+	if record != "" {
+		os.Remove(record)
 	}
 	s.stopOnce.Do(func() { close(s.stopStreams) })
 	// Hijacked connections (the relay's WebSockets) are not Shutdown's to

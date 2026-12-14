@@ -98,7 +98,14 @@ func (d *Daemon) checkPower(ctx context.Context) {
 			revisit = d.powerRevisit
 		}
 		for _, p := range resume {
-			go revisit(p)
+			// A handler, so shutdown waits for the pass.
+			if !d.beginHandler() {
+				break
+			}
+			go func() {
+				defer d.handlers.Done()
+				revisit(p)
+			}()
 		}
 	}
 }

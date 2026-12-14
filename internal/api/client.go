@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,8 +15,10 @@ import (
 	"strings"
 )
 
-// Client reads the API of a running daemon. The zero value is not usable;
-// set Addr and Token.
+// Client talks to the API of a running daemon: reads ([Client.Get], the
+// List helpers, [Client.Events]), writes ([Client.Do] and the action
+// helpers) and session attach ([Client.DialRelay]). The zero value is not
+// usable; set Addr and Token ([ResolveToken]).
 type Client struct {
 	// Addr is the listener: a unix socket path (anything with a "/"), or a
 	// loopback host:port.
@@ -77,23 +80,60 @@ func (c *Client) url(path string) string {
 }
 
 func (c *Client) request(ctx context.Context, path string) (*http.Request, error) {
-	return c.requestMethod(ctx, http.MethodGet, path)
+	return c.requestMethod(ctx, http.MethodGet, path, nil)
 }
 
-func (c *Client) requestMethod(ctx context.Context, method, path string) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, method, c.url(path), nil)
+// requestMethod builds a request with the bearer token. A non-nil body is
+// sent as JSON; a nil one sends no body, which the server's Content-Type
+// check also accepts.
+func (c *Client) requestMethod(ctx context.Context, method, path string, body any) (*http.Request, error) {
+	var r io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, fmt.Errorf("api: encode request: %w", err)
+		}
+		r = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.url(path), r)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	return req, nil
 }
 
-// StatusError is a non-2xx response, with the server's error body.
+// ErrUnauthorized matches (with errors.Is) the [StatusError] of a 401: the
+// token is missing or wrong, so the caller should point at `orch api token`.
+var ErrUnauthorized = errors.New("api: unauthorized")
+
+// StatusError is a non-2xx response, with the server's error body: Code
+// and Msg are its code and message (Msg is the exact refusal text the GUI
+// shows, e.g. a 409's), and Current the resource as it is now when the
+// server sent one (a 412, some 409s).
 type StatusError struct {
-	Status int
-	Code   string
-	Msg    string
+	Status  int
+	Code    string
+	Msg     string
+	Current json.RawMessage
+}
+
+// Is makes a 401 match [ErrUnauthorized].
+func (e *StatusError) Is(target error) bool {
+	return target == ErrUnauthorized && e.Status == http.StatusUnauthorized
+}
+
+// Message is the text to show for err: a [StatusError]'s server message
+// when it has one, else err.Error().
+func Message(err error) string {
+	var se *StatusError
+	if errors.As(err, &se) && se.Msg != "" {
+		return se.Msg
+	}
+	return err.Error()
 }
 
 func (e *StatusError) Error() string {
@@ -105,9 +145,15 @@ func (e *StatusError) Error() string {
 
 func statusError(resp *http.Response) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	var eb ErrorBody
+	var eb struct {
+		Error struct {
+			Code    string          `json:"code"`
+			Message string          `json:"message"`
+			Current json.RawMessage `json:"current"`
+		} `json:"error"`
+	}
 	if json.Unmarshal(body, &eb) == nil && eb.Error.Message != "" {
-		return &StatusError{Status: resp.StatusCode, Code: eb.Error.Code, Msg: eb.Error.Message}
+		return &StatusError{Status: resp.StatusCode, Code: eb.Error.Code, Msg: eb.Error.Message, Current: eb.Error.Current}
 	}
 	return &StatusError{Status: resp.StatusCode, Msg: strings.TrimSpace(string(body))}
 }
@@ -134,7 +180,7 @@ func (c *Client) Get(ctx context.Context, path string, v any) error {
 // cannot reach the unix socket.
 func (c *Client) LoginCode(ctx context.Context) (LoginCode, error) {
 	var lc LoginCode
-	req, err := c.requestMethod(ctx, http.MethodPost, Prefix+"/login-codes")
+	req, err := c.requestMethod(ctx, http.MethodPost, Prefix+"/login-codes", nil)
 	if err != nil {
 		return lc, err
 	}

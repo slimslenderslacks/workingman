@@ -307,6 +307,10 @@ type Actions interface {
 	// state so a later summon starts fresh. kind is the agent kind or the id
 	// of its ACP session.
 	UnsummonAgent(ctx context.Context, w WriteRequest, kind string) (WriteResult, error)
+	// SummonAgent starts a helper agent the daemon runs on demand (the
+	// concierge), or finds the one already running (a 200 no-op). The body
+	// names the agent's ACP session, which the session relay then attaches to.
+	SummonAgent(ctx context.Context, w WriteRequest, kind string) (WriteResult, error)
 }
 
 // MatchETag reports whether an If-Match header admits a resource whose etag
@@ -888,6 +892,19 @@ func (s *Server) handleDeleteInteractive(r *http.Request, w WriteRequest) (Write
 		return WriteResult{}, fmt.Errorf("%w: this API serves no writes", ErrUnavailable)
 	}
 	return act.DeleteInteractive(r.Context(), w, r.PathValue("name"))
+}
+
+// handleSummonAgent serves POST /agents/{kind}/summon.
+func (s *Server) handleSummonAgent(r *http.Request, w WriteRequest) (WriteResult, error) {
+	act := s.actions()
+	if act == nil {
+		return WriteResult{}, fmt.Errorf("%w: this API serves no writes", ErrUnavailable)
+	}
+	var req struct{}
+	if err := decodeBody(r, &req); err != nil {
+		return WriteResult{}, err
+	}
+	return act.SummonAgent(r.Context(), w, r.PathValue("kind"))
 }
 
 // handleUnsummonAgent serves POST /agents/{kind}/unsummon.

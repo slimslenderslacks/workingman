@@ -297,6 +297,7 @@ func taskViewFormatted(t TaskView, tasks []TaskView, width int, now time.Time) [
 	}
 	field("name", cardNameStyle.Render(t.Name))
 	field("status", taskStatusStyle(t.Status).Render(string(t.Status)))
+	field("live", liveSummary(t.Live))
 	field("attempts", fmt.Sprintf("%d/%d", t.Attempts, task.MaxAttempts))
 	field("model", requestedResolved(t.RequestedModel, task.ModelDefault, t.ResolvedModel))
 	field("harness", requestedResolved(t.RequestedHarness, task.HarnessDefault, t.ResolvedHarness))

@@ -688,6 +688,8 @@ Manual (needs `sbx`, Ghostty or Rex, and a gateway; record in the PR):
 
 The concierge keeps running in its ACP tab until it is removed. `u` in the ACP
 tab view (after a `y`/`n` confirmation) or `POST /agents/concierge/unsummon`
+(its counterpart, `POST /agents/concierge/summon`, is how an attached `orch tui`
+runs `:concierge`)
 closes the session, `sbx rm`s the concierge sandbox and clears its session
 state, so the next `:concierge` starts fresh. Sandboxes it launched (`ix-…`) are
 not touched; delete those from the agents pane with `d`. See

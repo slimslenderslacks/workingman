@@ -20,6 +20,13 @@ ssh-agent: commit signing and ssh push fail, and the daemon logs
 of `workingman-start`'s MCP gateway defaults. Pass `--mcp-gateway-url` and the other
 flags after `--`.
 
+The service runs the default command, whose `--api` is `off`, so `orch tui`
+cannot attach to it and opens the file-based TUI instead. Pass `--api=unix`
+after `--` to attach with `orch tui`
+([background-daemon.md](background-daemon.md#attach-with-orch-tui)). Use
+`--api=loopback` for the web GUI. To run the daemon in the background without
+launchd, use `orch daemon` ([background-daemon.md](background-daemon.md)).
+
 post-office runs as its own service (`brew services start workingman`, see
 [messaging.md § Set up post-office](messaging.md#set-up-post-office)). It
 keeps serving while orch restarts.

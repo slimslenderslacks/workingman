@@ -59,7 +59,13 @@
 // streams get a heartbeat every 15 s, and [Server.Close] ends every stream.
 // List cursors and /status's cursor are the hub's seq, so a client can read
 // a list and then follow events from its cursor without a gap. [Client] is a
-// small reader for both, used by `orch status --api`.
+// small reader for both, used by `orch status --api`. In the daemon's own
+// process the hub needs no HTTP: [Hub.Subscribe] hands a client the same
+// replay, cursor and backlog a request gets, [Hub.Stream] is a client that
+// sends the frames /events would (hello included) and, dropped for falling
+// behind, resubscribes from its last seq like an SSE client reconnecting
+// with Last-Event-ID, and [Hub.State] is the state a client refetches after
+// a reset. The integrated TUI follows the daemon that way.
 //
 // Read endpoints, all GET (and HEAD): /status and /snapshot; /projects,
 // /projects/{id} and, under it, /tasks, /tasks/{name}, /graph, /intake,
@@ -94,7 +100,10 @@
 // /agents/{kind}/unsummon, which kills a summoned helper agent (concierge,
 // sleepy-head; or give its ACP session id), removes its sandbox and clears its
 // state (404 for none running, 409 invalid_state for an agent that cannot be
-// un-summoned). The
+// un-summoned); and POST /agents/{kind}/summon, its counterpart, which starts
+// the concierge (202, or a 200 no-op when it already runs; the body names its
+// ACP session for the relay; 404 for another kind, 409 invalid_state when the
+// daemon cannot run it). The
 // project, task and intake writes need the write scope, the inbox answers
 // the answer scope (403 without it; the bearer token has every scope).
 // Every write follows §A.4.1:
@@ -153,7 +162,7 @@
 //   - [EnsureToken], [ReadToken], [TokenPath] — the token file.
 //   - [List] — the list envelope.
 //   - [Hub], [Event], [NewEvent] — the event stream's ring, fan-out and
-//     envelope.
+//     envelope; [Subscription] is an in-process subscriber.
 //   - [Relays], [RelaySession], [RelayState], [LogReader], [LogFrame],
 //     [Upstream] — what the session relay needs of the daemon; [RelayHello],
 //     [RelayFrame], [RelayTurn], [RelayEnded], [RelayError] and

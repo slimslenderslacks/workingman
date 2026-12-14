@@ -15,15 +15,17 @@ import (
 	"github.com/slimslenderslacks/work/internal/acpchat"
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/api"
+	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/session"
 )
 
 // The session relay's daemon side (§A.5.2, phase P.5): api.Relays over the
 // sessions the daemon tracks. The relay reads a session's stream.log through
 // relayLog (redacted like the transcript endpoint) and joins it upstream with
-// acpchat, adopting the existing ACP session and never creating one: the
-// opening prompt is the primer's (priming.go) or the TUI's, never the
-// relay's.
+// acpchat, adopting the existing ACP session. It creates one only for the
+// kinds nobody else creates a session for when no TUI is built in (the
+// workingman and sleepy-head agents, see relayCreates); otherwise the opening
+// prompt is the primer's (priming.go) or the TUI's, never the relay's.
 
 // relayConnectTimeout bounds one upstream attach; the relay retries on its
 // own schedule after a failure.
@@ -37,6 +39,7 @@ type relayAttachFunc func(ctx context.Context, ref string, opts acpchat.Options)
 // *acpchat.Conversation implements it.
 type relayConversation interface {
 	Ask(ctx context.Context, text string, opts ...acpchat.AskOption) (string, error)
+	Created() bool
 	Cancel() error
 	Events() <-chan acpchat.Event
 	Close() error
@@ -52,6 +55,21 @@ func acpchatRelayAttach(ctx context.Context, ref string, opts acpchat.Options) (
 func typedInto(kind string) bool {
 	k, ok := agent.ParseKind(kind)
 	return ok && k != agent.StepUpAgent
+}
+
+// relayCreates reports whether the relay creates the ACP session of a kind
+// when it finds none, and sends it the opening prompt. The primer leaves the
+// workingman and sleepy-head agents to their own drivers (priming.go), and the
+// channel router creates their sessions only when a channel message arrives;
+// the built-in TUI's watcher otherwise did it on opening the tab. So with the
+// daemon running headless and `orch tui` attached over the API, the relay is
+// the client that must, or the session waits forever with no ACP session to
+// join. Every other kind is primed by the daemon, and the relay never creates
+// one (a wolf's session especially is the primer's to create, with its
+// instructions).
+func relayCreates(kind string) bool {
+	k, ok := agent.ParseKind(kind)
+	return ok && (k == agent.WorkingmanAgent || k == agent.SleepyHeadAgent)
 }
 
 func (s apiSource) RelaySession(_ context.Context, id string) (api.RelaySession, error) {
@@ -102,10 +120,12 @@ func (s apiSource) RelaySession(_ context.Context, id string) (api.RelaySession,
 		Attach: func(ctx context.Context, wake func()) (api.Upstream, error) {
 			actx, cancel := context.WithTimeout(ctx, relayConnectTimeout)
 			defer cancel()
+			create := relayCreates(kind)
 			conv, err := attach(actx, store.Dir(sid), acpchat.Options{
-				Root:           store.Root,
-				ConnectTimeout: relayConnectTimeout,
-				OnFrame:        func([]byte) { wake() },
+				Root:            store.Root,
+				ConnectTimeout:  relayConnectTimeout,
+				CreateIfMissing: create,
+				OnFrame:         func([]byte) { wake() },
 				// Sessions run in bypassPermissions; nothing should ask, and
 				// the relay never answers a permission on its own (§A.5.2).
 				OnPermission: func(context.Context, acpchat.PermissionRequest) acpchat.PermissionDecision {
@@ -115,9 +135,35 @@ func (s apiSource) RelaySession(_ context.Context, id string) (api.RelaySession,
 			if err != nil {
 				return nil, err
 			}
+			if create && conv.Created() {
+				d.relayPrime(sid, store, conv)
+			}
 			return newRelayUpstream(conv), nil
 		},
 	}, nil
+}
+
+// relayPrime sends the opening prompt to a session the relay just created, as
+// the TUI's watcher and the router do, so the agent reads its instructions
+// before the human's first question. It claims the prompt first
+// (session.Store.ClaimOpeningPrompt), so a TUI or router racing it does not
+// send it twice. The turn runs in the background; the relay sees it in the
+// stream log like any other, and refuses a typed prompt until it ends.
+func (d *Daemon) relayPrime(sid string, store session.Store, conv relayConversation) {
+	won, err := store.ClaimOpeningPrompt(sid)
+	if err != nil || !won {
+		return
+	}
+	ctx := d.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	d.audit.Log("api_relay_primed", "session", sid)
+	go func() {
+		if _, err := conv.Ask(ctx, runner.OpeningPrompt); err != nil && !errors.Is(err, acpchat.ErrRefused) && ctx.Err() == nil {
+			d.audit.Log("api_relay_prime_error", "session", sid, "err", err.Error())
+		}
+	}()
 }
 
 // relayUpstream adapts an attached conversation to api.Upstream.

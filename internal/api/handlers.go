@@ -67,6 +67,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 		http.MethodPost: s.write("dismiss", ScopeAnswer, s.handleDismissMessage),
 	}))
 	mux.HandleFunc(p+"/agents", s.get(s.handleAgents))
+	mux.HandleFunc(p+"/agents/{kind}/summon", s.methods(map[string]http.HandlerFunc{
+		http.MethodPost: s.write("summon_agent", ScopeWrite, s.handleSummonAgent),
+	}))
 	mux.HandleFunc(p+"/agents/{kind}/unsummon", s.methods(map[string]http.HandlerFunc{
 		http.MethodPost: s.write("unsummon_agent", ScopeWrite, s.handleUnsummonAgent),
 	}))

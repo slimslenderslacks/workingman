@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -17,10 +16,8 @@ import (
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/daemon"
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
-	"github.com/slimslenderslacks/work/internal/postoffice"
 	"github.com/slimslenderslacks/work/internal/power"
 	"github.com/slimslenderslacks/work/internal/runner"
-	"github.com/slimslenderslacks/work/internal/sbx"
 	"github.com/slimslenderslacks/work/internal/scheduler"
 	"github.com/slimslenderslacks/work/internal/session"
 	"github.com/slimslenderslacks/work/internal/terminal"
@@ -44,7 +41,9 @@ func (r *rootsFlag) Set(s string) error {
 // the subcommands are dispatched by main before flag parsing, so the flag
 // package's own listing (which follows) would not mention them.
 const usageHeader = `usage: orch --root <dir> [flags]        run the daemon, with the TUI unless --headless
+       orch daemon --root <dir> [flags] run only the daemon, API on its socket (--api=unix), e.g. in the background with &; see orch daemon -h
        orch tui --root <dir>            run only the TUI over a directory
+       orch tui --api <api.sock|host:port>  attach the TUI to a running daemon's API (see orch tui -h)
        orch status [--json]             print the running daemon's state snapshot
        orch status --api [--follow]     the same through the daemon's API, then (--follow) its live event stream
        orch setup [--ca-name n|--ca-file f|--no-ca]   prepare ~/.workingman: extra-ca.pem from the keychain, API and post-office tokens
@@ -87,6 +86,10 @@ func main() {
 	}
 	if len(args) > 0 && args[0] == "tui" {
 		runTUI(args[1:])
+		return
+	}
+	if len(args) > 0 && args[0] == "daemon" {
+		runDaemonCommand(args[1:])
 		return
 	}
 	if len(args) > 0 && args[0] == "status" {
@@ -134,66 +137,30 @@ func main() {
 // daemon's live session and project state. Headless mode is the CI path and
 // keeps the pre-TUI behaviour: pure daemon loop, no terminal UI.
 func runDaemon(args []string) {
-	fs := flag.NewFlagSet("orch", flag.ExitOnError)
-	fs.Usage = func() {
-		fmt.Fprint(fs.Output(), usageHeader)
-		fs.PrintDefaults()
-	}
-	var roots rootsFlag
-	fs.Var(&roots, "root", "directory to watch (repeatable)")
-	auditPath := fs.String("audit-log", "logs/audit.log", "path to the audit log")
-	workspaceMode := fs.String("workspace-manager", "wsp", `workspace manager: "wsp" (real) or "stub" (test/dev)`)
-	stubRoot := fs.String("stub-workspace-root", "", `when --workspace-manager=stub, directory where workspaces are created (default: $TMPDIR/orch-workspaces)`)
-	acpKit := fs.String("acp-kit", "", "optional sbx kit layered onto every ACP sandbox at create time (a local kit dir or published ref). Not needed with --acp-image, whose image already has the ACP entrypoint; with no --acp-image it installs that entrypoint onto the stock claude template. Setting either flag turns ACP mode on")
-	acpImage := fs.String("acp-image", "", "prebuilt container image every ACP sandbox is created from, passed to `sbx create -t`, e.g. slimslenderslacks/claude-code-acp:0.90.0 (which bakes the ACP bridge and its claude-acp-client entrypoint). When set (or --acp-kit is), the planning/task/commit agents, the wolf and the workingman agent launch as acp-wrapper-backed ACP sessions instead of in terminal tabs running 'sbx exec claude -p'")
-	codexImage := fs.String("codex-image", runner.DefaultCodexImage, "image of the opt-in codex-acp harness (OpenAI Codex): a task's `harness: codex-acp` or a concierge request for it creates its sandbox with `sbx create codex -t <image>` and runs acp-kit's codex-acp-client (ACP sessions, via `acp-wrapper --agent codex`) or its `codex` shim (concierge tabs). Only used in ACP mode (--acp-image or --acp-kit)")
-	extraCACerts := fs.String("extra-ca-certs", os.Getenv(sbx.ExtraCAEnv), "PEM bundle of extra CAs every sandbox must trust, for a laptop whose VPN re-signs HTTPS with a corporate root (default $WORKINGMAN_EXTRA_CA_CERTS). Validated at startup: orch exits if the file is unreadable or holds no PEM certificate, and warns (subject + notAfter) about expired certs. Passed to every sandbox-creating path; empty changes nothing. See docs/explanation/sandbox-custom-ca.md")
-	acpWrapper := fs.String("acp-wrapper", "", "path to the acp-wrapper binary (default: acp-wrapper on PATH)")
-	sessionsRoot := fs.String("sessions-root", "", "root dir holding per-session dirs for ACP agents (default ~/.workingman/sessions)")
-	wolfHost := fs.Bool("wolf-host", false, "escape hatch: run the wolf agent in a new terminal tab directly on the host (full host access, no sandbox, only reachable from that tab) instead of as a persistent ACP session in its own sandbox. Only matters in ACP mode (--acp-image or --acp-kit)")
-	wolfUnblockGrace := fs.Duration("wolf-unblock-grace", 0, "how long an ACP wolf lingers after its project leaves status:blocked before its conversation is ended (0 = default 2m, negative = never end on unblock)")
-	wolfIdleTimeout := fs.Duration("wolf-idle-timeout", 0, "end an ACP wolf after this long with no ACP traffic (0 = default 24h, negative = never)")
-	channelsConfig := fs.String("channels-config", "", "messaging-channels config (default ~/.workingman/channels.yaml, or $WORKINGMAN_CHANNELS_CONFIG). A missing file disables channels and the daemon behaves exactly as without them")
-	var workingmanMode workingmanFlag
-	fs.Var(&workingmanMode, "workingman-agent", `run the workingman agent: a persistent assistant in its own sandbox that answers questions about the orch state and, on request, edits the orch roots (projects, tasks, intake). "auto" (default) turns it on in ACP mode (--acp-image or --acp-kit), with or without channels; --workingman-agent / =on forces it on (requires ACP mode); =off disables it`)
-	var stepUpMode workingmanFlag
-	fs.Var(&stepUpMode, "step-up-agent", `run the Step-Up agent: a persistent agent in its own sandbox that takes other agents' requests for more sandbox capability (such as a network route) through post-office, asks the operator and replies. "auto" (default) turns it on in ACP mode (--acp-image or --acp-kit) when post-office answers on `+postoffice.DefaultAddr+`; --step-up-agent / =on forces it on (requires ACP mode); =off disables it`)
-	prewarm := fs.Bool("prewarm-image", os.Getenv("WORKINGMAN_PREWARM_IMAGE") != "0", "at startup, in the background, pull --acp-image into sbx's image store (with a throwaway `sbx create`) when `sbx template ls` does not list it, so the first sandbox launch after a new image tag does not wait for the pull (default true; false when $WORKINGMAN_PREWARM_IMAGE=0)")
-	headless := fs.Bool("headless", false, "run the daemon without the embedded TUI (for CI/non-interactive use)")
-	var conciergeMode workingmanFlag
-	fs.Var(&conciergeMode, "concierge", `enable the sandbox-concierge agent: summoned with :concierge in the TUI or `+"`orch concierge`"+`, it comes up as an ACP tab and helps build interactive sandboxes (harness, model, MCPs, directories) that open in new terminal tabs. "auto" (default) turns it on in ACP mode (--acp-image or --acp-kit); --concierge / =on forces it on (requires ACP mode); =off disables it. See docs/explanation/concierge.md`)
-	conciergeDir := fs.String("concierge-dir", "", "the concierge's request/result directory (default <sessions-root>/../concierge); must be outside every --root")
-	var conciergeRoots stringList
-	fs.Var(&conciergeRoots, "concierge-dir-root", "host directory a concierge-launched sandbox may mount from (repeatable)")
-	conciergeMaxPerHour := fs.Int("concierge-max-per-hour", 0, "cap on sandboxes the concierge may launch per hour (default 6)")
-	mcpGatewayURL := fs.String("mcp-gateway-url", os.Getenv("WORKINGMAN_MCP_GATEWAY_URL"), "base URL of the host's standalone-codemode gateway, e.g. http://localhost:3333 (default $WORKINGMAN_MCP_GATEWAY_URL). When set, every sandbox gets its own sub-gateway (POST /gateways) over the task's static_mcps — or --mcp-gateway-servers when a task names none — exposed inside it as MCP_URL (localhost rewritten to host.docker.internal), with the gateway's port allowed in its network policy; the gateway is DELETEd when the sandbox is removed. Empty disables the gateway (and MCP_URL)")
-	mcpGatewayStatic := fs.Bool("mcp-gateway-static", os.Getenv("WORKINGMAN_MCP_GATEWAY_STATIC") == "1", "give no sandbox a dynamic gateway (default false, or true when $WORKINGMAN_MCP_GATEWAY_STATIC=1). By default the wolf and task agents' gateways are dynamic: they also serve mcp-find and mcp-add over the whole catalog")
-	workingmanMCPDynamic := fs.Bool("workingman-agent-mcp-dynamic", os.Getenv("WORKINGMAN_AGENT_MCP_DYNAMIC") != "0", "give the workingman agent a dynamic gateway: --mcp-gateway-servers plus mcp-find and mcp-add over the whole catalog, so it can attach servers such as Slack mid-session (default true; false when $WORKINGMAN_AGENT_MCP_DYNAMIC=0). --mcp-gateway-static overrides it")
-	mcpGatewayServers := fs.String("mcp-gateway-servers", os.Getenv("WORKINGMAN_MCP_GATEWAY_SERVERS"), "comma-separated catalog server names requested for a sandbox's gateway when its task has no static_mcps (default $WORKINGMAN_MCP_GATEWAY_SERVERS). Empty means such sandboxes get no gateway")
-	stateFile := fs.String("state-file", "", `where the daemon publishes its runtime-state snapshot (JSON, atomic writes) for external readers such as the workingman agent. Must be outside every --root. Default: <sessions-root>/../state/snapshot.json; "off" disables`)
-	maxParallelTasks := fs.Int("max-parallel-tasks", 0, "cap on task agents running at once across all projects (each is a sandbox plus a model session); a project still runs at most its own max_parallel_tasks. Commit, planning, review and wolf agents do not count. 0 means no cap")
-	apiMode := fs.String("api", "off", `serve the HTTP API from the daemon process: "unix" (a socket, ~/.workingman/api.sock, mode 0600), "loopback" (TCP, 127.0.0.1:7078, which also serves the web GUI; see orch gui) or "off" (default). Requests need the bearer token from ~/.workingman/api/token (see orch api token). A failure to listen is logged as api_listen_error and the daemon runs on without the API. See docs/proposals/workingman-gui.md §A.6`)
-	apiListen := fs.String("api-listen", "", `where the API listens: a socket path with --api=unix, or a loopback host:port with --api=loopback (non-loopback addresses are refused; port 0 picks one and records it in ~/.workingman/api.json)`)
-	requireAC := fs.Bool("require-ac", false, "pause dispatching new work and cron firings while the laptop is on battery (macOS, via pmset), resuming on AC; skipped cron ticks are recorded as missed. No-op off macOS. `orch service install` turns it on")
-	if err := fs.Parse(args); err != nil {
-		os.Exit(2)
-	}
+	serveDaemon(mustParseDaemonFlags(args, false))
+}
 
-	if len(roots) == 0 {
-		fmt.Fprintln(os.Stderr, "at least one --root is required")
-		fs.Usage()
-		os.Exit(2)
-	}
-	apiCfg, err := apiConfigFor(*apiMode, *apiListen, *sessionsRoot)
+// serveDaemon runs the daemon the flags describe: with the embedded TUI, or
+// without it for --headless and `orch daemon` (o.background, which also
+// detaches from the terminal; see prepareBackground).
+func serveDaemon(o *daemonFlags) {
+	apiCfg, err := apiConfigFor(o.apiMode, o.apiListen, o.sessionsRoot)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "orch: %v\n", err)
 		os.Exit(2)
 	}
+	if o.background {
+		if err := checkBackgroundAPI(apiCfg, os.Stderr); err != nil {
+			fmt.Fprintf(os.Stderr, "orch daemon: %v\n", err)
+			os.Exit(1)
+		}
+		prepareBackground()
+	}
 
-	if err := os.MkdirAll(filepath.Dir(*auditPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(o.auditPath), 0o755); err != nil {
 		log.Fatalf("mkdir audit log dir: %v", err)
 	}
-	f, err := os.OpenFile(*auditPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(o.auditPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		log.Fatalf("open audit log: %v", err)
 	}
@@ -201,7 +168,7 @@ func runDaemon(args []string) {
 	a := audit.New(f)
 	// Pre-load the in-memory audit tail from what earlier runs wrote so the
 	// state snapshot's recent-events list is useful immediately after a restart.
-	if lines, err := audit.TailFile(*auditPath, 500); err == nil {
+	if lines, err := audit.TailFile(o.auditPath, 500); err == nil {
 		a.Seed(lines)
 	}
 
@@ -227,23 +194,23 @@ func runDaemon(args []string) {
 	// mismatched kit rewrites the image's claude-acp-client, leaving a sandbox
 	// with the stock mcp-gateway MCP server instead of okta-gateway, so say so
 	// loudly.
-	resolvedKit, kitWarnings := resolveAcpKit(*acpKit, *acpImage)
-	*acpKit = resolvedKit
-	acp := acpEnabled(*acpKit, *acpImage)
+	resolvedKit, kitWarnings := resolveAcpKit(o.acpKit, o.acpImage)
+	o.acpKit = resolvedKit
+	acp := acpEnabled(o.acpKit, o.acpImage)
 	for _, w := range kitWarnings {
 		fmt.Fprintln(os.Stderr, "orch: warning:", w)
-		a.Log("acp_kit_warning", "kit", *acpKit, "image", *acpImage, "detail", w)
+		a.Log("acp_kit_warning", "kit", o.acpKit, "image", o.acpImage, "detail", w)
 	}
 
 	// The per-laptop extra CA bundle: an invalid one fails startup here rather
 	// than every sandbox launch later. Expired certs only warn, because the
 	// file may still hold a valid root beside them.
-	extraCA, err := loadExtraCACerts(*extraCACerts, os.Stderr, a)
+	extraCA, err := loadExtraCACerts(o.extraCACerts, os.Stderr, a)
 	if err != nil {
 		log.Fatalf("orch: --extra-ca-certs: %v", err)
 	}
 
-	wsMgr, err := buildWorkspaceManager(*workspaceMode, *stubRoot)
+	wsMgr, err := buildWorkspaceManager(o.workspaceMode, o.stubRoot)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -266,13 +233,13 @@ func runDaemon(args []string) {
 		Launcher:   tabs,
 		Audit:      a,
 		// Command defaults to claude-code via runner.DefaultCommandBuilder.
-		SessionsRoot:      *sessionsRoot,
-		MCPGatewayURL:     strings.TrimSpace(*mcpGatewayURL),
-		MCPGatewayServers: splitList(*mcpGatewayServers),
-		MCPGatewayStatic:  *mcpGatewayStatic,
+		SessionsRoot:      o.sessionsRoot,
+		MCPGatewayURL:     strings.TrimSpace(o.mcpGatewayURL),
+		MCPGatewayServers: splitList(o.mcpGatewayServers),
+		MCPGatewayStatic:  o.mcpGatewayStatic,
 		ExtraCACerts:      extraCA,
 
-		WorkingmanAgentMCPStatic: !*workingmanMCPDynamic,
+		WorkingmanAgentMCPStatic: !o.workingmanMCPDynamic,
 	}
 	a.Log("mcp_gateway_config", "url", r.MCPGatewayURL, "default_servers", strings.Join(r.MCPGatewayServers, ","), "static", strconv.FormatBool(r.MCPGatewayStatic),
 		"workingman_agent_dynamic", strconv.FormatBool(r.MCPGatewayDynamic(agent.WorkingmanAgent)))
@@ -284,37 +251,37 @@ func runDaemon(args []string) {
 	// alt-screen. The wolf also runs as a (persistent) ACP session unless
 	// --wolf-host is set, in which case it keeps the tab launcher above.
 	if acp {
-		acpLogPath := filepath.Join(filepath.Dir(*auditPath), "acp-wrapper.log")
+		acpLogPath := filepath.Join(filepath.Dir(o.auditPath), "acp-wrapper.log")
 		acpLog, err := os.OpenFile(acpLogPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
 			log.Fatalf("open acp-wrapper log: %v", err)
 		}
 		defer acpLog.Close()
 		r.AcpLauncher = &agent.ProcessLauncher{Stderr: acpLog}
-		r.Kit = *acpKit
-		r.Image = *acpImage
-		r.CodexImage = *codexImage
-		r.Prewarm = *prewarm
-		r.AcpWrapperPath = *acpWrapper
-		r.SessionsRoot = *sessionsRoot
-		r.WolfOnHost = *wolfHost
-		r.PersistentUnblockGrace = *wolfUnblockGrace
-		r.PersistentIdleTimeout = *wolfIdleTimeout
+		r.Kit = o.acpKit
+		r.Image = o.acpImage
+		r.CodexImage = o.codexImage
+		r.Prewarm = o.prewarm
+		r.AcpWrapperPath = o.acpWrapper
+		r.SessionsRoot = o.sessionsRoot
+		r.WolfOnHost = o.wolfHost
+		r.PersistentUnblockGrace = o.wolfUnblockGrace
+		r.PersistentIdleTimeout = o.wolfIdleTimeout
 	} else {
 		// No ACP image or kit configured: keep the legacy sandboxed terminal-tab path for
 		// non-interactive agents so the daemon still functions standalone.
 		r.Sandbox = runner.DefaultSandboxCreator
 	}
 
-	stateDir, err := stateDirFor(*sessionsRoot)
+	stateDir, err := stateDirFor(o.sessionsRoot)
 	if err != nil {
 		log.Fatal(err)
 	}
-	postOfficeDir, err := postOfficeDirFor(*sessionsRoot)
+	postOfficeDir, err := postOfficeDirFor(o.sessionsRoot)
 	if err != nil {
 		log.Fatal(err)
 	}
-	ch, err := setupChannels(*channelsConfig, filepath.Dir(*auditPath), stateDir, postOfficeDir, a)
+	ch, err := setupChannels(o.channelsConfig, filepath.Dir(o.auditPath), stateDir, postOfficeDir, a)
 	if err != nil {
 		log.Fatalf("channels: %v", err)
 	}
@@ -324,12 +291,16 @@ func runDaemon(args []string) {
 		daemon.WithRunner(r),
 		daemon.WithScheduler(scheduler.New()),
 		daemon.WithCronState(filepath.Join(stateDir, "cron_state.json")),
-		daemon.WithMaxParallelTasks(*maxParallelTasks),
+		daemon.WithMaxParallelTasks(o.maxParallelTasks),
 	}
 	if apiCfg.Enabled() {
 		dopts = append(dopts, daemon.WithAPI(apiCfg))
 	}
-	if *requireAC {
+	if !o.headless {
+		// The integrated TUI is fed by the event publisher, API or not.
+		dopts = append(dopts, daemon.WithEventBus())
+	}
+	if o.requireAC {
 		dopts = append(dopts, daemon.WithPowerSource(power.New(), 0))
 	}
 	if r.MCPGatewayURL != "" {
@@ -346,7 +317,7 @@ func runDaemon(args []string) {
 		}))
 	}
 	dopts = append(dopts, ch.options(a)...)
-	stateFilePath, err := resolveStateFile(*stateFile, *sessionsRoot)
+	stateFilePath, err := resolveStateFile(o.stateFile, o.sessionsRoot)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -354,53 +325,53 @@ func runDaemon(args []string) {
 		dopts = append(dopts,
 			daemon.WithStateFile(stateFilePath, 0),
 			daemon.WithRuntimeInfo(daemon.RuntimeInfo{
-				WorkspaceManager: *workspaceMode,
-				AcpKit:           *acpKit,
-				AcpImage:         *acpImage,
-				AcpWrapper:       *acpWrapper,
+				WorkspaceManager: o.workspaceMode,
+				AcpKit:           o.acpKit,
+				AcpImage:         o.acpImage,
+				AcpWrapper:       o.acpWrapper,
 				ExtraCACerts:     extraCA,
-				SessionsRoot:     *sessionsRoot,
-				AuditLog:         absPath(*auditPath),
-				Headless:         *headless,
+				SessionsRoot:     o.sessionsRoot,
+				AuditLog:         absPath(o.auditPath),
+				Headless:         o.headless,
 			}),
 		)
 	}
-	if on, why := workingmanAgentEnabled(workingmanMode, acp); on {
+	if on, why := workingmanAgentEnabled(o.workingmanMode, acp); on {
 		dopts = append(dopts, daemon.WithWorkingmanAgent(daemon.WorkingmanAgentConfig{
-			AuditLog: absPath(*auditPath),
+			AuditLog: absPath(o.auditPath),
 		}))
 		a.Log("workingman_agent_flag", "enabled", "true", "why", why)
 	} else {
-		if workingmanMode == workingmanOn {
+		if o.workingmanMode == workingmanOn {
 			log.Fatalf("%s", why) // asked for explicitly: don't silently run without it
 		}
 		a.Log("workingman_agent_flag", "enabled", "false", "why", why)
 	}
-	if on, why := stepUpAgentEnabled(stepUpMode, acp, postOfficeReachable); on {
+	if on, why := stepUpAgentEnabled(o.stepUpMode, acp, postOfficeReachable); on {
 		dopts = append(dopts, daemon.WithStepUpAgent(daemon.StepUpAgentConfig{
-			AuditLog: absPath(*auditPath),
+			AuditLog: absPath(o.auditPath),
 		}))
 		a.Log("step_up_agent_flag", "enabled", "true", "why", why)
 	} else {
-		if stepUpMode == workingmanOn {
+		if o.stepUpMode == workingmanOn {
 			log.Fatalf("%s", why)
 		}
 		a.Log("step_up_agent_flag", "enabled", "false", "why", why)
 	}
-	if on, why := conciergeEnabled(conciergeMode, acp); on {
+	if on, why := conciergeEnabled(o.conciergeMode, acp); on {
 		dopts = append(dopts, daemon.WithConcierge(daemon.ConciergeConfig{
-			Dir:        absPathIfSet(*conciergeDir),
-			DirRoots:   conciergeRoots,
-			MaxPerHour: *conciergeMaxPerHour,
+			Dir:        absPathIfSet(o.conciergeDir),
+			DirRoots:   o.conciergeRoots,
+			MaxPerHour: o.conciergeMaxPerHour,
 		}))
 		a.Log("concierge_flag", "enabled", "true", "why", why)
 	} else {
-		if conciergeMode == workingmanOn {
+		if o.conciergeMode == workingmanOn {
 			log.Fatalf("%s", why)
 		}
 		a.Log("concierge_flag", "enabled", "false", "why", why)
 	}
-	d, err := daemon.New(roots, a, dopts...)
+	d, err := daemon.New(o.roots, a, dopts...)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -412,23 +383,36 @@ func runDaemon(args []string) {
 
 	a.Log("daemon_start",
 		"pid", fmt.Sprintf("%d", os.Getpid()),
-		"workspace_manager", *workspaceMode,
-		"roots", strings.Join(roots, ","),
-		"headless", fmt.Sprintf("%t", *headless),
+		"workspace_manager", o.workspaceMode,
+		"roots", strings.Join(o.roots, ","),
+		"headless", fmt.Sprintf("%t", o.headless),
 		"terminal", terminal.Detect(os.Getenv),
-		"acp_kit", *acpKit,
-		"acp_image", *acpImage,
-		"codex_image", *codexImage,
-		"wolf_host", fmt.Sprintf("%t", *wolfHost),
-		"require_ac", fmt.Sprintf("%t", *requireAC),
+		"acp_kit", o.acpKit,
+		"acp_image", o.acpImage,
+		"codex_image", o.codexImage,
+		"wolf_host", fmt.Sprintf("%t", o.wolfHost),
+		"require_ac", fmt.Sprintf("%t", o.requireAC),
 		"state_file", stateFilePath,
 		"api", string(apiCfg.Mode),
 	)
 
-	if *headless {
+	if o.headless {
+		restoreLog := func() {}
+		if o.background {
+			// Nobody may be watching stderr once the terminal is gone: send
+			// log output to daemon.log, as the TUI mode does, after saying
+			// where to find the daemon.
+			logPath, logFile := openDaemonLog(o.auditPath)
+			defer logFile.Close()
+			restoreLog = redirectStdlibLog(logFile)
+			defer restoreLog()
+			r.LifecycleLog = logPath
+			fmt.Fprintln(os.Stderr, daemonStartLine(os.Getpid(), apiCfg, logPath))
+		}
 		if err := d.Run(ctx); err != nil {
 			ch.stop(a)
 			a.Log("daemon_error", "err", err.Error())
+			restoreLog()
 			log.Fatal(err)
 		}
 		ch.stop(a)
@@ -441,11 +425,7 @@ func runDaemon(args []string) {
 	// the audit log so the output is preserved without corrupting the UI.
 	// Anything fatal that happens *before* this point still goes to stderr,
 	// which is what we want — the TUI isn't up yet.
-	logPath := filepath.Join(filepath.Dir(*auditPath), "daemon.log")
-	logFile, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		log.Fatalf("open daemon log: %v", err)
-	}
+	logPath, logFile := openDaemonLog(o.auditPath)
 	defer logFile.Close()
 	restoreLog := redirectStdlibLog(logFile)
 	defer restoreLog()
@@ -466,7 +446,7 @@ func runDaemon(args []string) {
 	// ACP sessions exist, so we skip the watcher.
 	acpSessionsRoot := ""
 	if acp {
-		acpSessionsRoot = *sessionsRoot
+		acpSessionsRoot = o.sessionsRoot
 		if acpSessionsRoot == "" {
 			if def, err := session.DefaultRoot(); err == nil {
 				acpSessionsRoot = def
@@ -474,7 +454,10 @@ func runDaemon(args []string) {
 		}
 	}
 
-	tuiErr := tui.Run(ctx, roots, sessCh, acpSessionsRoot, postOfficeDir, interactiveLauncher{d}, tabs)
+	// The TUI follows the daemon's event bus, the stream behind the API's
+	// /events, rather than polling the project roots, the sessions root and
+	// the post-office store.
+	tuiErr := tui.Run(ctx, tui.NewHubBackend(d.Events(), sessCh, acpSessionsRoot, postOfficeDir, interactiveLauncher{d}), tabs)
 
 	// TUI exited — either the user quit or ctx was already cancelled. Cancel
 	// to be sure, then wait for the daemon to wind down so its shutdown
@@ -547,6 +530,18 @@ func adaptSessionFeed(ctx context.Context, in <-chan []daemon.SessionInfo) <-cha
 	return out
 }
 
+// openDaemonLog opens daemon.log, the sibling of the audit log that stdlib
+// log output goes to whenever stderr is not the place for it. It exits on
+// failure.
+func openDaemonLog(auditPath string) (string, *os.File) {
+	logPath := filepath.Join(filepath.Dir(auditPath), "daemon.log")
+	logFile, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		log.Fatalf("open daemon log: %v", err)
+	}
+	return logPath, logFile
+}
+
 // redirectStdlibLog points the default logger at w and returns a function that
 // restores the prior state. Idempotent: calling the returned function a second
 // time is a no-op.
@@ -566,38 +561,6 @@ func redirectStdlibLog(w io.Writer) func() {
 		log.SetOutput(prevOut)
 		log.SetFlags(prevFlags)
 		log.SetPrefix(prevPrefix)
-	}
-}
-
-func runTUI(args []string) {
-	fs := flag.NewFlagSet("orch tui", flag.ExitOnError)
-	var roots rootsFlag
-	fs.Var(&roots, "root", "directory to scan for project.yaml files (repeatable)")
-	// The TUI no longer shows an audit pane (tail -f the daemon's --audit-log
-	// instead); the flag is still accepted so existing invocations don't break.
-	_ = fs.String("audit-log", "", "deprecated and ignored: the TUI no longer shows the audit log; tail -f it instead")
-	sessionsRoot := fs.String("sessions-root", "", "sessions root the post-office store sits beside, for the inbox (default ~/.workingman/sessions; $WORKINGMAN_POST_OFFICE_DIR overrides the store)")
-	if err := fs.Parse(args); err != nil {
-		os.Exit(2)
-	}
-	// The inbox reads the post-office store directly, so it works here too,
-	// with no daemon.
-	postOfficeDir, err := postOfficeDirFor(*sessionsRoot)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
-
-	// The standalone `orch tui` mode has no daemon to subscribe to, so the
-	// sessions pane gets a nil source — the pane renders "(none)" in that
-	// case. To see live sessions, run `orch --root=...` (the integrated
-	// mode wires the daemon's WatchSessions into the TUI).
-	// Standalone tui has no daemon/runner, so :session, :orch and :workspace are unavailable
-	// (nil launcher). Run `orch --root=...` for the integrated experience.
-	if err := tui.Run(ctx, roots, nil, "", postOfficeDir, nil, nil); err != nil {
-		log.Fatal(err)
 	}
 }
 

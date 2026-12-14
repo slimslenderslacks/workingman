@@ -268,6 +268,13 @@ are told to stop, so each can be un-summoned from its tab:
   `{kind, session, sandbox}`. 404 when none is running, 409 `invalid_state` for an
   agent that is not a summoned helper. A failed `sbx rm` is an error and keeps the
   harness record.
+- `POST /agents/concierge/summon` is the other direction, what `:concierge` calls
+  from an `orch tui` attached with `--api`: it starts the concierge, or finds the
+  running one. 202 with `{kind, session, existing: false}`, or a 200 no-op with
+  `existing: true`; `session` is the ACP session id the relay attaches to. It needs
+  the `write` scope. 404 for any other kind (sleepy-head is summoned by the daemon
+  on wake), 409 `invalid_state` when the daemon cannot run the concierge (no
+  concierge config, or no `--acp-image`).
 - Not applicable: task agents (the orchestrator owns them), and the always-on
   workingman and step-up agents, which the daemon relaunches whenever they end.
   `u` says so on those tabs.

@@ -516,12 +516,15 @@ func TestSessionPromptExpiresWhileQueued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.ExpiresAt = time.Now().Add(150 * time.Millisecond)
+	// Far enough out that the prompter queues it however late its scan comes
+	// (one past expiry is skipped, never queued); the expirer then runs on a
+	// clock past ExpiresAt, so it is expired while queued.
+	m.ExpiresAt = time.Now().Add(time.Minute)
 	if err := e.po.Put(m); err != nil {
 		t.Fatal(err)
 	}
 	e.waitAudit(t, "session_prompt_queued", "msg="+m.ID)
-	time.Sleep(200 * time.Millisecond)
+	e.po.Now = func() time.Time { return m.ExpiresAt.Add(time.Second) }
 	if _, err := e.po.Expire(); err != nil {
 		t.Fatal(err)
 	}

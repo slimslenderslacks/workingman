@@ -22,11 +22,14 @@ type permission struct {
 	chats []*chat
 }
 
-// resolve delivers the decision (first call wins) and clears the request from
-// every chat it was put to.
-func (r *Router) resolve(p *permission, d acpchat.PermissionDecision) {
+// claim takes p for the caller (first call wins) and clears it from every
+// chat it was put to. Only the winner may deliver a decision on p.done, and it
+// should tell the human first, so the acknowledgement always lands before
+// whatever the agent does with the decision.
+func (r *Router) claim(p *permission) bool {
+	won := false
 	p.once.Do(func() {
-		p.done <- d
+		won = true
 		r.mu.Lock()
 		for _, c := range p.chats {
 			if c.pending == p {
@@ -35,6 +38,7 @@ func (r *Router) resolve(p *permission, d acpchat.PermissionDecision) {
 		}
 		r.mu.Unlock()
 	})
+	return won
 }
 
 // askPermission is acpchat's OnPermission for the conversation with tgt: it puts
@@ -84,9 +88,12 @@ func (r *Router) askPermission(ctx context.Context, tgt target, req acpchat.Perm
 	case <-ctx.Done():
 	case <-r.ctx.Done():
 	}
-	// Timed out (or shut down): reject, and tell the chat so the human knows the
-	// agent was not allowed to proceed.
-	r.resolve(p, req.Reject())
+	// Timed out (or shut down). If an answer got in first, it stands: wait for
+	// it to be delivered. Otherwise reject, and tell the chat so the human knows
+	// the agent was not allowed to proceed.
+	if !r.claim(p) {
+		return <-p.done
+	}
 	for _, c := range chats {
 		r.log("permission_timeout", c, "kind", kindOf(tgt))
 		if r.ctx.Err() == nil {
@@ -132,14 +139,19 @@ func (r *Router) answerPermission(c *chat, text string) bool {
 		r.notify(c, "Please reply yes or no (or an option number) to the permission request above.")
 		return true
 	}
+	if !r.claim(p) {
+		// Already settled elsewhere (timeout, shutdown, another chat); that path
+		// has told the human what happened.
+		return true
+	}
 	allowed := isAllow(p.req, d)
 	r.log("permission_answered", c, "allowed", boolStr(allowed))
-	r.resolve(p, d)
 	if allowed {
 		r.notify(c, "👍 Allowed.")
 	} else {
 		r.notify(c, "🚫 Rejected.")
 	}
+	p.done <- d
 	return true
 }
 

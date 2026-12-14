@@ -219,7 +219,11 @@
 //     project.*, task.*, queue.updated, session.*, intake.*, pr.updated and
 //     message.* events, plus one audit event per new audit line, on the
 //     internal/api Hub. State always comes from the diff, so writes made
-//     outside the daemon produce events too.
+//     outside the daemon produce events too. A message that leaves the
+//     inbox (post-office finalised it) is a message.removed. The publisher
+//     runs with the API ([WithAPI]) or for in-process subscribers alone
+//     ([WithEventBus], which the integrated TUI uses); [Daemon.Events] is
+//     its hub.
 //
 // # Key types
 //
@@ -229,7 +233,8 @@
 //   - [Option] — functional options for [New]: [WithRunner], [WithScheduler],
 //     [WithNotifier], [WithChannels], [WithStateFile], [WithRuntimeInfo],
 //     [WithWorkingmanAgent], [WithStepUpAgent], [WithSessionIdleTimeout],
-//     [WithReviewGateway], [WithStallGrace], [WithSessionPromptSenders].
+//     [WithReviewGateway], [WithStallGrace], [WithSessionPromptSenders],
+//     [WithAPI], [WithEventBus].
 //   - [ReviewGatewayConfig] — the standalone-codemode root and record
 //     directory ([ReviewGatewayStateDir]) for the daemon's github-only
 //     gateway, given to [WithReviewGateway].

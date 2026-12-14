@@ -16,8 +16,10 @@ import (
 const Key = onepassword.PostOfficeTokenKey
 
 // Labels are the launchd agents that may run post-office: the checkout's
-// launchd agent, then the Homebrew service.
-var Labels = []string{"com.workingman.post-office", "homebrew.mxcl.workingman"}
+// launchd agent, then the Homebrew service under its current label
+// (sh.brew.workingman) and the one older Homebrew releases use
+// (homebrew.mxcl.workingman).
+var Labels = []string{"com.workingman.post-office", "sh.brew.workingman", "homebrew.mxcl.workingman"}
 
 // Secrets is the part of onepassword.Vault Sync uses.
 type Secrets interface {

@@ -1,0 +1,134 @@
+# Run the daemon in the background and attach with `orch tui`
+
+`orch daemon` runs only the daemon, with no TUI, so you can leave it in the
+background and attach a TUI when you want one. `orch tui` attaches to it over
+the daemon's API socket. You get the same projects, tasks, live state and ACP
+tabs as the TUI built into `orch --root …`.
+
+## Start the daemon
+
+The usual way is `workingman-start-okta` or `workingman-start-personal`
+(`./start-okta.sh` / `./start-personal.sh` in a checkout). They load the
+signing key into a private ssh-agent, do the sandboxd and gateway setup, start
+`orch daemon` in the background under a supervisor that owns that agent, and
+return once the daemon is up. Stop it with `workingman-start --stop`. Output
+goes to `~/orch/start.log` (startup) and `~/orch/daemon.log`. The daemon serves
+the API on loopback, so `orch gui` works too, and `orch tui` finds it with no
+flags. The TUI is the same whichever script started the daemon: the key and
+the extra CA only affect the daemon's environment.
+
+To run `orch daemon` by hand instead:
+
+```sh
+orch daemon --root ~/orch --acp-image <image> --audit-log ~/.workingman/logs/audit.log &
+# or, to survive logout and keep the terminal quiet:
+nohup orch daemon --root ~/orch --acp-image <image> \
+  --audit-log ~/.workingman/logs/audit.log > /dev/null 2>&1 &
+```
+
+`orch daemon` takes the same flags as `orch --root …` (`orch daemon -h` lists
+them), with two differences: `--headless` is always on, and `--api` defaults to
+`unix`. The API listens on the socket `~/.workingman/api.sock` (mode 0600).
+
+Once it is up, it prints one line on stderr:
+
+```
+orch daemon: running as pid 12345, API on unix:/Users/you/.workingman/api.sock; attach with `orch tui` (log: /Users/you/.workingman/logs/daemon.log)
+```
+
+What it does in the background:
+
+- It ignores SIGHUP, so closing the terminal does not stop it. Stray terminal
+  I/O (SIGTTIN, SIGTTOU) does not stop it either, and it never reads stdin.
+- Its log output goes to `daemon.log`, in the same directory as the audit log
+  (`--audit-log`). The `--audit-log` default is `logs/audit.log`, a relative
+  path, so the log ends up under whatever directory you started it in. Pass an
+  absolute `--audit-log` as in the example above.
+- It refuses to start when another daemon already answers on the same API
+  socket. Attach to that one, or stop it first. A stale socket that nothing
+  answers on is replaced.
+- With `--api=off` it only prints a warning, but then nothing can attach.
+
+Like the launchd service, a daemon started by hand does not go through
+`workingman-start`, so it has no private ssh-agent and none of that script's
+defaults. Start it from a shell where `SSH_AUTH_SOCK` points at an agent that
+holds the signing key, and pass the flags you need (`--acp-image`,
+`--mcp-gateway-url`, …) yourself. See
+[run-as-service.md](run-as-service.md) and [ssh-signing.md](ssh-signing.md).
+
+## Stop it
+
+For a daemon started by `workingman-start`, run `workingman-start --stop`. It
+signals the supervisor, which stops the daemon cleanly and then the private
+ssh-agent. Killing the `orch daemon` process directly also makes the supervisor
+clean up. For a daemon started by hand, send SIGINT or SIGTERM to the pid from the start line, for example
+`kill 12345`. Both shut the daemon down cleanly. ACP sessions keep running,
+and the next daemon reconnects to them. If you have lost the pid, use
+`pgrep -fl 'orch daemon'`. `orch tui` also prints the pid of the daemon it
+attaches to, and lists every daemon's pid when more than one is running.
+
+## Attach with `orch tui`
+
+```sh
+orch tui                                  # attach to the running daemon, if there is exactly one
+orch tui --api ~/.workingman/api.sock     # attach to this daemon
+orch tui --api 127.0.0.1:7078             # a daemon started with --api=loopback
+orch tui --no-api --root ~/orch           # the file-based TUI, even when a daemon is running
+```
+
+Every daemon with an API listener records itself in `~/.workingman/daemons`
+(`$WORKINGMAN_DAEMONS_DIR` overrides it). Plain `orch tui` looks there:
+
+- **One daemon running**: it attaches to it, as if `--api` named it, and
+  prints `orch tui: attaching to the running daemon: pid … --api … roots …`.
+  This includes a daemon started by `workingman-start`, which serves the
+  API on loopback.
+- **None running**: it falls back to the file-based TUI. It reads the project
+  files with no daemon, so there are no ACP tabs, no live state and no
+  `:session`.
+- **Several running**: it lists them (pid, address, roots, start time) and
+  exits. Choose one with `--api <address>`.
+
+`--root` or `--no-api` (equivalently `--api=off`) skips discovery and opens the
+file-based TUI. `--root` and `--api` cannot be combined, because an attached TUI
+shows the daemon's roots. `--api` takes a unix socket path, or a loopback
+`host:port` (`127.0.0.1`, `[::1]` or `localhost`). Any other address is
+refused, so the token never leaves the machine.
+
+When attached, reads and the live event stream go over the API, ACP tabs go
+through the session relay, and every write (`:stop`, `:start`, `:wolf`,
+Inbox answers, `:session`, …) is an API call. A refused action shows the same
+message the web GUI gives. `:concierge` summons the concierge through
+`POST /agents/concierge/summon` and opens its tab through the relay, as the
+built-in TUI does.
+
+## The API token
+
+Every API request needs the bearer token in `~/.workingman/api/token`. The
+daemon creates the file when the API starts. You can also create it ahead of
+time with `orch api token` (or `orch setup`). With `--api`, `orch tui` takes
+the token from the first of these that is set:
+
+1. `--api-token <token>`
+2. `--api-token-file <file>`
+3. `$WORKINGMAN_API_TOKEN`
+4. the token file beside the socket (`<dir of api.sock>/api/token`). For a
+   loopback address, this is `~/.workingman/api/token`.
+
+A discovered daemon needs no flags: `orch tui` uses the token file named in
+the daemon's registry record.
+
+`orch api token --rotate` replaces the token. The running daemon picks the new
+one up, and clients holding the old one get 401 from their next request. A TUI
+that gets 401 says so and points at `orch api token`. Restart it to read the
+new token.
+
+## And the launchd service?
+
+`orch service install` is unchanged ([run-as-service.md](run-as-service.md)):
+it runs `orch --headless --require-ac` under launchd, with the API off by
+default. To attach `orch tui` to the service, install it with the API on:
+
+```sh
+orch service install --root ~/orch -- --api=unix
+```

@@ -32,7 +32,7 @@ sandbox has no `sbx` and no 1Password service account token). Items marked **unv
 
 1Password is read exactly once, at startup: the start-okta.sh /
 start-personal.sh `op-read "$ORCH_SSH_KEY_REF"` (step 1). The key then lives
-only in the private agent's memory until start.sh exits. Every later consumer reuses that agent and
+only in the private agent's memory until the daemon stops (start.sh's background supervisor kills the agent when `orch daemon` exits, e.g. on `start.sh --stop`). Every later consumer reuses that agent and
 never reaches 1Password:
 
 | Site | When | Touches 1Password? |

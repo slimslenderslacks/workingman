@@ -26,8 +26,8 @@ There is no `op` CLI, no `op signin` and no biometric prompt. It pipes the
 openssh-format key straight into `ssh-add -`.
 
 The default reference is the item **"SSH github"** in vault
-**"workingman-okta"** for `workingman-start-okta`
-(`op://workingman-okta/SSH github/private key?ssh-format=openssh`) and in
+**"workingman"** for `workingman-start-okta`
+(`op://workingman/SSH github/private key?ssh-format=openssh`) and in
 vault **"workingman-personal"** for `workingman-start-personal` (see
 [reference/setup-scripts.md](../reference/setup-scripts.md#start-oktash-and-start-personalsh)).
 
@@ -94,3 +94,65 @@ workingman-check-signing --yes            # ...and restart sandboxd with the pri
   `op-ssh-sign` never runs. Both are logged as `host_git_env` audit events.
   Without this, every host-side ssh fetch could trigger a 1Password
   fingerprint prompt.
+
+## Inside the sandbox
+
+acp-wrapper never writes a gitconfig into the sandbox. It reads your host git
+config when a session launches and passes what it needs as `-e` flags on
+`sbx exec`, so every git command the agent runs inherits it.
+
+**Identity.** `user.name` and `user.email` become `GIT_AUTHOR_NAME`,
+`GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`. Git
+prefers these variables over any config, so commits (and rebases,
+cherry-picks and amends) carry your name even though the image's own
+gitconfig still says `agent@orch.local`. `git config user.email` inside the
+sandbox prints that baked value, because only the commit path reads the
+variables. If either the name or the email is unset on the host, none of the
+four is passed and the image's identity applies. The identity is read with a
+plain `git config --get` in acp-wrapper's working directory, so a local
+`user.email` in that repo would be picked up too.
+
+**Signing.** Signing is turned on only when your host has all three of
+`user.signingkey`, `gpg.format=ssh` and `commit.gpgsign=true`. These are read
+from the system, `~/.gitconfig` and `~/.config/git/config` scopes, never from
+a repo's local config. GPG (openpgp) signing is not carried into the sandbox.
+When it is on, acp-wrapper passes
+
+```
+GIT_CONFIG_COUNT=4
+user.signingkey=<your key>  gpg.format=ssh  gpg.ssh.program=ssh-keygen  commit.gpgsign=true
+```
+
+as `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` pairs. Git treats these like
+`git -c` settings: they show up in `git config` inside the sandbox and beat
+any config file, but nothing is written to disk. `gpg.ssh.program` is forced
+to `ssh-keygen` because the host's signer (1Password's `op-ssh-sign`) does
+not exist in the Linux sandbox. `ssh-keygen` signs through the agent sbx
+forwards at `/run/ssh-agent.sock`, which is the private agent above.
+
+Anything that clears the environment (`env -i`, some `sudo` setups, or a
+separate `sbx exec` without these flags) loses both the identity and the
+signing settings.
+
+**Preflights.** After the sandbox is up, acp-wrapper checks that the agent
+is usable:
+
+- Signing: `ssh-add -l` inside the sandbox must list a key. If it doesn't,
+  signing is turned off for that session and commits land unsigned instead
+  of every `git commit` failing. The session's `session.json` records
+  `SigningBroken`.
+- Push, only for sessions that push (the commit agent on a push task, and
+  the archive agent): the agent must hold a key and `ssh -T git@github.com`
+  must accept it. If not, the session aborts with the reason: no key in the
+  agent (run `workingman-check-signing --yes`), key not authorised
+  (`Permission denied (publickey)`), host key verification failed, or
+  github.com:22 unreachable through the sbx firewall.
+
+Each session writes one line to `acp-wrapper.log` next to orch's audit log
+(for example `~/orch/acp-wrapper.log`) saying whether signing is on:
+
+```sh
+grep 'commit signing' ~/orch/acp-wrapper.log | tail
+# acp-wrapper: session <id>: commit signing ENABLED (ssh)
+# acp-wrapper: session <id>: commit signing DISABLED — commits will be UNSIGNED (user.signingkey=unset gpg.format="" commit.gpgsign="", ...)
+```

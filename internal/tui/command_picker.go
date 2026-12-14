@@ -107,7 +107,7 @@ func (m model) dispatchProjectCommand(cmd string) (tea.Model, tea.Cmd) {
 			m.statusMsg = "no work stream selected"
 			return m, nil
 		}
-		name, err := requestCleanup(m.projSel)
+		name, err := m.projectActions().Cleanup(m.projSel)
 		if err != nil {
 			m.statusMsg = "cleanup: " + err.Error()
 			return m, nil
@@ -120,7 +120,7 @@ func (m model) dispatchProjectCommand(cmd string) (tea.Model, tea.Cmd) {
 			m.statusMsg = "no work stream selected"
 			return m, nil
 		}
-		name, err := summonWolf(m.projSel)
+		name, err := m.projectActions().SummonWolf(m.projSel)
 		if err != nil {
 			m.statusMsg = "summon wolf: " + err.Error()
 			return m, nil
@@ -136,7 +136,7 @@ func (m model) dispatchProjectCommand(cmd string) (tea.Model, tea.Cmd) {
 			m.statusMsg = "no work stream selected"
 			return m, nil
 		}
-		name, kicked, err := requestReview(m.projSel)
+		name, kicked, err := m.projectActions().Review(m.projSel)
 		if err != nil {
 			m.statusMsg = "review: " + err.Error()
 			return m, nil
@@ -154,7 +154,7 @@ func (m model) dispatchProjectCommand(cmd string) (tea.Model, tea.Cmd) {
 			m.statusMsg = "no work stream selected"
 			return m, nil
 		}
-		name, err := requestStop(m.projSel)
+		name, err := m.projectActions().Stop(m.projSel)
 		if err != nil {
 			m.statusMsg = "stop: " + err.Error()
 			return m, nil
@@ -167,7 +167,7 @@ func (m model) dispatchProjectCommand(cmd string) (tea.Model, tea.Cmd) {
 			m.statusMsg = "no work stream selected"
 			return m, nil
 		}
-		name, err := requestStart(m.projSel)
+		name, err := m.projectActions().Start(m.projSel)
 		if err != nil {
 			m.statusMsg = "start: " + err.Error()
 			return m, nil
@@ -181,7 +181,7 @@ func (m model) dispatchProjectCommand(cmd string) (tea.Model, tea.Cmd) {
 			m.statusMsg = "no work stream selected"
 			return m, nil
 		}
-		name, err := requestHide(m.projSel)
+		name, err := m.projectActions().Hide(m.projSel)
 		if err != nil {
 			m.statusMsg = "hide: " + err.Error()
 			return m, nil
@@ -198,7 +198,7 @@ func (m model) dispatchProjectCommand(cmd string) (tea.Model, tea.Cmd) {
 			m.statusMsg = "no work stream selected"
 			return m, nil
 		}
-		name, err := requestShow(m.projSel)
+		name, err := m.projectActions().Show(m.projSel)
 		if err != nil {
 			m.statusMsg = "show: " + err.Error()
 			return m, nil

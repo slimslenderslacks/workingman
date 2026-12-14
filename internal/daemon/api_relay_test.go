@@ -14,7 +14,9 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/slimslenderslacks/work/internal/acpchat"
 	"github.com/slimslenderslacks/work/internal/api"
+	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/session"
 )
 
@@ -398,5 +400,85 @@ func TestRelayLogKeepsPartialLines(t *testing.T) {
 	frames, err = lr.Next(10)
 	if err != nil || len(frames) != 1 || string(frames[0].Data) != `{"b":2}` || frames[0].Start != 8 {
 		t.Fatalf("second read = %+v, %v", frames, err)
+	}
+}
+
+// fakeRelayConv is a relayConversation that records its turns.
+type fakeRelayConv struct {
+	created bool
+	mu      sync.Mutex
+	asked   []string
+	events  chan acpchat.Event
+}
+
+func (c *fakeRelayConv) Ask(_ context.Context, text string, _ ...acpchat.AskOption) (string, error) {
+	c.mu.Lock()
+	c.asked = append(c.asked, text)
+	c.mu.Unlock()
+	return "", nil
+}
+func (c *fakeRelayConv) Created() bool                { return c.created }
+func (c *fakeRelayConv) Cancel() error                { return nil }
+func (c *fakeRelayConv) Events() <-chan acpchat.Event { return c.events }
+func (c *fakeRelayConv) Close() error                 { return nil }
+func (c *fakeRelayConv) prompts() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.asked...)
+}
+
+// With the daemon headless and `orch tui` attached over the API, nothing else
+// creates the workingman agent's ACP session, so the relay must, and must send
+// it the opening prompt once; a wolf's session is never the relay's to create.
+func TestRelayCreatesAndPrimesOnlyUnprimedKinds(t *testing.T) {
+	for _, tc := range []struct {
+		kind  string
+		wants bool
+	}{{"workingman", true}, {"sleepy-head", true}, {"wolf", false}, {"task", false}} {
+		t.Run(tc.kind, func(t *testing.T) {
+			f, _, _, sid := newRelayFixture(t)
+			store := session.Store{Root: f.sessRoot}
+			rec, _ := store.Read(sid)
+			rec.Kind, rec.Persistent, rec.PromptCount = tc.kind, true, 0
+			if err := store.Write(rec); err != nil {
+				t.Fatal(err)
+			}
+			var gotCreate bool
+			conv := &fakeRelayConv{events: make(chan acpchat.Event)}
+			f.d.relayAttach = func(_ context.Context, _ string, opts acpchat.Options) (relayConversation, error) {
+				gotCreate = opts.CreateIfMissing
+				conv.created = opts.CreateIfMissing // a fresh hub: creating means it was created
+				return conv, nil
+			}
+			rs, err := (apiSource{f.d}).RelaySession(context.Background(), sid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ { // a reattach must not prime again
+				up, err := rs.Attach(context.Background(), func() {})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer up.Close()
+			}
+			if gotCreate != tc.wants {
+				t.Errorf("CreateIfMissing = %v, want %v", gotCreate, tc.wants)
+			}
+			if !tc.wants {
+				time.Sleep(100 * time.Millisecond)
+				if p := conv.prompts(); len(p) != 0 {
+					t.Errorf("prompts = %q, want none", p)
+				}
+				return
+			}
+			waitUntil(t, "the opening prompt", func() bool { return len(conv.prompts()) > 0 })
+			time.Sleep(100 * time.Millisecond)
+			if p := conv.prompts(); len(p) != 1 || p[0] != runner.OpeningPrompt {
+				t.Errorf("prompts = %q, want the opening prompt once", p)
+			}
+			if r, _ := store.Read(sid); r.PromptCount != 1 {
+				t.Errorf("prompt_count = %d, want 1 (claimed)", r.PromptCount)
+			}
+		})
 	}
 }

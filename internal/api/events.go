@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -38,6 +39,7 @@ const (
 	EventPRUpdated      = "pr.updated"
 	EventMessageCreated = "message.created"
 	EventMessageClosed  = "message.closed"
+	EventMessageRemoved = "message.removed"
 	EventAudit          = "audit"
 )
 
@@ -123,6 +125,8 @@ type Hub struct {
 	ring  []Event // oldest first, contiguous seqs
 	state func() []Event
 	subs  map[*subscription]struct{}
+	// primed is closed by the first Publish with a state.
+	primed chan struct{}
 }
 
 // NewHub returns a hub whose ids carry epoch, keeping the last size events
@@ -131,7 +135,7 @@ func NewHub(epoch string, size int) *Hub {
 	if size <= 0 {
 		size = DefaultRingSize
 	}
-	return &Hub{epoch: epoch, size: size, now: time.Now, subs: map[*subscription]struct{}{}}
+	return &Hub{epoch: epoch, size: size, now: time.Now, subs: map[*subscription]struct{}{}, primed: make(chan struct{})}
 }
 
 // Epoch is the prefix of the hub's SSE ids.
@@ -162,6 +166,9 @@ func (h *Hub) Publish(evs []Event, state func() []Event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if state != nil {
+		if h.state == nil {
+			close(h.primed)
+		}
 		h.state = state
 	}
 	if len(evs) == 0 {
@@ -263,16 +270,7 @@ func (h *Hub) subscribe(from resume) (s *subscription, replay string, cursor uin
 	cursor = h.seq
 	switch {
 	case !from.given:
-		replay = ReplayFull
-		if h.state != nil {
-			for _, e := range h.state() {
-				e.Seq, e.Time = cursor, h.now().UTC()
-				if e.Cause == "" {
-					e.Cause = CauseDaemon
-				}
-				backlog = append(backlog, e)
-			}
-		}
+		replay, backlog = ReplayFull, h.stateLocked()
 	case from.invalid:
 		replay = ReplayReset
 	default:
@@ -284,6 +282,156 @@ func (h *Hub) subscribe(from resume) (s *subscription, replay string, cursor uin
 		}
 	}
 	return s, replay, cursor, backlog
+}
+
+// stateLocked is the current state as events stamped with the current seq,
+// for a full replay.
+func (h *Hub) stateLocked() []Event {
+	if h.state == nil {
+		return nil
+	}
+	var out []Event
+	for _, e := range h.state() {
+		e.Seq, e.Time = h.seq, h.now().UTC()
+		if e.Cause == "" {
+			e.Cause = CauseDaemon
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// State returns the current state as a full replay has it (project.created,
+// task.created, session.started, ... events) and the seq it is as of. It is
+// what an in-process client refetches after a reset.
+func (h *Hub) State() (cursor uint64, evs []Event) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.seq, h.stateLocked()
+}
+
+// Subscription is an in-process stream of a [Hub]: what GET /events serves
+// an SSE client, without the HTTP. Replay, Cursor and Backlog are what the
+// stream starts with; Events then delivers every event after Cursor, until
+// the hub drops the subscription for falling behind (Dropped closes) or
+// Close is called. A dropped subscriber resumes like an SSE client does:
+// it subscribes again from the last seq it saw.
+type Subscription struct {
+	// Replay is the hello frame's replay mode: ReplayFull, ReplayDelta or
+	// ReplayReset.
+	Replay string
+	// Cursor is the seq the live events continue after.
+	Cursor uint64
+	// Backlog is the state as created events (full) or the missed events
+	// (delta); empty for a reset, after which the client refetches.
+	Backlog []Event
+
+	hub *Hub
+	sub *subscription
+}
+
+// Events delivers the live events, oldest first, unfiltered (audit
+// included).
+func (s *Subscription) Events() <-chan Event { return s.sub.ch }
+
+// Dropped is closed when the hub drops the subscription, or on Close.
+func (s *Subscription) Dropped() <-chan struct{} { return s.sub.done }
+
+// Close unsubscribes. It is safe to call more than once.
+func (s *Subscription) Close() { s.hub.unsubscribe(s.sub) }
+
+// Subscribe registers an in-process stream from cursor: "" for none (a full
+// replay), or an SSE id ("<epoch>.<seq>") or bare seq as GET /events takes
+// in Last-Event-ID or ?since=. A cursor from another epoch, or one the ring
+// has moved past, is a reset; an unreadable one is an error.
+func (h *Hub) Subscribe(cursor string) (*Subscription, error) {
+	from, err := h.parseCursor(cursor)
+	if err != nil {
+		return nil, err
+	}
+	return h.subscribeFrom(from), nil
+}
+
+func (h *Hub) subscribeFrom(from resume) *Subscription {
+	s, replay, cursor, backlog := h.subscribe(from)
+	return &Subscription{Replay: replay, Cursor: cursor, Backlog: backlog, hub: h, sub: s}
+}
+
+// Stream is an in-process client of the event stream: it delivers the
+// frames GET /events would send an SSE client subscribed to the default
+// types (everything but audit), and resumes the way one does. It starts with
+// a hello (whose Daemon is null) and then a reset frame, the state (full) or
+// the missed events (delta), then the live events. When the hub drops it
+// for falling behind, it subscribes again from the last seq it delivered,
+// so the consumer sees a new hello (normally a delta, without a gap) rather
+// than a closed channel. An unreadable cursor is a reset, like an
+// unreadable Last-Event-ID. A stream opened before the publisher's first
+// state waits for it, so its first replay is never empty for want of one.
+// The channel closes when ctx is done.
+func (h *Hub) Stream(ctx context.Context, cursor string) <-chan Event {
+	out := make(chan Event)
+	from, _ := h.parseCursor(cursor)
+	f := eventFilter{}
+	go func() {
+		defer close(out)
+		select {
+		case <-h.primed:
+		case <-ctx.Done():
+			return
+		}
+		send := func(e Event) bool {
+			select {
+			case out <- e:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
+		for {
+			sub := h.subscribeFrom(from)
+			last, ok := sub.Cursor, h.streamBacklog(sub, f, send)
+			for ok {
+				select {
+				case <-ctx.Done():
+					ok = false
+				case <-sub.Dropped():
+					// Resume from the last event seen, as Last-Event-ID does.
+					// Events still queued are in the ring too.
+					ok = false
+				case e := <-sub.Events():
+					last = e.Seq
+					if f.match(e) {
+						ok = send(e)
+					}
+				}
+			}
+			sub.Close()
+			if ctx.Err() != nil {
+				return
+			}
+			from = resume{given: true, seq: last}
+		}
+	}()
+	return out
+}
+
+// streamBacklog sends sub's hello and what follows it; false when ctx ended.
+func (h *Hub) streamBacklog(sub *Subscription, f eventFilter, send func(Event) bool) bool {
+	now := h.now().UTC()
+	hello := Event{Seq: sub.Cursor, Time: now, Type: EventHello, Cause: CauseDaemon,
+		Data: mustJSON(Hello{Cursor: sub.Cursor, Epoch: h.epoch, APIVersion: Version, Replay: sub.Replay})}
+	if !send(hello) {
+		return false
+	}
+	if sub.Replay == ReplayReset {
+		return send(Event{Seq: sub.Cursor, Time: now, Type: EventReset, Cause: CauseDaemon, Data: mustJSON(CursorData{Cursor: sub.Cursor})})
+	}
+	for _, e := range sub.Backlog {
+		if f.match(e) && !send(e) {
+			return false
+		}
+	}
+	return true
 }
 
 // ID renders a seq as an SSE id, "<epoch>.<seq>".

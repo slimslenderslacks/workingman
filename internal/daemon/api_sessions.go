@@ -750,6 +750,31 @@ func (s apiSource) DeleteInteractive(ctx context.Context, _ api.WriteRequest, na
 	return api.WriteResult{Body: res, Path: name}, nil
 }
 
+// Summoned is the response of POST /agents/{kind}/summon: the agent's ACP
+// session, and whether it was running already.
+type Summoned struct {
+	Kind     string `json:"kind"`
+	Session  string `json:"session"`
+	Existing bool   `json:"existing"`
+}
+
+// SummonAgent is POST /agents/{kind}/summon. Only the concierge can be
+// summoned this way: sleepy-head is summoned by the daemon itself on wake.
+func (s apiSource) SummonAgent(ctx context.Context, _ api.WriteRequest, kind string) (api.WriteResult, error) {
+	if k, ok := agent.ParseKind(kind); !ok || k != agent.ConciergeAgent {
+		return api.WriteResult{}, fmt.Errorf("%w: %q is not an agent that can be summoned (only concierge)", api.ErrNotFound, kind)
+	}
+	cur, existing, err := s.d.SummonConcierge(ctx)
+	if errors.Is(err, ErrConciergeUnavailable) {
+		return api.WriteResult{}, fmt.Errorf("%w: %s", api.ErrInvalidState, err.Error())
+	}
+	if err != nil {
+		return api.WriteResult{}, err
+	}
+	res := Summoned{Kind: agent.ConciergeAgent.String(), Session: cur.ID, Existing: existing}
+	return api.WriteResult{Noop: existing, Body: res, Path: res.Kind}, nil
+}
+
 // UnsummonAgent is POST /agents/{kind}/unsummon: it kills a summoned helper
 // agent, removes its sandbox and clears its state.
 func (s apiSource) UnsummonAgent(ctx context.Context, _ api.WriteRequest, kind string) (api.WriteResult, error) {

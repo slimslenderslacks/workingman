@@ -163,7 +163,7 @@ form. The section that designs it is in brackets.
 | Retry one task | no task-level control at all; it goes through the wolf (survey §17.3) | a Retry button that performs the wolf's documented "re-run it" edit (§A.4.4) |
 | Several things at once | one terminal, overlays are full-screen | several windows or tabs, e.g. a graph on one screen and two transcripts on another |
 | Discoverability | keys and chords must be learned; the footer shows hints | visible buttons, with the TUI's refusal text on disabled ones (§G.0) |
-| Use while headless | the launchd service runs `orch --headless`; standalone `orch tui` has no ACP tabs, no `:session` and no live state (survey §16, §18) | a GUI attached to the running service, once priming moves into the daemon (§A.5.4, §P.1) |
+| Use while headless | the launchd service runs `orch --headless`; at the time of writing, standalone `orch tui` had no ACP tabs, no `:session` and no live state (survey §16, §18). *Since #35*, `orch tui` attaches to a running daemon's API and has all three (§A.7 item 3) | a GUI attached to the running service, once priming moves into the daemon (§A.5.4, §P.1) |
 
 ### T.3 Who would use which
 
@@ -793,6 +793,7 @@ flags), `audit`, or `daemon`.
 | `intake.created` / `intake.processed` / `intake.removed` | an `intake/*.md` appears, is renamed to `.processed`, or vanishes | intake request (without `body`) |
 | `pr.updated` | `pull_requests[]` entry or `review_poll` changes | PR |
 | `message.created` / `message.closed` | a post-office message appears or is resolved | message |
+| `message.removed` | a message leaves the inbox (post-office finalised it), after its `message.closed` | `{id}` |
 | `audit` | every audit line (only if `types` includes `audit`) | audit event (§A.1.5) |
 | `heartbeat` | every 15 s with no other traffic | `{cursor}`; mirrors the snapshot's heartbeat |
 | `reset` | the server cannot replay from the requested cursor | `{cursor}`; the client must refetch lists |
@@ -1393,14 +1394,19 @@ TUI changes become cheap once the API exists, and each is optional:
    daemon, so it could subscribe to the API's in-process event bus directly
    (no HTTP) and get the same events the GUI gets. This would remove three
    polling loops and give the TUI `live` state, such as `deferred` and
-   `review_poll`, that it does not show today.
+   `review_poll`, that it does not show today. *Implemented* in
+   [#34](https://github.com/slimslenderslacks/workingman/issues/34).
 3. **`orch tui --api <socket>`.** The standalone TUI (`orch tui`) has no
    daemon, so today it has no ACP tabs, no `:session` and no live state
    (survey §16, §18). Pointed at a running daemon's `api.sock`, it would get
    all three: reads and events over the socket, session attach over the relay,
    and `:session` through the open-session endpoints. That would make
    "daemon as a launchd service (`orch service install`) + TUI or GUI on
-   demand" a first-class setup.
+   demand" a first-class setup. *Implemented* in
+   [#35](https://github.com/slimslenderslacks/workingman/issues/35):
+   `orch tui` attaches to the one running daemon it finds (or `--api`), and
+   `orch daemon` runs the daemon alone in the background
+   ([how-to/background-daemon.md](../how-to/background-daemon.md)).
 4. **`:gui` command.** It mints a one-time login code and opens the browser on
    the selected project (`/projects/{id}`).
 5. **Same rules, one enforcement point.** Preconditions (`review` only on
@@ -2837,11 +2843,12 @@ without changing when it ends.
 
 Each of these is independent and needs its own decision. *Decided:* the
 operator took up intake back-references (R.4 Q12), now **implemented**
-(see R.4 Q12 for what was built). The TUI on the event bus (§A.7 item 2) is
+(see R.4 Q12 for what was built). The TUI on the event bus (§A.7 item 2) was
 deferred as GitHub issue
 [slimslenderslacks/workingman#34](https://github.com/slimslenderslacks/workingman/issues/34),
 and `orch tui --api` (§A.7 item 3) as
-[#35](https://github.com/slimslenderslacks/workingman/issues/35). The
+[#35](https://github.com/slimslenderslacks/workingman/issues/35); both are
+now implemented. The
 others (the in-browser PTY, archive from the GUI, transcript retention, the
 `rev:` counter and the capability review gate) are not being pursued for
 now.
@@ -2852,7 +2859,7 @@ now.
   §A.4.2).
 - **TUI on the event bus** (§A.7 item 2) and **`orch tui --api`** (§A.7 item
   3), which make "launchd daemon + TUI or GUI on demand" a first-class setup.
-  *Deferred:* #34 and #35.
+  *Implemented:* #34 and #35.
 - **Transcript retention** (R.4 Q4), **intake back-references** (R.4 Q12,
   *implemented*), **`rev:` counter** (R.4 Q6).
 - **Capability review gate** (R.4 Q7). This is the largest one
@@ -2868,7 +2875,7 @@ now.
 | P.3 (**done**) | read-only GUI on loopback: project view, sandbox card, Sandboxes, agents map, timeline, PRs, transcripts | M–L | `internal/api/web/` (bundle), `internal/api` (`web.go`, `login.go`), `cmd/orch` (`gui.go`), `internal/daemon` (`api_projects.go`, `api_sessions.go`, `api_audit.go`), `internal/scheduler` (`Next`) | browser threats (§A.6.3) |
 | P.4 (**done**) | write actions except archive: intake and new project, project actions, inbox answers, task retry R1, `save-sandbox`, `PATCH` task, host tabs | M | `internal/api` (`writes.go`), `internal/control` (`create.go`, `catchup.go`, `options.go`, `task.go`), `internal/daemon` (`api_writes.go`, `api_tasks.go`), `internal/project` and `internal/task` (`UpdateIf`), `internal/postoffice` (`ViaGUI`), `internal/api/web/` (`intake.js`, `inbox.js`, `taskactions.js`) | writes; lost updates guarded by etags under the per-path lock |
 | P.5 (**done**) | session relay; Watch and Prompt in the GUI, live transcripts over the relay | M | `internal/api` (`relay.go`, `relay_ws.go`), `internal/daemon` (`api_relay.go`), `internal/acpchat`, `internal/acpclient` (`OnFrame`), `internal/api/web/` (`watch.js`, `transcript.js`, `graph.js` `sessionControls`) | session lifetime; prompting into live agents |
-| P.6 | intake back-references (**done**); TUI on the event bus and `orch tui --api` deferred (#34, #35); PTY, archive, retention, `rev:`, capability gate not pursued for now | S | `internal/task` (`SourceKindIntake`), `internal/prompts` (`planning.tmpl`), `internal/daemon` (`api_projects.go` `intakeLinks`, `dispatch.go` `endPlanning`), `internal/api/web/` (`intake.js`, `secondary.js`, `workload.js`) | none: best-effort, read-only |
+| P.6 | intake back-references (**done**); TUI on the event bus and `orch tui --api` (**done**, #34, #35); PTY, archive, retention, `rev:`, capability gate not pursued for now | S | `internal/task` (`SourceKindIntake`), `internal/prompts` (`planning.tmpl`), `internal/daemon` (`api_projects.go` `intakeLinks`, `dispatch.go` `endPlanning`), `internal/api/web/` (`intake.js`, `secondary.js`, `workload.js`) | none: best-effort, read-only |
 
 ---
 

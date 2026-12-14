@@ -13,10 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/slimslenderslacks/work/internal/postoffice"
 	"github.com/slimslenderslacks/work/internal/project"
-	"github.com/slimslenderslacks/work/internal/sbx"
-	"github.com/slimslenderslacks/work/internal/session"
 	"github.com/slimslenderslacks/work/internal/task"
 	"github.com/slimslenderslacks/work/internal/taskgraph"
 )
@@ -152,12 +149,19 @@ type model struct {
 	acpInputErr  string
 	acpSend      func(id, text string) error
 	// acpRemove deletes a dead session's on-disk directory when its tab is
-	// dismissed (`x`). Run wires it to the sessions root's Store.Remove; nil
-	// (standalone/test models) makes dismissal drop the tab only.
+	// dismissed (`x`). Run wires it to the backend's RemoveSession when the
+	// backend has an ACP feed; nil (standalone/test models) makes dismissal
+	// drop the tab only.
 	acpRemove func(id string) error
 
+	// actions is where :stop, :start, :wolf, :review, :cleanup, :hide and
+	// :show go: the backend Run wired in, or nil (models built in tests) for
+	// the project files directly — see projectActions.
+	actions ProjectActions
+
 	// interactive opens the ad-hoc `:session` claude window and `:orch` /
-	// `:workspace` shells for a work stream. Wired by Run in integrated daemon mode; nil in
+	// `:workspace` shells for a work stream. Wired by Run from the backend's
+	// Launcher in integrated daemon mode; nil in
 	// standalone `orch tui` (and most tests), where those commands report that
 	// interactive sessions aren't available.
 	interactive InteractiveLauncher
@@ -212,14 +216,14 @@ type model struct {
 
 	// The post-office inbox (inbox.go). inbox is the latest feed snapshot,
 	// in display order, fed by inboxCh; inboxStore is where answers and
-	// dismissals are claimed. Both are nil in models with no store wired in,
+	// dismissals are claimed (the backend, in Run). Both are nil in models with no store wired in,
 	// and then `I` does nothing. inboxSel is the selected message id,
 	// inboxScroll the body's scroll offset, inboxTyping whether keys go to the
 	// reply line inboxReply, and inboxErr the last action's error. inboxBell
 	// rings the terminal bell when a new operator request arrives.
 	inbox         []InboxItem
 	inboxCh       <-chan []InboxItem
-	inboxStore    InboxStore
+	inboxStore    inboxClaimer
 	inboxLoaded   bool
 	inboxSel      string
 	inboxScroll   int
@@ -1842,7 +1846,8 @@ func renderProjectCardBody(v ProjectView, width int) string {
 // renderProjectCardExtra is the card's fourth content line: the watched PRs'
 // short links when the project is idle-and-watching (see
 // ProjectView.WatchingPR), else the cron schedule when one is live, else
-// blank. Every card reserves this line (blank if neither applies) so the
+// blank. A backend that reports the daemon's live state (ProjectView.Live)
+// gets it at the front of the line, ahead of either. Every card reserves this line (blank if neither applies) so the
 // grid's per-card height stays uniform — see cardDisplayRows.
 //
 // Priority when both could apply (a recurring project also watching a PR):
@@ -1850,13 +1855,20 @@ func renderProjectCardBody(v ProjectView, width int) string {
 // two — a live review conversation — versus a cron schedule, which is
 // steady-state background behavior the border color alone already conveys.
 func renderProjectCardExtra(v ProjectView) string {
-	if v.WatchingPR {
-		return prShortLinks(v.PullRequests)
+	extra := ""
+	switch {
+	case v.WatchingPR:
+		extra = prShortLinks(v.PullRequests)
+	case v.CronActive:
+		extra = "cron: " + v.Cron
 	}
-	if v.CronActive {
-		return "cron: " + v.Cron
+	if live := liveSummary(v.Live); live != "" {
+		if extra == "" {
+			return live
+		}
+		return live + " · " + extra
 	}
-	return ""
+	return extra
 }
 
 // prShortLinks renders a project's still-open pull requests as compact
@@ -2542,7 +2554,8 @@ const (
 // dim hint after the status (taskRowHint): its queue position, the
 // dependencies it waits on, or its last conflict. The status column's width
 // is not enough for it, so the hint is laid out past the table's last column
-// and simply clipped by the pane.
+// and simply clipped by the pane. The daemon's live state of the task
+// (TaskView.Live), when the backend reports it, follows the hint.
 //
 // In the plain state the status column is the only one that carries
 // colour, same palette as the project status indicator so the eye learns
@@ -2554,6 +2567,9 @@ func renderTaskRow(t TaskView, c taskColumns, state taskRowState, pending int, i
 	row := renderTaskRowCells(t, c, state, pending)
 	if hint := taskRowHint(t, integrating); hint != "" && c.status > 0 {
 		row += " " + dimStyle.Render(hint)
+	}
+	if live := liveSummary(t.Live); live != "" && c.status > 0 {
+		row += " " + dimStyle.Render("· "+live)
 	}
 	return row
 }
@@ -2865,14 +2881,12 @@ func paneName(p pane) string {
 	}
 }
 
-// Run launches the TUI. It scans the given roots for projects and live-updates
-// the gallery as files change; the sessions pane is fed by sessCh, which the
-// caller wires up to a real source (the daemon's WatchSessions) or leaves nil
-// for standalone/demo mode. When sessionsRoot is non-empty, Run also watches that ACP
-// sessions root and feeds the `a`-key tab view one tab per live ACP session.
-// When postOfficeRoot is non-empty, Run opens the post-office store there and
-// feeds the `I`-key inbox from it; the feed is file-based, so it works with no
-// daemon.
+// Run launches the TUI over backend: it opens the backend's feeds — the
+// project gallery, the sessions pane, the `a`-key ACP tab view and the
+// `I`-key inbox, each live-updating as its feed delivers — and sends every
+// write the operator makes back through it (see [Backend]). [NewFileBackend]
+// is the file-based backend standalone `orch tui` and the integrated daemon
+// use; it works with no daemon.
 // Run blocks until the user quits or ctx is cancelled.
 //
 // The mouse starts uncaptured so the terminal's native click-drag selection
@@ -2881,47 +2895,11 @@ func paneName(p pane) string {
 // Attaching to a non-ACP session focuses its terminal tab through tabs (nil
 // uses a default terminal.TabLauncher), so the TUI keeps running in its own
 // tab while the user works in the session's.
-func Run(ctx context.Context, roots []string, sessCh <-chan []SessionView, sessionsRoot, postOfficeRoot string, interactive InteractiveLauncher, tabs TabFocuser) error {
+func Run(ctx context.Context, backend Backend, tabs TabFocuser) error {
 	tuiCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	var ch <-chan []ProjectView
-	if len(roots) > 0 {
-		ch = WatchProjects(tuiCtx, roots, time.Second)
-	}
-	m := newModel(ch, sessCh, newTabAttacher(tabs))
-	// The `:session`/`:orch`/`:workspace` commands need a launcher wired to the daemon's
-	// runner (integrated mode). Standalone `orch tui` passes nil and those
-	// commands report they're unavailable.
-	m.interactive = interactive
-	// The detail pane's git section needs the daemon's workspace resolution.
-	if r, ok := interactive.(WorkspaceResolver); ok {
-		m.git = projectGitState{resolver: r, ctx: tuiCtx}
-	}
-	// Watch ACP sessions for the tab view when a sessions root is configured
-	// (daemon mode with --acp-image or --acp-kit). Standalone `orch tui` passes "" and gets no
-	// ACP tabs, matching its nil sessions source.
-	if sessionsRoot != "" {
-		// Probe sandboxes through the daemon's cached `sbx ls` when it offers
-		// one, rather than an `sbx ls` of our own per probe.
-		probe := sandboxProbe(sbx.Alive)
-		if p, ok := interactive.(SandboxProber); ok {
-			probe = p.SandboxAlive
-		}
-		m.acpCh = watchACPSessions(tuiCtx, sessionsRoot, 0, realDialer, probe, defaultACPPrompt)
-		m.acpRemove = session.Store{Root: sessionsRoot}.Remove
-	}
-	// An unusable store costs only the inbox, not the whole TUI.
-	if postOfficeRoot != "" {
-		if store, err := postoffice.Open(postOfficeRoot); err != nil {
-			m.statusMsg = "inbox unavailable: " + err.Error()
-		} else {
-			m.inboxStore = store
-			m.inboxCh = WatchInbox(tuiCtx, store, time.Second)
-			m.inboxBell = os.Getenv(EnvInboxBell) != "0"
-		}
-	}
-
+	m := newBackendModel(tuiCtx, backend, newTabAttacher(tabs))
 	p := tea.NewProgram(
 		m,
 		tea.WithAltScreen(),
@@ -2931,4 +2909,32 @@ func Run(ctx context.Context, roots []string, sessCh <-chan []SessionView, sessi
 		return fmt.Errorf("tui: %w", err)
 	}
 	return nil
+}
+
+// newBackendModel opens backend's feeds under ctx and wires them, and its
+// write paths, into a new model.
+func newBackendModel(ctx context.Context, backend Backend, attacher tabAttacher) model {
+	f := backend.Open(ctx)
+	m := newModel(f.Projects, f.Sessions, attacher)
+	m.statusMsg = f.Status
+	m.actions = backend
+	m.acpSend = backend.SendACP
+	// The `:session`/`:orch`/`:workspace` commands need a launcher wired to the daemon's
+	// runner (integrated mode). Standalone `orch tui` has none and those
+	// commands report they're unavailable.
+	m.interactive = backend.Launcher()
+	// The detail pane's git section needs the daemon's workspace resolution.
+	if r, ok := m.interactive.(WorkspaceResolver); ok {
+		m.git = projectGitState{resolver: r, ctx: ctx}
+	}
+	if f.ACP != nil {
+		m.acpCh = f.ACP
+		m.acpRemove = backend.RemoveSession
+	}
+	if f.Inbox != nil {
+		m.inboxStore = backend
+		m.inboxCh = f.Inbox
+		m.inboxBell = os.Getenv(EnvInboxBell) != "0"
+	}
+	return m
 }

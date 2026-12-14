@@ -42,6 +42,7 @@ links to the tutorials, how-tos and explanations for each.
 | [channels.md](how-to/channels.md) | Set up the WhatsApp, Signal and Slack channels, expose the webhook, troubleshoot and smoke-test them. |
 | [signal.md](how-to/signal.md) | Set up the Signal channel through signal-cli and bind the workingman agent and the wolf to it. |
 | [whatsapp-bridge.md](how-to/whatsapp-bridge.md) | Pair a personal WhatsApp number through the Baileys bridge backend, and what it risks. |
+| [background-daemon.md](how-to/background-daemon.md) | Run `orch daemon` in the background (`&`, `nohup`), find its log, stop it, and attach with `orch tui`: discovery, `--api`, `--no-api`, the API token. |
 | [run-as-service.md](how-to/run-as-service.md) | Run orch as a macOS launchd service, pause on battery (`--require-ac`), catch up missed schedules with sleepy-head. |
 | [recurring-projects.md](how-to/recurring-projects.md) | Make a project re-plan itself on a `cron:` schedule, with a stop condition. |
 | [cleanup-and-archive.md](how-to/cleanup-and-archive.md) | Retire a finished project with `:cleanup`: the cleanup agent, the automatic archive, failure notifications. |

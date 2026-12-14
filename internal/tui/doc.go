@@ -5,10 +5,17 @@
 //
 // Role: tui
 //
-// [Run] is the entry point. cmd/orch calls it in integrated mode (`orch
-// --root=...`, daemon running in the same process) and in standalone mode
-// (`orch tui`, no daemon: no sessions feed, no ACP tabs, no interactive
-// launcher). Run blocks until the user quits or ctx is cancelled.
+// [Run] is the entry point. It takes a [Backend], the one seam between the
+// model and its data: the backend's feeds deliver every snapshot the panes
+// render, and every write the operator makes goes back through it. cmd/orch
+// passes the event backend ([NewHubBackend]) in integrated mode (`orch
+// --root=...`, daemon running in the same process: fed by the daemon's
+// in-process event bus, with its sessions feed, ACP sessions root and
+// interactive launcher), the API backend ([NewAPIBackend]) for `orch tui
+// --api <socket>` (a TUI attached to a running daemon over its API) and the
+// file backend ([NewFileBackend]) in standalone mode (`orch tui`, no daemon:
+// polling, no sessions feed, no ACP tabs, no interactive launcher). Run
+// blocks until the user quits or ctx is cancelled.
 //
 // # Screens
 //
@@ -104,6 +111,19 @@
 //
 //   - tui.go — the model, Update loop, key/mouse handling, layout and
 //     rendering of the columns, and [Run].
+//   - backend.go — the [Backend] seam: [Feeds], [ProjectActions], and the
+//     [LiveState] a daemon-fed backend attaches to projects and tasks.
+//   - backend_file.go — [FileBackend], the polling, file-writing backend.
+//   - backend_events.go — [EventBackend] and [NewHubBackend], the backend
+//     fed by a daemon's event stream.
+//   - backend_api.go — [APIBackend], the backend of `orch tui --api`: the
+//     event store over the API socket, writes as API calls, and the
+//     launcher over the open-session/open-shell actions.
+//   - remote_events.go, remote_acp.go — its read side: the resource lists
+//     and the resumed SSE stream, and the ACP tabs over the session relay.
+//   - events_store.go, events_wire.go — the event store: the API's
+//     resources as decoded from the stream's frames, and their rendering as
+//     the views.
 //   - projects.go — [ProjectView] and [TaskView], [ScanProjects] and the
 //     polling [WatchProjects], plus selection helpers.
 //   - sessions.go — [SessionView] and sessions-pane selection.
@@ -112,7 +132,8 @@
 //   - command_picker.go — the ":" menu and dispatch of each command.
 //   - control.go — thin wrappers over internal/control, which holds the
 //     project-file writes behind :wolf, :review, :cleanup, :stop/:start,
-//     :hide/:show, with their preconditions and refusal text.
+//     :hide/:show, with their preconditions and refusal text; the file
+//     backend's [ProjectActions].
 //   - interactive.go — :session, :orch and :workspace through [InteractiveLauncher];
 //     from the Tasks pane, :session and :workspace open the selected task's worktree.
 //     Also :concierge, through [ConciergeSummoner]: it summons (or focuses) the
@@ -142,7 +163,65 @@
 //
 // # Talking to the daemon
 //
-// The TUI holds no handle on the daemon. It uses five channels:
+// The TUI holds no handle on the daemon; everything goes through the
+// [Backend] Run is given. [Backend.Open] returns its [Feeds] — projects,
+// sessions, ACP tab events and inbox items, any of which may be absent —
+// and the backend carries the writes: [ProjectActions] for the project
+// commands, Claim for inbox answers and dismissals, RemoveSession and
+// SendACP for ACP tabs, and Launcher for :session and the other
+// interactive commands. A write's error is shown verbatim on the status
+// line (or the inbox reply line), so a backend talking to a daemon's API can
+// pass on the API's refusal text and the TUI refuses with the GUI's words.
+// [ProjectView.Live] and [TaskView.Live] carry the daemon's in-memory state
+// (deferred, review_poll, integrating, ...) for the card, the detail pane,
+// the Tasks pane rows and the task viewer; the file backend has no such
+// state and leaves them nil, which renders nothing.
+//
+// The event backend ([EventBackend]) replaces the file backend's three
+// pollers with the daemon's event stream, the frames GET /api/v1/events
+// sends (internal/api Hub). Its event store keeps the API's resources from
+// the frames: hello{replay:"full"} starts over and the created events that
+// follow are the state, hello{replay:"delta"} keeps it, and a reset frame
+// refetches it whole. Projects, tasks, the commit queue and the project's
+// live block become [ProjectView]s and [TaskView]s with their Live states;
+// sessions become [SessionView]s; message.created/closed/removed become
+// inbox items. The store renders once a burst of frames settles, re-reading
+// a project's files (for its repos, its tasks' ages and dependency reasons,
+// which the API does not serve) only when a frame names that project and
+// never for a live-only change. The ACP tab watcher is the file backend's,
+// woken by session.started/updated/ended instead of a 500ms tick (and every
+// 15s while a session is starting, to reap a stale one); it still dials
+// each session's agent.sock. Writes go through internal/control and the
+// post-office store as the file backend's do. The store only consumes a
+// channel of frames and a refetch func, so a client of a daemon's API
+// socket can feed it from SSE. In integrated mode the hub is the daemon's
+// own ([NewHubBackend], over daemon.Daemon.Events, which the daemon runs
+// even with --api=off), the in-process Stream resumes from the ring like an
+// SSE client when it falls behind, and the sessions pane keeps the daemon's
+// session feed, which also lists the :session terminal tabs the API leaves
+// out. The API lists only the operator's messages, so the event-fed inbox
+// has no read-only rows for messages between agents.
+//
+// The API backend ([APIBackend]) is the same store fed over a daemon's API
+// socket (or loopback listener): [NewAPIBackend] lists the resources (GET
+// /projects, each project's tasks, /sessions, /messages), which also proves
+// the address answers and the token is good, then GET /events is read as
+// SSE, resumed with Last-Event-ID when it drops; a reset refetches the
+// lists. The sessions pane adds the daemon's interactive sessions (GET
+// /interactive-sessions, re-listed every 2s, since no event announces
+// them). ACP tabs attach through the session relay (GET
+// /sessions/{sid}/acp) instead of agent.sock, and follow its rules: the
+// TUI never sends an opening prompt, a one-shot session is only observed,
+// and typing into an interactive one sends a prompt per turn. Every write
+// is an API call — the project actions (If-Match "*"), message answer and
+// dismiss, unsummon, interactive-session restart and delete, and :session,
+// :orch and :workspace as the open-session/open-shell actions, which open
+// the tab in the daemon's terminal — and a refusal is shown in the API's
+// own words. What has no API equivalent (:concierge, the git section, a
+// dead tab's directory) says so or is left out.
+//
+// The file backend ([FileBackend]), standalone `orch tui`'s, uses five
+// channels:
 //
 //   - Project files, read. [WatchProjects] re-scans the --root directories
 //     for project.yaml and tasks/*.yaml every second and sends a snapshot
@@ -176,12 +255,19 @@
 //
 // # Key types
 //
-//   - [Run] — starts the program. Takes the roots, the sessions feed, the ACP
-//     sessions root, the post-office store root, an [InteractiveLauncher] and
-//     a [TabFocuser].
+//   - [Run] — starts the program over a [Backend] and a [TabFocuser].
+//   - [Backend], [Feeds], [ProjectActions] — the data-source seam: the feeds
+//     the panes render and the writes they make. Its ACP feed carries this
+//     package's tab events, so backends live in this package.
+//   - [APIBackend] / [NewAPIBackend] — the API backend, over an api.Client.
+//   - [FileBackend] / [NewFileBackend] — the file backend: the roots, the
+//     sessions feed, the ACP sessions root, the post-office store root and an
+//     [InteractiveLauncher].
 //   - [ProjectView] — read-only snapshot of one project.yaml and its tasks;
-//     what the gallery, Tasks pane and detail pane render. Built only by
-//     [ScanProjects].
+//     what the gallery, Tasks pane and detail pane render. Built by
+//     [ScanProjects] for the file backend.
+//   - [LiveState] — one piece of the daemon's live state of a project or
+//     task (the Live* constants name them), for a daemon-fed backend.
 //   - [TaskView] — one task's snapshot; [TaskView.Recency] is the Tasks pane's
 //     sort key.
 //   - [SessionView] — one live agent session, adapted from the daemon's

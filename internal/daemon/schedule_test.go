@@ -140,7 +140,9 @@ func (e *schedEnv) newDaemon(a *audit.Logger) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.ctx = ctx
-	e.t.Cleanup(func() { cancel(); lch.closeAll() })
+	// Wait for the handlers (launches, session ends, passes) too: one still
+	// writing under base would race the TempDir removal.
+	e.t.Cleanup(func() { cancel(); lch.closeAll(); d.endHandlers() })
 	e.d, e.lch, e.cancel = d, lch, cancel
 }
 
@@ -152,6 +154,7 @@ func (e *schedEnv) restart() {
 	e.t.Helper()
 	e.cancel()
 	e.lch.closeAll()
+	e.d.endHandlers()
 	e.newDaemon(audit.New(e.buf))
 }
 
