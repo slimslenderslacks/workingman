@@ -260,6 +260,7 @@ func serveDaemon(o *daemonFlags) {
 		r.AcpLauncher = &agent.ProcessLauncher{Stderr: acpLog}
 		r.Kit = o.acpKit
 		r.Image = o.acpImage
+		r.CodexImage = o.codexImage
 		r.Prewarm = o.prewarm
 		r.AcpWrapperPath = o.acpWrapper
 		r.SessionsRoot = o.sessionsRoot
@@ -388,6 +389,7 @@ func serveDaemon(o *daemonFlags) {
 		"terminal", terminal.Detect(os.Getenv),
 		"acp_kit", o.acpKit,
 		"acp_image", o.acpImage,
+		"codex_image", o.codexImage,
 		"wolf_host", fmt.Sprintf("%t", o.wolfHost),
 		"require_ac", fmt.Sprintf("%t", o.requireAC),
 		"state_file", stateFilePath,

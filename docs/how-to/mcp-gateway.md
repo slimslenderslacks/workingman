@@ -42,6 +42,13 @@ and restarts if it exits; logs are in
 `$(brew --prefix)/var/log/standalone-codemode/gateway.log`, and
 `brew services restart standalone-codemode` restarts it.
 
+The `post-office` entry sends `Authorization: Bearer ${post_office_token}`,
+the secret `mcp/post-office/post_office_token`. You do not copy it by hand:
+`orch setup` (and `post-office setup`) write the token from
+`~/.workingman/post-office/token` into the vault with this service account,
+and when the vault held a different token they update it and restart
+post-office. Run `orch setup` again after rotating the token.
+
 Check that it answers:
 
 ```sh

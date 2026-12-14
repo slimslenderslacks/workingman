@@ -138,9 +138,9 @@ type Plan struct {
 
 	// Harness forwards the task's harness field: which agent harness (kit +
 	// sbx template) the session's sandbox is built from. Empty or
-	// task.HarnessDefault selects the Runner's configured Kit/Image — the
-	// claude ACP kit, the only harness implemented today; any other name fails
-	// the launch (see Runner.resolveHarness). See task.Task.Harness.
+	// task.HarnessDefault selects the Runner's configured Kit/Image (claude);
+	// task.HarnessCodex selects CodexImage (Codex); any other name fails the
+	// launch (see Runner.resolveHarness). See task.Task.Harness.
 	Harness string
 
 	// Replan asks the planning agent to re-plan the project's existing tasks
@@ -605,13 +605,21 @@ type Runner struct {
 
 	// Image, when set, is the prebuilt container image every ACP sandbox is
 	// created from, passed through as `acp-wrapper --template` (and on to
-	// `sbx create -t`). It applies to every ACP kind alike — task, commit,
-	// planning, wolf, workingman — because they all share one Kit and one
-	// sandbox shape. The image bakes the ACP bridge and its claude-acp-client
-	// entrypoint, so it is all an ACP sandbox needs; see
-	// acpwrapper.Config.TemplateImage. Empty leaves every sandbox on the stock
-	// claude template, which then needs Kit to install the entrypoint.
+	// `sbx create -t`). It is the default (claude-acp) harness's image and
+	// applies to every ACP kind alike — task, commit, planning, wolf,
+	// workingman — unless a plan names another harness. The image bakes the
+	// ACP bridge and its claude-acp-client entrypoint, so it is all an ACP
+	// sandbox needs; see acpwrapper.Config.TemplateImage. Empty leaves every
+	// sandbox on the stock claude template, which then needs Kit to install
+	// the entrypoint.
 	Image string
+
+	// CodexImage is the image of the codex-acp harness (task.HarnessCodex):
+	// acp-kit's Codex image, whose codex-acp-client entrypoint acp-wrapper
+	// runs with `--agent codex`, and whose `codex` shim an interactive
+	// `sbx run` starts. Empty means DefaultCodexImage. Kit is never layered
+	// onto it (the kit installs claude-acp-client).
+	CodexImage string
 
 	// ExtraCACerts, when set, is the absolute path of a PEM bundle of extra
 	// CAs (a TLS-inspecting VPN's root) that every sandbox must trust — see
@@ -1083,6 +1091,8 @@ type InteractiveSpec struct {
 	// ClaudeSessionID, for a sandbox, is the stable claude conversation id the
 	// tab opens (or resumes) — deterministic per work stream so re-opening the
 	// tab continues the same conversation. Empty starts claude without one.
+	// A codex harness ignores it (Codex picks its own ids; see
+	// codexSessionArgs).
 	ClaudeSessionID string
 	// Name is the session name the tab is tracked by: re-opening a Name whose
 	// tab is still open focuses that tab instead of opening a second one.
@@ -1113,11 +1123,14 @@ type InteractiveSpec struct {
 	// (docs/explanation/parallel-task-worktrees.md X3). Empty runs the command as is.
 	Banner string
 	// Harness names the harness (kit and image) the sandbox is created from.
-	// Empty is the default harness, i.e. today's `:session` kit and image.
-	// Unknown names fail the launch. Only applies when SandboxName is set.
+	// Empty is the default harness, i.e. today's `:session` kit and image;
+	// task.HarnessCodex creates a codex sandbox (`sbx create codex`) whose
+	// tab runs Codex. Unknown names fail the launch. Only applies when
+	// SandboxName is set.
 	Harness string
-	// Model is the claude model passed as `--model` on attach. Empty or
-	// "default" leaves claude's own default.
+	// Model is the agent's model passed as `--model` on attach: a claude alias
+	// or id, or for Codex a model id its provider serves. Empty or "default"
+	// leaves the agent's own default.
 	Model string
 	// StaticMCPs are the catalog servers the sandbox's gateway is created
 	// with. nil means Runner.SessionMCPServers (today's `:session`); a
@@ -1188,7 +1201,7 @@ func (r *Runner) LaunchInteractive(ctx context.Context, spec InteractiveSpec) (_
 	ctx, tr := r.lifecycleTrace(ctx, "interactive", spec.SandboxName)
 	defer func() { tr.End(err) }()
 	// No harness is today's `:session` kit and image, even when unset.
-	h := Harness{Name: task.HarnessDefault, Kit: r.Kit, Image: r.Image}
+	h := Harness{Name: task.HarnessDefault, Agent: AgentClaude, Kit: r.Kit, Image: r.Image}
 	if strings.TrimSpace(spec.Harness) != "" {
 		var err error
 		if h, err = r.resolveHarness(spec.Harness); err != nil {
@@ -1343,6 +1356,25 @@ func (r *Runner) setupInteractive(ctx context.Context, spec InteractiveSpec, h H
 	if err != nil {
 		return nil, fmt.Errorf("runner: ensure interactive sandbox %q: %w", spec.SandboxName, err)
 	}
+	// A reused sandbox built for the other agent (a codex request for a
+	// claude sandbox of the same name, or the reverse) cannot run this
+	// harness: the agent is baked in at `sbx create`. It conflicts like
+	// different mounts do — recreated unless NoRecreate.
+	if prep.agent != "" && prep.agent != h.sbxAgent() {
+		if spec.NoRecreate {
+			return nil, &SandboxConflictError{Name: spec.SandboxName, ExistingAgent: prep.agent, WantedAgent: h.sbxAgent()}
+		}
+		step("Removing sandbox " + spec.SandboxName + ": it runs " + prep.agent + ", not " + h.sbxAgent() + "…")
+		if err := r.RemoveSandbox(ctx, spec.SandboxName); err != nil {
+			return nil, fmt.Errorf("runner: recreate interactive sandbox %q for %s: %w", spec.SandboxName, h.sbxAgent(), err)
+		}
+		if sb, err = r.ensureSessionSandbox(ctx, spec.SandboxName, spec.Workspaces, gw, h, spec.NoRecreate, nil, step); err != nil {
+			return nil, fmt.Errorf("runner: ensure interactive sandbox %q: %w", spec.SandboxName, err)
+		}
+		if prep, err = r.prepareSandbox(ctx, spec.SandboxName, sb, signingKey != "", spec.ClaudeSessionID); err != nil {
+			return nil, fmt.Errorf("runner: ensure interactive sandbox %q: %w", spec.SandboxName, err)
+		}
+	}
 	if signingKey != "" && !prep.signingOK {
 		signingKey = ""
 		step("Commit signing is off: the forwarded SSH agent holds no key.")
@@ -1357,7 +1389,11 @@ func (r *Runner) setupInteractive(ctx context.Context, spec InteractiveSpec, h H
 	runArgs = append(runArgs, sb.env...)
 	runArgs = append(runArgs, gitsign.IdentityEnvArgs(spec.GitName, spec.GitEmail)...)
 	runArgs = append(runArgs, gitsign.SigningEnvArgs(signingKey)...)
-	if agentArgs := sessionAgentArgs(spec.ClaudeSessionID, prep.resume, spec.Model); len(agentArgs) > 0 {
+	agentArgs := sessionAgentArgs(spec.ClaudeSessionID, prep.resume, spec.Model)
+	if h.IsCodex() {
+		agentArgs = codexSessionArgs(prep.resume, spec.Model)
+	}
+	if len(agentArgs) > 0 {
 		runArgs = append(append(runArgs, "--"), agentArgs...)
 	}
 	return append([]string{sbxBin}, runArgs...), nil
@@ -1506,44 +1542,84 @@ func displayModel(m string) string {
 	return task.ModelDefault
 }
 
+// DefaultCodexImage is the codex-acp harness's image when Runner.CodexImage
+// is unset (orch --codex-image).
+const DefaultCodexImage = "docker.io/slimslenderslacks/codex-acp:0.1.0"
+
+// Agent kinds of a Harness: the `acp-wrapper --agent` value, and the sbx
+// agent its sandboxes are created as (`sbx create <agent>`).
+const (
+	AgentClaude = "claude"
+	AgentCodex  = "codex"
+)
+
 // Harness is a resolved agent harness: the sbx template (and optional kit) an
 // ACP session's sandbox is built from. Name is the harness's identity
-// (task.HarnessDefault for the claude ACP image); Image and Kit are what reach
-// `acp-wrapper --template` / `--kit`.
+// (task.HarnessDefault for the claude ACP image, task.HarnessCodex for the
+// Codex one); Image and Kit are what reach `acp-wrapper --template` / `--kit`.
+// Agent is the agent kind the sandbox runs (AgentClaude or AgentCodex); empty
+// is AgentClaude.
 type Harness struct {
 	Name  string
+	Agent string
 	Kit   string
 	Image string
 }
 
+// IsCodex reports whether the harness runs Codex rather than claude.
+func (h Harness) IsCodex() bool { return h.Agent == AgentCodex }
+
+// sbxAgent is the agent argument of `sbx create` for the harness's sandboxes.
+func (h Harness) sbxAgent() string {
+	if h.IsCodex() {
+		return AgentCodex
+	}
+	return AgentClaude
+}
+
 // Template is the sbx template the harness creates sandboxes from: Image, or
-// the stock claude template when no prebuilt image is configured. It matches
-// what acp-wrapper records as the task's resolved_harness.
+// the stock template of its agent ("claude") when no prebuilt image is
+// configured. It matches what acp-wrapper records as the task's
+// resolved_harness.
 func (h Harness) Template() string {
 	if img := strings.TrimSpace(h.Image); img != "" {
 		return img
 	}
-	return "claude"
+	return h.sbxAgent()
 }
 
+// HarnessNames lists the harnesses resolveHarness knows, default first.
+var HarnessNames = []string{task.HarnessDefault, task.HarnessCodex}
+
 // resolveHarness maps a requested harness name (a task's `harness:`, empty for
-// the default) to the template and kit to launch with. Only the claude ACP
-// harness — the Runner's configured Image, plus Kit if set — exists today; the indirection is
-// here so a planner can later pick a different harness per task by adding an
-// entry, without touching the launch path.
+// the default) to the template and kit to launch with: the claude ACP harness
+// (the Runner's configured Image, plus Kit if set) by default, or the Codex
+// one (CodexImage, else DefaultCodexImage, never a kit). Adding a harness is
+// adding an entry here; the launch paths follow Harness.Agent.
 func (r *Runner) resolveHarness(name string) (Harness, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = task.HarnessDefault
 	}
-	if name != task.HarnessDefault {
-		return Harness{}, fmt.Errorf("runner: unknown harness %q (only %q is available)", name, task.HarnessDefault)
+	switch name {
+	case task.HarnessDefault:
+		if strings.TrimSpace(r.Kit) == "" && strings.TrimSpace(r.Image) == "" {
+			return Harness{}, fmt.Errorf("runner: acp launch requires Image (the prebuilt ACP sandbox image) or Kit")
+		}
+		return Harness{Name: name, Agent: AgentClaude, Kit: r.Kit, Image: r.Image}, nil
+	case task.HarnessCodex:
+		img := strings.TrimSpace(r.CodexImage)
+		if img == "" {
+			img = DefaultCodexImage
+		}
+		return Harness{Name: name, Agent: AgentCodex, Image: img}, nil
+	default:
+		return Harness{}, fmt.Errorf("runner: unknown harness %q (available: %s)", name, strings.Join(HarnessNames, ", "))
 	}
-	if strings.TrimSpace(r.Kit) == "" && strings.TrimSpace(r.Image) == "" {
-		return Harness{}, fmt.Errorf("runner: acp launch requires Image (the prebuilt ACP sandbox image) or Kit")
-	}
-	return Harness{Name: name, Kit: r.Kit, Image: r.Image}, nil
 }
+
+// Harness resolves a harness name (empty for the default) as a launch would.
+func (r *Runner) Harness(name string) (Harness, error) { return r.resolveHarness(name) }
 
 // CheckHarness reports whether name (empty for the default) is a harness the
 // runner can launch, so callers can reject a bad request before any sandbox
@@ -1574,13 +1650,18 @@ func (r *Runner) acpWrapperCommand(h Harness, sessionID, sandboxName, sessionsRo
 	if kit := strings.TrimSpace(h.Kit); kit != "" {
 		args = append(args, "--kit", kit)
 	}
-	// The prebuilt image comes from the session's harness, not its kind: today
-	// every ACP session runs the one claude-acp harness, so they all share one
+	// The prebuilt image comes from the session's harness, not its kind: by
+	// default every ACP session runs the claude-acp harness, so they share one
 	// Kit and one sandbox shape (see Runner.Image). Omitted entirely when unset
 	// so the argv — and the stock `sbx create` behaviour — are byte-identical to
 	// before.
 	if img := strings.TrimSpace(h.Image); img != "" {
 		args = append(args, "--template", img)
+	}
+	// Only the codex harness names its agent; claude is acp-wrapper's default,
+	// so a claude argv is unchanged.
+	if h.IsCodex() {
+		args = append(args, "--agent", AgentCodex)
 	}
 	// The per-laptop extra CA bundle (Runner.ExtraCACerts). Like --template,
 	// omitted entirely when unset so the argv is byte-identical to before.

@@ -377,8 +377,9 @@ const (
 type ConciergeSandboxRequest struct {
 	// Name becomes the sandbox and tab name "ix-<Name>". Required.
 	Name string
-	// Harness defaults to the default harness. Model defaults to claude's own
-	// ("default" or empty).
+	// Harness defaults to the default harness (claude-acp); codex-acp builds
+	// a Codex sandbox. Model defaults to the agent's own ("default" or
+	// empty).
 	Harness string
 	Model   string
 	// StaticMCPs are the gateway's catalog servers. DynamicMCPs nil is the
@@ -396,8 +397,9 @@ type ConciergeSandboxRequest struct {
 
 // OpenConciergeSandbox validates req and opens (or resumes) the interactive
 // sandbox "ix-<name>" in a new terminal tab, like OpenInteractiveSession does
-// for `:session`: not an ACP session, but the sandbox's own claude on the tab's
-// pty, resuming the same conversation when reopened. It returns the session
+// for `:session`: not an ACP session, but the sandbox's own agent (claude, or
+// Codex for the codex-acp harness) on the tab's pty, resuming the same
+// conversation when reopened. It returns the session
 // name the TUI can focus the tab by. If the tab is already open it is focused
 // and a *terminal.AlreadyOpenError is returned with the name. A request that
 // fails validation opens nothing.

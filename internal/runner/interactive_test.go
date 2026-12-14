@@ -29,6 +29,7 @@ type fakeSbx struct {
 	noKey       bool   // `ssh-add -l`: the forwarded agent holds no key
 	failCA      bool   // the extra CA install fails
 	failExec    bool   // the steps exec itself fails
+	codex       bool   // the agent probe reports a codex sandbox (else claude)
 	mu          sync.Mutex
 	cmds        [][]string
 }
@@ -43,6 +44,12 @@ func (f *fakeSbx) run(_ context.Context, name string, args ...string) ([]byte, e
 			return []byte("[]"), nil
 		}
 		return []byte(f.ls), nil
+	case len(args) >= 1 && args[0] == "rm":
+		// The removed sandbox is no longer listed.
+		f.mu.Lock()
+		f.ls = ""
+		f.mu.Unlock()
+		return nil, nil
 	case len(args) >= 2 && args[0] == "secret":
 		if f.failSecrets {
 			return []byte("boom"), errors.New("exit status 1")
@@ -66,6 +73,11 @@ func (f *fakeSbx) run(_ context.Context, name string, args ...string) ([]byte, e
 // step answers one in-sandbox step of sbx.RunSteps.
 func (f *fakeSbx) step(name, _, _ string) (string, int) {
 	switch name {
+	case stepAgent:
+		if f.codex {
+			return AgentCodex, 0
+		}
+		return AgentClaude, 0
 	case stepTranscript:
 		if f.resume {
 			return "", 0

@@ -154,7 +154,7 @@ func TestLaunchInteractiveReuseLogsLifecycle(t *testing.T) {
 	if n := strings.Count(strings.Join(l.all(), "\n"), "phase=sbx:exec"); n != 1 {
 		t.Errorf("%d sbx exec calls, want 1", n)
 	}
-	if _, steps := fs.stepsCmd(); strings.Join(steps, ",") != "persist_env,ssh_agent,transcript" {
+	if _, steps := fs.stepsCmd(); strings.Join(steps, ",") != "persist_env,ssh_agent,agent,transcript" {
 		t.Errorf("steps = %v", steps)
 	}
 	argv := innerCommand(launcher.last.Command)

@@ -851,6 +851,8 @@ func TestRenderConcierge(t *testing.T) {
 		// the interview covers every part of a sandbox
 		"harness", "model", "static MCPs", "dynamic MCPs", "directories", "name",
 		"mcp-find",
+		// both harnesses, and what model means for codex
+		"`claude-acp`", "`codex-acp`", "the claude aliases do not apply",
 		// the launch contract
 		"launch_interactive_sandbox", "version: 1", "static_mcps", "dynamic_mcps", "workspaces:",
 		"FULL spec", "explicit yes", "NEVER write a request without",

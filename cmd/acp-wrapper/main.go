@@ -1,5 +1,6 @@
-// Command acp-wrapper launches a sandboxed Claude Code agent as an ACP client
-// and exposes it to the workingman TUI over a per-session unix socket.
+// Command acp-wrapper launches a sandboxed Claude Code (or, with --agent codex,
+// OpenAI Codex) agent as an ACP client and exposes it to the workingman TUI over
+// a per-session unix socket.
 //
 // It creates (idempotently) an sbx claude sandbox from the prebuilt ACP image,
 // execs the image's claude-acp-client entrypoint inside it — which
@@ -13,6 +14,16 @@
 //	acp-wrapper \
 //	  --session-id <id> \
 //	  --template slimslenderslacks/claude-code-acp:0.90.0 \
+//	  --workspace /host/path/to/repo
+//
+// With --agent codex it creates an sbx codex sandbox instead (`sbx create
+// codex`), from acp-kit's Codex image, and execs its codex-acp-client
+// entrypoint; --model then sets CODEX_MODEL:
+//
+//	acp-wrapper \
+//	  --session-id <id> \
+//	  --agent codex \
+//	  --template docker.io/slimslenderslacks/codex-acp:0.1.0 \
 //	  --workspace /host/path/to/repo
 //
 // One acp-wrapper process backs one ACP session; the daemon spawns one per
@@ -121,6 +132,7 @@ func main() {
 	sessionID := fs.String("session-id", "", "unique session id; names the session dir and (by default) the sandbox (required)")
 	sessionsRoot := fs.String("sessions-root", "", "root dir holding per-session dirs (default ~/.workingman/sessions)")
 	sandboxName := fs.String("sandbox", "", "sbx sandbox name (default acp-<session-id>)")
+	agentName := fs.String("agent", string(acpwrapper.AgentClaude), "ACP agent the sandbox runs: claude (`sbx create claude`, claude-acp-client, the slimslenderslacks/claude-code-acp image) or codex (`sbx create codex`, codex-acp-client, the slimslenderslacks/codex-acp image); --template should be that agent's image")
 	kitPath := fs.String("kit", "", "optional sbx kit to layer onto the claude sandbox: a local kit dir or published ref. Not needed with --template, whose image already has claude-acp-client; required without it")
 	templateImage := fs.String("template", "", "prebuilt container image to create the sandbox from, passed as `sbx create -t` (default: the stock claude template). Point it at the prebuilt ACP image (slimslenderslacks/claude-code-acp:<version>), which bakes the ACP bridge and claude-acp-client; --kit, if given, is applied on top")
 	extraCACerts := fs.String("extra-ca-certs", "", "PEM bundle of extra CAs (e.g. a TLS-inspecting VPN's root) the sandbox must trust; re-read and validated on every launch, which fails if the file is unreadable or holds no PEM certificate (expired certs only warn). Empty (the default) changes nothing. See docs/explanation/sandbox-custom-ca.md")
@@ -134,7 +146,7 @@ func main() {
 	kind := fs.String("kind", "", "agent.Kind string (project, planning, task, commit, archive, ...) this session is running; recorded into session.json alongside --project-path")
 	push := fs.Bool("push", false, "this session will `git push` (a commit agent on a push task, or the archive agent): verify the forwarded ssh agent can reach and authenticate to the git host before starting, and abort with an actionable error if not")
 	saveSandbox := fs.Bool("save-sandbox", false, "keep the sandbox when the agent exits instead of removing it with `sbx rm --force` (the task's save_sandbox override)")
-	model := fs.String("model", "", "claude model for the agent (an alias like opus/sonnet/haiku or a full model id), set as ANTHROPIC_MODEL inside the sandbox (default: claude's own default)")
+	model := fs.String("model", "", "model for the agent: for claude an alias like opus/sonnet/haiku or a full model id, set as ANTHROPIC_MODEL inside the sandbox (default: claude's own default); for codex a model id the LLM gateway serves, set as CODEX_MODEL (default: codex-acp-client's)")
 	var workspaces workspacesFlag
 	fs.Var(&workspaces, "workspace", "host path to mount into the sandbox; the first is the ACP client cwd and must be writable; a trailing :ro mounts a path read-only (repeatable, at least one required)")
 	mcpGatewayURL := fs.String("mcp-gateway-url", "", "base URL of the host's standalone-codemode gateway (e.g. http://localhost:3333). When set with at least one --mcp-server, the wrapper POSTs /gateways to mint a per-sandbox gateway, sets MCP_URL to it inside the sandbox, allows the gateway's port in the sandbox network policy, and DELETEs the gateway when the sandbox is removed")
@@ -160,6 +172,12 @@ func main() {
 		return
 	}
 
+	agent, err := acpwrapper.ParseAgent(*agentName)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "acp-wrapper:", err)
+		os.Exit(2)
+	}
+
 	var lcStart time.Time
 	if *lifecycleStart != "" {
 		t, err := time.Parse(time.RFC3339Nano, *lifecycleStart)
@@ -176,6 +194,7 @@ func main() {
 		SessionID:     *sessionID,
 		SessionsRoot:  *sessionsRoot,
 		SandboxName:   *sandboxName,
+		Agent:         agent,
 		KitPath:       *kitPath,
 		TemplateImage: *templateImage,
 		ExtraCACerts:  *extraCACerts,

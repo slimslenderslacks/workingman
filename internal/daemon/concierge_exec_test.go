@@ -14,6 +14,7 @@ import (
 
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/runner"
+	"github.com/slimslenderslacks/work/internal/task"
 )
 
 // newConciergeExec builds an executor over a concierge daemon whose allowed
@@ -71,6 +72,25 @@ func TestConciergeExecutorLaunches(t *testing.T) {
 	}
 }
 
+// A codex-acp request is accepted and its sandbox built from the codex image
+// as a codex sandbox.
+func TestConciergeExecutorLaunchesCodex(t *testing.T) {
+	e, launcher, root, log := newConciergeExec(t)
+	ws := filepath.Join(root, "proj")
+	if err := os.Mkdir(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Replace(reqYAML("req_1", "demo", ws), "  model: haiku", "  harness: codex-acp\n  model: gpt-6.1-sol", 1)
+	res := submit(t, e, "req_1", body)
+	if res.Status != conciergeOpened || res.Sandbox != "ix-demo" || len(launcher.specs) != 1 {
+		t.Fatalf("result = %+v, launches = %d", res, len(launcher.specs))
+	}
+	raw, _ := os.ReadFile(log)
+	if !strings.Contains(string(raw), "create codex --name ix-demo") || !strings.Contains(string(raw), "-t "+runner.DefaultCodexImage) {
+		t.Errorf("sbx create is not a codex one from the codex image:\n%s", raw)
+	}
+}
+
 func TestConciergeExecutorRejects(t *testing.T) {
 	e, launcher, root, log := newConciergeExec(t)
 	ws := filepath.Join(root, "proj")
@@ -95,6 +115,7 @@ func TestConciergeExecutorRejects(t *testing.T) {
 		"home":          reqYAML("req_k", "x", e.home),
 		"ssh":           reqYAML("req_l", "x", ssh),
 		"bad model":     strings.Replace(reqYAML("req_m", "x", ws), "haiku", "a b;rm", 1),
+		"bad harness":   strings.Replace(reqYAML("req_o", "x", ws), "  model: haiku", "  harness: nope\n  model: haiku", 1),
 		"no workspaces": "version: 1\nid: req_n\nop: launch_interactive_sandbox\nspec: {name: x}\n",
 	}
 	for name, body := range cases {
@@ -161,8 +182,15 @@ func TestConciergeChoicesWritten(t *testing.T) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Harnesses) != 1 || !c.Harnesses[0].Default || !c.MCP.DynamicDefault || len(c.Directories.Candidates) != 1 || c.Directories.Candidates[0].Path != repo {
+	if len(c.Harnesses) != 2 || !c.Harnesses[0].Default || !c.MCP.DynamicDefault || len(c.Directories.Candidates) != 1 || c.Directories.Candidates[0].Path != repo {
 		t.Fatalf("choices = %s", data)
+	}
+	if h := c.Harnesses[0]; h.Name != task.HarnessDefault || h.Image != "acp:1" || h.Models != "" {
+		t.Errorf("default harness = %+v", h)
+	}
+	if h := c.Harnesses[1]; h.Name != task.HarnessCodex || h.Default || h.Image != runner.DefaultCodexImage || h.Kit != "" ||
+		!strings.Contains(h.Description, "Codex") || !strings.Contains(h.Models, "do not apply") {
+		t.Errorf("codex harness = %+v", h)
 	}
 	names := map[string]string{}
 	for _, m := range c.Models.Options {

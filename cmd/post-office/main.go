@@ -9,12 +9,16 @@
 //
 //	post-office [serve] [--listen 127.0.0.1:7077] [--dir DIR] [--sessions-root DIR]
 //	            [--gateways-dir DIR] [--max-wait 50s] [--session-prompt-senders LIST]
-//	post-office setup [--dir DIR] [--rotate] [--print]
+//	post-office setup [--dir DIR] [--rotate] [--print] [--vault NAME | --no-vault]
 //	post-office version (or --version)
 //
 // setup creates the bearer token (DIR/token, 0600) if there is none, or a
-// new one with --rotate, and says where the standalone-codemode catalog
-// entry reads it from. serve refuses to start without a token, and takes
+// new one with --rotate, and copies it into the 1Password vault (--vault,
+// default $OP_VAULT, else "workingman") as mcp/post-office/post_office_token,
+// where the standalone-codemode catalog entry reads it from. When that
+// replaces a different token it restarts the post-office launchd agent
+// (internal/postoffice/tokensync); --no-vault skips the copy. With --print it
+// only prints the token. serve refuses to start without a token, and takes
 // DIR/post-office.lock so only one copy runs.
 //
 // --session-prompt-senders is a comma-separated list of agent kinds or
@@ -39,8 +43,10 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
+	"github.com/slimslenderslacks/work/internal/onepassword"
 	"github.com/slimslenderslacks/work/internal/postoffice"
 	"github.com/slimslenderslacks/work/internal/postoffice/mcpserver"
+	"github.com/slimslenderslacks/work/internal/postoffice/tokensync"
 	"github.com/slimslenderslacks/work/internal/session"
 )
 
@@ -60,7 +66,11 @@ func main() {
 	var err error
 	switch cmd {
 	case "setup":
-		err = setup(args, os.Stdout)
+		err = setup(args, os.Stdout, setupDeps{
+			openVault: tokensync.OpenVault,
+			restart:   tokensync.DefaultRestarter(os.Getuid()),
+			getenv:    os.Getenv,
+		})
 	default:
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		err = serve(ctx, args, os.Stderr)
@@ -104,14 +114,29 @@ func (p *paths) resolve() error {
 	return nil
 }
 
-func setup(args []string, out io.Writer) error {
+// setupDeps are setup's vault and service seams; tests replace them.
+type setupDeps struct {
+	openVault func(ctx context.Context, name string) (tokensync.Secrets, error)
+	restart   tokensync.Restarter
+	getenv    func(string) string
+}
+
+func setup(args []string, out io.Writer, deps setupDeps) error {
 	fs := flag.NewFlagSet("post-office setup", flag.ContinueOnError)
 	var p paths
 	p.flags(fs, false)
 	rotate := fs.Bool("rotate", false, "replace an existing token")
-	print := fs.Bool("print", false, "print only the token, for piping into a secret store")
+	print := fs.Bool("print", false, "print only the token (no vault copy)")
+	vault := fs.String("vault", onepassword.VaultName(deps.getenv), "1Password vault to copy the token into (default $"+onepassword.EnvVault+", else "+fmt.Sprintf("%q", onepassword.DefaultVault)+")")
+	noVault := fs.Bool("no-vault", false, "do not copy the token into the vault")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("setup: unexpected argument %q", fs.Arg(0))
+	}
+	if strings.TrimSpace(*vault) == "" {
+		return errors.New("setup: --vault is empty")
 	}
 	if err := p.resolve(); err != nil {
 		return err
@@ -129,20 +154,40 @@ func setup(args []string, out io.Writer) error {
 		return err
 	}
 	switch {
-	case created && *rotate:
-		fmt.Fprintf(out, "post-office: wrote a new token to %s\n", path)
-		fmt.Fprintln(out, "Restart post-office, and update the gateway's copy (below), or every call will get 401.")
 	case created:
 		fmt.Fprintf(out, "post-office: wrote a new token to %s\n", path)
 	default:
 		fmt.Fprintf(out, "post-office: token already exists at %s (use --rotate to replace it)\n", path)
 	}
-	fmt.Fprintf(out, `
-The standalone-codemode catalog entry sends it as
-  Authorization: Bearer ${post_office_token}
-which the gateway reads from the secret mcp/post-office/post_office_token.
-Store it there, e.g. from the output of: post-office setup --print
-`)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	// A running post-office read the token at start: after --rotate it must
+	// restart, which Sync does only when it replaced a different vault value.
+	restarted := false
+	if !*noVault {
+		v, err := deps.openVault(ctx, *vault)
+		if err != nil {
+			return err
+		}
+		res, err := tokensync.Sync(ctx, v, tok, deps.restart)
+		if err != nil {
+			return err
+		}
+		restarted = res.Change == onepassword.Updated
+		fmt.Fprintf(out, "post-office: vault %s %s/%s\n", res, *vault, tokensync.Key)
+	} else {
+		fmt.Fprintf(out, `post-office: vault skipped (--no-vault). The standalone-codemode catalog entry
+sends the token as Authorization: Bearer ${post_office_token}, which the
+gateway reads from the secret %s.
+`, tokensync.Key)
+	}
+	if *rotate && !restarted {
+		note, err := deps.restart(ctx)
+		if err != nil {
+			return fmt.Errorf("restarting post-office: %w", err)
+		}
+		fmt.Fprintf(out, "post-office: %s\n", note)
+	}
 	return nil
 }
 

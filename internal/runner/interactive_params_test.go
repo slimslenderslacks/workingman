@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/slimslenderslacks/work/internal/task"
 )
 
 func paramsRunner(t *testing.T, fs *fakeSbx, gwURL string, mod func(*Runner)) (*Runner, *fakeLauncher) {
@@ -139,6 +141,89 @@ func TestLaunchInteractiveHarness(t *testing.T) {
 	if len(fs2.cmds) != 0 || launcher.last.Name != "" {
 		t.Errorf("nothing should run for an unknown harness: %v", fs2.cmds)
 	}
+}
+
+// The codex harness creates a codex sandbox from the codex image (no claude
+// kit, codex env) and attaches with codex's arguments: `resume --last` only
+// for a reused sandbox holding a Codex session, --model for a real model.
+func TestLaunchInteractiveCodexHarness(t *testing.T) {
+	gwSrv, _ := newGatewayServer(t)
+	fs := &fakeSbx{}
+	r, launcher := paramsRunner(t, fs, gwSrv.URL, nil)
+	if _, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
+		SandboxName: "ix-a", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-a",
+		Harness: task.HarnessCodex, ClaudeSessionID: "abc", Model: "gpt-6.1-sol",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c := strings.Join(fs.find("create"), " ")
+	for _, want := range []string{"create codex --name ix-a", "-t " + DefaultCodexImage + " --pull missing", "-e NO_BROWSER=1"} {
+		if !strings.Contains(c, want) {
+			t.Errorf("create lacks %q: %s", want, c)
+		}
+	}
+	if strings.Contains(c, "--kit") || strings.Contains(c, "ANTHROPIC_DEFAULT_") {
+		t.Errorf("codex create carries the claude kit or env: %s", c)
+	}
+	if got := agentArgsOf(launcher.last.Command); !reflect.DeepEqual(got, []string{"--model", "gpt-6.1-sol"}) {
+		t.Errorf("new sandbox agent args = %v, want [--model gpt-6.1-sol]", got)
+	}
+
+	// Reused, with a Codex session: resume the latest one.
+	fs = &fakeSbx{ls: `[{"name":"ix-a","workspaces":["/ws"]}]`, codex: true, resume: true}
+	r, launcher = paramsRunner(t, fs, gwSrv.URL, nil)
+	if _, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
+		SandboxName: "ix-a", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-a",
+		Harness: task.HarnessCodex, ClaudeSessionID: "abc", NoRecreate: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := agentArgsOf(launcher.last.Command); !reflect.DeepEqual(got, []string{"resume", "--last"}) {
+		t.Errorf("reused sandbox agent args = %v, want [resume --last]", got)
+	}
+	if fs.find("create") != nil {
+		t.Errorf("a reused codex sandbox must not be recreated: %v", fs.cmds)
+	}
+}
+
+// A reused sandbox running the other agent conflicts under NoRecreate (and
+// is left alone); without it, it is removed and recreated for the harness.
+func TestLaunchInteractiveAgentConflict(t *testing.T) {
+	ls := `[{"name":"ix-a","workspaces":["/ws"]}]`
+	spec := InteractiveSpec{SandboxName: "ix-a", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-a", Harness: task.HarnessCodex, NoRecreate: true}
+
+	gwSrv, _ := newGatewayServer(t)
+	fs := &fakeSbx{ls: ls} // a claude sandbox
+	r, _ := paramsRunner(t, fs, gwSrv.URL, nil)
+	_, err := r.LaunchInteractive(context.Background(), spec)
+	var conflict *SandboxConflictError
+	if !errors.As(err, &conflict) || conflict.ExistingAgent != AgentClaude || conflict.WantedAgent != AgentCodex {
+		t.Fatalf("err = %v, want an agent SandboxConflictError", err)
+	}
+	if fs.find("rm") != nil || fs.find("create") != nil {
+		t.Errorf("conflict must change nothing: %v", fs.cmds)
+	}
+
+	fs = &fakeSbx{ls: ls, codex: true} // a codex sandbox, claude wanted
+	r, _ = paramsRunner(t, fs, gwSrv.URL, nil)
+	spec.Harness, spec.NoRecreate = "", false
+	if _, err := r.LaunchInteractive(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if fs.find("rm") == nil || !strings.Contains(strings.Join(fs.find("create"), " "), "create claude --name ix-a") {
+		t.Errorf("want remove and recreate as claude: %v", fs.cmds)
+	}
+}
+
+// agentArgsOf is the agent arguments after `--` in a tab's attach command.
+func agentArgsOf(command []string) []string {
+	cmd := innerCommand(command)
+	for i, a := range cmd {
+		if a == "--" {
+			return cmd[i+1:]
+		}
+	}
+	return nil
 }
 
 // NoRecreate turns a mount mismatch into a SandboxConflictError and removes

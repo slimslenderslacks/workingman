@@ -90,6 +90,76 @@ func TestOpenConciergeSandboxOpensIxTab(t *testing.T) {
 	}
 }
 
+// The codex harness builds a codex sandbox from the codex image — no claude
+// kit, no claude conversation id — and attaches with codex's --model.
+func TestOpenConciergeSandboxCodex(t *testing.T) {
+	d, launcher, _, log := newConciergeDaemon(t)
+	d.runner.CodexImage = "codex:2"
+	ws := t.TempDir()
+	if _, err := d.OpenConciergeSandbox(context.Background(), ConciergeSandboxRequest{
+		Name: "cdx", Harness: " codex-acp ", Model: "gpt-6.1-sol", Workspaces: []string{ws},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(launcher.specs) != 1 {
+		t.Fatalf("specs = %v", launcher.specs)
+	}
+	cmd := tabCommand(launcher.specs[0])
+	if !strings.Contains(cmd, " run --name ix-cdx") || !strings.Contains(cmd, "-- --model gpt-6.1-sol") || strings.Contains(cmd, "--session-id") {
+		t.Errorf("attach command:\n%s", cmd)
+	}
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var create string
+	for _, l := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(l, "create ") {
+			create = l
+		}
+	}
+	if !strings.Contains(create, "create codex --name ix-cdx") || !strings.Contains(create, "-t codex:2") || strings.Contains(create, "--kit") {
+		t.Errorf("sbx create = %s", create)
+	}
+}
+
+// A reused sandbox built for the other agent is a conflict: nothing is
+// removed unless the request says Replace.
+func TestOpenConciergeSandboxAgentConflict(t *testing.T) {
+	d, _, _, _ := newConciergeDaemon(t)
+	ws := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "sbx.log")
+	bin := filepath.Join(t.TempDir(), "sbx")
+	// Lists ix-demo with the same mounts until it is removed; the agent probe
+	// says claude.
+	gone := filepath.Join(t.TempDir(), "gone")
+	script := "#!/bin/sh\necho \"$*\" >> " + logPath + "\n" +
+		"[ \"$1\" = rm ] && touch " + gone + "\n" +
+		"[ \"$1\" = ls ] && { [ -e " + gone + " ] && echo '[]' || echo '[{\"name\":\"ix-demo\",\"workspaces\":[\"" + ws + "\"]}]'; }\n" +
+		"if [ \"$1\" = exec ] && [ \"$7\" = sh ]; then shift 7; while [ $# -ge 3 ]; do [ \"$1\" = agent ] && echo claude; printf '\\n@@workingman-step %s 0\\n' \"$1\"; shift 3; done; fi\n" +
+		"exit 0\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d.runner.SbxPath = bin
+
+	_, err := d.OpenConciergeSandbox(context.Background(), ConciergeSandboxRequest{Name: "demo", Harness: "codex-acp", Workspaces: []string{ws}})
+	var conflict *runner.SandboxConflictError
+	if !errors.As(err, &conflict) || conflict.ExistingAgent != "claude" || conflict.WantedAgent != "codex" {
+		t.Fatalf("err = %v, want an agent SandboxConflictError", err)
+	}
+	if raw, _ := os.ReadFile(logPath); strings.Contains(string(raw), "rm ") || strings.Contains(string(raw), "create ") {
+		t.Errorf("sandbox changed without Replace:\n%s", raw)
+	}
+
+	if _, err := d.OpenConciergeSandbox(context.Background(), ConciergeSandboxRequest{Name: "demo", Harness: "codex-acp", Workspaces: []string{ws}, Replace: true}); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(logPath); !strings.Contains(string(raw), "rm --force ix-demo") || !strings.Contains(string(raw), "create codex --name ix-demo") {
+		t.Errorf("Replace did not recreate the sandbox as codex:\n%s", raw)
+	}
+}
+
 func TestOpenConciergeSandboxRejectsBadRequests(t *testing.T) {
 	ws := t.TempDir()
 	file := filepath.Join(ws, "f")

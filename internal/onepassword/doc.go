@@ -1,5 +1,6 @@
-// Package onepassword reads secrets from 1Password through the 1Password Go
-// SDK (github.com/1password/onepassword-sdk-go), authenticated as a service
+// Package onepassword reads secrets from 1Password, and writes
+// standalone-codemode secrets to it, through the 1Password Go SDK
+// (github.com/1password/onepassword-sdk-go), authenticated as a service
 // account, so nothing in workingman needs the `op` CLI, `op signin` or a
 // biometric unlock.
 //
@@ -54,6 +55,38 @@
 // account sees only the vaults it was granted — never a "Personal" vault — so
 // the referenced item must live in a shared vault the account can read.
 //
+// # standalone-codemode secrets in a vault
+//
+// [Vault] gets and sets a secret by its standalone-codemode key, a logical
+// path such as [PostOfficeTokenKey] (mcp/post-office/post_office_token: a
+// catalog entry's ${post_office_token} placeholder for server post-office is
+// key mcp/{server}/{name}). It lays items out exactly as standalone-codemode's
+// internal/opstore does, so the gateway reads what Vault writes:
+//
+//   - one item per key, in the vault, whose title is the key verbatim;
+//   - the secret is the CONCEALED field titled "value". A value that is not
+//     valid UTF-8, or has a NUL, is stored base64-encoded and flagged by a
+//     text field "encoding" = "base64";
+//   - new items are Password items; their built-in "password" field, which
+//     1Password requires to be non-empty, holds a placeholder, not the
+//     secret. Fields Vault adds go in a section with ID "opstore"; fields of
+//     an item made by hand are matched by title wherever they are, and its
+//     other fields are kept.
+//
+// The SDK addresses vaults and items by ID, so the vault (title or ID) is
+// resolved with Vaults().List and the item found by title with Items().List;
+// archived items are ignored and a title held by two items is an error.
+// [Vault.Get] reports a missing item or "value" field as [ErrNotFound], and
+// [Vault.Set] creates the item, adds or replaces "value" when it differs
+// (retrying once if the item changed since it was read), or writes nothing
+// when it already matches, reporting which as a [Change].
+//
+// The vault is [VaultName]: OP_VAULT when set (standalone-codemode's
+// gateway.env sets it), else [DefaultVault], "workingman", the vault
+// `standalone-codemode-setup` uses without --vault. The service account needs
+// read and write access to it. Errors name the vault and key, never the
+// secret; an SDK error that echoes the value has it redacted.
+//
 // # Key types
 //
 //   - [TokenSource] — env + keychain token resolution, with injectable
@@ -61,8 +94,11 @@
 //   - [KeychainItem] — the service/account/keychain of the token's item.
 //   - [Resolver] — the one SDK call Read needs; *onepassword.Client's
 //     Secrets() satisfies it, tests pass a fake.
+//   - [ItemStore] — the vault and item SDK calls Vault needs;
+//     [NewItemStore] adapts a client, tests pass a fake.
 //
 // # Collaborators
 //
-// No internal imports. Used only by cmd/op-read.
+// No internal imports. Read is used by cmd/op-read; Vault is for keeping the
+// post-office token in sync with the gateway's vault at setup time.
 package onepassword

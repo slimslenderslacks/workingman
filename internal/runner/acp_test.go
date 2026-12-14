@@ -1128,7 +1128,8 @@ func TestACPLaunchResolvesHarness(t *testing.T) {
 	}{
 		{harness: ""},
 		{harness: task.HarnessDefault},
-		{harness: "codex-acp", wantErr: true},
+		{harness: task.HarnessCodex},
+		{harness: "nope", wantErr: true},
 	} {
 		t.Run("harness="+tc.harness, func(t *testing.T) {
 			orchDir := t.TempDir()
@@ -1166,20 +1167,83 @@ func TestACPLaunchResolvesHarness(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Start: %v", err)
 			}
-			if got := argValue(acp.last.Command, "--kit"); got != "kit-ref" {
-				t.Errorf("--kit = %q, want kit-ref", got)
+			wantName, wantImage, wantKit := task.HarnessDefault, image, "kit-ref"
+			if tc.harness == task.HarnessCodex {
+				// The claude kit is never layered onto the codex image.
+				wantName, wantImage, wantKit = task.HarnessCodex, DefaultCodexImage, ""
 			}
-			if got := argValue(acp.last.Command, "--template"); got != image {
-				t.Errorf("--template = %q, want %q", got, image)
+			if got := argValue(acp.last.Command, "--kit"); got != wantKit {
+				t.Errorf("--kit = %q, want %q", got, wantKit)
+			}
+			if got := argValue(acp.last.Command, "--template"); got != wantImage {
+				t.Errorf("--template = %q, want %q", got, wantImage)
+			}
+			// Only codex names its agent: the claude argv is unchanged.
+			if got, want := argValue(acp.last.Command, "--agent"), map[bool]string{true: "codex"}[tc.harness == task.HarnessCodex]; got != want {
+				t.Errorf("--agent = %q, want %q in %v", got, want, acp.last.Command)
 			}
 			rec, err := session.Store{Root: sessionsRoot}.Read(acp.last.Name)
 			if err != nil {
 				t.Fatalf("read session.json: %v", err)
 			}
-			if rec.Harness != task.HarnessDefault || rec.Template != image {
-				t.Errorf("session harness/template = %q/%q, want %q/%q", rec.Harness, rec.Template, task.HarnessDefault, image)
+			if rec.Harness != wantName || rec.Template != wantImage {
+				t.Errorf("session harness/template = %q/%q, want %q/%q", rec.Harness, rec.Template, wantName, wantImage)
 			}
 		})
+	}
+}
+
+// The codex launch's argv: the codex image as --template (CodexImage when
+// set), --agent codex, no --kit, and the shared flags as for claude.
+func TestACPLaunchCodexArgv(t *testing.T) {
+	const codexImage = "registry.example/codex-acp:9"
+	orchDir := t.TempDir()
+	projectPath := filepath.Join(orchDir, "project.yaml")
+	if err := os.WriteFile(projectPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	acp := &fakeLauncher{}
+	r := &Runner{
+		Workspaces:   workspace.NewStub(t.TempDir()),
+		Launcher:     &fakeLauncher{},
+		AcpLauncher:  acp,
+		Kit:          "kit-ref",
+		Image:        "slimslenderslacks/claude-code-acp:0.90.0",
+		CodexImage:   codexImage,
+		SessionsRoot: t.TempDir(),
+	}
+	if _, err := r.Start(context.Background(), Plan{
+		Kind:        agent.TaskAgent,
+		Branch:      "feat-x",
+		ProjectPath: projectPath,
+		TaskPath:    filepath.Join(orchDir, "tasks", "first.yaml"),
+		TaskName:    "first",
+		Harness:     task.HarnessCodex,
+		Model:       "gpt-6.1-sol",
+	}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	cmd := acp.last.Command
+	if got := argValue(cmd, "--template"); got != codexImage {
+		t.Errorf("--template = %q, want %q", got, codexImage)
+	}
+	if got := argValue(cmd, "--agent"); got != "codex" {
+		t.Errorf("--agent = %q, want codex", got)
+	}
+	if hasFlag(cmd, "--kit") {
+		t.Errorf("codex launch carries --kit: %v", cmd)
+	}
+	if got := argValue(cmd, "--model"); got != "gpt-6.1-sol" {
+		t.Errorf("--model = %q, want gpt-6.1-sol", got)
+	}
+	if !hasFlag(cmd, "--exit-when-empty") {
+		t.Errorf("codex task launch lacks --exit-when-empty: %v", cmd)
+	}
+	if err := r.CheckHarness(task.HarnessCodex); err != nil {
+		t.Errorf("CheckHarness(codex-acp) = %v", err)
+	}
+	if err := r.CheckHarness("nope"); err == nil || !strings.Contains(err.Error(), "unknown harness") {
+		t.Errorf("CheckHarness(nope) = %v, want unknown harness", err)
 	}
 }
 
