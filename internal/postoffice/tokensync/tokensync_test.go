@@ -88,6 +88,18 @@ func TestLaunchdRestarter(t *testing.T) {
 		t.Errorf("last call %q", last)
 	}
 
+	// Current Homebrew labels its services sh.brew.<formula>.
+	calls = nil
+	delete(loaded, "gui/501/homebrew.mxcl.workingman")
+	loaded["gui/501/sh.brew.workingman"] = true
+	note, err = LaunchdRestarter("darwin", 501, lctl)(ctx)
+	if err != nil || note != "restarted post-office (sh.brew.workingman)" {
+		t.Errorf("current brew service: %q, %v", note, err)
+	}
+	if last := calls[len(calls)-1]; last != "kickstart -k gui/501/sh.brew.workingman" {
+		t.Errorf("last call %q", last)
+	}
+
 	calls = nil
 	note, err = LaunchdRestarter("linux", 501, lctl)(ctx)
 	if err != nil || len(calls) != 0 || !strings.Contains(note, "no launchd") {
