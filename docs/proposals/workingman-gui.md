@@ -653,7 +653,7 @@ event-stream position the list is consistent with, so a client can do
 | `/api/v1/sessions/{sid}` | | one session |
 | `/api/v1/sessions/{sid}/transcript` | `after=<byte offset>`, `limit` | `stream.log` frames as NDJSON (`application/x-ndjson`), redacted. This is the same data the TUI replays. It is only available while the session dir exists, because the wrapper deletes the dir on exit (survey §8.2). |
 | `/api/v1/sessions/{sid}/prompt` | | `{instructions_md, context_yaml}` |
-| `/api/v1/sandboxes` | `retained=true` | live and retained sandboxes, each with harness and gateway info (without gateway URLs) |
+| `/api/v1/sandboxes` | `retained=true`, `project={id}` | live and retained sandboxes, each with harness and gateway info (without gateway URLs) |
 | `/api/v1/audit` | `since=<seq>`, `limit`, `event=…`, `project={id}` | the global audit tail. The source is the in-memory ring (500 lines); beyond that the server tails `--audit-log` with `audit.TailFile`. |
 | `/api/v1/messages` | `state=open\|closed`, `since=<time>` | post-office messages for `operator` (`Store.ListOpen`, `ListDone`) |
 | `/api/v1/agents` | | §A.1.7 |

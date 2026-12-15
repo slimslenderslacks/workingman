@@ -330,7 +330,7 @@ func (s *Server) handleSandboxes(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	q := SandboxQuery{Retained: retained != nil && *retained}
+	q := SandboxQuery{Retained: retained != nil && *retained, Project: r.URL.Query().Get("project")}
 	s.list(w, r, func(ctx context.Context) ([]any, error) { return s.src.Sandboxes(ctx, q) })
 }
 
