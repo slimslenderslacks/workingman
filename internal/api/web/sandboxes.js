@@ -57,12 +57,51 @@
     return "/sandboxes/" + enc(row.name);
   }
 
+  // ---- the sandbox table, shared ------------------------------------------------
+
+  // sandboxTable draws wl.sandboxRows' rows as the Sandboxes list's table.
+  // The Sandboxes tab shows every project's; a project's view (projects.js)
+  // passes project: the column is then the task alone, and the row of the
+  // selected task is highlighted.
+  function sandboxTable(rows, opts) {
+    const o = opts || {};
+    const cols = ["sandbox", "role", o.project ? "task" : "project / task", "state", "age", "grants", "image", ""];
+    return h("table", { class: "sandboxes" + (o.project ? " sandboxes-project" : "") },
+      h("thead", {}, h("tr", {}, cols.map((c) => h("th", {}, c)))),
+      h("tbody", {}, rows.length ? rows.map((r) => drawRow(r, o)) : [h("tr", {}, h("td", { colspan: cols.length, class: "muted" }, o.empty || "no sandboxes"))]));
+  }
+
+  function drawRow(r, o) {
+    const cls = ["sb-row", "sb-" + r.cls];
+    if (o.project && o.selected && r.task === o.selected) cls.push("selected");
+    return h("tr", { class: cls.join(" ") },
+      h("td", {}, wm.link(cardHref(r), h("code", {}, r.name || "—"))),
+      h("td", {}, r.role || h("span", { class: "muted" }, "—")),
+      o.project
+        ? h("td", {}, r.task ? wm.link(taskHref(r.project, r.task), r.task) : h("span", { class: "muted" }, "—"))
+        : h("td", {},
+          r.project ? wm.link("/projects/" + enc(r.project) + (r.task ? "?task=" + enc(r.task) : ""), r.project.replace(/^p_\d+\./, "")) : h("span", { class: "muted" }, "—"),
+          r.task ? [" / ", wm.link(taskHref(r.project, r.task), r.task)] : null),
+      h("td", {}, h("span", { class: "sb-state sb-state-" + r.cls }, r.state)),
+      h("td", { class: "mono" }, r.age),
+      h("td", {}, grantBadge(r.grants)),
+      h("td", { class: "mono small" }, r.image ? r.image.replace(/^.*\//, "") : ""),
+      h("td", { class: "row-actions" },
+        wl.cardActions(r.session ? { id: r.session, kind: r.role, persistent: r.persistent, acp: { attachable: r.attachable } } : null, r.name)
+          .filter((a) => a.label !== "Prompt" && !a.label.startsWith("Prompt ("))
+          .map(action))
+    );
+  }
+
+  // sbxDownNotice is the warning shown when GET /sandboxes failed.
+  const sbxDownNotice = (e) => h("p", { class: "notice warn small" }, "sbx ls is unavailable (", e.message, "): only tracked sessions are listed.");
+
   // ---- Sandboxes list (§G.2) -------------------------------------------------
 
   wm.screen("/sandboxes", (_, main) => {
     const retainedOnly = h("input", { type: "checkbox" });
     const role = h("select", { "aria-label": "role" }, ["any", "task", "commit", "planning", "wolf", "review", "workingman", "step-up", "sleepy-head", "session"].map((v) => h("option", { value: v }, "role: " + v)));
-    const body = h("tbody");
+    const tableBox = h("div");
     const note = h("div");
     const meta = h("p", { class: "muted small" });
     main.append(
@@ -73,39 +112,21 @@
         "One row per workload. A task's row links to its sandbox card; a retained sandbox is one no session uses: a task kept after failing, save_sandbox, or a :session sandbox nothing removes."),
       h("div", { class: "filters" }, role, h("label", { class: "muted small" }, retainedOnly, " retained only")),
       note,
-      h("table", { class: "sandboxes" },
-        h("thead", {}, h("tr", {}, ["sandbox", "role", "project / task", "state", "age", "grants", "image", ""].map((c) => h("th", {}, c)))),
-        body),
+      tableBox,
       meta
     );
     let rows = [];
     const draw = () => {
       const shown = rows.filter((r) => (!retainedOnly.checked || r.retained) && (!role.value || role.value === "any" || r.role === role.value));
-      body.replaceChildren(...(shown.length ? shown.map(drawRow) : [h("tr", {}, h("td", { colspan: 8, class: "muted" }, "no sandboxes"))]));
+      tableBox.replaceChildren(sandboxTable(shown));
     };
-    const drawRow = (r) =>
-      h("tr", { class: "sb-row sb-" + r.cls },
-        h("td", {}, wm.link(cardHref(r), h("code", {}, r.name || "—"))),
-        h("td", {}, r.role || h("span", { class: "muted" }, "—")),
-        h("td", {},
-          r.project ? wm.link("/projects/" + enc(r.project) + (r.task ? "?task=" + enc(r.task) : ""), r.project.replace(/^p_\d+\./, "")) : h("span", { class: "muted" }, "—"),
-          r.task ? [" / ", wm.link(taskHref(r.project, r.task), r.task)] : null),
-        h("td", {}, h("span", { class: "sb-state sb-state-" + r.cls }, r.state)),
-        h("td", { class: "mono" }, r.age),
-        h("td", {}, grantBadge(r.grants)),
-        h("td", { class: "mono small" }, r.image ? r.image.replace(/^.*\//, "") : ""),
-        h("td", { class: "row-actions" },
-          wl.cardActions(r.session ? { id: r.session, kind: r.role, persistent: r.persistent, acp: { attachable: r.attachable } } : null, r.name)
-            .filter((a) => a.label !== "Prompt" && !a.label.startsWith("Prompt ("))
-            .map(action))
-      );
     const load = async () => {
       const [sbs, sess] = await Promise.all([
         wm.api.list("/sandboxes").catch((e) => ({ error: e })),
         wm.api.list("/sessions"),
       ]);
       const sandboxes = sbs.error ? null : sbs.items;
-      note.replaceChildren(...(sbs.error ? [h("p", { class: "notice warn small" }, "sbx ls is unavailable (", sbs.error.message, "): only tracked sessions are listed.")] : []));
+      note.replaceChildren(...(sbs.error ? [sbxDownNotice(sbs.error)] : []));
       // The tasks of every project that appears, for grant counts.
       const projects = new Set();
       for (const s of sess.items) if (s.project && s.task) projects.add(s.project);
@@ -126,7 +147,7 @@
       try {
         await load();
       } catch (e) {
-        body.replaceChildren(h("tr", {}, h("td", { colspan: 8 }, wm.errorNotice(e))));
+        tableBox.replaceChildren(wm.errorNotice(e));
       }
     };
     retainedOnly.addEventListener("change", draw);
@@ -401,5 +422,7 @@
   }
 
   wm.cardHref = cardHref;
+  wm.sandboxTable = sandboxTable;
+  wm.sbxDownNotice = sbxDownNotice;
   wm.taskCardHref = taskHref;
 })();
