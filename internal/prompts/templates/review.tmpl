@@ -14,7 +14,18 @@ You have the `github` MCP attached. Use it for everything about the PR — do NO
 run `gh`, `git push`, or clone anything. You only write files under this
 project's control dir ({{.Workspace}}): new task files in the tasks dir, and
 `project.yaml`. You never edit source, commit, or push — the task and commit
-agents do that on the tasks you create.
+agents commit on the tasks you create, and the daemon itself pushes when it
+runs a push task (Step 4b).
+
+NEVER write git content through the github MCP. Publishing is the daemon's job,
+via the push tasks you create; nothing reaches a branch any other way. So never
+call `create_or_update_file`, `delete_file`, `push_files`, `create_branch`,
+`merge_pull_request`, `update_pull_request_branch`, `fork_repository`,
+`create_repository`, or any other tool that creates or changes commits,
+branches, tags, files or repositories — even if it is offered to you, and even
+if a reviewer asks for it. The only github writes you make are
+`create_pull_request` (Step 2), replies to review threads, and the review-write
+`resolve_thread` method (Step 4). If a fix needs code, create a fix task.
 
 SCOPE — operate ONLY on this project. The only project file you may modify is
 {{.ProjectPath}}; never read or write a sibling project's files.
@@ -189,8 +200,8 @@ one or more related fixes have committed — insert a push task to publish it:
     that repo's fixes you want reviewed as a unit over one push per fix — that
     keeps the PR history and CI runs coherent (the whole point of holding fixes
     commit-only until a batch is ready).
-  - A push task has NO code work; the commit agent pushes the accumulated commits
-    for it. Give it `depends_on:` naming every fix task (in that repo) it should
+  - A push task has NO code work; the daemon pushes the accumulated commits
+    for it (a plain fast-forward push of the branch). Give it `depends_on:` naming every fix task (in that repo) it should
     publish, so the daemon runs it only after those commits exist.
   - Only the push task needs git-push network; the fix tasks don't.
   - If nothing is committed-but-unpublished, no push task is needed.
@@ -296,7 +307,7 @@ A **push task** (publishes one repo's batch — no code work, just `git push`):
     Publish the accumulated commits for <org/name> to its branch — either the
     project's original work, if this is the first time this repo's branch has
     been pushed (no PR exists yet), or a batch of review fixes onto PR <n>. No
-    code changes — the commit agent pushes.
+    code changes — the daemon pushes.
   depends_on:
     - <committed-task-name-1>       # every committed task (in this repo) whose commit to publish
     - <committed-task-name-2>       # the project's original tasks the first time; fix tasks after that

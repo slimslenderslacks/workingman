@@ -312,8 +312,9 @@ func serveDaemon(o *daemonFlags) {
 			log.Fatal(err)
 		}
 		dopts = append(dopts, daemon.WithReviewGateway(daemon.ReviewGatewayConfig{
-			BaseURL:  r.MCPGatewayURL,
-			StateDir: daemon.ReviewGatewayStateDir(mcpgateway.StateDir(gwRoot)),
+			BaseURL:     r.MCPGatewayURL,
+			StateDir:    daemon.ReviewGatewayStateDir(mcpgateway.StateDir(gwRoot)),
+			AgentServer: o.reviewGitHubMCP,
 		}))
 	}
 	dopts = append(dopts, ch.options(a)...)

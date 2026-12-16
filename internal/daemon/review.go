@@ -249,8 +249,22 @@ func (d *Daemon) dispatchReviewAgent(projectPath string, p *project.Project) {
 	d.launchReviewAgent(projectPath, p)
 }
 
-// reviewStaticMCPs is the review agent's MCP gateway server set: GitHub only.
-var reviewStaticMCPs = []string{"github"}
+// defaultReviewAgentMCP is the catalog server the review agent's sandbox
+// gateway is minted over when ReviewGatewayConfig.AgentServer names none. The
+// stock "github" entry serves GitHub's default toolsets, which include
+// file-write, branch and merge tools; point AgentServer at a restricted entry
+// (docs/explanation/mcp-gateway.md, "Review agent GitHub access") to take
+// those away from the agent.
+const defaultReviewAgentMCP = "github"
+
+// reviewAgentMCPs is the review agent's MCP gateway server set: one GitHub
+// server (post-office is appended by the runner).
+func (d *Daemon) reviewAgentMCPs() []string {
+	if d.reviewAgentMCP != "" {
+		return []string{d.reviewAgentMCP}
+	}
+	return []string{defaultReviewAgentMCP}
+}
 
 // launchReviewAgent starts the review agent in the project's control directory
 // with the github MCP attached. Like the planning agent it runs autonomously
@@ -262,17 +276,7 @@ func (d *Daemon) launchReviewAgent(projectPath string, p *project.Project) {
 	if d.runner == nil {
 		return
 	}
-	root := filepath.Dir(projectPath)
-	plan := runner.Plan{
-		Kind:        agent.ReviewAgent,
-		WorkingDir:  root,
-		ProjectPath: projectPath,
-		TasksDir:    filepath.Join(root, "tasks"),
-		Branch:      p.Branch,
-		Repos:       workspaceReposFor(p),
-		StaticMCPs:  reviewStaticMCPs,
-		Policies:    reviewNetworkPolicies(),
-	}
+	plan := d.reviewAgentPlan(projectPath, p)
 	d.audit.Log("review_dispatch", "path", projectPath, "branch", p.Branch)
 	// A failed launch is not fatal: the #review poll stays registered, so the
 	// next firing retries. Leaving the project in reviewing is correct — there is
@@ -280,6 +284,22 @@ func (d *Daemon) launchReviewAgent(projectPath string, p *project.Project) {
 	_ = d.startSession(projectPath, plan, func(waitErr error) {
 		d.afterReviewSession(projectPath, waitErr)
 	})
+}
+
+// reviewAgentPlan is the runner plan launchReviewAgent starts the review agent
+// with.
+func (d *Daemon) reviewAgentPlan(projectPath string, p *project.Project) runner.Plan {
+	root := filepath.Dir(projectPath)
+	return runner.Plan{
+		Kind:        agent.ReviewAgent,
+		WorkingDir:  root,
+		ProjectPath: projectPath,
+		TasksDir:    filepath.Join(root, "tasks"),
+		Branch:      p.Branch,
+		Repos:       workspaceReposFor(p),
+		StaticMCPs:  d.reviewAgentMCPs(),
+		Policies:    reviewNetworkPolicies(),
+	}
 }
 
 // afterReviewSession is the review agent's session-end callback. The reconciler

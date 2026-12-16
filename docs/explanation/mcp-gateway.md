@@ -67,7 +67,9 @@ A sandbox's gateway is minted with `POST <gateway>/gateways` and the body
    `WORKINGMAN_MCP_GATEWAY_SERVERS` (comma-separated). This covers tasks with
    no `static_mcps` and the agents that have no task (project, planning,
    wolf, archive, workingman).
-3. The review agent always asks for `[github]`.
+3. The review agent always asks for one GitHub server: `[github]`, or the
+   entry named by `--review-github-mcp` (see
+   [Review agent GitHub access](#review-agent-github-access)).
 3a. Whatever the list above, the review, archive, project, planning, task,
    commit, wolf and concierge agents also get `post-office` appended (when a gateway URL
    is configured), so they can escalate trouble to the human; the workingman agent also gets it (it is a post-office recipient), while the
@@ -110,6 +112,90 @@ static_mcps: [github, logseq, gmail]
 
 Inside that task's sandbox, Claude Code has one MCP server, `okta-gateway`,
 with the github, logseq and gmail tools behind it.
+
+## Review agent GitHub access
+
+The review agent must not be able to change git content through the GitHub
+API: publishing is the daemon's job, via push tasks. Its prompt
+(`review.tmpl`) forbids `create_or_update_file`, `delete_file`, `push_files`,
+`create_branch`, `merge_pull_request`, `update_pull_request_branch`,
+`fork_repository`, `create_repository` and every other git-writing tool. The
+prompt is not an access check, so the tools should not be served to it at
+all.
+
+workingman cannot restrict them by itself. `POST /gateways` takes only
+`{"servers": [...], "dynamic": bool}`: there is no per-gateway toolset,
+tool list or header. The tool surface is fixed by the catalog entry, which
+lives in standalone-codemode. The stock `github` entry serves GitHub's
+default toolsets (`context`, `issues`, `pull_requests`, `repos`, `users`),
+which include `create_or_update_file`, `push_files`, `create_branch`,
+`merge_pull_request` and the rest. What workingman provides is the choice
+of entry: `orch --review-github-mcp <name>` (or
+`WORKINGMAN_REVIEW_GITHUB_MCP`, `daemon.ReviewGatewayConfig.AgentServer`)
+mints the review agent's gateway over `<name>` instead of `github`. The
+daemon's own fingerprint gateway stays on `github`; it only calls
+`pull_request_read` from the host.
+
+The review agent's sandbox gateway is static (no `mcp-find`/`mcp-add`), so
+it cannot attach the unrestricted `github` entry once it is pointed at a
+restricted one. `dynamic_addable: false` on `github` is therefore not needed
+for this. It would also stop task and wolf agents from `mcp-add`ing github.
+
+### Proposed catalog change (standalone-codemode, not made here)
+
+Add this entry to both `mcp-servers.json` and `mcp-servers-personal.json`,
+after `github`. It is the same OAuth client as `github` and sends the
+remote GitHub MCP server's
+[configuration headers](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md#optional-headers):
+
+```json
+  {
+    "name": "github-review",
+    "url": "https://api.githubcopilot.com/mcp",
+    "client-id": "Iv23lipOrHgdLbPlvbob",
+    "resource": "https://api.githubcopilot.com/mcp/",
+    "scope": ["repo", "gist", "notifications", "workflow", "read:org", "read:user", "user:email", "read"],
+    "header": {
+      "X-MCP-Toolsets": "pull_requests,actions",
+      "X-MCP-Tools": "get_me,list_branches,list_commits,get_commit,search_repositories",
+      "X-MCP-Exclude-Tools": "merge_pull_request,update_pull_request_branch,actions_run_trigger,create_pull_request_with_copilot"
+    },
+    "oauth-authorization-server": {
+      "issuer": "https://github.com/login/oauth",
+      "authorization_endpoint": "https://github.com/login/oauth/authorize",
+      "token_endpoint": "https://github.com/login/oauth/access_token",
+      "code_challenge_methods_supported": ["S256"]
+    }
+  }
+```
+
+- `X-MCP-Toolsets: pull_requests,actions` covers what the agent does:
+  `list_pull_requests`/`search_pull_requests`, `pull_request_read` (every
+  method, including review threads, status and check runs),
+  `create_pull_request`, `add_reply_to_pull_request_comment`,
+  `pull_request_review_write` (`resolve_thread`), and `actions_list`,
+  `actions_get`, `get_job_logs`.
+- `X-MCP-Tools` adds the read tools it needs from other toolsets: whether
+  the branch exists and is ahead of the default branch (`list_branches`,
+  `list_commits`, `get_commit`), and the default branch (`search_repositories`).
+  An unknown name here makes the server refuse to start, so keep this list
+  to tools that exist.
+- `X-MCP-Exclude-Tools` takes precedence over both, so the writes left in
+  those toolsets that touch branches or runs are never served:
+  `merge_pull_request`, `update_pull_request_branch`, `actions_run_trigger`
+  and `create_pull_request_with_copilot`.
+- The `repos` and `git` toolsets are not enabled, so `create_or_update_file`,
+  `delete_file`, `push_files`, `create_branch`, `fork_repository` and
+  `create_repository` are not served.
+
+Catalog credentials are keyed by entry name, so the new entry needs its own:
+copy the 1Password item `mcp/github/client_secret` to
+`mcp/github-review/client_secret`, restart (or reload) the gateway, and run
+`gateway authorize github-review`. Its token is stored at
+`mcp/github-review/global/oauth`. Then start orch with
+`--review-github-mcp github-review`. Until the entry exists, leave the flag
+unset: a name the catalog does not know is dropped at `POST /gateways`, and
+the review agent would get no GitHub server.
 
 ## Order of operations
 
@@ -578,6 +664,7 @@ reason=unverified` and read the `review_fingerprint_error` and
 |---|---|---|
 | `--mcp-gateway-url` | `WORKINGMAN_MCP_GATEWAY_URL` | Base URL of the host's standalone-codemode, e.g. `http://localhost:3333`. Empty turns the feature off: no gateways, no `MCP_URL`, no extra policy rules. Still no `--static-mcp`. |
 | `--mcp-gateway-servers` | `WORKINGMAN_MCP_GATEWAY_SERVERS` | Comma-separated default server set for sandboxes whose task names no `static_mcps` (and for agents with no task). Empty means those sandboxes get no gateway. |
+| `--review-github-mcp` | `WORKINGMAN_REVIEW_GITHUB_MCP` | Catalog server the review agent's gateway is minted over instead of `github`, e.g. the restricted `github-review` entry described in [Review agent GitHub access](#review-agent-github-access). Empty means `github`. |
 
 The flag wins over the environment variable. orch writes the effective
 values to the audit log as `mcp_gateway_config`.

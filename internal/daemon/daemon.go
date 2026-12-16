@@ -288,6 +288,10 @@ type Daemon struct {
 	// (test seam).
 	reviewGW         *mcpgateway.DaemonGateway
 	reviewGatewaySrc mcpgateway.GatewaySource
+	// reviewAgentMCP is the catalog server the review agent's sandbox gateway
+	// is minted over; empty means defaultReviewAgentMCP. Set by
+	// WithReviewGateway (ReviewGatewayConfig.AgentServer).
+	reviewAgentMCP string
 	// reviewMCPc is the daemon's one MCP session (over reviewGateway()) used
 	// by the PR fingerprint probe, created on first use; guarded by
 	// reviewMCPMu. See review_mcp.go.
