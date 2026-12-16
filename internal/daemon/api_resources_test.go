@@ -687,6 +687,36 @@ func TestAPISandboxes(t *testing.T) {
 	if len(l.Items) != 1 || l.Items[0].Name != "alpha-ship" {
 		t.Errorf("retained = %+v", l.Items)
 	}
+	// ?project= keeps one project's task, commit and planning sandboxes:
+	// not another project's, nor the project-less ones.
+	f.d.sbxList = &sbx.ListCache{Client: sbx.Client{Attempts: 1, Run: func(context.Context, string, ...string) ([]byte, []byte, error) {
+		if f.sbxFail.Load() {
+			return nil, nil, errors.New("sbx: daemon not running")
+		}
+		return []byte(`[{"name":"alpha"},{"name":"alpha-build"},{"name":"alpha-build-commit"},{"name":"alpha-ship"},{"name":"bravo"},{"name":"someone-elses"}]`), nil, nil
+	}}}
+	names := func(l listOf[SandboxResource]) string {
+		var out []string
+		for _, r := range l.Items {
+			out = append(out, r.Name)
+		}
+		return strings.Join(out, ",")
+	}
+	f.get(t, api.Prefix+"/sandboxes?project="+alphaID, &l)
+	if got := names(l); got != "alpha,alpha-build,alpha-build-commit,alpha-ship" {
+		t.Errorf("project=%s: %s", alphaID, got)
+	}
+	f.get(t, api.Prefix+"/sandboxes?project=p_0.bravo", &l)
+	if got := names(l); got != "bravo" {
+		t.Errorf("project=p_0.bravo: %s", got)
+	}
+	f.get(t, api.Prefix+"/sandboxes?project="+alphaID+"&retained=true", &l)
+	if got := names(l); got != "alpha-ship" {
+		t.Errorf("project=%s&retained=true: %s", alphaID, got)
+	}
+	if rec := f.get(t, api.Prefix+"/sandboxes?project=p_9.nope", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown project: %d, want 404", rec.Code)
+	}
 	f.sbxFail.Store(true)
 	f.d.sbxList.Invalidate()
 	if rec := f.get(t, api.Prefix+"/sandboxes", nil); rec.Code != http.StatusServiceUnavailable {

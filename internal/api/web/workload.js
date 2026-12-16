@@ -459,9 +459,23 @@
       if (n && seen.has(n)) continue;
       rows.push(row(null, s));
     }
-    const rank = { live: 0, gone: 1, unknown: 1, retained: 2, idle: 3, foreign: 4 };
-    rows.sort((a, b) => rank[a.cls] - rank[b.cls] || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    rows.sort((a, b) => ROW_RANK[a.cls] - ROW_RANK[b.cls] || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return rows;
+  }
+
+  // ROW_RANK orders sandbox rows by how active they are: a live session,
+  // a session whose sandbox sbx lost, then what no session uses.
+  const ROW_RANK = { live: 0, gone: 1, unknown: 1, retained: 2, idle: 3, foreign: 4 };
+
+  // byActivity reorders sandboxRows' rows for a project's panel: active
+  // work first, as sandboxRows does, then newest first within each state
+  // (rows without a start time last).
+  function byActivity(rows) {
+    const t = (r) => {
+      const v = r.since ? Date.parse(r.since) : NaN;
+      return isNaN(v) ? -Infinity : v;
+    };
+    return rows.slice().sort((a, b) => ROW_RANK[a.cls] - ROW_RANK[b.cls] || t(b) - t(a) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
 
   // retainedReason says why a sandbox no session uses is still there.
@@ -704,6 +718,7 @@
     inputActions,
     card,
     sandboxRows,
+    byActivity,
     retainedReason,
     agentsMap,
     elapsed,

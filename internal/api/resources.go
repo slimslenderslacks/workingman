@@ -139,6 +139,9 @@ type SessionQuery struct {
 type SandboxQuery struct {
 	// Retained keeps only sandboxes workingman made that no session uses.
 	Retained bool
+	// Project keeps only sandboxes whose resource's project is that id
+	// ("" for all).
+	Project string
 }
 
 // Message states for [MessageQuery.State].

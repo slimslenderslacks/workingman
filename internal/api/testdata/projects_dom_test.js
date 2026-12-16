@@ -46,7 +46,17 @@ const graph = {
   edges: tasks.flatMap((x) => x.depends_on.map((d) => ({ from: d, to: x.name }))),
   ready: [], runnable: [], deferred: null, commit_queue: ["api-read-endpoints"], errors: [], max_attempts: 3,
 };
-const sessions = [{ id: "task-session-relay", kind: "task", project: "p_0.gui-api", task: "session-relay", started_at: new Date(Date.now() - 6 * 60000).toISOString(), prompt_count: 1, persistent: false, acp: { attachable: true }, sandbox: { name: "gui-api-session-relay", live: true, image: "slimslenderslacks/claude-code-acp:0.90.0" }, gateway: { requested: ["github"], servers: ["github"], dynamic: true } }];
+const sessions = [{ id: "docs-wolf", kind: "wolf", project: "p_0.docs", started_at: new Date().toISOString(), persistent: true, acp: { attachable: true }, sandbox: { name: "wolf-docs", live: true } }, { id: "task-session-relay", kind: "task", project: "p_0.gui-api", task: "session-relay", started_at: new Date(Date.now() - 6 * 60000).toISOString(), prompt_count: 1, persistent: false, acp: { attachable: true }, sandbox: { name: "gui-api-session-relay", live: true, image: "slimslenderslacks/claude-code-acp:0.90.0" }, gateway: { requested: ["github"], servers: ["github"], dynamic: true } }];
+// sbx ls: the project's sandboxes, another project's and one not workingman's.
+const sandboxes = [
+  { name: "gui-api-session-relay", managed: true, retained: false, session: "task-session-relay", kind: "task", project: "p_0.gui-api", task: "session-relay", role: "task", task_status: "running", image: "slimslenderslacks/claude-code-acp:0.90.0", workspaces: [], gateway: null, mcp_dynamic: false },
+  { name: "gui-api-auth-token", managed: true, retained: true, project: "p_0.gui-api", task: "auth-token", role: "task", task_status: "failed", image: "img:1", workspaces: [], gateway: null, mcp_dynamic: false, created_at: "2026-11-25T07:00:00Z" },
+  { name: "session-gui-api", managed: true, retained: true, project: "p_0.gui-api", role: "session", workspaces: [], gateway: null, mcp_dynamic: false },
+  { name: "wolf-docs", managed: true, retained: false, session: "docs-wolf", project: "p_0.docs", role: "wolf", workspaces: [], gateway: null, mcp_dynamic: false },
+  { name: "someone-elses", managed: false, retained: false, workspaces: [], gateway: null, mcp_dynamic: false },
+];
+// byProject serves ?project= as the server does.
+const byProject = (items) => (u) => ({ items: items.filter((x) => !u.searchParams.get("project") || x.project === u.searchParams.get("project")), cursor: 10 });
 const transcript =
   JSON.stringify({ method: "session/update", params: { update: { sessionUpdate: "tool_call", title: "Read internal/acpwrapper/bridge.go" } } }) + "\n" +
   JSON.stringify({ method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok  internal/api  0.41s" } } } }) + "\n";
@@ -57,7 +67,8 @@ const routes = {
   "/api/v1/projects/p_0.gui-api": () => project,
   "/api/v1/projects/p_0.gui-api/tasks": () => ({ items: tasks, cursor: 10 }),
   "/api/v1/projects/p_0.gui-api/graph": () => graph,
-  "/api/v1/sessions": () => ({ items: sessions, cursor: 10 }),
+  "/api/v1/sessions": byProject(sessions),
+  "/api/v1/sandboxes": byProject(sandboxes),
   "/api/v1/messages": () => ({ items: [], cursor: 10 }),
 };
 const transcriptRaw = (u) =>
@@ -132,6 +143,23 @@ const send = (ev) => page.es.source.send(ev);
   assert.match(text, /deny \*\* · allow api\.github\.com/);
   assert.match(text, /▸ Read internal\/acpwrapper\/bridge\.go/);
   assert.ok(requests.some((r) => r.path.startsWith("/api/v1/sessions/task-session-relay/transcript")));
+  // The project's sandboxes, below the strip: only this project's, live
+  // first, the selected task's row highlighted, linking to the cards and
+  // the Sandboxes tab.
+  const panel = main.find(byClass("sb-panel"));
+  assert.ok(panel, "no sandboxes panel");
+  assert.ok(requests.some((r) => r.path === "/api/v1/sandboxes?project=p_0.gui-api"), requests.map((r) => r.path).join(" "));
+  const sbRows = () => panel.findAll((e) => e.tagName === "TR" && byClass("sb-row")(e));
+  const rowName = (tr) => tr.find((e) => e.tagName === "CODE").textContent;
+  assert.deepEqual(sbRows().map(rowName), ["gui-api-session-relay", "gui-api-auth-token", "session-gui-api"]);
+  assert.match(panel.textContent, /3 sandboxes · 1 live · 2 retained/);
+  assert.ok(!/wolf-docs|someone-elses/.test(panel.textContent), panel.textContent);
+  assert.ok(byClass("selected")(sbRows()[0]), "the selected task's row is not highlighted");
+  assert.ok(!byClass("selected")(sbRows()[1]));
+  const panelLinks = panel.findAll((e) => e.tagName === "A").map((a) => a.getAttribute("href"));
+  for (const l of ["/sandboxes", "/projects/p_0.gui-api/tasks/session-relay", "/projects/p_0.gui-api/tasks/auth-token", "/sandboxes/session-gui-api"]) assert.ok(panelLinks.includes(l), "panel: no link " + l + " in " + panelLinks.join(" "));
+  const panelLabels = writeButtons(panel).map((b) => b.childNodes[0].textContent);
+  assert.ok(panelLabels.includes("Watch (ACP)"), panelLabels.join(", "));
   assert.ok(!requests.some((r) => r.method !== "GET" && r.method !== "HEAD"), "the view sent a write");
 
   // Live: the queue head lands, the next task joins the queue.
@@ -154,6 +182,29 @@ const send = (ev) => page.es.source.send(ev);
   const n2 = svg2.findAll((e) => e.tagName === "G" && byClass("node")(e));
   assert.match(n2.find((n) => n.getAttribute("aria-label").startsWith("api-read-endpoints:")).getAttribute("aria-label"), /✓ committed · 77aa11b/);
   assert.match(n2.find((n) => n.getAttribute("aria-label").startsWith("session-relay:")).getAttribute("aria-label"), /success · queue #1/);
+
+  // Live: a commit agent starts for the project; its row appears first.
+  sessions.push({ id: "commit-session-relay", kind: "commit", project: "p_0.gui-api", task: "session-relay", started_at: new Date().toISOString(), persistent: false, acp: { attachable: true }, sandbox: { name: "gui-api-session-relay-commit", live: true } });
+  sandboxes.push({ name: "gui-api-session-relay-commit", managed: true, retained: false, session: "commit-session-relay", kind: "commit", project: "p_0.gui-api", task: "session-relay", role: "commit", workspaces: [], gateway: null, mcp_dynamic: false });
+  send({ seq: 15, type: "session.started", project: "p_0.gui-api", data: { id: "commit-session-relay" } });
+  await settle();
+  const panel2 = main.find(byClass("sb-panel"));
+  const rows2 = panel2.findAll((e) => e.tagName === "TR" && byClass("sb-row")(e));
+  assert.equal(rowName(rows2[0]), "gui-api-session-relay-commit");
+  assert.match(rows2[0].textContent, /live session/);
+  assert.match(panel2.textContent, /4 sandboxes · 2 live · 2 retained/);
+  assert.ok(panel2.findAll((e) => e.tagName === "A").some((a) => a.getAttribute("href") === "/projects/p_0.gui-api/tasks/session-relay?sandbox=gui-api-session-relay-commit"));
+
+  // Another project's session does not touch the panel; leaving the view
+  // drops its subscriptions.
+  const before = requests.filter((r) => r.path.startsWith("/api/v1/sandboxes")).length;
+  send({ seq: 16, type: "session.started", project: "p_0.docs", data: { id: "docs-x" } });
+  await settle();
+  assert.equal(requests.filter((r) => r.path.startsWith("/api/v1/sandboxes")).length, before);
+  await page.navigate("/inbox");
+  send({ seq: 17, type: "session.updated", project: "p_0.gui-api", data: { id: "commit-session-relay" } });
+  await settle();
+  assert.equal(requests.filter((r) => r.path.startsWith("/api/v1/sandboxes")).length, before);
 
   console.log("ok   project view renders from the API and follows the stream");
 })().catch((e) => {

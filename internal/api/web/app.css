@@ -460,3 +460,13 @@ a.action-link { display: inline-block; color: var(--accent); border: 1px solid v
 .transcript .t-compose textarea { width: 100%; box-sizing: border-box; background: #111827; color: #e5e7eb; border: 1px solid #4b5563; border-radius: 4px; font-family: var(--mono); font-size: 12px; padding: 6px; }
 .transcript .t-compose-row { display: flex; gap: 6px; align-items: center; font-family: system-ui, sans-serif; }
 .transcript .t-compose .action { color: #e5e7eb; border-color: #4b5563; }
+
+/* the project view's sandboxes panel (projects.js; the table is sandboxes.js's) */
+.sb-panel { margin-top: 12px; padding: 0 0 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.sb-panel .panel-head { padding-bottom: 6px; }
+.sb-panel-link { margin-left: auto; }
+.sb-panel .notice { margin: 4px 12px; }
+.sb-panel-body { padding: 0 12px; overflow-x: auto; }
+.sb-panel-body > .muted { margin: 4px 0; }
+table.sandboxes tr.sb-row.selected td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+table.sandboxes tr.sb-row.selected td:first-child { box-shadow: inset 3px 0 0 var(--accent); }

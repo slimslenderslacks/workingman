@@ -1,7 +1,9 @@
 // workingman GUI: the Projects screens (docs/proposals/workingman-gui.md
 // §G.1): the work-stream rail, and the project view with its task graph,
-// commit-queue lane and selected-task strip. The model is graph.js (wm.pv);
-// this file fetches, subscribes and draws.
+// commit-queue lane and selected-task strip, and below them the project's
+// sandboxes (the Sandboxes tab's table, wm.sandboxTable, filtered to the
+// project and following its session and task events). The model is graph.js
+// (wm.pv); this file fetches, subscribes and draws.
 //
 // Writes (P.4), for a session with the write scope: "+ New project" and
 // "Queue intake" open their forms (intake.js); the header's Stop/Start,
@@ -163,6 +165,7 @@
     const graphBox = h("div", { class: "graph-scroll" });
     const laneBox = h("div", { class: "lane" });
     const strip = h("div", { class: "strip" });
+    const sbPanel = sandboxPanel(id, () => state, () => selected);
     let transcript = null;
     // The selected task's controls (taskactions.js): a write's response, or
     // a 412's current, replaces the task in state.
@@ -397,6 +400,8 @@
       history.replaceState(null, "", url.pathname + url.search);
       drawGraph();
       drawStrip();
+      sbPanel.draw();
+      sbPanel.draw();
     }
 
     function drawStrip() {
@@ -503,6 +508,7 @@
       off();
       clearInterval(tick);
       r.stop();
+      sbPanel.stop();
       body.replaceChildren(wm.errorNotice(e));
       return () => main.classList.remove("wide");
     }
@@ -517,9 +523,11 @@
         ),
         laneBox
       ),
-      strip
+      strip,
+      sbPanel.el
     );
     drawAll();
+    sbPanel.start();
 
     return () => {
       main.classList.remove("wide");
@@ -528,9 +536,76 @@
       refetchGraph.cancel();
       reloadAll.cancel();
       stopTranscript();
+      sbPanel.stop();
       r.stop();
     };
   });
+
+  // ---- the project's sandboxes ---------------------------------------------
+
+  const SANDBOX_EVENTS = ["session.started", "session.updated", "session.ended", "task.status", "task.updated"];
+
+  // sandboxPanel lists the sandboxes of project id below the strip, drawn by
+  // the Sandboxes tab's table (wm.sandboxTable, sandboxes.js) from GET
+  // /sandboxes?project= joined with /sessions?project= (wl.sandboxRows),
+  // live sessions first, newest first. getState gives the view's state, for
+  // the tasks' grant counts; getSelected the selected task, whose rows are
+  // highlighted. It refetches (debounced) on the project's session and task
+  // events, and on reset; draw redraws what it has, start loads and
+  // subscribes, stop unsubscribes.
+  function sandboxPanel(id, getState, getSelected) {
+    const summary = h("span", { class: "muted small" });
+    const note = h("div");
+    const tableBox = h("div", { class: "sb-panel-body" }, h("p", { class: "muted small" }, "Loading…"));
+    const el = h("section", { class: "sb-panel" },
+      h("div", { class: "panel-head" },
+        h("h2", {}, "Sandboxes"),
+        summary,
+        h("span", { class: "sb-panel-link small" }, wm.link("/sandboxes", "All sandboxes ▸"))),
+      note,
+      tableBox);
+    let rows = null;
+    let offs = [];
+    const draw = () => {
+      if (!rows) return;
+      tableBox.replaceChildren(wm.sandboxTable(rows, { project: id, selected: getSelected(), empty: "no sandboxes for this project yet" }));
+    };
+    const load = async () => {
+      const [sbs, sess] = await Promise.all([
+        wm.api.list("/sandboxes?project=" + enc(id)).catch((e) => ({ error: e })),
+        wm.api.list("/sessions?project=" + enc(id)),
+      ]);
+      note.replaceChildren(...(sbs.error ? [wm.sbxDownNotice(sbs.error)] : []));
+      const tasks = new Map();
+      const state = getState();
+      if (state) for (const [name, t] of state.tasks) tasks.set(id + "/" + name, t);
+      rows = wm.wl.byActivity(wm.wl.sandboxRows(sbs.error ? null : sbs.items, sess.items, tasks, Date.now()).filter((r) => r.project === id));
+      const n = (cls) => rows.filter((r) => r.cls === cls).length;
+      summary.textContent = `${rows.length} sandbox${rows.length === 1 ? "" : "es"} · ${n("live")} live · ${n("retained")} retained`;
+      draw();
+    };
+    const reload = debounce(async () => {
+      try {
+        await load();
+      } catch (e) {
+        tableBox.replaceChildren(wm.errorNotice(e));
+      }
+    }, 200);
+    return {
+      el,
+      draw,
+      start() {
+        offs = SANDBOX_EVENTS.map((t) => wm.stream.on(t, (ev) => ev.project === id && reload()));
+        offs.push(wm.stream.on("reset", reload));
+        reload();
+      },
+      stop() {
+        reload.cancel();
+        offs.forEach((off) => off());
+        offs = [];
+      },
+    };
+  }
 
   function legend() {
     const item = (cls, label) => h("span", { class: "lg" }, h("span", { class: "sw " + cls }), label);

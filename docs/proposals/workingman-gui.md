@@ -653,7 +653,7 @@ event-stream position the list is consistent with, so a client can do
 | `/api/v1/sessions/{sid}` | | one session |
 | `/api/v1/sessions/{sid}/transcript` | `after=<byte offset>`, `limit` | `stream.log` frames as NDJSON (`application/x-ndjson`), redacted. This is the same data the TUI replays. It is only available while the session dir exists, because the wrapper deletes the dir on exit (survey §8.2). |
 | `/api/v1/sessions/{sid}/prompt` | | `{instructions_md, context_yaml}` |
-| `/api/v1/sandboxes` | `retained=true` | live and retained sandboxes, each with harness and gateway info (without gateway URLs) |
+| `/api/v1/sandboxes` | `retained=true`, `project={id}` | live and retained sandboxes, each with harness and gateway info (without gateway URLs) |
 | `/api/v1/audit` | `since=<seq>`, `limit`, `event=…`, `project={id}` | the global audit tail. The source is the in-memory ring (500 lines); beyond that the server tails `--audit-log` with `audit.TailFile`. |
 | `/api/v1/messages` | `state=open\|closed`, `since=<time>` | post-office messages for `operator` (`Store.ListOpen`, `ListDone`) |
 | `/api/v1/agents` | | §A.1.7 |
@@ -1507,6 +1507,15 @@ most for tracking how tasks relate to their project.
   card ▸**, and **Retry** for `failed`/`blocked` tasks (§A.4.4, option R1).
   For one-shot kinds the prompt box is disabled with the reason ("persistent
   sessions only"), the same rule as the TUI (survey §9.1).
+- **Sandboxes panel (below the strip).** The project's own rows of the
+  Sandboxes list (§G.2), drawn by the same table: `GET
+  /sandboxes?project={id}` joined with `GET /sessions?project={id}`, live
+  sessions first and newest first, with a count ("N sandboxes · n live · n
+  retained"), the selected task's rows highlighted, and the same row
+  actions (Watch, Open in my terminal, …) and links to each sandbox card.
+  It refetches on the project's `session.*` and `task.*` events, so the
+  planning, task, commit, wolf and review agents appear as they spin up.
+  If `sbx ls` fails it lists the tracked sessions only, with a warning.
 
 **Why a graph plus a lane.** The graph answers *what can run*; the lane
 answers *what lands, and in what order*. These are different orderings: the

@@ -558,6 +558,11 @@ func (s apiSource) Sandboxes(ctx context.Context, q api.SandboxQuery) ([]any, er
 		return nil, fmt.Errorf("%w: sbx ls: %v", api.ErrUnavailable, err)
 	}
 	m := s.d.model()
+	if q.Project != "" {
+		if _, err := m.project(q.Project); err != nil {
+			return nil, err
+		}
+	}
 	dirs := s.d.stateDirs()
 	bySandbox := map[string]SessionSnapshot{}
 	for _, ss := range m.sessions {
@@ -592,6 +597,9 @@ func (s apiSource) Sandboxes(ctx context.Context, q api.SandboxQuery) ([]any, er
 		}
 		r.Retained = r.Managed && r.Session == ""
 		if q.Retained && !r.Retained {
+			continue
+		}
+		if q.Project != "" && r.Project != q.Project {
 			continue
 		}
 		redactStrings(&r)
