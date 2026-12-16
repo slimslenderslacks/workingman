@@ -385,6 +385,11 @@ func (d *Daemon) taskSessionLive(projectPath, taskName string) bool {
 // was closed at shutdown), so nothing will ever call afterTaskSession for it.
 // It goes back to ready so the startup dispatch picks it up again — without
 // this, Ready() would skip it forever and the project would strand.
+//
+// A push task at running has no session at all: the daemon itself was pushing
+// it (startPushTask) when it died. Released to ready, it is re-run by the
+// first scheduling pass; the push is idempotent (a remote already at the
+// local tip is "nothing to push", which succeeds).
 func (d *Daemon) releaseOrphanedTasks(projectPath string) {
 	tasksDir := filepath.Join(filepath.Dir(projectPath), "tasks")
 	entries, err := os.ReadDir(tasksDir)
@@ -403,7 +408,11 @@ func (d *Daemon) releaseOrphanedTasks(projectPath string) {
 		if d.taskSessionLive(projectPath, t.Name) {
 			continue
 		}
-		d.releaseRunningTask(path, "orphaned")
+		why := "orphaned"
+		if t.IsPushTask() {
+			why = "push_interrupted"
+		}
+		d.releaseRunningTask(path, why)
 	}
 }
 
@@ -425,7 +434,9 @@ func (d *Daemon) launchCommitAgent(projectPath string, p *project.Project, t *ta
 // no session starts. The agent runs in the project's shared workspace — it
 // needs the repos checked out so it can `git commit` inside each one, and for
 // a worktree task the shared branch it fast-forwards is checked out there too.
-// On session end the daemon re-reads the task and routes the outcome.
+// On session end the daemon re-reads the task and routes the outcome. A push
+// task gets no agent: under the same reservation the daemon pushes it itself
+// (startPushTask).
 func (d *Daemon) startCommitAgent(projectPath string, p *project.Project, t *task.Task) {
 	key := commitSessionKey(projectPath)
 	var once sync.Once
@@ -433,6 +444,12 @@ func (d *Daemon) startCommitAgent(projectPath string, p *project.Project, t *tas
 	if d.hasSession(key) {
 		release()
 		d.audit.Log("session_skip_duplicate", "path", projectPath, "kind", agent.CommitAgent.String(), "task", t.Name)
+		return
+	}
+	if t.IsPushTask() {
+		// A push task has no code work and no agent: the daemon publishes the
+		// project branch itself, on the host (push.go).
+		d.startPushTask(projectPath, p, t, release)
 		return
 	}
 	root := filepath.Dir(projectPath)
@@ -455,12 +472,8 @@ func (d *Daemon) startCommitAgent(projectPath string, p *project.Project, t *tas
 		Model: t.Model,
 		// ...and in the task's harness.
 		Harness: t.Harness,
-		// Only a push task publishes: it pushes the commit-only fixes earlier
-		// review tasks accumulated in the worktree to the remote PR branch. Every
-		// other task's commit stays local (ordinary work is published by the
-		// archive agent at cleanup; individual review fixes wait for a push task
-		// so the reviewer sees a coherent batch rather than a stream of commits).
-		PushBranch: t.IsPushTask(),
+		// The commit agent never pushes: a push task is executed by the daemon
+		// (startPushTask, above), so PushBranch is left unset.
 	}
 	// A worktree task's commit agent lands its branch on the shared branch
 	// instead of committing the shared tree (the commit prompt's worktree
@@ -486,9 +499,6 @@ func (d *Daemon) startCommitAgent(projectPath string, p *project.Project, t *tas
 			fmt.Sprintf("cannot integrate task %q: %v", t.Name, err))
 		return
 	}
-	// A push task goes straight from ready to this agent, so the commit agent
-	// is what's running it; any other task is already at success.
-	marked := t.IsPushTask() && d.markTaskRunning(t)
 	if il != nil {
 		d.audit.Log("integration_started", "path", projectPath, "task", t.Name,
 			"queue_depth", strconv.Itoa(d.queueDepth(projectPath)), "base", formatCommits(t.Base), "onto", formatOnto(il.onto))
@@ -507,9 +517,6 @@ func (d *Daemon) startCommitAgent(projectPath string, p *project.Project, t *tas
 	})
 	if err != nil || !tracked {
 		release() // no session, so no afterCommitSession either
-	}
-	if marked && (err != nil || (!tracked && !d.taskSessionLive(projectPath, t.Name))) {
-		d.releaseRunningTask(plan.TaskPath, "launch_failed")
 	}
 	if err != nil {
 		d.transitionProjectBlocked(projectPath, p,

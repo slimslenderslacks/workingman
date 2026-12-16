@@ -154,20 +154,6 @@ func TestLaunchFailureReleasesRunning(t *testing.T) {
 	}
 }
 
-// TestPushTaskMarkedRunning: a push task skips the task agent, so the commit
-// agent dispatched for it is what marks it running.
-func TestPushTaskMarkedRunning(t *testing.T) {
-	buf, taskPath := runRunningDaemon(t, &agent.ProcessLauncher{}, "sleep 5", &task.Task{
-		Name:   "publish",
-		Status: task.StatusReady,
-		Source: &task.Source{Kind: task.SourceKindPush, PR: 1},
-	})
-	expectKindSession(t, buf, "commit", 1)
-	if got := mustLoadTask(t, taskPath); got.Status != task.StatusRunning {
-		t.Errorf("push task status after dispatch = %q, want running", got.Status)
-	}
-}
-
 // TestMarkTaskRunningOnlyMovesReady: a task that is no longer ready on disk
 // (its copy in the caller is stale) is not touched.
 func TestMarkTaskRunningOnlyMovesReady(t *testing.T) {

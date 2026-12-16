@@ -247,7 +247,9 @@ func (d *Daemon) afterAdoptedCommitSession(projectPath, taskPath string) {
 		d.revisitProject(projectPath)
 		return
 	}
-	// A push task the daemon marked running is put back, as before.
+	// A push task the daemon marked running is put back, as before: an
+	// adopted commit session that was pushing (an older daemon's in-sandbox
+	// push) and did not get it committed is re-run, by the daemon itself now.
 	d.releaseRunningTask(taskPath, "adopted_session_ended")
 	p, err := project.Load(projectPath)
 	if err != nil {
