@@ -94,6 +94,10 @@ func (d *Daemon) pollProjectFiles() {
 				d.pollProjectFile(p)
 			case projectSeedName:
 				d.pollProjectSeed(p)
+			default:
+				if isIntakeFile(p) {
+					d.pollIntakeFile(p)
+				}
 			}
 			return nil
 		})
@@ -156,12 +160,64 @@ func (d *Daemon) pollProjectFile(path string) {
 	}
 }
 
-// rearmWatch drops and re-adds the watch on dir, after an event for a file in
-// it was lost. On kqueue that is what replaces a watch stuck on a deleted
-// inode with one on the file now at the path: Remove drops the watches of the
-// files in dir along with dir's own, and Add opens the current ones. On
-// inotify, which watches the directory itself, it is harmless.
+// pollIntakeFile catches an intake/*.md whose event never reached dispatch.
+// Nothing else would: the planner reads intake/ only when it launches, and
+// before this poll such a file sat unseen until some later project.yaml
+// event happened to dispatch the project. An intake file is stamped like a
+// project.yaml (projectQueued, keyed by its path) when its event is queued
+// (dispatchEvent, the new-directory walk, rescanIntake, startupScan); one
+// that is past projectPollGrace, not blank, and at a version no event was
+// queued for is owed one (intake_event_missed). Its work stream's watches are
+// re-armed, which queues it, and any other file missed beside it, through
+// rescanIntake.
+func (d *Daemon) pollIntakeFile(path string) {
+	fi, err := os.Stat(path)
+	if err != nil || time.Since(fi.ModTime()) < projectPollGrace {
+		return
+	}
+	d.projectFilesMu.Lock()
+	queued := sameStamp(d.projectQueued[path].fi, fi)
+	d.projectFilesMu.Unlock()
+	if queued || !pendingIntake(path) {
+		return
+	}
+	dir := filepath.Dir(filepath.Dir(path))
+	if _, err := os.Stat(filepath.Join(dir, project.FileName)); err != nil {
+		return
+	}
+	d.audit.Log("intake_event_missed", "path", path)
+	d.rearmWatch(dir)
+}
+
+// workStreamSubdirs are the directories of a work stream (a project.yaml's
+// directory) the daemon handles files in, and so re-arms with it.
+var workStreamSubdirs = []string{"intake", "tasks", ".orch"}
+
+// rearmWatch drops and re-adds the watches on dir and on its
+// workStreamSubdirs, after an event for a file under it was lost, then
+// queues any intake file whose event was lost with it (rescanIntake). On
+// kqueue that is what replaces a watch stuck on a deleted inode with one on
+// the file now at the path: Remove drops the watches of the files in a
+// directory along with its own, and Add opens the current ones. A
+// subdirectory's watch is not under its parent's: Remove(dir) leaves it in
+// place, stuck or not, and an intake/ whose own Create was lost only ever had
+// kqueue's internal delete/rename watch, which reports no new files. The
+// subdirectories go first, so dir's re-add lists them as already known
+// rather than reporting each as created. On inotify, which watches each
+// directory itself, all this is harmless.
 func (d *Daemon) rearmWatch(dir string) {
+	for _, sub := range workStreamSubdirs {
+		p := filepath.Join(dir, sub)
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			d.rearmDir(p)
+		}
+	}
+	d.rearmDir(dir)
+	d.rescanIntake(dir)
+}
+
+// rearmDir drops and re-adds the watch on dir alone (watch_rearmed).
+func (d *Daemon) rearmDir(dir string) {
 	_ = d.watcher.Remove(dir)
 	if err := d.watcher.Add(dir); err != nil {
 		d.audit.Log("watch_add_error", "path", dir, "err", err.Error())
@@ -170,8 +226,29 @@ func (d *Daemon) rearmWatch(dir string) {
 	d.audit.Log("watch_rearmed", "path", dir)
 }
 
-// noteProjectQueued records the version of the project.yaml at path as one
-// an event has been queued for.
+// rescanIntake queues the event of every pending file in dir's intake/ that
+// is at a version no event was queued for (intake_rescanned): a file that
+// arrived while the directory's watch was lost. Files already queued are
+// left alone, so a re-arm does not re-flip a project a planner is on.
+func (d *Daemon) rescanIntake(dir string) {
+	for _, path := range pendingIntakeFiles(dir) {
+		fi, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		d.projectFilesMu.Lock()
+		queued := sameStamp(d.projectQueued[path].fi, fi)
+		d.projectFilesMu.Unlock()
+		if queued {
+			continue
+		}
+		d.audit.Log("intake_rescanned", "path", path)
+		d.dispatchEvent(fsnotify.Event{Name: path, Op: fsnotify.Create})
+	}
+}
+
+// noteProjectQueued records the version of the project.yaml, or intake
+// file, at path as one an event has been queued for.
 func (d *Daemon) noteProjectQueued(path string) {
 	fi, err := os.Stat(path)
 	d.projectFilesMu.Lock()

@@ -471,3 +471,109 @@ func TestStartupScanSeedsProjectMD(t *testing.T) {
 		t.Errorf("no project_seed_created:\n%s", buf.String())
 	}
 }
+
+// TestPollQueuesIntakeFileWhoseEventWasLost reproduces the missed intake of
+// the orch audit log: an intake/*.md written while its directory's events are
+// lost (dropEvent) used to sit unseen until a later project.yaml event
+// happened to dispatch the project. The poll queues it on its own, re-arming
+// the work stream's watches, and only once.
+func TestPollQueuesIntakeFileWhoseEventWasLost(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "daemon-push")
+	if err := os.MkdirAll(filepath.Join(sub, "intake"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pp := filepath.Join(sub, project.FileName)
+	if err := project.SaveAs(pp, &project.Project{Description: "d", Branch: "b", Status: project.StatusIdle}, project.WriterAgent); err != nil {
+		t.Fatal(err)
+	}
+	buf := &safeBuf{}
+	var drop atomic.Bool
+	d, err := newDaemon(t, []string{root}, audit.New(buf), withProjectPoll(100*time.Millisecond, time.Hour), func(d *Daemon) {
+		d.dropEvent = func(ev fsnotify.Event) bool { return drop.Load() && isIntakeFile(ev.Name) }
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runDaemon(t, d, buf)
+	if ok, snap := waitFor(t, buf, "startup_scan"); !ok {
+		t.Fatalf("no startup_scan:\n%s", snap)
+	}
+
+	drop.Store(true)
+	md := filepath.Join(sub, "intake", "when-do-we-push.md")
+	if err := os.WriteFile(md, []byte("when do we push?\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ok, snap := waitForWithin(t, buf, "intake_queued path="+md, 5*time.Second); !ok {
+		t.Fatalf("the intake file whose event was lost was never queued:\n%s", snap)
+	}
+	snap := buf.String()
+	for _, want := range []string{
+		"intake_event_missed path=" + md,
+		"watch_rearmed path=" + filepath.Join(sub, "intake"),
+		"watch_rearmed path=" + sub,
+		"intake_rescanned path=" + md,
+	} {
+		if !strings.Contains(snap, want) {
+			t.Errorf("the audit lacks %q:\n%s", want, snap)
+		}
+	}
+	if p, err := project.Load(pp); err != nil || p.Status != project.StatusReady {
+		t.Errorf("project = %+v (%v), want status ready", p, err)
+	}
+
+	time.Sleep(500 * time.Millisecond)
+	if n := strings.Count(buf.String(), "intake_event_missed"); n != 1 {
+		t.Errorf("intake_event_missed %d times, want once:\n%s", n, buf.String())
+	}
+}
+
+// TestRearmWatchRearmsSubdirsAndRescansIntake: re-arming a work stream's
+// watch re-adds the watches on its intake/, tasks/ and .orch/ directories,
+// and queues an intake file that arrived while intake/'s watch was gone. A
+// second re-arm leaves the file, already queued, alone.
+func TestRearmWatchRearmsSubdirsAndRescansIntake(t *testing.T) {
+	d, buf, pp := projectWatchDaemon(t)
+	dir := filepath.Dir(pp)
+	if err := project.SaveAs(pp, &project.Project{Description: "d", Branch: "b", Status: project.StatusIdle}, project.WriterAgent); err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range workStreamSubdirs {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.addTree(dir); err != nil {
+		t.Fatal(err)
+	}
+	intake := filepath.Join(dir, "intake")
+	if err := d.watcher.Remove(intake); err != nil {
+		t.Fatal(err)
+	}
+	md := filepath.Join(intake, "new-work.md")
+	if err := os.WriteFile(md, []byte("more work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d.rearmWatch(dir)
+	watched := strings.Join(d.watcher.WatchList(), "\n")
+	for _, sub := range append([]string{""}, workStreamSubdirs...) {
+		p := filepath.Join(dir, sub)
+		if !strings.Contains(buf.String(), "watch_rearmed path="+p+"\n") {
+			t.Errorf("no watch_rearmed for %s:\n%s", p, buf.String())
+		}
+		if !strings.Contains(watched+"\n", p+"\n") {
+			t.Errorf("%s is not watched after the re-arm: %v", p, d.watcher.WatchList())
+		}
+	}
+	if ok, snap := waitFor(t, buf, "intake_queued path="+md); !ok {
+		t.Fatalf("the intake file was not queued by the re-arm:\n%s", snap)
+	}
+
+	d.rearmWatch(dir)
+	time.Sleep(100 * time.Millisecond)
+	if n := strings.Count(buf.String(), "intake_rescanned"); n != 1 {
+		t.Errorf("intake_rescanned %d times, want once:\n%s", n, buf.String())
+	}
+}
