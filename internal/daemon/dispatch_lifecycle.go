@@ -471,7 +471,7 @@ func (d *Daemon) startCommitAgent(projectPath string, p *project.Project, t *tas
 		// ...and in the task's harness.
 		Harness: t.Harness,
 		// The commit agent never pushes: a push task is executed by the daemon
-		// (startPushTask, above), so PushBranch is left unset.
+		// (startPushTask, above).
 	}
 	// A worktree task's commit agent lands its branch on the shared branch
 	// instead of committing the shared tree (the commit prompt's worktree

@@ -59,7 +59,7 @@ Log dir (never write here; usually mounted read-only): {{dir .AuditLog}}
       prompts (`session_prompt_*`).
   {{dir .AuditLog}}/daemon.log        the daemon's own stderr (Go log lines): crashes, panics, startup errors
   {{dir .AuditLog}}/acp-wrapper.log   every ACP session's host wrapper, lines prefixed
-      `acp-wrapper: session <id>:` — sandbox creation, push preflight, commit
+      `acp-wrapper: session <id>:` — sandbox creation, TLS preflights, commit
       signing, why a session ended. Look here when an agent never started or died early
   {{dir .AuditLog}}/channels.log      the messaging channels and router (structured key=value lines)
   {{dir .AuditLog}}/whatsapp-bridge.log   the WhatsApp bridge process, when that channel is used

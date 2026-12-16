@@ -425,29 +425,20 @@ func TestRenderReview(t *testing.T) {
 	}
 }
 
-// TestRenderCommitPush pins the commit template's two modes. An ordinary task's
-// commit stays local ("Do not push"); a push task (PushBranch set by the daemon
-// for a pr-push task) publishes the accumulated commit-only fixes and must block
-// rather than falsely report committed if the push is rejected.
+// TestRenderCommitPush: the commit agent never pushes — the daemon publishes
+// push tasks and archives from the host — so its prompt says so and carries no
+// push-task mode.
 func TestRenderCommitPush(t *testing.T) {
-	local, err := Render(agent.CommitAgent, Data{Workspace: "/ws", Branch: "b", TaskPath: "/ws/tasks/t.yaml"})
+	out, err := Render(agent.CommitAgent, Data{Workspace: "/ws", Branch: "b", TaskPath: "/ws/tasks/t.yaml"})
 	if err != nil {
-		t.Fatalf("Render local: %v", err)
+		t.Fatalf("Render: %v", err)
 	}
-	if !strings.Contains(local, "Do not push") {
-		t.Errorf("ordinary commit should not push:\n%s", local)
+	if !strings.Contains(out, "Do not push") {
+		t.Errorf("commit agent should not push:\n%s", out)
 	}
-
-	push, err := Render(agent.CommitAgent, Data{Workspace: "/ws", Branch: "b", TaskPath: "/ws/tasks/t.yaml", PushBranch: true})
-	if err != nil {
-		t.Fatalf("Render push: %v", err)
-	}
-	if strings.Contains(push, "Do not push") {
-		t.Errorf("a push task must not carry the do-not-push instruction:\n%s", push)
-	}
-	for _, want := range []string{"PUSH task", "source.repo", "AHEAD", "blocked", "non-fast-forward"} {
-		if !strings.Contains(push, want) {
-			t.Errorf("push-task prompt missing %q:\n%s", want, push)
+	for _, unwanted := range []string{"PUSH task", "git -C <repo> push", "non-fast-forward"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("commit prompt still carries push-task text %q:\n%s", unwanted, out)
 		}
 	}
 }

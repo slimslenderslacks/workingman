@@ -3,12 +3,7 @@ package gitsign
 import (
 	"context"
 	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"reflect"
-	"strconv"
-	"strings"
 	"testing"
 )
 
@@ -113,70 +108,5 @@ func TestPreflight(t *testing.T) {
 	}
 	if checked, ok := Preflight(context.Background(), emptyRun, "sbx", "s", "k"); !checked || ok {
 		t.Errorf("empty agent: checked=%v ok=%v, want true false", checked, ok)
-	}
-}
-
-func TestPushPreflight(t *testing.T) {
-	const keyOut = "256 SHA256:abc123 key (ED25519)\n"
-	mk := func(agentOut string, agentErr error, probeOut string) RunFunc {
-		return func(_ context.Context, _ string, args ...string) ([]byte, error) {
-			if args[len(args)-1] == "-l" {
-				return []byte(agentOut), agentErr
-			}
-			return []byte(probeOut), errors.New("exit status 1") // github exits 1 even on success
-		}
-	}
-	tests := []struct {
-		name   string
-		run    RunFunc
-		ok     bool
-		reason string
-	}{
-		{"authenticated", mk(keyOut, nil, "Hi u! You've successfully authenticated, but GitHub does not provide shell access."), true, ""},
-		{"empty agent", mk("The agent has no identities.", errors.New("exit status 1"), ""), false, "workingman-check-signing"},
-		{"denied", mk(keyOut, nil, "git@github.com: Permission denied (publickey)."), false, "not authorised"},
-		{"hostkey", mk(keyOut, nil, "Host key verification failed."), false, "host key"},
-		{"unreachable", mk(keyOut, nil, "ssh: connect to host github.com port 22: Connection timed out"), false, "sbx policy"},
-	}
-	for _, tt := range tests {
-		got := PushPreflight(context.Background(), tt.run, "sbx", "s")
-		if got.OK != tt.ok || (tt.reason != "" && !strings.Contains(got.Reason, tt.reason)) {
-			t.Errorf("%s: got %+v, want ok=%v reason containing %q", tt.name, got, tt.ok, tt.reason)
-		}
-	}
-}
-
-// PushProbeScript skips `ssh -T` when the agent lists no key, and
-// PushProbeResult judges its output like PushPreflight does. The script runs
-// on the host with stub ssh-add and ssh on PATH.
-func TestPushProbeScript(t *testing.T) {
-	for _, tt := range []struct {
-		name, agent, ssh string
-		ok               bool
-		reason           string
-	}{
-		{"authenticated", "256 SHA256:abc key (ED25519)", "Hi u! You've successfully authenticated, but GitHub does not provide shell access.", true, ""},
-		{"empty agent", "The agent has no identities.", "Hi u! You've successfully authenticated", false, "workingman-check-signing"},
-		{"denied", "256 SHA256:abc key (ED25519)", "git@github.com: Permission denied (publickey).", false, "not authorised"},
-	} {
-		bin := t.TempDir()
-		stub := func(name, out string, code int) {
-			if err := os.WriteFile(filepath.Join(bin, name+".out"), []byte(out+"\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			script := "#!/bin/sh\ncat '" + filepath.Join(bin, name+".out") + "'\nexit " + strconv.Itoa(code) + "\n"
-			if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}
-		stub("ssh-add", tt.agent, 0)
-		stub("ssh", tt.ssh, 1)
-		cmd := exec.Command("sh", "-c", PushProbeScript)
-		cmd.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
-		out, _ := cmd.CombinedOutput()
-		got := PushProbeResult(string(out))
-		if got.OK != tt.ok || (tt.reason != "" && !strings.Contains(got.Reason, tt.reason)) {
-			t.Errorf("%s: got %+v from %q", tt.name, got, out)
-		}
 	}
 }

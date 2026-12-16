@@ -144,7 +144,6 @@ func main() {
 	taskPath := fs.String("task-path", "", "path to the task's YAML file; when set, its final status is re-read on exit to decide whether to keep the sandbox for debugging")
 	projectPath := fs.String("project-path", "", "path to the project.yaml driving this session; recorded into session.json so a restarting daemon can reconcile session tracking")
 	kind := fs.String("kind", "", "agent.Kind string (project, planning, task, commit, archive, ...) this session is running; recorded into session.json alongside --project-path")
-	push := fs.Bool("push", false, "this session will `git push` (a commit agent on a push task, or the archive agent): verify the forwarded ssh agent can reach and authenticate to the git host before starting, and abort with an actionable error if not")
 	saveSandbox := fs.Bool("save-sandbox", false, "keep the sandbox when the agent exits instead of removing it with `sbx rm --force` (the task's save_sandbox override)")
 	model := fs.String("model", "", "model for the agent: for claude an alias like opus/sonnet/haiku or a full model id, set as ANTHROPIC_MODEL inside the sandbox (default: claude's own default); for codex a model id the LLM gateway serves, set as CODEX_MODEL (default: codex-acp-client's)")
 	var workspaces workspacesFlag
@@ -207,7 +206,6 @@ func main() {
 		TaskPath:      *taskPath,
 		ProjectPath:   *projectPath,
 		Kind:          *kind,
-		Push:          *push,
 		SaveSandbox:   *saveSandbox,
 		Model:         *model,
 		MCPGateway: mcpgateway.Manager{

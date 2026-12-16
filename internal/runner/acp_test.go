@@ -666,7 +666,7 @@ func TestACPLaunchArchiveAgent(t *testing.T) {
 		SessionsRoot: sessionsRoot,
 	}
 
-	netRule := policy.Rule{Action: policy.ActionAllow, Kind: policy.KindNetwork, Resource: "github.com"}
+	netRule := policy.Rule{Action: policy.ActionAllow, Kind: policy.KindNetwork, Resource: "example.com"}
 	if _, err := r.Start(context.Background(), Plan{
 		Kind:        agent.ArchiveAgent,
 		Branch:      "feat-x",
@@ -696,7 +696,7 @@ func TestACPLaunchArchiveAgent(t *testing.T) {
 		t.Errorf("--session-id = %q, want archive-feat-x", got)
 	}
 	if got := argValue(cmd, "--kind"); got != "archive" {
-		t.Errorf("--kind = %q, want archive — the wrapper keys its push preflight off it", got)
+		t.Errorf("--kind = %q, want archive", got)
 	}
 	// One-shot: the turn ending is the agent's exit signal, exactly like the
 	// commit agent. A --persistent archive agent would hold the cleanup
@@ -707,8 +707,7 @@ func TestACPLaunchArchiveAgent(t *testing.T) {
 	if hasFlag(cmd, "--persistent") {
 		t.Errorf("archive agent must not be persistent, got %v", cmd)
 	}
-	// Its egress rule has to reach the sandbox, or the push it exists to make
-	// is blocked by sbx's deny-by-default network policy.
+	// Policies on the plan reach the sandbox.
 	if got := argValues(cmd, "--policy"); len(got) != 1 || got[0] != netRule.Encode() {
 		t.Errorf("--policy = %v, want [%q]", got, netRule.Encode())
 	}
@@ -1048,49 +1047,6 @@ func (f *failLauncher) Launch(context.Context, agent.Spec) (agent.Session, error
 	return nil, nil
 }
 
-// TestACPLaunchForwardsPushOnlyForPushingSessions: --push (the wrapper's ssh
-// push preflight) goes only to sessions that actually push — a push-task
-// commit and the archive agent. An ordinary commit agent's sandbox has no
-// route to the git host's ssh port, so probing there aborted every commit.
-func TestACPLaunchForwardsPushOnlyForPushingSessions(t *testing.T) {
-	orchDir := t.TempDir()
-	projectPath := filepath.Join(orchDir, "project.yaml")
-	if err := os.WriteFile(projectPath, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cases := []struct {
-		name string
-		plan Plan
-		want bool
-	}{
-		{"ordinary commit", Plan{Kind: agent.CommitAgent, TaskName: "first"}, false},
-		{"push-task commit", Plan{Kind: agent.CommitAgent, TaskName: "push", PushBranch: true}, true},
-		{"archive", Plan{Kind: agent.ArchiveAgent}, true},
-		{"task", Plan{Kind: agent.TaskAgent, TaskName: "first", PushBranch: true}, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			acp := &fakeLauncher{}
-			r := &Runner{
-				Workspaces:   workspace.NewStub(t.TempDir()),
-				Launcher:     &fakeLauncher{},
-				AcpLauncher:  acp,
-				Kit:          "kit-ref",
-				SessionsRoot: t.TempDir(),
-			}
-			p := tc.plan
-			p.Branch = "feat-x"
-			p.ProjectPath = projectPath
-			if _, err := r.Start(context.Background(), p); err != nil {
-				t.Fatalf("Start: %v", err)
-			}
-			if got := hasFlag(acp.last.Command, "--push"); got != tc.want {
-				t.Errorf("--push present = %v, want %v: %v", got, tc.want, acp.last.Command)
-			}
-		})
-	}
-}
-
 // TestStartFailureReadsWrapperError: a session the wrapper marked failed
 // before the agent ran reports the recorded error; a running one reports none.
 func TestStartFailureReadsWrapperError(t *testing.T) {
@@ -1108,10 +1064,10 @@ func TestStartFailureReadsWrapperError(t *testing.T) {
 	if got := r.StartFailure(p); got != "" {
 		t.Errorf("running: StartFailure = %q, want empty", got)
 	}
-	if err := store.Write(session.Session{ID: id, Status: session.StatusFailed, Error: "push preflight FAILED"}); err != nil {
+	if err := store.Write(session.Session{ID: id, Status: session.StatusFailed, Error: "git TLS preflight FAILED"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.StartFailure(p); got != "push preflight FAILED" {
+	if got := r.StartFailure(p); got != "git TLS preflight FAILED" {
 		t.Errorf("failed: StartFailure = %q, want the recorded error", got)
 	}
 }

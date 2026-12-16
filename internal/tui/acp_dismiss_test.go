@@ -20,7 +20,7 @@ func TestACPDismissDeadTab(t *testing.T) {
 		removed = append(removed, id)
 		return nil
 	}
-	step, _ := m.Update(acpTabEvent{kind: acpTabFailed, id: "commit-a", title: "commit-a", text: "push preflight FAILED"})
+	step, _ := m.Update(acpTabEvent{kind: acpTabFailed, id: "commit-a", title: "commit-a", text: "git TLS preflight FAILED"})
 	m = step.(model)
 	step, _ = m.Update(acpTabEvent{kind: acpTabAdded, id: "task-b", title: "task-b"})
 	m = step.(model)

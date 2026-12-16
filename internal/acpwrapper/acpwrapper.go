@@ -174,13 +174,6 @@ type Config struct {
 	ProjectPath string
 	Kind        string
 
-	// Push is true when this session will `git push` — a commit agent on a
-	// push task, or the archive agent — and so needs the ssh push preflight
-	// (see pushPreflightError). An ordinary commit agent commits locally and
-	// never pushes; its sandbox has no route to the git host's ssh port, so
-	// probing it there would abort every ordinary commit.
-	Push bool
-
 	// SaveSandbox, when true, makes the wrapper leave the sandbox in place when
 	// the agent exits instead of removing it with `sbx rm --force`. It is the
 	// task's explicit "keep it" override (task.Task.SaveSandbox), forwarded by
@@ -283,10 +276,6 @@ type Config struct {
 	// without the secret would just fail auth; execArgs adds it only when set.
 	useGateway bool
 
-	// pushPreflightFailed is set internally when the commit agent's ssh push
-	// preflight fails (see pushPreflightError); recorded in session.json.
-	pushPreflightFailed bool
-
 	// mcpURL is set internally by Run() to the sandbox-reachable URL of this
 	// sandbox's MCP gateway (see ensureMCPGateway); execArgs injects it as
 	// MCP_URL. Empty when the gateway is disabled or could not be minted.
@@ -377,7 +366,6 @@ func (c Config) sessionRecord(status session.Status, createdAt, updatedAt time.T
 		Kind:          c.Kind,
 		Persistent:    c.Persistent,
 		SigningBroken: c.signingPreflightFailed,
-		PushBroken:    c.pushPreflightFailed,
 	}
 }
 
@@ -1081,23 +1069,6 @@ func removeSandboxOnExit(ctx context.Context, run commandFunc, c Config, shuttin
 // carries a key fingerprint.
 func signingPreflight(ctx context.Context, run commandFunc, c Config) (checked, ok bool) {
 	return gitsign.Preflight(ctx, gitsign.RunFunc(run), c.SbxPath, c.SandboxName, c.SigningKey)
-}
-
-// pushPreflightError verifies the forwarded agent can authenticate a git push.
-// It only applies to sessions that push (c.Push — the commit agent on a push
-// task, and the archive agent publishing a finished work stream at cleanup);
-// every other session returns nil without running anything. A non-nil error
-// carries an actionable message and makes Run abort instead of failing
-// silently at `git push`.
-func pushPreflightError(ctx context.Context, run commandFunc, c Config) error {
-	if !c.Push {
-		return nil
-	}
-	res := gitsign.PushPreflight(ctx, gitsign.RunFunc(run), c.SbxPath, c.SandboxName)
-	if res.OK {
-		return nil
-	}
-	return fmt.Errorf("acpwrapper: push preflight FAILED for sandbox %q: %s", c.SandboxName, res.Reason)
 }
 
 // withSigningPreflightResult is the actual fix for the root cause this task

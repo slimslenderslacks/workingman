@@ -102,15 +102,6 @@ type Data struct {
 	Verify   string
 	DocsOnly bool
 
-	// PushBranch, for the CommitAgent, tells it to push the branch after
-	// committing instead of leaving the commit local. Set by the daemon for a
-	// review-fix task (one carrying a `source:` — it addresses a live PR review
-	// comment or check), because the remote PR branch must include the fix for
-	// the external reviewer and CI to see it, and so the review agent's later
-	// thread-resolve is truthful. False for ordinary tasks, whose commits stay
-	// local until the archive agent publishes them at cleanup.
-	PushBranch bool
-
 	// Sandboxed, for the WolfAgent, is true when the wolf runs inside an sbx
 	// sandbox (the ACP path) rather than directly on the host (a host terminal
 	// tab: the --wolf-host escape hatch). A sandboxed wolf can only see the

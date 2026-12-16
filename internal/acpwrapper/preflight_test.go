@@ -16,13 +16,12 @@ import (
 // checksSbx scripts the sbx calls of preflight: `sbx secret ls`, and the
 // one batched exec of the in-sandbox checks, answered per check.
 type checksSbx struct {
-	secrets   string // `sbx secret ls --json`; "" no secrets
-	failExec  bool   // the batched exec cannot run at all
-	llm, git  string // the TLS probes' output
-	noKey     bool   // ssh-add -l: the forwarded agent holds no key
-	pushProbe string // the push probe's output
-	mu        sync.Mutex
-	cmds      []string
+	secrets  string // `sbx secret ls --json`; "" no secrets
+	failExec bool   // the batched exec cannot run at all
+	llm, git string // the TLS probes' output
+	noKey    bool   // ssh-add -l: the forwarded agent holds no key
+	mu       sync.Mutex
+	cmds     []string
 }
 
 func (f *checksSbx) record(args []string) {
@@ -62,8 +61,6 @@ func (f *checksSbx) run(_ context.Context, _ string, args ...string) ([]byte, er
 			return []byte("The agent has no identities."), errors.New("exit status 1")
 		}
 		return []byte("256 SHA256:abc key (ED25519)"), nil
-	case strings.Contains(joined, "ssh -T"):
-		return []byte(f.pushProbe), errors.New("exit status 1")
 	}
 	return nil, nil
 }
@@ -79,19 +76,12 @@ func (f *checksSbx) step(name, _, _ string) (string, int) {
 			return "The agent has no identities.", 1
 		}
 		return "256 SHA256:abc key (ED25519)", 0
-	case checkPushSSH:
-		if f.noKey {
-			return pushNoKeyLine, 0
-		}
-		return f.pushProbe, 0
 	}
 	return "", 0
 }
 
-const pushNoKeyLine = "workingman-push: no key in the forwarded agent"
-
 func newChecksSbx() *checksSbx {
-	return &checksSbx{llm: "curl=0", git: "git=0", pushProbe: "Hi u! You've successfully authenticated, but GitHub does not provide shell access."}
+	return &checksSbx{llm: "curl=0", git: "git=0"}
 }
 
 func (f *checksSbx) count(name string) int {
@@ -106,18 +96,17 @@ func (f *checksSbx) count(name string) int {
 	return n
 }
 
-// The in-sandbox checks are one exec; a key and a good push probe leave
-// signing on and the push preflight passed.
+// The in-sandbox checks are one exec; a key leaves signing on.
 func TestPreflightBatchesChecks(t *testing.T) {
 	f := newChecksSbx()
 	f.secrets = `{"custom_secrets":[{"scope":"global","targets":["` + gatewayHost + `"]}]}`
-	c := Config{SandboxName: "acp-s", SbxPath: "sbx", SessionID: "s", SigningKey: "ssh-ed25519 K", Push: true}
+	c := Config{SandboxName: "acp-s", SbxPath: "sbx", SessionID: "s", SigningKey: "ssh-ed25519 K"}
 	tr, lines := testTrace("lc-1")
 	got, err := preflight(lifecycle.With(context.Background(), tr), f.run, f.out, c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.useGateway || got.SigningKey == "" || got.signingPreflightFailed || got.pushPreflightFailed {
+	if !got.useGateway || got.SigningKey == "" || got.signingPreflightFailed {
 		t.Errorf("config = %+v", got)
 	}
 	if n := f.count("sbx:exec"); n != 1 {
@@ -142,36 +131,29 @@ func TestPreflightFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		setup func(*checksSbx)
-		push  bool
 		err   string
 		check func(t *testing.T, c Config)
 	}{
 		{"llm cert", func(f *checksSbx) {
 			f.llm = "curl: (60) SSL certificate problem: self-signed certificate in certificate chain\ncurl=60"
 			f.git = "fatal: SSL certificate problem\ngit=128"
-		}, false, "LLM TLS preflight FAILED", nil},
+		}, "LLM TLS preflight FAILED", nil},
 		{"git cert", func(f *checksSbx) {
 			f.git = "fatal: unable to access: SSL certificate problem: unable to get local issuer certificate\ngit=128"
-		}, false, "git TLS preflight FAILED", nil},
-		{"no key", func(f *checksSbx) { f.noKey = true }, false, "", func(t *testing.T, c Config) {
+		}, "git TLS preflight FAILED", nil},
+		{"no key", func(f *checksSbx) { f.noKey = true }, "", func(t *testing.T, c Config) {
 			if c.SigningKey != "" || !c.signingPreflightFailed {
 				t.Errorf("signing not degraded: %+v", c)
 			}
 		}},
-		{"no key, push", func(f *checksSbx) { f.noKey = true }, true, "push preflight FAILED", func(t *testing.T, c Config) {
-			if !c.pushPreflightFailed || !c.signingPreflightFailed {
-				t.Errorf("flags: %+v", c)
-			}
-		}},
-		{"push denied", func(f *checksSbx) { f.pushProbe = "git@github.com: Permission denied (publickey)." }, true, "not authorised", nil},
-		{"secret ls fails", func(f *checksSbx) { f.secrets = "not json" }, false, "cannot tell whether sbx holds", nil},
+		{"secret ls fails", func(f *checksSbx) { f.secrets = "not json" }, "cannot tell whether sbx holds", nil},
 	} {
 		for _, failExec := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/failExec=%v", tc.name, failExec), func(t *testing.T) {
 				f := newChecksSbx()
 				f.failExec = failExec
 				tc.setup(f)
-				c := Config{SandboxName: "acp-s", SbxPath: "sbx", SessionID: "s", SigningKey: "ssh-ed25519 K", Push: tc.push,
+				c := Config{SandboxName: "acp-s", SbxPath: "sbx", SessionID: "s", SigningKey: "ssh-ed25519 K",
 					sbxSleep: func(context.Context, time.Duration) error { return nil }}
 				got, err := preflight(context.Background(), f.run, f.out, c)
 				if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
@@ -189,7 +171,7 @@ func TestPreflightFailures(t *testing.T) {
 	}
 }
 
-// Nothing to check for signing or push: the batch is the two TLS probes.
+// Nothing to check for signing: the batch is the two TLS probes.
 func TestSandboxChecksSteps(t *testing.T) {
 	var names []string
 	run := func(_ context.Context, _ string, args ...string) ([]byte, error) {
@@ -199,9 +181,9 @@ func TestSandboxChecksSteps(t *testing.T) {
 		})
 		return out, nil
 	}
-	llmErr, gitErr, checked, _, pushErr := sandboxChecks(context.Background(), run, Config{SandboxName: "acp-s", SbxPath: "sbx"})
-	if llmErr != nil || gitErr != nil || checked || pushErr != nil {
-		t.Errorf("llm=%v git=%v checked=%v push=%v", llmErr, gitErr, checked, pushErr)
+	llmErr, gitErr, checked, _ := sandboxChecks(context.Background(), run, Config{SandboxName: "acp-s", SbxPath: "sbx"})
+	if llmErr != nil || gitErr != nil || checked {
+		t.Errorf("llm=%v git=%v checked=%v", llmErr, gitErr, checked)
 	}
 	if strings.Join(names, ",") != "llm_tls,git_tls" {
 		t.Errorf("steps = %v", names)

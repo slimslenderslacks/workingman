@@ -39,7 +39,7 @@ type Plan struct {
 	// Leave WorkingDir empty for agents that need a wsp workspace (task,
 	// commit, archive); in that case Branch + Repos are required so
 	// workspace.Manager can provision one. The archive agent is in that group
-	// because its whole job — inspecting `git status`, committing, pushing —
+	// because its whole job — inspecting `git status` and committing —
 	// happens in the repos, not in the control dir.
 	WorkingDir string
 	Branch     string
@@ -119,10 +119,9 @@ type Plan struct {
 	// Policies are sbx policy rules applied to the sandbox right after
 	// `sbx create` and before any `sbx exec`. Forwarded by the daemon from
 	// the task's policies field for task and commit agents (the commit
-	// agent's sandbox gets the task's rules too), and
-	// supplied by the daemon itself for the archive agent, which has no task
-	// to declare them but does have to reach the git host to push (see
-	// daemon.archivePolicies).
+	// agent's sandbox gets the task's rules too). No session pushes from its
+	// sandbox — the daemon pushes from the host — so none needs a rule to
+	// reach the git host.
 	Policies []policy.Rule
 
 	// SaveSandbox forwards the task's save_sandbox field to the acp-wrapper so
@@ -188,11 +187,6 @@ type Plan struct {
 	BlockedSessionAttempted []string
 
 	Skills []setup.Skill
-
-	// PushBranch, for the commit agent, requests a `git push` of the branch
-	// after committing (set by the daemon for a review-fix task carrying a
-	// `source:`). Ignored for other kinds. See prompts.Data.PushBranch.
-	PushBranch bool
 
 	// Persistent asks for a conversational ACP session instead of a one-shot
 	// one: the acp-wrapper is launched with --persistent (not --exit-when-empty)
@@ -909,7 +903,6 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		Integration:             promptIntegration(p.Integration),
 		Verify:                  p.Verify,
 		DocsOnly:                p.DocsOnly,
-		PushBranch:              p.PushBranch,
 		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.ConciergeAgent),
 		Roots:                   p.Observe.Roots,
 		SnapshotFile:            p.Observe.SnapshotFile,
@@ -957,7 +950,6 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		Resumed:                 p.Resumed,
 		Verify:                  p.Verify,
 		DocsOnly:                p.DocsOnly,
-		PushBranch:              p.PushBranch,
 		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.ConciergeAgent),
 		Roots:                   p.Observe.Roots,
 		SnapshotFile:            p.Observe.SnapshotFile,
@@ -1460,7 +1452,7 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 	}
 
 	mcpServers, mcpDynamic := r.MCPServersFor(p), r.MCPGatewayDynamic(p.Kind)
-	command := r.acpWrapperCommand(h, sessionID, sandboxName, sessionsRoot, p.ProjectPath, p.Kind.String(), workspaces, mcpServers, mcpDynamic, p.Policies, p.TaskPath, p.Model, p.SaveSandbox, p.Persistent, p.Pushes())
+	command := r.acpWrapperCommand(h, sessionID, sandboxName, sessionsRoot, p.ProjectPath, p.Kind.String(), workspaces, mcpServers, mcpDynamic, p.Policies, p.TaskPath, p.Model, p.SaveSandbox, p.Persistent)
 	command = append(command, r.lifecycleArgs(tr)...)
 	spec := agent.Spec{
 		Kind:      p.Kind,
@@ -1635,7 +1627,7 @@ func (r *Runner) CheckHarness(name string) error {
 // acpWrapperCommand builds the argv that launches one acp-wrapper host process
 // for an ACP session. The wrapper resolves --workspace paths to absolute itself,
 // but they already are (workspace.Manager and the orch dir both yield abs paths).
-func (r *Runner) acpWrapperCommand(h Harness, sessionID, sandboxName, sessionsRoot, projectPath, kind string, workspaces, mcpServers []string, mcpDynamic bool, policies []policy.Rule, taskPath, model string, saveSandbox, persistent, push bool) []string {
+func (r *Runner) acpWrapperCommand(h Harness, sessionID, sandboxName, sessionsRoot, projectPath, kind string, workspaces, mcpServers []string, mcpDynamic bool, policies []policy.Rule, taskPath, model string, saveSandbox, persistent bool) []string {
 	bin := r.AcpWrapperPath
 	if bin == "" {
 		bin = "acp-wrapper"
@@ -1718,13 +1710,6 @@ func (r *Runner) acpWrapperCommand(h Harness, sessionID, sandboxName, sessionsRo
 	}
 	if saveSandbox {
 		args = append(args, "--save-sandbox")
-	}
-	// --push turns on the wrapper's ssh push preflight. Only sessions that
-	// actually push get it (see Plan.Pushes): an ordinary commit agent's
-	// sandbox has no route to the git host's ssh port, so the probe would
-	// abort every local-only commit.
-	if push {
-		args = append(args, "--push")
 	}
 	if m := strings.TrimSpace(model); m != "" && m != task.ModelDefault {
 		args = append(args, "--model", m)
@@ -1915,7 +1900,7 @@ func (r *Runner) SessionLogPath(name string) (string, error) {
 
 // StartFailure returns why the ACP session p launched failed before its agent
 // ever ran — the error acp-wrapper recorded in session.json alongside
-// StatusFailed (sandbox create failed, push preflight failed, ...). Empty when
+// StatusFailed (sandbox create failed, TLS preflight failed, ...). Empty when
 // the session isn't ACP-backed, has no record, or didn't fail that way.
 func (r *Runner) StartFailure(p Plan) string {
 	if !r.UsesACP(p.Kind) {
@@ -2046,20 +2031,6 @@ func (r *Runner) InteractiveTabOpen(name string) (open, known bool) {
 		return false, false
 	}
 	return l.IsOpen(name), true
-}
-
-// Pushes reports whether the session this Plan launches will `git push`: a
-// commit agent on a push task (PushBranch), or the archive agent publishing a
-// finished work stream. Those are the only sessions that need the wrapper's
-// ssh push preflight.
-func (p Plan) Pushes() bool {
-	switch p.Kind {
-	case agent.CommitAgent:
-		return p.PushBranch
-	case agent.ArchiveAgent:
-		return true
-	}
-	return false
 }
 
 // SandboxNameFor derives the sbx sandbox name for a given launch:

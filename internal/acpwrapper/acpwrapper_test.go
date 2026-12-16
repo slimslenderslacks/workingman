@@ -1371,48 +1371,6 @@ func TestGoModCacheDirSkipsReadOnlyMounts(t *testing.T) {
 	}
 }
 
-func TestPushPreflightError(t *testing.T) {
-	fail := func(context.Context, string, ...string) ([]byte, error) {
-		return nil, errors.New("exit status 1")
-	}
-	noRun := func(context.Context, string, ...string) ([]byte, error) {
-		t.Fatal("run must not be called for a session that doesn't push")
-		return nil, nil
-	}
-	// Sessions that don't push never probe — including an ordinary commit
-	// agent, whose sandbox has no route to the git host's ssh port.
-	for _, kind := range []string{"task", "commit"} {
-		c := Config{Kind: kind, SandboxName: "acp-s", SbxPath: "sbx"}
-		if err := pushPreflightError(context.Background(), noRun, c); err != nil {
-			t.Errorf("%s kind without Push: err = %v, want nil", kind, err)
-		}
-	}
-	// A pushing session (push-task commit, archive) with a dead agent fails
-	// loudly with an actionable message.
-	push := Config{Kind: "commit", Push: true, SandboxName: "acp-s", SbxPath: "sbx"}
-	err := pushPreflightError(context.Background(), fail, push)
-	if err == nil || !strings.Contains(err.Error(), "workingman-check-signing") {
-		t.Errorf("pushing session with dead agent: err = %v, want actionable error", err)
-	}
-	// A pushing session with a working push passes.
-	good := func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		if args[len(args)-1] == "-l" {
-			return []byte("SHA256:x"), nil
-		}
-		return []byte("successfully authenticated"), errors.New("exit status 1")
-	}
-	if err := pushPreflightError(context.Background(), good, push); err != nil {
-		t.Errorf("pushing session with good agent: err = %v", err)
-	}
-}
-
-func TestSessionRecordReflectsPushBroken(t *testing.T) {
-	c := Config{pushPreflightFailed: true}
-	if !c.sessionRecord(session.StatusFailed, time.Now(), time.Now()).PushBroken {
-		t.Errorf("PushBroken = false, want true")
-	}
-}
-
 // A task agent mounts <shared>/.gomodcache itself (its cwd is its task
 // worktree, which holds no cache), so a mount named .gomodcache is the cache.
 func TestGoModCacheDirAcceptsCacheMount(t *testing.T) {
