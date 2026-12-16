@@ -4,17 +4,20 @@
 start-personal.sh) start a **private `ssh-agent`** for the daemon, load the
 signing key into it straight from 1Password, so the key is never written to
 disk, export the agent's `SSH_AUTH_SOCK` and run `workingman-start`
-(start.sh). sbx forwards the agent into every sandbox.
+(start.sh). sbx forwards the agent into every sandbox, where it signs
+commits.
 
-The same agent is used for commit signing and for `git push` over ssh remotes
-(wsp repos use `git@host:org/repo.git`), so the commit agent's push depends on
-it too. sandboxd must be (re)started with that `SSH_AUTH_SOCK` in its
-environment. If sandboxd is restarted without it, it creates sandboxes whose
-agent is empty, and pushes fail.
+The same agent authenticates the daemon's `git push`. Sandboxes never push
+(they have no network route to github.com): the daemon pushes project branches
+from the host, for push tasks and on archive, over ssh to
+`git@github.com:<org>/<name>.git`, using its own `SSH_AUTH_SOCK`. sandboxd must
+be (re)started with that `SSH_AUTH_SOCK` in its environment. If sandboxd is
+restarted without it, it creates sandboxes whose agent is empty, and commits
+land unsigned.
 
 1Password's own agent is not used, because it needs a human to approve each
 signing operation and unattended runs would hang. How the socket gets into
-sandboxes, and the diagnosis of past push failures, are in
+sandboxes, and how the daemon's host-side push uses it, are in
 [explanation/ssh-agent.md](../explanation/ssh-agent.md). The variables are
 listed in [reference/setup-scripts.md § start.sh](../reference/setup-scripts.md#startsh).
 
@@ -78,7 +81,7 @@ workingman-check-signing --yes            # ...and restart sandboxd with the pri
   killed and its socket directory is removed.
 - If orch is started without the agent (`SSH_AUTH_SOCK` unset, or under the
   macOS launchd agent), the daemon logs an `ssh_auth_sock_unusable` audit
-  event, and commit signing and ssh push will fail. orch never falls back to
+  event, and commit signing and the daemon's ssh push will fail. orch never falls back to
   1Password's agent.
 - **1Password is read once per daemon lifetime.** the start script's `op-read` is the
   only 1Password call in workingman. After that the key exists only in the
@@ -86,14 +89,17 @@ workingman-check-signing --yes            # ...and restart sandboxd with the pri
   `workingman-check-signing`'s sandboxd restart all reuse that agent and never reach
   1Password. To fix an empty *private* agent, restart `workingman-start-personal` (or `-okta`), which does one
   new `op-read`.
-- orch makes its own host-side git and ssh (wsp clones and fetches,
-  `git fetch`) use the private agent. It sets
+- orch makes its own host-side git and ssh (wsp clones) use the
+  private agent. It sets
   `GIT_SSH_COMMAND="ssh -o IdentityAgent=SSH_AUTH_SOCK"`, which overrides a
   1Password `IdentityAgent` in `~/.ssh/config`. It also appends
   `gpg.ssh.program=ssh-keygen` through `GIT_CONFIG_*`, so 1Password's
   `op-ssh-sign` never runs. Both are logged as `host_git_env` audit events.
-  Without this, every host-side ssh fetch could trigger a 1Password
-  fingerprint prompt.
+  Without this, every wsp clone could trigger a 1Password
+  fingerprint prompt. The daemon's hardened git (`internal/hostgit`, which
+  runs its pushes, fetches and ls-remotes) drops every inherited `GIT_*`
+  variable and pins `GIT_SSH_COMMAND=ssh`, so it relies on `SSH_AUTH_SOCK`
+  alone: an `IdentityAgent` for github.com in `~/.ssh/config` would win there.
 
 ## Inside the sandbox
 
@@ -141,12 +147,11 @@ is usable:
   signing is turned off for that session and commits land unsigned instead
   of every `git commit` failing. The session's `session.json` records
   `SigningBroken`.
-- Push, only for sessions that push (the commit agent on a push task, and
-  the archive agent): the agent must hold a key and `ssh -T git@github.com`
-  must accept it. If not, the session aborts with the reason: no key in the
-  agent (run `workingman-check-signing --yes`), key not authorised
-  (`Permission denied (publickey)`), host key verification failed, or
-  github.com:22 unreachable through the sbx firewall.
+
+There is no push preflight: no agent pushes. A rejected host push blocks the
+push task (or, on archive, raises a cleanup problem) with git's output.
+`workingman-check-signing` still probes `ssh -T git@github.com` from a probe
+sandbox, which tells you whether github accepts the key the daemon pushes with.
 
 Each session writes one line to `acp-wrapper.log` next to orch's audit log
 (for example `~/orch/acp-wrapper.log`) saying whether signing is on:

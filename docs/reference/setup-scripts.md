@@ -162,7 +162,6 @@ The orch daemon never talks to a sandbox directly: for each agent session (plann
 | --task-path | task YAML; final status decides whether to keep the sandbox |
 | --project-path | project.yaml, recorded in session.json for daemon reconciliation |
 | --kind | agent kind, recorded in session.json |
-| --push | preflight that the forwarded ssh agent can push to the git host |
 | --save-sandbox | keep the sandbox when the agent exits |
 | --model | model alias or id, set as ANTHROPIC_MODEL in the sandbox |
 | --mcp-gateway-url | host MCP gateway base URL; with --mcp-server, mints a per-sandbox gateway and sets MCP_URL |

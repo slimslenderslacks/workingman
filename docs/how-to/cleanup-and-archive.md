@@ -2,11 +2,11 @@
 
 A finished project is retired in one step from the TUI's `:` command menu on
 the work streams pane: **`:cleanup`**. The cleanup leaves every repo clean,
-committing and pushing only what needs it, and **on success the daemon
-archives the project itself**. There is no separate `:archive` command.
+committing only what needs it; the daemon then pushes what is ahead of the
+remote and, **on success, archives the project itself**. There is no separate `:archive` command.
 
-The request and the result are recorded in `project.yaml` as two independent
-boolean flags, `cleanup:` and `archive:`
+The request and the results are recorded in `project.yaml` as independent
+boolean flags, `cleanup:`, `cleaned:` and `archive:`
 ([reference/project-yaml.md § Lifecycle flags](../reference/project-yaml.md#lifecycle-flags)).
 Neither one is a `status:`, so a project keeps whatever status it already had.
 `:cleanup` is meant for `merged` projects, where every PR has landed. When a
@@ -29,34 +29,37 @@ other ACP agent. In every repo of the workspace it:
    nobody is there to answer, it doesn't ask. It leaves that repo alone and
    reports the exact `.gitignore` edit it would have made as outstanding work
    for you.
-3. Makes one final commit, but only if there is something to commit.
-4. Pushes to the branch **actually checked out in that workspace**
-   (`git rev-parse --abbrev-ref HEAD`), not a hardcoded branch name, never as
-   a force-push, and only if there is something to push. It first asks whether
-   an upstream exists at all (`git rev-parse --abbrev-ref
-   --symbolic-full-name @{upstream}`), then counts how far ahead the branch is
-   (`git rev-list --count @{upstream}..HEAD`). It pushes when that count is
-   above zero, or when there really is no upstream configured. A repo already
-   level with its upstream is reported as *"already clean, nothing to push"*.
-   There is no no-op push, and no empty commit or force/`--set-upstream`
-   workaround to make one.
+3. Makes one final commit, but only if there is something to commit. There
+   is no empty commit.
 
 There are no other pre-commit steps: no tests, no lint, no formatting, no
-scratch-file cleanup. A repo that needed neither a commit nor a push counts as
-a success. On success the agent sets `archive: true` in `project.yaml` and
-leaves `status:` untouched. If it can't finish, it leaves `archive` unset and
-says what's outstanding. Its final message is the whole report, so read the
-session tab when a cleanup doesn't set the flag.
+scratch-file cleanup. A repo that needed no commit counts as a success. On
+success the agent sets `cleaned: true` in `project.yaml` and leaves `status:`
+untouched. If it can't finish, it leaves `cleaned` unset and says what's
+outstanding. Its final message is the whole report, so read the session tab
+when a cleanup doesn't set the flag.
 
-Because the agent pushes, the daemon allows its sandbox to reach `github.com`
-on dispatch. sbx denies network by default, and the archive agent has no task
-file to declare the rule itself. acp-wrapper also runs the same push preflight
-it runs for the commit agent, so a forwarded SSH agent with no usable key
-fails the launch loudly instead of failing mid-push. See `workingman-check-signing`
-and [ssh-signing.md](ssh-signing.md).
+The agent never pushes, and its sandbox has no route to `github.com`.
 
-The daemon clears `cleanup:` when the session ends, whether or not it
-succeeded, so a cleanup is never retried behind your back. Re-run `:cleanup`
+## The daemon's push
+
+When the session ends with `cleaned: true`, the daemon publishes on the host.
+For each repo it compares the project branch with the remote, at the URL
+pinned from the project's `org`/`name` (not the repo's `origin`):
+
+- in sync, or behind a remote that already holds all of it: skipped
+  (audit `archive_push_skipped`);
+- ahead, not on the remote yet, or diverged: pushed as a plain fast-forward,
+  never forced. A diverged branch is rejected, with git's output.
+
+The push authenticates with the daemon's own `SSH_AUTH_SOCK` (the private
+agent `start.sh` starts); `workingman-check-signing` checks that GitHub
+accepts its key (see [ssh-signing.md](ssh-signing.md)). Only once every push
+has succeeded does the daemon write `archive: true`. A failed push is reported
+as an incomplete cleanup with git's output, and the project is not archived.
+
+The daemon clears `cleanup:` (and `cleaned:`) when the session ends, whether
+or not it succeeded, so a cleanup is never retried behind your back. Re-run `:cleanup`
 yourself. Exactly one cleanup agent runs per request, and a second `:cleanup`
 while one is running does nothing. A project that is already cleaned up
 (`archive: true`) is refused outright.
@@ -64,8 +67,9 @@ while one is running does nothing. A project that is already cleaned up
 ## Automatic archive
 
 The project is archived only after a **successful** cleanup: the agent set
-`archive: true` *and* its session ended without error. Then, with the request
-flag already cleared, the daemon archives the project:
+`cleaned: true`, its session ended without error, and the daemon's push
+succeeded. Then, having written `archive: true` as it cleared the request
+flag, the daemon archives the project:
 
 1. It removes the project's task worktrees, its `.orch` directory and its
    **wsp workspace** (`wsp rm <branch>`).
@@ -96,7 +100,8 @@ your channels. Each is sent at most once per project and reason per daemon
 run:
 
 - a cleanup agent that failed to launch (`cleanup_launch_failed`),
-- one that ended incomplete (`cleanup_incomplete`),
+- one that ended incomplete, including a rejected push, with git's output
+  (`cleanup_incomplete`),
 - an archive that failed after a good cleanup (`archive_failed`; the project
   is left in place),
 - a project becoming `blocked`.

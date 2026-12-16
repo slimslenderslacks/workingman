@@ -15,7 +15,7 @@ daemon, for example
 `orch service status` checks the agent and `orch service uninstall` removes it.
 
 The launchd agent does not go through `workingman-start` (start.sh), so it has no private
-ssh-agent: commit signing and ssh push fail, and the daemon logs
+ssh-agent: commit signing and the daemon's ssh push fail, and the daemon logs
 `ssh_auth_sock_unusable` ([ssh-signing.md](ssh-signing.md)). It also gets none
 of `workingman-start`'s MCP gateway defaults. Pass `--mcp-gateway-url` and the other
 flags after `--`.

@@ -34,7 +34,8 @@ no doc.go or no valid `Role:` line yet.
 | `internal/channels/yamledit` | daemon | Package yamledit edits channels.yaml as a yaml.Node tree, so the `orch signal` and `orch slack` setup commands can rewrite their own section while comments and everything else in the file survive. | — | — |
 | `internal/control` | shared | Package control holds the write actions that steer a work stream through its files: stop/start, summon the wolf, review, cleanup, hide/show and archive on project.yaml, the catch-up marker beside it, the create-only new project and intake, and the task actions on tasks/<name>.yaml, each with its precondition and its user-facing refusal text. | `WorkspaceRemover` | `Option`, `Retry`, `RetryResult`, `TaskEdit` |
 | `internal/daemon` | daemon | Package daemon is the orch control loop: it watches the orch roots, drives each project and task through its state machine, and launches the agent sessions that do the work. | `ChannelBroadcaster`, `ChannelSender`, `PrimeConversation`, `SessionPromptConversation`, `StepUpConversation` | `ACPInfo`, `APIAuditEvent`, `APIBlockedSession`, `APICheckState`, `APIIntegration`, `APIPRFingerprint`, `APIPolicyRule`, `APIPullRequest`, `APIRepo`, `APITaskSource`, `AgentResource`, `AuditEvent`, `ChannelOption`, `ConciergeConfig`, `ConciergeSandboxRequest`, `ConciergeSession`, `Daemon`, `DaemonInfo`, `DeferredInfo`, `Graph`, `GraphEdge`, `GraphNode`, `HostTabResult`, `IntakeRemovedEvent`, `IntakeRequest`, `IntakeTask`, `IntakeWriteResult`, `IntegrationSnapshot`, `InteractiveDeleted`, `InteractiveSession`, `MessageRemovedEvent`, `MessageResource`, `MessageWriteResult`, `MissedSchedule`, `NewProjectResult`, `OfflineOptions`, `Option`, `OverlapDetail`, `ProjectActionResult`, `ProjectDetail`, `ProjectFlags`, `ProjectLive`, `ProjectLiveEvent`, `ProjectRemovedEvent`, `ProjectSnapshot`, `ProjectStatusEvent`, `ProjectSummary`, `ProjectUpdatedEvent`, `PromptFiles`, `PullRequest`, `PullRequestSummary`, `QueueUpdatedEvent`, `RepoCommit`, `ReviewBudgets`, `ReviewGatewayConfig`, `ReviewPollInfo`, `RuntimeInfo`, `SandboxResource`, `SessionACP`, `SessionEndedEvent`, `SessionGateway`, `SessionInfo`, `SessionResource`, `SessionSandbox`, `SessionSnapshot`, `SessionStatus`, `SessionUpdatedEvent`, `SleepyHeadSession`, `Snapshot`, `StallInfo`, `StepUpAgentConfig`, `StepUpAgentSession`, `Summoned`, `TaskActionResult`, `TaskCapabilities`, `TaskOutput`, `TaskRemovedEvent`, `TaskResource`, `TaskSnapshot`, `TaskStatusEvent`, `TaskUpdatedEvent`, `Unsummoned`, `VerifyChecks`, `WolfSession`, `WorkingmanAgentConfig`, `WorkingmanAgentSession`, `WriteInfo` |
-| `internal/gitsign` | shared | Package gitsign makes a sandboxed agent commit as the host user, SSH-sign those commits, and check that the SSH agent forwarded into the sandbox can sign and push. | — | `Config`, `PushResult`, `RunFunc` |
+| `internal/gitsign` | shared | Package gitsign makes a sandboxed agent commit as the host user, SSH-sign those commits, and check that the SSH agent forwarded into the sandbox can sign. | — | `Config`, `RunFunc` |
+| `internal/hostgit` | shared | Package hostgit runs every git command the daemon executes on the host, hardened so that it never runs code an agent controls. | — | `AheadResult`, `AheadState`, `Error`, `PushOptions`, `PushResult`, `PushStatus` |
 | `internal/lifecycle` | shared | Package lifecycle times how a sandbox session comes up, phase by phase, as one grep/awk-friendly daemon.log line per phase. | — | `Options`, `OutputFunc`, `RunFunc`, `Span`, `Trace` |
 | `internal/mcpgateway` | shared | Package mcpgateway gives every sandbox workingman creates its own MCP gateway: a sub-gateway of the host's standalone-codemode gateway, minted with POST /gateways and torn down with DELETE /gateways/{id}. | `GatewayAPI`, `GatewaySource`, `SessionConn`, `ToolCaller`, `ToolLister` | `Client`, `Content`, `DaemonGateway`, `DaemonSession`, `Gateway`, `Manager`, `RPCError`, `Record`, `ServerState`, `Session`, `SessionOptions`, `Store`, `Tool`, `ToolError`, `ToolResult`, `UnknownServersError` |
 | `internal/notify` | daemon | Package notify is the daemon's user-notification interface: how an agent that needs human attention reaches a person. | `Sender`, `TopicSender` | `Async`, `Call`, `Multi`, `Noop`, `Recorder` |
@@ -109,6 +110,7 @@ graph LR
     internal_acpclient["acpclient"]
     internal_control["control"]
     internal_gitsign["gitsign"]
+    internal_hostgit["hostgit"]
     internal_lifecycle["lifecycle"]
     internal_mcpgateway["mcpgateway"]
     internal_pathlock["pathlock"]
@@ -208,6 +210,7 @@ graph LR
   internal_daemon --> internal_channels
   internal_daemon --> internal_control
   internal_daemon --> internal_gitsign
+  internal_daemon --> internal_hostgit
   internal_daemon --> internal_lifecycle
   internal_daemon --> internal_mcpgateway
   internal_daemon --> internal_notify
@@ -271,6 +274,8 @@ graph LR
   internal_tui --> internal_task
   internal_tui --> internal_taskgraph
   internal_tui --> internal_terminal
+  internal_workspace --> internal_hostgit
+  internal_worktree --> internal_hostgit
 
   classDef entry fill:#e8e8e8,stroke:#555,stroke-width:2px,color:#000
   class cmd_acp_wrapper,cmd_op_read,cmd_orch,cmd_post_office entry
@@ -279,7 +284,7 @@ graph LR
   classDef tui fill:#e4f6df,stroke:#3c9a2c,color:#000
   class internal_tui tui
   classDef shared fill:#fff1cc,stroke:#c99a06,color:#000
-  class internal_acpclient,internal_control,internal_gitsign,internal_lifecycle,internal_mcpgateway,internal_pathlock,internal_policy,internal_postoffice,internal_postoffice_tokensync,internal_project,internal_sbx,internal_session,internal_task,internal_terminal,internal_workspace,internal_worktree shared
+  class internal_acpclient,internal_control,internal_gitsign,internal_hostgit,internal_lifecycle,internal_mcpgateway,internal_pathlock,internal_policy,internal_postoffice,internal_postoffice_tokensync,internal_project,internal_sbx,internal_session,internal_task,internal_terminal,internal_workspace,internal_worktree shared
   classDef wrapper fill:#f3e2fb,stroke:#8e44ad,color:#000
   class internal_acpwrapper wrapper
 ```
@@ -311,8 +316,9 @@ The same graph as text: each package's internal imports and importers.
 | `internal/channels/whatsapp/setup` | `channels`, `channels/whatsapp` | `cmd/orch` |
 | `internal/channels/yamledit` | `channels` | `channels/signal/setup`, `channels/slack/setup` |
 | `internal/control` | `pathlock`, `project`, `sbx`, `task`, `taskgraph`, `worktree` | `daemon`, `tui` |
-| `internal/daemon` | `acpchat`, `acpclient`, `agent`, `api`, `audit`, `channels`, `control`, `gitsign`, `lifecycle`, `mcpgateway`, `notify`, `policy`, `postoffice`, `power`, `project`, `prompts`, `runner`, `sbx`, `scheduler`, `session`, `task`, `taskgraph`, `terminal`, `workspace`, `worktree` | `cmd/orch` |
+| `internal/daemon` | `acpchat`, `acpclient`, `agent`, `api`, `audit`, `channels`, `control`, `gitsign`, `hostgit`, `lifecycle`, `mcpgateway`, `notify`, `policy`, `postoffice`, `power`, `project`, `prompts`, `runner`, `sbx`, `scheduler`, `session`, `task`, `taskgraph`, `terminal`, `workspace`, `worktree` | `cmd/orch` |
 | `internal/gitsign` | — | `cmd/acp-wrapper`, `acpwrapper`, `daemon`, `runner` |
+| `internal/hostgit` | — | `daemon`, `workspace`, `worktree` |
 | `internal/lifecycle` | — | `acpwrapper`, `daemon`, `runner` |
 | `internal/mcpgateway` | `policy` | `cmd/acp-wrapper`, `cmd/orch`, `cmd/post-office`, `acpwrapper`, `channels/slack`, `daemon`, `postoffice/mcpserver`, `runner` |
 | `internal/notify` | — | `cmd/orch`, `channels`, `daemon` |
@@ -336,5 +342,5 @@ The same graph as text: each package's internal imports and importers.
 | `internal/taskgraph` | `project`, `task` | `control`, `daemon`, `tui` |
 | `internal/terminal` | `agent` | `cmd/orch`, `daemon`, `runner`, `tui` |
 | `internal/tui` | `acpclient`, `api`, `control`, `policy`, `postoffice`, `project`, `sbx`, `session`, `task`, `taskgraph`, `terminal` | `cmd/orch` |
-| `internal/workspace` | — | `cmd/orch`, `daemon`, `runner` |
-| `internal/worktree` | — | `control`, `daemon` |
+| `internal/workspace` | `hostgit` | `cmd/orch`, `daemon`, `runner` |
+| `internal/worktree` | `hostgit` | `control`, `daemon` |

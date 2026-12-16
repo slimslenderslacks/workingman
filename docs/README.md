@@ -33,7 +33,7 @@ links to the tutorials, how-tos and explanations for each.
 | Doc | What it covers |
 |---|---|
 | [setup.md](how-to/setup.md) | Local setup with `start.sh`, `sbx-create.sh` and `sbx-rm.sh`: prerequisite checks, signing key and the interactive sandbox protocol. |
-| [ssh-signing.md](how-to/ssh-signing.md) | Set up the private ssh-agent for commit signing and push: the 1Password service account, the key's vault, `check-signing.sh`. |
+| [ssh-signing.md](how-to/ssh-signing.md) | Set up the private ssh-agent for sandbox commit signing and the daemon's host-side push: the 1Password service account, the key's vault, `check-signing.sh`. |
 | [mcp-gateway.md](how-to/mcp-gateway.md) | Run standalone-codemode in the background and point orch at it; choose a sandbox's servers. |
 | [sandbox-image.md](how-to/sandbox-image.md) | Use the prebuilt sandbox image, the optional acp-kit, and when the workingman agent's sandbox is recreated. |
 | [llm-gateway.md](how-to/llm-gateway.md) | Route agents through the LLM gateway with a global sbx secret; "Self-signed certificate detected"; the TLS preflights and sbx retries. |
@@ -78,7 +78,7 @@ links to the tutorials, how-tos and explanations for each.
 | [terminal-tabs.md](explanation/terminal-tabs.md) | Why and how sessions that need a TTY open in a new terminal tab (Ghostty, Rex). |
 | [sandbox-custom-ca.md](explanation/sandbox-custom-ca.md) | Design and measurements behind the optional per-laptop custom CA. |
 | [sandbox-provider-design.md](explanation/sandbox-provider-design.md) | Proposal (not implemented) for a sandbox provider interface over sbx. |
-| [ssh-agent.md](explanation/ssh-agent.md) | How `SSH_AUTH_SOCK` flows into sandboxes, and the diagnosis of the ssh push failure. |
+| [ssh-agent.md](explanation/ssh-agent.md) | SSH agent flow: signing in sandboxes, pushing from the host. |
 | [package-docs.md](explanation/package-docs.md) | How the `internal/` packages are documented (`doc.go` convention) and why. |
 
 ## Proposals

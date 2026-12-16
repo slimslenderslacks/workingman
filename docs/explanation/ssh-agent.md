@@ -1,8 +1,9 @@
-# SSH agent flow and the ssh push failure
+# SSH agent flow: signing in sandboxes, pushing from the host
 
-Diagnosis of "the commit agent cannot push to ssh remotes". This is a code-reading
-diagnosis; nothing here was reproduced against a live sandboxd (the diagnosing
-sandbox has no `sbx` and no 1Password service account token). Items marked **unverified** need a check on the host.
+How the private ssh-agent reaches sandboxes, what it is used for, and why no
+sandbox pushes. The daemon is the only thing that pushes to git: sandboxes use
+the forwarded agent to **sign** commits only, and every push runs in the
+daemon, on the host, through `internal/hostgit`.
 
 ## How SSH_AUTH_SOCK flows
 
@@ -14,19 +15,101 @@ sandbox has no `sbx` and no 1Password service account token). Items marked **unv
    started. `start.sh` itself requires a live agent with a key in
    `SSH_AUTH_SOCK` and no longer touches 1Password.
 2. `start.sh` then runs `sbx daemon stop; sbx daemon start -d` (output discarded, `|| true`)
-   so **sandboxd inherits that SSH_AUTH_SOCK**.
+   so **sandboxd inherits that SSH_AUTH_SOCK**, and starts `orch daemon` with
+   it too.
 3. sbx exposes an agent in every sandbox at `/run/ssh-agent.sock` (set as the
    sandbox's `SSH_AUTH_SOCK`), proxying to whatever agent *sandboxd* was launched
    with. Not the sbx client's env, not a bind-mounted host socket.
 4. `acpwrapper` deliberately leaves `SSH_AUTH_SOCK` alone and only injects git
-   signing config (`gitsign.SigningEnvArgs`, `gpg.ssh.program=ssh-keygen`).
-5. `git push` over ssh inside the sandbox uses the **same** `/run/ssh-agent.sock`.
-   Push and signing share one agent; nothing in the wrapper configures push.
+   signing config (`gitsign.SigningEnvArgs`, `gpg.ssh.program=ssh-keygen`), then
+   runs the signing preflight (`gitsign.Preflight`, `ssh-add -l`). Inside the
+   sandbox the forwarded agent is used **for signing only**: a commit agent's
+   commits and rebases, a task agent's commits on its task branch, the archive
+   agent's final commit.
+5. No sandbox pushes. The commit agent has no push mode, the archive agent
+   only commits, and neither sandbox is granted egress to the git host, so a
+   `git push` inside one fails at the network. There is no push preflight
+   either: acp-wrapper has no `--push` flag and gitsign no push probe.
 6. `wsp.go:sshURLFromIdentity` turns every wsp identity into `git@host:org/repo.git`,
-   so repos cloned/registered by wsp have **ssh** remotes. The sbx proxy only
-   injects credentials for HTTPS git, so ssh remotes depend entirely on step 3.
-7. `commit.tmpl` push step runs plain `git -C <repo> push`; a rejected push
-   (including auth failure) sets the task `blocked`.
+   so repos cloned/registered by wsp have **ssh** remotes. The daemon pushes
+   them from the host (next section), authenticating with its own
+   `SSH_AUTH_SOCK` — the same private agent, reached directly rather than
+   through sandboxd.
+
+## Pushing from the host
+
+Two things push, both in the daemon (`internal/daemon/push.go`,
+`pushProjectBranch`):
+
+- a **push task** (`source.kind: pr-push`, inserted by the review agent) when
+  it reaches the head of the commit queue — no commit agent is launched for
+  it;
+- the **archive** (`:cleanup`), after the archive agent's session ends with
+  `cleaned: true`, for each repo whose project branch is ahead of the remote
+  (`internal/daemon/archive_push.go`); only then does the daemon write
+  `archive: true`.
+
+Each is a plain fast-forward of `refs/heads/<project branch>`, never forced,
+with an upstream recorded only on a first publish, verified afterwards by
+reading the remote ref back, and audit-logged (`push`). A rejection blocks the
+push task and the project (or fails the cleanup) with git's output; nothing
+retries it with `--force`.
+
+### Why on the host, and why hardened
+
+Taking pushes out of sandboxes takes GitHub write access away from agents:
+with no egress to the git host and no push step in any prompt, an agent can
+only produce commits, and only the daemon decides what is published. (The
+review agent's GitHub MCP is restricted separately; see
+[mcp-gateway.md](mcp-gateway.md), "Review agent GitHub access".)
+
+But the daemon's git on the host reads the very repos agents write. Task
+sandboxes mount each repo's git common dir read-write, so an agent can edit
+`.git/config`, `.git/hooks`, `.git/info/attributes` and the object
+directory's alternates — and much of git's config names programs to run
+(hooks, `core.fsmonitor`, `core.sshCommand`, credential helpers, filter and
+merge drivers, `url.*.insteadOf` redirects to an `ext::` URL, …). A naive
+`git push` by the daemon would run agent-controlled code on the host, or send
+the branch wherever the agent pointed `origin`.
+
+So every git command the daemon runs on the host goes through one helper,
+`internal/hostgit` (pushes, the integration pre-checks in
+`prepareIntegration`, `finishCommittedTask`'s ancestor checks, worktree
+creation, the workspace manager's fetches, the review loop's git). It:
+
+- **disables hooks**: `core.hooksPath=/dev/null`, and `--no-verify` on push;
+- **neutralises program-running config**: `core.fsmonitor=false`, an empty
+  `credential.helper` (clearing every helper configured before it) and
+  `core.askPass`, pinned pager/editor, `core.alternateRefsCommand=true`,
+  `core.attributesFile=/dev/null`, pinned `gpg.*program`s, every
+  `filter.<driver>` made a pass-through, every `merge.<driver>.driver` and
+  `hook.<name>.command` made a no-op, `--receive-pack`/`--upload-pack` pinned,
+  `--no-ext-diff --no-textconv`, and `GIT_ALLOW_PROTOCOL=ssh:https:file` (no
+  `ext::` or remote helpers). The overrides go in through
+  `GIT_CONFIG_COUNT`/`KEY`/`VALUE`, which beat every config file;
+- **pins the ssh command**: `GIT_SSH_COMMAND=ssh` and `core.sshCommand=ssh`,
+  so a `core.sshCommand` in the repo's config is never run;
+- **ignores the host's own git config** (`GIT_CONFIG_NOSYSTEM=1`,
+  `GIT_CONFIG_GLOBAL=/dev/null`) and scrubs inherited `GIT_*` variables, so
+  only the repo's config — neutralised as above — and the pinned values apply;
+- **pins the remote URL**: a push never runs in the repo itself. It runs in a
+  throwaway bare "clean room" repo that borrows the repo's objects through
+  `objects/info/alternates`, against the URL derived from project.yaml's
+  `org`/`name` (`hostgit.IdentityURL`, `git@github.com:<org>/<name>.git`), so
+  `origin`, `remote.*.pushurl` and `url.*.insteadOf`/`pushInsteadOf` are never
+  read for the network operation.
+
+The full list, and what is not covered (submodules' own drivers, LFS), is in
+the `internal/hostgit` package doc.
+
+**Known gap.** Scrubbing inherited `GIT_*` variables also drops the
+`GIT_SSH_COMMAND='ssh -o IdentityAgent=SSH_AUTH_SOCK'` that `orch` sets at
+startup (`pinHostGitToPrivateAgent`, `cmd/orch/main.go`). hostgit's plain
+`ssh` still reads the host user's `~/.ssh/config`, so on a host whose config
+sets `IdentityAgent` to 1Password's agent, the daemon's pushes and fetches
+authenticate through 1Password rather than the private agent. Where that
+matters, scope the `IdentityAgent` line in `~/.ssh/config` so it does not
+apply to `github.com`.
 
 ## 1Password usage
 
@@ -40,9 +123,10 @@ never reaches 1Password:
 | `start-*.sh` `op-read \| ssh-add -` | once per start | **yes — the only call** |
 | `start.sh` `sbx daemon stop/start -d`, `check-signing.sh --yes` | startup | no: binds sandboxd to the in-memory agent |
 | `check-signing.sh` (manual / cron) restart of sandboxd | on demand | no: re-reads the agent *socket* from start.sh's env, never the key |
-| `gitsign.Preflight` / `PushPreflight` (`sbx exec ... ssh-add -l`, `ssh -T`) | every ACP / `:session` launch | no: queries the forwarded agent |
-| sandbox `git commit` / `git push` | per commit / push | no: `gpg.ssh.program=ssh-keygen` + forwarded agent |
-| host-side `wsp` / `git fetch` (workspace provisioning) | per workspace create / repo add | no: orch sets `GIT_SSH_COMMAND=... -o IdentityAgent=SSH_AUTH_SOCK` and `gpg.ssh.program=ssh-keygen` at startup, overriding a 1Password `IdentityAgent` in `~/.ssh/config` or `op-ssh-sign` in git config |
+| `gitsign.Preflight` (`sbx exec ... ssh-add -l`) | every ACP / `:session` launch | no: queries the forwarded agent |
+| sandbox `git commit` / `git rebase` | per commit | no: `gpg.ssh.program=ssh-keygen` + forwarded agent |
+| daemon push / fetch through `hostgit` | per push task / cleanup, per workspace fetch | no, unless `~/.ssh/config` sets `IdentityAgent` to 1Password's agent for github.com: plain `ssh` with the daemon's `SSH_AUTH_SOCK` (see the known gap above) |
+| host-side `wsp` (workspace provisioning) | per workspace create / repo add | no: orch sets `GIT_SSH_COMMAND=... -o IdentityAgent=SSH_AUTH_SOCK` and `gpg.ssh.program=ssh-keygen` at startup, overriding a 1Password `IdentityAgent` in `~/.ssh/config` or `op-ssh-sign` in git config |
 | `gitsign.Resolve` / `Identity` (`git config --get`) | per launch | no: reads config only |
 
 If the private agent itself is empty or dead, the only fix is restarting
@@ -86,55 +170,40 @@ reference, never the token or the key.
   key, op-read converts it to OpenSSH with `golang.org/x/crypto/ssh` before
   writing it, so ssh-agent always gets an openssh-format key.
 
-## Root-cause candidates (most likely first)
+## When signing or pushing fails
 
-1. **Push is never preflighted.** `gitsign.Preflight` / `signingPreflight` run only
-   when `SigningKey != ""`, and check only that `ssh-add -l` lists *a* key. If
-   signing is not configured there is no agent check at all, and if signing is
-   configured the failure path (`withSigningPreflightResult`) merely drops signing.
-   A dead/empty agent therefore still lets the commit succeed (unsigned) and the
-   failure surfaces only later, at `git push`, as `Permission denied (publickey)`.
-   The preflight protects commits, not pushes.
-2. **sandboxd restarted without the private agent.** If Docker Desktop/sbx restarts
+Signing and the host push use the same private agent, by different routes:
+sandboxes through sandboxd's forwarded `/run/ssh-agent.sock`, the daemon
+directly through its own `SSH_AUTH_SOCK`. Likely causes, most likely first:
+
+1. **sandboxd restarted without the private agent.** If Docker Desktop/sbx restarts
    sandboxd (update, crash, sleep/wake) it comes back bound to the launchd system
-   agent, so every sandbox, new or reused, sees an empty agent. The forwarded
-   agent is live per-call, so it affects existing sandboxes too. `check-signing.sh`
+   agent, so every sandbox, new or reused, sees an empty agent and signing
+   degrades: the signing preflight (`withSigningPreflightResult`) drops
+   signing and records `SigningBroken` in `session.json`, and commits are made
+   unsigned. The daemon's own pushes are unaffected. `check-signing.sh`
    detects and repairs this, but nothing runs it automatically, and
    `start.sh` hides failures of `sbx daemon stop/start` (`>/dev/null || true`),
    so a failed restart at startup is silent.
-3. **The private agent died or holds the wrong key.** The agent lives and dies
-   with `start.sh`. Since commits 88b7e66/eea3cd6 (Oct 6) the only agent is a
-   private one with a *single* key from `ORCH_SSH_KEY_REF`; the old 1Password
-   agent (all keys) was dropped. That key was chosen as the *signing* key. If it
-   is not the key authorised for the repo/org (SSO authorisation, deploy key, a
-   different account), signing works but push is denied. **Unverified.** This
-   timing matches "new failure".
-4. **Sandbox network/host-key (unverified).** ssh to github.com needs outbound
-   port 22 allowed by the sbx firewall and a `known_hosts` entry/host key accepted
-   inside the sandbox. Neither is configured anywhere in this repo (no
-   `known_hosts`, `GIT_SSH_COMMAND`, or `StrictHostKeyChecking` handling). A
-   firewall block or "Host key verification failed" would look like a push
-   failure while the agent is fine.
+2. **The private agent died or holds the wrong key.** The agent lives and dies
+   with `start.sh`, and holds a *single* key from `ORCH_SSH_KEY_REF`, chosen
+   as the signing key. If it is not a key GitHub authorises for the repo/org
+   (SSO authorisation, deploy key, a different account), signing works but
+   the daemon's push is denied: the push task blocks (or the cleanup fails)
+   with `Permission denied (publickey)` in git's output.
+3. **The host cannot reach github.com over ssh**, or the host key is not in
+   the host user's `known_hosts`: the same push failure, with git's output
+   naming it. hostgit's `ssh` uses the host user's ssh config and
+   `known_hosts`.
 
-## How to tell which one (next task)
+To tell which:
 
-Run on the host, then inside a sandbox (`sbx exec <name> -- ...`):
-
-- `./check-signing.sh --check`: private agent OK? sandbox agent empty? (cause 2/3)
-- `sbx exec <name> -- ssh-add -l`: key listed? compare fingerprint with the key
-  GitHub authorises for the repo (cause 3).
-- `sbx exec <name> -- ssh -T git@github.com`: shows `Permission denied (publickey)`
-  (1-3), `Host key verification failed` or a timeout (4).
-- `sbx policy log`: any blocked connection to github.com:22.
-
-## Suggested fixes
-
-- Generalise the preflight to "agent reachable and holds a key" independent of
-  signing, log loudly, and record it in `session.json` (e.g. `PushBroken`).
-- Have the preflight (or `check-signing.sh`) also run `ssh -T git@github.com` (or
-  `git ls-remote` on the target remote) so it proves push, not just a key.
-- Stop swallowing `sbx daemon stop/start` errors in `start.sh`; verify via
-  `check-signing.sh --check` after the restart.
-- Ensure the loaded key is the one authorised for push, or load several keys.
-- If cause 4: allow `github.com:22` in sbx policy and seed `known_hosts`
-  (or `GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=accept-new'`).
+- `./check-signing.sh --check`: private agent OK? sandbox agent empty? Also
+  checks that github.com accepts the key (cause 1/2).
+- `sbx exec <name> -- ssh-add -l`: key listed in a sandbox? Compare its
+  fingerprint with the key GitHub authorises for the repo (cause 2).
+- On the host, with the daemon's `SSH_AUTH_SOCK`: `ssh -T git@github.com`
+  shows `Permission denied (publickey)` (2) or `Host key verification failed`
+  / a timeout (3).
+- The audit log's `push`, `push_task_failed` and `archive_push_failed` events
+  carry the URL, the local and remote tips and git's error.

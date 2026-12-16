@@ -61,6 +61,15 @@
 //     next pass or project completion. Also the commit agent, the idle and
 //     blocked transitions, the wolf agent and the archive (cleanup) agent, plus
 //     the archive of the project once that cleanup succeeds.
+//   - push.go: push tasks (source.kind pr-push), which the daemon runs itself
+//     at the commit queue's head, with no agent or sandbox: pushProjectBranch
+//     fast-forwards the project branch at each repo's pinned URL through
+//     internal/hostgit, verifies it, and commits the task or blocks it and
+//     the project with git's output.
+//   - archive_push.go: publishArchive, the daemon's push after a cleanup that
+//     ended `cleaned: true`: every repo whose branch is ahead of, diverged
+//     from or missing on its remote goes through pushProjectBranch, and only
+//     once all succeed is `archive: true` written.
 //   - cron_missed.go: sleep-aware cron. Persists when each schedule last
 //     fired ([WithCronState]), counts ticks lost to daemon downtime or host
 //     sleep into one [MissedSchedule] per project, and never fires them itself.
@@ -277,7 +286,8 @@
 // through [github.com/slimslenderslacks/work/internal/workspace]. It also
 // uses internal/audit (event log), internal/notify and internal/channels
 // (wolf alerts), internal/policy (sandbox rules), internal/sbx (sandbox
-// liveness), internal/gitsign (push identity), internal/terminal (host
+// liveness), internal/gitsign (git identity and signing key),
+// internal/hostgit (hardened host git, pushes), internal/terminal (host
 // tabs), and internal/postoffice and internal/acpchat (the Step-Up driver
 // reads the message store and prompts the agent's session; session prompt
 // delivery reads session: requests, claims their outcome and prompts the

@@ -13,7 +13,8 @@ status: blocked  → wolf agent + Inbox/channel notification
 status: done     → terminal
 
 cleanup: true    → archive agent (checked ahead of the status routing;
-                   commits + pushes whatever needs it, then sets archive: true)
+                   commits whatever needs it, sets cleaned: true)
+                 → daemon pushes what is ahead, then sets archive: true
 ```
 
 Older versions of `orch` named this file `.project.yaml`. At startup the
@@ -41,7 +42,7 @@ cron_max_runs: 96      # required with cron (or cron_until): stop after 96 cycle
 cron_runs: 12          # daemon-owned cycle counter
 replan: true           # optional; daemon-owned "re-plan the existing tasks" request
 cleanup: true          # optional; "please run the archive agent" (set by :cleanup)
-archive: true          # optional; "the cleanup finished" (set by the archive agent)
+archive: true          # optional; "the cleanup finished" (set by the daemon)
 hide: true             # optional; display only — keep this project out of the TUI gallery
 updated_by: agent
 ```
@@ -91,7 +92,8 @@ this definition, used none of its runs.
 | Field | Meaning | Written by |
 |---|---|---|
 | `cleanup:` | *request*: "run the archive agent on this project" | the TUI's `:cleanup` (as `updated_by: agent`, so the daemon sees the event); cleared by the daemon when the agent's session ends |
-| `archive:` | *result*: the cleanup succeeded, the daemon may archive | the cleanup agent, on success only |
+| `cleaned:` | *agent result*: every repo is clean and committed; the agent never pushes | the cleanup agent, on success only; cleared by the daemon with `cleanup:` |
+| `archive:` | *result*: the cleanup succeeded and the daemon's push of every repo that was ahead landed; the daemon archives right after | the daemon, after its push succeeds |
 | `hide:` | display only: keep the work stream out of the TUI gallery (default `false`) | `:hide` / `:show` (as `updated_by: daemon`) |
 
 See [how-to/cleanup-and-archive.md](../how-to/cleanup-and-archive.md) and

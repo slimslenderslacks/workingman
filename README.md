@@ -22,8 +22,8 @@ An agent named "the wolf" is summoned anytime the overall system appears to be s
   handled by the wolf, plus cleanup/archive and recurring `cron:` cycles
   (with missed-schedule catch-up by the sleepy-head agent).
 - **Sandboxed agents**: every agent is an ACP agent harness running in its own
-  Docker sbx sandbox, with signed commits and ssh pushed through a private
-  ssh-agent.
+  Docker sbx sandbox, with commits signed through a private ssh-agent. Agents
+  never push: the daemon pushes project branches from the host.
 - **Parallel task worktrees**: independent tasks run at the same time in
   per-task git worktrees of a multi-repo `wsp` workspace, and the commit
   agent serializes integration. Within a project, any number of tasks can work on the same set of repos. The daemon has it's own merge queue when re-integrating parallel commits into the base feature branch.

@@ -92,8 +92,8 @@ table above). For `github.com` in this sandbox it is a plain CONNECT tunnel.
 The proxy trusts the corporate chain upstream and passes it through unchanged,
 as `internal/acpwrapper/llmtls.go:28-35` already describes for the API. So the
 sandbox's own TLS client sees the Okta chain. git over **ssh** (`git@github.com`,
-the push path that `check-signing.sh` probes) does not use TLS and is
-unaffected.
+which the daemon pushes over from the host and `check-signing.sh` probes from
+a sandbox) does not use TLS and is unaffected.
 
 ### 1.3 How an expired trust anchor is treated
 
@@ -206,8 +206,8 @@ uses the network. No marker file is needed.
 - `internal/acpwrapper/acpwrapper.go:908` `removeSandboxOnExit`: removal only.
 - Ordering in `Run` (`acpwrapper.go:986`): `ensureSandbox` (1023) → [CA is
   now installed] → `ensureMCPGateway` (1039) → `requireOktaGateway` →
-  `gatewaySecretConfigured` → `llmTLSPreflight` (1061) → signing/push
-  preflights → `sbx exec ... claude-acp-client` (1123). The CA is in the
+  `gatewaySecretConfigured` → `llmTLSPreflight` (1061) → signing
+  preflight → `sbx exec ... claude-acp-client` (1123). The CA is in the
   bundle before the TLS preflight and before the bridge (node) starts, which
   matters because node reads `NODE_EXTRA_CA_CERTS` only at startup.
 

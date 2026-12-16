@@ -89,13 +89,14 @@ from the daemon's pickup:
 | `sandbox_ensure` | `ensureSandbox`: `sandbox_list`, then either `policy_reapply` and `extra_ca_install` (reuse), or `sandbox_remove`, then `gateway_prepare`, `sandbox_create`, `policy_apply`, `extra_ca_install`, `gateway_save` |
 | `gateway_ensure`, `okta_preflight` | the MCP gateway; `okta_preflight` only with `--require-okta-gateway` |
 | `gateway_sweep` | release the gateways of sandboxes that are gone |
-| `llm_secret_check`, `sandbox_checks` | `sbx secret ls`, then one `sbx exec` running the LLM and git TLS probes, `ssh-add -l` for signing and, for a pushing agent, the `ssh -T` push probe |
-| `llm_tls_preflight`, `git_tls_preflight`, `signing_preflight`, `push_preflight` | only when the `sandbox_checks` exec itself failed: the same checks, one exec each |
+| `llm_secret_check`, `sandbox_checks` | `sbx secret ls`, then one `sbx exec` running the LLM and git TLS probes and, when signing is configured, `ssh-add -l` |
+| `llm_tls_preflight`, `git_tls_preflight`, `signing_preflight` | only when the `sandbox_checks` exec itself failed: the same checks, one exec each |
 
 The three chains — `gateway_ensure`→`okta_preflight`, `gateway_sweep`, and
 `llm_secret_check`→`sandbox_checks` — run at the same time, so their lines
 interleave and their offsets overlap. The launch then fails on the first
-failed check in the old order: okta, LLM secret, LLM TLS, git TLS, push.
+failed check in the old order: okta, LLM secret, LLM TLS, git TLS. A failed
+signing check never fails it: signing is turned off for the session.
 | `acp_client_start` | start `sbx exec … claude-acp-client` (also logged as a `cmd` line) |
 | `socket_listen` | bind `agent.sock` |
 | `agent_ready` (mark), `end` | `session.json` says running and the socket accepts connections |
