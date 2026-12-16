@@ -9,7 +9,7 @@ import (
 // AgentUnsummoner kills a summoned helper agent: it closes the agent's ACP
 // session, removes its sandbox and clears its state so a later summon starts
 // fresh. who is the ACP tab id. It is satisfied by the same value wired in as
-// the [InteractiveLauncher] in integrated daemon mode, so standalone
+// the [InteractiveLauncher] when attached to a daemon, so standalone
 // `orch tui` and launchers that cannot unsummon report it unavailable.
 type AgentUnsummoner interface {
 	UnsummonAgent(ctx context.Context, who string) error
@@ -50,7 +50,7 @@ func (m model) unsummonTarget() (id, kind, why string) {
 // removing the selected helper agent.
 func (m model) askUnsummon() (tea.Model, tea.Cmd) {
 	if _, ok := m.interactive.(AgentUnsummoner); !ok {
-		m.acpInputErr = "un-summon unavailable (run the integrated daemon)"
+		m.acpInputErr = "un-summon unavailable (attach to a daemon)"
 		return m, nil
 	}
 	id, kind, why := m.unsummonTarget()
@@ -72,7 +72,7 @@ func (m model) handleUnsummonKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.unsummonID, m.unsummonKind = "", ""
 		un, ok := m.interactive.(AgentUnsummoner)
 		if !ok {
-			m.acpInputErr = "un-summon unavailable (run the integrated daemon)"
+			m.acpInputErr = "un-summon unavailable (attach to a daemon)"
 			return m, nil
 		}
 		m.statusMsg = "un-summoning " + kind + "…"

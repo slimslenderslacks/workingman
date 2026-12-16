@@ -10,8 +10,8 @@ import (
 
 // InteractiveManager restarts and deletes the interactive agents of the
 // sessions pane (the rows with SessionView.Terminal set), by tab name. It is
-// satisfied by the same value wired in as the [InteractiveLauncher] in
-// integrated daemon mode, so standalone `orch tui` and launchers that cannot
+// satisfied by the same value wired in as the [InteractiveLauncher] when
+// attached to a daemon, so standalone `orch tui` and launchers that cannot
 // manage report it unavailable.
 type InteractiveManager interface {
 	// RestartSession reopens the agent in a new terminal tab, attached to its
@@ -80,7 +80,7 @@ func (m model) interactiveManager() InteractiveManager {
 func (m model) restartSelected() (tea.Model, tea.Cmd) {
 	mgr := m.interactiveManager()
 	if mgr == nil {
-		m.statusMsg = "restart unavailable (run the integrated daemon)"
+		m.statusMsg = "restart unavailable (attach to a daemon)"
 		return m, nil
 	}
 	v, why := m.manageableSession()
@@ -100,7 +100,7 @@ func (m model) restartSelected() (tea.Model, tea.Cmd) {
 // selected agent's sandbox.
 func (m model) askDeleteSelected() (tea.Model, tea.Cmd) {
 	if m.interactiveManager() == nil {
-		m.statusMsg = "delete unavailable (run the integrated daemon)"
+		m.statusMsg = "delete unavailable (attach to a daemon)"
 		return m, nil
 	}
 	v, why := m.manageableSession()
@@ -125,7 +125,7 @@ func (m model) handleConfirmDeleteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.deleteTarget = SessionView{}
 		mgr := m.interactiveManager()
 		if mgr == nil {
-			m.statusMsg = "delete unavailable (run the integrated daemon)"
+			m.statusMsg = "delete unavailable (attach to a daemon)"
 			return m, nil
 		}
 		m.statusMsg = "deleting " + target.TabName + "…"

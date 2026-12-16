@@ -11,7 +11,7 @@ import (
 // TUI renders, decoded from each event's JSON data. They mirror the daemon's
 // types (internal/daemon ProjectSummary, TaskResource, SessionResource,
 // MessageResource and the *Event payloads) without importing the daemon, so
-// the store works the same over the in-process hub and over the API socket.
+// the store only ever sees the API's wire format.
 
 // wireProject is a project resource (ProjectSummary).
 type wireProject struct {

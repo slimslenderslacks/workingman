@@ -7,15 +7,14 @@
 //
 // [Run] is the entry point. It takes a [Backend], the one seam between the
 // model and its data: the backend's feeds deliver every snapshot the panes
-// render, and every write the operator makes goes back through it. cmd/orch
-// passes the event backend ([NewHubBackend]) in integrated mode (`orch
-// --root=...`, daemon running in the same process: fed by the daemon's
-// in-process event bus, with its sessions feed, ACP sessions root and
-// interactive launcher), the API backend ([NewAPIBackend]) for `orch tui
-// --api <socket>` (a TUI attached to a running daemon over its API) and the
-// file backend ([NewFileBackend]) in standalone mode (`orch tui`, no daemon:
-// polling, no sessions feed, no ACP tabs, no interactive launcher). Run
-// blocks until the user quits or ctx is cancelled.
+// render, and every write the operator makes goes back through it. The TUI
+// never runs inside the daemon: it is one of the daemon's API clients.
+// cmd/orch passes the API backend ([NewAPIBackend]) when `orch tui` attaches
+// to a running daemon over its API socket (or loopback listener), and the
+// file backend ([NewFileBackend]) in standalone mode (`orch tui --no-api`
+// or `orch tui --root <dir>`: polling, no sessions feed, no ACP tabs, no
+// interactive launcher). Run blocks until the user quits or ctx is
+// cancelled.
 //
 // # Screens
 //
@@ -114,8 +113,6 @@
 //   - backend.go — the [Backend] seam: [Feeds], [ProjectActions], and the
 //     [LiveState] a daemon-fed backend attaches to projects and tasks.
 //   - backend_file.go — [FileBackend], the polling, file-writing backend.
-//   - backend_events.go — [EventBackend] and [NewHubBackend], the backend
-//     fed by a daemon's event stream.
 //   - backend_api.go — [APIBackend], the backend of `orch tui --api`: the
 //     event store over the API socket, writes as API calls, and the
 //     launcher over the open-session/open-shell actions.
@@ -177,33 +174,23 @@
 // the Tasks pane rows and the task viewer; the file backend has no such
 // state and leaves them nil, which renders nothing.
 //
-// The event backend ([EventBackend]) replaces the file backend's three
-// pollers with the daemon's event stream, the frames GET /api/v1/events
-// sends (internal/api Hub). Its event store keeps the API's resources from
-// the frames: hello{replay:"full"} starts over and the created events that
+// The API backend ([APIBackend]) replaces the file backend's three pollers
+// with the daemon's event stream, the frames GET /api/v1/events sends
+// (internal/api Hub). Its event store keeps the API's resources from the
+// frames: hello{replay:"full"} starts over and the created events that
 // follow are the state, hello{replay:"delta"} keeps it, and a reset frame
 // refetches it whole. Projects, tasks, the commit queue and the project's
 // live block become [ProjectView]s and [TaskView]s with their Live states;
 // sessions become [SessionView]s; message.created/closed/removed become
 // inbox items. The store renders once a burst of frames settles, re-reading
-// a project's files (for its repos, its tasks' ages and dependency reasons,
-// which the API does not serve) only when a frame names that project and
-// never for a live-only change. The ACP tab watcher is the file backend's,
-// woken by session.started/updated/ended instead of a 500ms tick (and every
-// 15s while a session is starting, to reap a stale one); it still dials
-// each session's agent.sock. Writes go through internal/control and the
-// post-office store as the file backend's do. The store only consumes a
-// channel of frames and a refetch func, so a client of a daemon's API
-// socket can feed it from SSE. In integrated mode the hub is the daemon's
-// own ([NewHubBackend], over daemon.Daemon.Events, which the daemon runs
-// even with --api=off), the in-process Stream resumes from the ring like an
-// SSE client when it falls behind, and the sessions pane keeps the daemon's
-// session feed, which also lists the :session terminal tabs the API leaves
-// out. The API lists only the operator's messages, so the event-fed inbox
-// has no read-only rows for messages between agents.
+// a project's files when it can (ReadFiles: for its repos, its tasks' ages
+// and dependency reasons, which the API does not serve) only when a frame names that project and
+// never for a live-only change. The store only consumes a channel of frames
+// and a refetch func. The API lists only the operator's messages, so the
+// event-fed inbox has no read-only rows for messages between agents.
 //
-// The API backend ([APIBackend]) is the same store fed over a daemon's API
-// socket (or loopback listener): [NewAPIBackend] lists the resources (GET
+// It is fed over the daemon's API socket (or loopback listener):
+// [NewAPIBackend] lists the resources (GET
 // /projects, each project's tasks, /sessions, /messages), which also proves
 // the address answers and the token is good, then GET /events is read as
 // SSE, resumed with Last-Event-ID when it drops; a reset refetches the
@@ -234,9 +221,8 @@
 //     as `agent`, because the daemon ignores its own `daemon` writes.
 //     :hide/:show are saved as `daemon` on purpose, so that a display toggle
 //     doesn't trigger dispatch.
-//   - Sessions feed. The sessions pane reads a channel of [SessionView]
-//     snapshots that cmd/orch adapts from the daemon's WatchSessions; nil in
-//     standalone mode.
+//   - No sessions feed: the sessions pane needs a daemon, so it renders
+//     "(none)".
 //   - ACP session directories and sockets. When given a sessions root
 //     (default ~/.workingman/sessions), [WatchACPSessions] polls
 //     <root>/<id>/session.json through internal/session and dials each
@@ -261,8 +247,7 @@
 //     package's tab events, so backends live in this package.
 //   - [APIBackend] / [NewAPIBackend] — the API backend, over an api.Client.
 //   - [FileBackend] / [NewFileBackend] — the file backend: the roots, the
-//     sessions feed, the ACP sessions root, the post-office store root and an
-//     [InteractiveLauncher].
+//     ACP sessions root and the post-office store root.
 //   - [ProjectView] — read-only snapshot of one project.yaml and its tasks;
 //     what the gallery, Tasks pane and detail pane render. Built by
 //     [ScanProjects] for the file backend.
@@ -270,21 +255,23 @@
 //     task (the Live* constants name them), for a daemon-fed backend.
 //   - [TaskView] — one task's snapshot; [TaskView.Recency] is the Tasks pane's
 //     sort key.
-//   - [SessionView] — one live agent session, adapted from the daemon's
-//     SessionInfo by cmd/orch so this package doesn't import internal/daemon.
-//   - [InteractiveLauncher] — interface for :session, :orch and :workspace; implemented in
-//     cmd/orch over the daemon's OpenInteractiveSession/OpenTaskSession/OpenOrchDirTab/
-//     OpenWorkspaceDirTab/OpenTaskWorktreeDirTab.
+//   - [SessionView] — one live agent session, decoded from the API's session
+//     resource (or interactive-session list); this package never imports
+//     internal/daemon.
+//   - [InteractiveLauncher] — interface for :session, :orch and :workspace;
+//     implemented by the API backend over the open-session and open-shell
+//     actions.
 //   - [WorkspaceResolver] — optional interface on the InteractiveLauncher
 //     mapping a project to its workspace directory for the detail pane's git
-//     summary; implemented in cmd/orch over the daemon's WorkspaceDir.
+//     summary. The API has no equivalent, so no backend implements it today.
 //   - [InteractiveManager] — interface for restarting and deleting an exited
-//     interactive agent; implemented in cmd/orch over the daemon's
-//     RestartInteractiveSession/DeleteInteractiveSession.
+//     interactive agent; implemented by the API backend over the
+//     interactive-session restart and delete endpoints.
 //   - [AgentUnsummoner] — interface for un-summoning a helper agent from its
-//     ACP tab; implemented in cmd/orch over the daemon's UnsummonAgent.
+//     ACP tab; implemented by the API backend over POST
+//     /agents/{kind}/unsummon.
 //   - [TabFocuser] — interface to focus a session's terminal tab; implemented
-//     by terminal.TabLauncher, shared with the daemon by cmd/orch.
+//     by terminal.TabLauncher.
 //   - [InboxStore] and [InboxItem] — the store interface the inbox reads and
 //     claims through (a *postoffice.Store; faked in tests), and one open
 //     message as shown.

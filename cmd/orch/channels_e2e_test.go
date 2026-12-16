@@ -158,7 +158,7 @@ func newE2EEnvWith(t *testing.T, config func(env *e2eEnv) string) *e2eEnv {
 	opts := []daemon.Option{
 		daemon.WithRunner(r),
 		daemon.WithStateFile(env.state, 0),
-		daemon.WithRuntimeInfo(daemon.RuntimeInfo{SessionsRoot: sessionsRoot, AuditLog: filepath.Join(logDir, "audit.log"), Headless: true}),
+		daemon.WithRuntimeInfo(daemon.RuntimeInfo{SessionsRoot: sessionsRoot, AuditLog: filepath.Join(logDir, "audit.log")}),
 		daemon.WithWorkingmanAgent(daemon.WorkingmanAgentConfig{Dir: filepath.Join(base, "workingman-agent")}),
 	}
 	opts = append(opts, env.dc.options(env.a)...)

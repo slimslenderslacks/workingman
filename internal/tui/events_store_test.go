@@ -3,15 +3,11 @@ package tui
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/api"
-	"github.com/slimslenderslacks/work/internal/postoffice"
-	"github.com/slimslenderslacks/work/internal/session"
 	"github.com/slimslenderslacks/work/internal/task"
 )
 
@@ -213,7 +209,6 @@ func TestEventStoreDeltas(t *testing.T) {
 // stalled once its claim has waited inboxStallAfter.
 func TestEventStoreInboxClaim(t *testing.T) {
 	st := newEventStore()
-	st.deliveries = func(id string) []string { return []string{"slack:" + id} }
 	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	res := `{"id":"m1","outcome":"answered","response":"approve","at":"` + at.Format(time.RFC3339) + `"}`
 	applyAll(st, []api.Event{
@@ -222,8 +217,7 @@ func TestEventStoreInboxClaim(t *testing.T) {
 		frame(api.EventMessageClosed, messageJSON("m1", "closed", "2026-12-01T09:00:00Z", res)),
 	})
 	items, next := st.inboxItems(at.Add(time.Second))
-	if len(items) != 2 || items[0].Message.ID != "m1" || items[0].Claim == nil || items[0].Stalled || items[0].open() ||
-		strings.Join(items[0].DeliveredTo, ",") != "slack:m1" {
+	if len(items) != 2 || items[0].Message.ID != "m1" || items[0].Claim == nil || items[0].Stalled || items[0].open() {
 		t.Fatalf("items = %+v", items)
 	}
 	if want := at.Add(inboxStallAfter + time.Millisecond); !next.Equal(want) {
@@ -364,67 +358,4 @@ func recvFeed[T any](t *testing.T, ch <-chan T) T {
 	}
 	var zero T
 	return zero
-}
-
-// The event backend over a hand-fed stream: the store's feeds, the inbox
-// over a real post-office store, and an ACP tab for a session the stream
-// announces, found without polling the sessions root.
-func TestEventBackendFeeds(t *testing.T) {
-	sessRoot := t.TempDir()
-	poRoot := filepath.Join(t.TempDir(), "post-office")
-	stream := make(chan api.Event, 16)
-	b := &EventBackend{
-		Stream:         func(context.Context) <-chan api.Event { return stream },
-		SessionsRoot:   sessRoot,
-		PostOfficeRoot: poRoot,
-		ReadFiles:      true,
-	}
-	for _, e := range replayFrames() { // queued first: one burst
-		stream <- e
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	feeds := b.Open(ctx)
-	if feeds.Projects == nil || feeds.Sessions == nil || feeds.ACP == nil || feeds.Inbox == nil || feeds.Status != "" {
-		t.Fatalf("feeds = %+v", feeds)
-	}
-	if views := recvFeed(t, feeds.Projects); len(views) != 2 {
-		t.Errorf("projects = %d", len(views))
-	}
-	if items := recvFeed(t, feeds.Inbox); len(items) != 1 {
-		t.Errorf("inbox = %d", len(items))
-	}
-	recvFeed(t, feeds.Sessions)
-
-	// The watcher has listed the (empty) root; a starting session appears
-	// on disk, and only the session event makes the watcher look again.
-	if err := (session.Store{Root: sessRoot}).Write(session.Session{ID: "task-alpha-ship", Status: session.StatusStarting,
-		CreatedAt: time.Now(), Kind: "task", ProjectPath: alphaPath, TaskPath: "/w/alpha/tasks/ship.yaml"}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case ev := <-feeds.ACP:
-		t.Fatalf("tab event %+v before any session event", ev)
-	case <-time.After(700 * time.Millisecond):
-	}
-	stream <- frame(api.EventSessionStarted, strings.ReplaceAll(sessJSON, "build", "ship"))
-	if ev := recvFeed(t, feeds.ACP); ev.kind != acpTabStarting || ev.id != "task-alpha-ship" {
-		t.Errorf("tab event = %+v", ev)
-	}
-
-	// Dismissing a tab removes the session and the watcher drops the tab.
-	if err := b.RemoveSession("task-alpha-ship"); err != nil {
-		t.Fatal(err)
-	}
-	if ev := recvFeed(t, feeds.ACP); ev.kind != acpTabRemoved || ev.id != "task-alpha-ship" {
-		t.Errorf("after remove = %+v", ev)
-	}
-	if _, err := os.Stat(filepath.Join(sessRoot, "task-alpha-ship")); !os.IsNotExist(err) {
-		t.Errorf("session dir: %v", err)
-	}
-
-	// Claims go to the post-office store.
-	if _, err := b.Claim(postoffice.Resolution{ID: "nope", Outcome: postoffice.OutcomeDismissed}); err == nil {
-		t.Error("claiming a missing message succeeded")
-	}
 }

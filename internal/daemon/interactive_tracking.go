@@ -22,12 +22,6 @@ const (
 )
 
 const (
-	// interactiveSessionAgent is the AgentName of an interactive session's
-	// row in the TUI's agents list.
-	interactiveSessionAgent = "interactive"
-	// interactiveIDPrefix starts the SessionInfo.ID of such a row, so it can
-	// never collide with an ACP session's key (a project.yaml path).
-	interactiveIDPrefix = "interactive:"
 	// maxExitedInteractive bounds how many exited records are kept.
 	maxExitedInteractive = 50
 )
@@ -270,38 +264,4 @@ func (d *Daemon) pruneInteractiveExcept(live map[string]bool) {
 		reg.saveLocked()
 		reg.mu.Unlock()
 	}
-}
-
-// interactiveSessionInfos is ListInteractiveSessions as the sessions pane's
-// rows.
-func (d *Daemon) interactiveSessionInfos() []SessionInfo {
-	recs := d.ListInteractiveSessions()
-	out := make([]SessionInfo, 0, len(recs))
-	for _, s := range recs {
-		project := s.WorkStream
-		if project == "" {
-			project = s.Kind
-		}
-		mounts := slices.Clone(s.Mounts)
-		// The first mount is the working directory (cf. SessionInfo.Mounts).
-		if i := slices.Index(mounts, s.Cwd); i > 0 {
-			mounts = append([]string{s.Cwd}, slices.Delete(mounts, i, i+1)...)
-		}
-		out = append(out, SessionInfo{
-			ID:          interactiveIDPrefix + s.Name,
-			AgentName:   interactiveSessionAgent,
-			Project:     project,
-			TabName:     s.Name,
-			Status:      s.Status,
-			StartedAt:   s.StartedAt,
-			TaskName:    s.Task,
-			SandboxName: s.Sandbox,
-			Harness:     s.Harness,
-			Model:       s.Model,
-			Mounts:      mounts,
-			MCPs:        s.MCPs,
-			Terminal:    true,
-		})
-	}
-	return out
 }

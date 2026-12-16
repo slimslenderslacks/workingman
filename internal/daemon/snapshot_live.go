@@ -40,7 +40,6 @@ type RuntimeInfo struct {
 	ExtraCACerts     string
 	SessionsRoot     string
 	AuditLog         string
-	Headless         bool
 }
 
 // snapshotState is the daemon's snapshot-publishing state. A zero value (path
@@ -360,7 +359,6 @@ func (d *Daemon) daemonInfo() *DaemonInfo {
 		SessionsRoot:     root,
 		AuditLog:         info.AuditLog,
 		StateFile:        d.snapshot.path,
-		Headless:         info.Headless,
 		Roots:            append([]string{}, d.roots...),
 	}
 }

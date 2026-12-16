@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/slimslenderslacks/work/internal/agent"
+	"github.com/slimslenderslacks/work/internal/api"
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/daemon"
 	"github.com/slimslenderslacks/work/internal/project"
@@ -21,9 +23,10 @@ import (
 )
 
 // TestEndToEndDaemonAndTUI is the smoke test the orchestrator's slice-4 plan
-// asks for: a daemon, a fake agent (the e2eFakeLauncher), a fake project
-// dropped on disk, and a headless bubbletea program wired to the daemon's
-// live snapshots. It asserts that the sessions and projects panes both
+// asks for: a daemon serving its API on a unix socket, a fake agent (the
+// e2eFakeLauncher), a fake project dropped on disk, and a headless bubbletea
+// program attached to the daemon the way `orch tui` is, through
+// [NewAPIBackend]. It asserts that the sessions and projects panes both
 // render the right content and that pressing Enter dispatches a tab-attach
 // command with the correct target name — without needing a terminal or a TTY.
 func TestEndToEndDaemonAndTUI(t *testing.T) {
@@ -43,7 +46,16 @@ func TestEndToEndDaemonAndTUI(t *testing.T) {
 		// ignores it; return something harmless so the call doesn't panic.
 		Command: func(_ agent.Kind, _ string) []string { return []string{"true"} },
 	}
-	d, err := daemon.New([]string{root}, a, daemon.WithRunner(r))
+	wm, err := os.MkdirTemp("/tmp", "wme2e") // short: a socket path must fit in sun_path
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(wm) })
+	cfg, err := api.ParseConfig("unix", "", wm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := daemon.New([]string{root}, a, daemon.WithRunner(r), daemon.WithAPI(cfg))
 	if err != nil {
 		t.Fatalf("daemon.New: %v", err)
 	}
@@ -81,9 +93,18 @@ func TestEndToEndDaemonAndTUI(t *testing.T) {
 		t.Fatalf("session never started:\n%s", auditBuf.String())
 	}
 
-	// Wire the daemon's live state into the TUI the same way cmd/orch does.
-	sessions := adaptDaemonSessions(ctx, d.WatchSessions(ctx, 50*time.Millisecond))
-	projects := WatchProjects(ctx, []string{root}, 50*time.Millisecond)
+	// Attach over the API the same way `orch tui` does.
+	if err := waitForCondition(2*time.Second, func() bool { return d.API().Addr() != "" }); err != nil {
+		t.Fatalf("API never bound:\n%s", auditBuf.String())
+	}
+	tok, err := api.ReadToken(cfg.TokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend, err := NewAPIBackend(ctx, &api.Client{Addr: d.API().Addr(), Token: tok})
+	if err != nil {
+		t.Fatalf("NewAPIBackend: %v", err)
+	}
 
 	att := &e2eAttacher{}
 
@@ -95,7 +116,7 @@ func TestEndToEndDaemonAndTUI(t *testing.T) {
 	defer tuiCancel()
 
 	prog := tea.NewProgram(
-		newModel(projects, sessions, att),
+		newBackendModel(tuiCtx, backend, att),
 		tea.WithInput(nil),
 		tea.WithOutput(outBuf),
 		tea.WithContext(tuiCtx),
@@ -250,46 +271,6 @@ func (b *e2eSafeBuf) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
-}
-
-// adaptDaemonSessions mirrors cmd/orch/main.go's adapter so the test exercises
-// the same channel-shape conversion the production binary does — keeping the
-// two in sync is the whole point of an end-to-end test.
-func adaptDaemonSessions(ctx context.Context, in <-chan []daemon.SessionInfo) <-chan []SessionView {
-	out := make(chan []SessionView)
-	go func() {
-		defer close(out)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case infos, ok := <-in:
-				if !ok {
-					return
-				}
-				views := make([]SessionView, len(infos))
-				for i, s := range infos {
-					views[i] = SessionView{
-						ID:          s.ID,
-						AgentName:   s.AgentName,
-						Project:     s.Project,
-						TabName:     s.TabName,
-						Status:      string(s.Status),
-						StartedAt:   s.StartedAt,
-						TaskName:    s.TaskName,
-						Interactive: s.Interactive,
-						SandboxName: s.SandboxName,
-					}
-				}
-				select {
-				case out <- views:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}
-	}()
-	return out
 }
 
 func waitForString(buf *e2eSafeBuf, want string, dur time.Duration) error {

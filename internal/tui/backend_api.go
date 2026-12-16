@@ -18,7 +18,7 @@ import (
 // running daemon over its API socket (or loopback listener), with no files
 // of its own to read or write. Reads are the daemon's resource lists and
 // then its event stream (GET /events, resumed with Last-Event-ID), applied
-// by the same event store the integrated TUI uses, so it shows the same
+// by the event store (events_store.go), so it shows the same
 // projects, tasks, live state, sessions and inbox. ACP tabs attach through
 // the daemon's session relay (remote_acp.go). Every write is an API call,
 // so a refusal is the API's, in its words, exactly as the GUI shows it.

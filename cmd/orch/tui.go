@@ -261,7 +261,7 @@ func runTUI(args []string) {
 	// to it with --api.
 	// Standalone tui has no daemon/runner, so :session, :orch and :workspace are unavailable
 	// (nil launcher).
-	if err := tui.Run(ctx, tui.NewFileBackend(o.roots, nil, "", postOfficeDir, nil), nil); err != nil {
+	if err := tui.Run(ctx, tui.NewFileBackend(o.roots, "", postOfficeDir), nil); err != nil {
 		log.Fatal(err)
 	}
 }

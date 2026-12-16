@@ -60,10 +60,9 @@ func typedInto(kind string) bool {
 // relayCreates reports whether the relay creates the ACP session of a kind
 // when it finds none, and sends it the opening prompt. The primer leaves the
 // workingman and sleepy-head agents to their own drivers (priming.go), and the
-// channel router creates their sessions only when a channel message arrives;
-// the built-in TUI's watcher otherwise did it on opening the tab. So with the
-// daemon running headless and `orch tui` attached over the API, the relay is
-// the client that must, or the session waits forever with no ACP session to
+// channel router creates their sessions only when a channel message arrives.
+// So with `orch tui` (or the GUI) attached over the API, the relay is the
+// client that must, or the session waits forever with no ACP session to
 // join. Every other kind is primed by the daemon, and the relay never creates
 // one (a wolf's session especially is the primer's to create, with its
 // instructions).

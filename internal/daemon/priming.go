@@ -16,11 +16,10 @@ import (
 // Session priming (docs/proposals/workingman-gui.md §A.5.4, phase P.1).
 //
 // An ACP session launches with its handoff files written but no prompt: some
-// client has to send the opening turn. That used to be the integrated TUI's
-// watcher alone, so a --headless daemon launched sessions that then sat idle.
-// The daemon now primes every ACP session it tracks, whether it launched it or
-// adopted it from a previous run, next to driveStepUpSession, which primes the
-// Step-Up agent the same way:
+// client has to send the opening turn, and no client is guaranteed to be
+// attached, so the daemon primes every ACP session it tracks, whether it
+// launched it or adopted it from a previous run, next to driveStepUpSession,
+// which primes the Step-Up agent the same way:
 //
 //  1. wait until the wrapper marks session.json running;
 //  2. attach with acpchat, creating the ACP session when no other client has;

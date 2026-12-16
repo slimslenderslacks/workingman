@@ -93,7 +93,6 @@ type DaemonInfo struct {
 	SessionsRoot     string    `json:"sessions_root,omitempty"`
 	AuditLog         string    `json:"audit_log,omitempty"`
 	StateFile        string    `json:"state_file,omitempty"`
-	Headless         bool      `json:"headless"`
 	Roots            []string  `json:"roots"`
 }
 

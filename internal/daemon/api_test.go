@@ -71,7 +71,7 @@ func TestDaemonServesAPIOverUnixSocket(t *testing.T) {
 	}
 	auditBuf := &safeBuf{}
 	d, err := newDaemon(t, []string{root}, audit.New(auditBuf),
-		WithRuntimeInfo(RuntimeInfo{WorkspaceManager: "stub", Headless: true}),
+		WithRuntimeInfo(RuntimeInfo{WorkspaceManager: "stub"}),
 		WithAPI(cfg),
 	)
 	if err != nil {

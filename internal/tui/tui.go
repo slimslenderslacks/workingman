@@ -161,7 +161,7 @@ type model struct {
 
 	// interactive opens the ad-hoc `:session` claude window and `:orch` /
 	// `:workspace` shells for a work stream. Wired by Run from the backend's
-	// Launcher in integrated daemon mode; nil in
+	// Launcher when attached to a daemon; nil in
 	// standalone `orch tui` (and most tests), where those commands report that
 	// interactive sessions aren't available.
 	interactive InteractiveLauncher
@@ -2884,9 +2884,9 @@ func paneName(p pane) string {
 // Run launches the TUI over backend: it opens the backend's feeds — the
 // project gallery, the sessions pane, the `a`-key ACP tab view and the
 // `I`-key inbox, each live-updating as its feed delivers — and sends every
-// write the operator makes back through it (see [Backend]). [NewFileBackend]
-// is the file-based backend standalone `orch tui` and the integrated daemon
-// use; it works with no daemon.
+// write the operator makes back through it (see [Backend]). [NewAPIBackend]
+// attaches to a running daemon over its API; [NewFileBackend] is the
+// file-based backend standalone `orch tui` uses, with no daemon.
 // Run blocks until the user quits or ctx is cancelled.
 //
 // The mouse starts uncaptured so the terminal's native click-drag selection
@@ -2919,9 +2919,9 @@ func newBackendModel(ctx context.Context, backend Backend, attacher tabAttacher)
 	m.statusMsg = f.Status
 	m.actions = backend
 	m.acpSend = backend.SendACP
-	// The `:session`/`:orch`/`:workspace` commands need a launcher wired to the daemon's
-	// runner (integrated mode). Standalone `orch tui` has none and those
-	// commands report they're unavailable.
+	// The `:session`/`:orch`/`:workspace` commands need a launcher wired to
+	// the daemon's API. Standalone `orch tui` has none and those commands
+	// report they're unavailable.
 	m.interactive = backend.Launcher()
 	// The detail pane's git section needs the daemon's workspace resolution.
 	if r, ok := m.interactive.(WorkspaceResolver); ok {

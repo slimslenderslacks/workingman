@@ -354,7 +354,6 @@ func serveDaemon(o *daemonFlags) {
 				ExtraCACerts:     extraCA,
 				SessionsRoot:     o.sessionsRoot,
 				AuditLog:         absPath(o.auditPath),
-				Headless:         true,
 			}),
 		)
 	}
