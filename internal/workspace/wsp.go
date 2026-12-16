@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/slimslenderslacks/work/internal/hostgit"
 )
 
 // WspManager is the production Manager: it shells out to the `wsp` CLI to
@@ -119,14 +121,12 @@ func applyBaseBranches(ctx context.Context, workspaceDir, branch string, repos [
 			continue
 		}
 		repoDir := filepath.Join(workspaceDir, r.DirName())
-		fetch := exec.CommandContext(ctx, "git", "-C", repoDir, "fetch", "origin", r.BaseBranch)
-		if out, err := fetch.CombinedOutput(); err != nil {
+		if out, err := hostgit.Combined(ctx, repoDir, "fetch", "origin", r.BaseBranch); err != nil {
 			return fmt.Errorf("%s: git fetch origin %s: %w: %s",
 				r.DirName(), r.BaseBranch, err, strings.TrimSpace(string(out)))
 		}
-		checkout := exec.CommandContext(ctx, "git", "-C", repoDir,
-			"checkout", "-B", branch, "origin/"+r.BaseBranch)
-		if out, err := checkout.CombinedOutput(); err != nil {
+		if out, err := hostgit.Combined(ctx, repoDir,
+			"checkout", "-B", branch, "origin/"+r.BaseBranch); err != nil {
 			return fmt.Errorf("%s: git checkout -B %s origin/%s: %w: %s",
 				r.DirName(), branch, r.BaseBranch, err, strings.TrimSpace(string(out)))
 		}

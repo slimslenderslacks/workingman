@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/agent"
+	"github.com/slimslenderslacks/work/internal/hostgit"
 	"github.com/slimslenderslacks/work/internal/policy"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/runner"
@@ -691,8 +691,8 @@ func (d *Daemon) reposWithCommits(projectPath string, p *project.Project) ([]str
 			ctx = context.Background()
 		}
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		cmd, err := exec.CommandContext(ctx, "git", "-C", filepath.Join(dir, r.Name),
-			"rev-list", "--count", base+"..HEAD").Output()
+		cmd, err := hostgit.Output(ctx, filepath.Join(dir, r.Name),
+			"rev-list", "--count", base+"..HEAD")
 		cancel()
 		if err != nil {
 			return nil, false

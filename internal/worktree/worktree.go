@@ -1,7 +1,6 @@
 package worktree
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/slimslenderslacks/work/internal/hostgit"
 )
 
 // DirName is the directory, at the root of a project's shared workspace, that
@@ -50,20 +51,11 @@ func BranchName(projectBranch, task string) string {
 // should carry git's stderr, since that is what explains the failure.
 type RunFunc func(ctx context.Context, dir string, args ...string) ([]byte, error)
 
-// ExecGit is the production RunFunc: it runs the git binary on PATH.
+// ExecGit is the production RunFunc: it runs the git binary on PATH through
+// hostgit, so hooks and the program-running config an agent can plant in a
+// repo's shared .git are ignored.
 func ExecGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			return out, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
-		}
-		return out, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, msg)
-	}
-	return out, nil
+	return hostgit.Output(ctx, dir, args...)
 }
 
 // Manager wraps the git operations on task worktrees. The zero value runs the
