@@ -180,4 +180,12 @@ func TestCleanupRejectedPushDoesNotArchive(t *testing.T) {
 	if !strings.Contains(body, "push") || !(strings.Contains(body, "rejected") || strings.Contains(body, "non-fast-forward") || strings.Contains(body, "fetch first")) {
 		t.Errorf("notification lacks git's rejection:\n%s", body)
 	}
+	// Routing resumed: the revisit after the cleared request dispatches the
+	// ready task. Wait for that launch to finish, too — it cuts a worktree and
+	// writes under the project directory, which must not race the test's
+	// TempDir cleanup.
+	e.wait("session_started kind=task")
+	if got := e.lch.countKind(agent.ArchiveAgent); got != 1 {
+		t.Errorf("archive launches = %d after the revisit, want exactly 1", got)
+	}
 }
