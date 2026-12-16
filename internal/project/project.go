@@ -156,13 +156,19 @@ type Project struct {
 	// the project back out of blocked (planning, wolf).
 	BlockedReason string `yaml:"blocked_reason,omitempty"`
 	// Archive means the project has been cleaned up (final commit pushed) and
-	// is now safe to archive. It is written by the cleanup/archive agent on
-	// success; the daemon archives the project right after a cleanup
-	// that set it, and the TUI renders one that is still in place with a blue
-	// border. It is an independent flag,
+	// is now safe to archive. The daemon writes it, after the archive agent
+	// reported Cleaned and the daemon's own push of every repo that was ahead
+	// succeeded; it archives the project right after, and the TUI renders one
+	// that is still in place with a blue border. It is an independent flag,
 	// not a Status. `omitempty` keeps existing project files byte-identical
 	// until the flag is actually set.
 	Archive bool `yaml:"archive,omitempty"`
+	// Cleaned is the archive (cleanup) agent's result: every repo's tree is
+	// clean and committed, with nothing left that needs a human. The agent
+	// never pushes; on session end the daemon publishes what is ahead of the
+	// remote and only then sets Archive. The daemon clears Cleaned with the
+	// Cleanup request flag, so it never outlives the run that wrote it.
+	Cleaned bool `yaml:"cleaned,omitempty"`
 	// Cleanup is the *request* flag for the archive (cleanup) agent — "please
 	// run a cleanup on this project", as opposed to Archive, which is the
 	// agent's "the cleanup succeeded" result. It is deliberately not a Status:
@@ -180,14 +186,16 @@ type Project struct {
 	//  2. The daemon checks this flag ahead of its status routing and launches
 	//     the archive agent under a session key of its own. A second `:cleanup`
 	//     while that run is in flight is a no-op.
-	//  3. When the agent's session ends the daemon clears the flag — as the
-	//     daemon, so the clear can't retrigger dispatch — whether or not the
-	//     agent set Archive, then resumes normal status routing. The flag
+	//  3. When the agent's session ends the daemon pushes (if the agent set
+	//     Cleaned) and clears the flag — as the daemon, so the clear can't
+	//     retrigger dispatch — whether or not the cleanup succeeded, setting
+	//     Archive in the same write when it did, then archives the project or
+	//     resumes normal status routing. The flag
 	//     surviving a daemon crash mid-run is intentional: the request is still
 	//     on disk, so the restarted daemon retries the cleanup.
 	//
 	// Nothing but the requester sets this to true; the agent never writes it
-	// (its output is Archive). `omitempty` keeps the key out of files that have
+	// (its output is Cleaned). `omitempty` keeps the key out of files that have
 	// never had a cleanup requested.
 	Cleanup bool `yaml:"cleanup,omitempty"`
 	// Replan tells the next planning run to re-plan the project's existing tasks

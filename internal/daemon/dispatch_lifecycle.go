@@ -13,8 +13,6 @@ import (
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/control"
-	"github.com/slimslenderslacks/work/internal/gitsign"
-	"github.com/slimslenderslacks/work/internal/policy"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/task"
@@ -727,24 +725,10 @@ func (d *Daemon) launchWolfAgent(projectPath string, p *project.Project, reason 
 	}
 }
 
-// archivePolicies are the sbx policy rules the daemon puts on the archive
-// agent's sandbox. The archive agent has no task file to declare `policies:` of
-// its own, but it is the agent that publishes a finished work stream — and sbx
-// denies network egress by default, so without this rule its `git push` cannot
-// reach the git host at all. Push tasks carry the equivalent rule themselves;
-// this is the same grant, issued by the daemon on the archive agent's behalf.
-func archivePolicies() []policy.Rule {
-	return []policy.Rule{{
-		Action:   policy.ActionAllow,
-		Kind:     policy.KindNetwork,
-		Resource: gitsign.PushHost,
-	}}
-}
-
 // launchArchiveAgent starts the archive (cleanup) agent for a project whose
 // `cleanup: true` request flag the daemon has just observed (see
 // project.Project.Cleanup for the full contract). Unlike the other project-root
-// agents it gets no WorkingDir: its job — `git status`, a final commit, a push —
+// agents it gets no WorkingDir: its job — `git status` and a final commit —
 // happens in the repos, so the runner provisions/resolves the project's wsp
 // workspace from Branch + Repos exactly as it does for task and commit agents.
 //
@@ -754,7 +738,9 @@ func archivePolicies() []policy.Rule {
 // also covers the window between the session ending and the request flag being
 // cleared — see beginCleanup.
 //
-// On session end afterArchiveSession clears the flag and resumes normal routing.
+// It never pushes, so its sandbox gets no egress to the git host: on session
+// end afterArchiveSession publishes what it committed, clears the flag, and
+// archives the project or resumes normal routing.
 func (d *Daemon) launchArchiveAgent(projectPath string, p *project.Project) {
 	if d.runner == nil {
 		return
@@ -768,10 +754,26 @@ func (d *Daemon) launchArchiveAgent(projectPath string, p *project.Project) {
 	// request flag and released the reservation above. Re-read now that we hold
 	// the slot — a clear always lands on disk before endCleanup, so a request
 	// that has already been served can't be mistaken for a fresh one.
-	if cur, err := project.Load(projectPath); err == nil && !cur.Cleanup {
+	cur, err := project.Load(projectPath)
+	if err == nil && !cur.Cleanup {
 		d.audit.Log("archive_skip_stale", "path", projectPath)
 		d.endCleanup(projectPath)
 		return
+	}
+	// A `cleaned: true` already on disk is a previous run's, left by a daemon
+	// that died before its session-end clear: it says nothing about this run.
+	if err == nil && cur.Cleaned {
+		if _, err := d.updateProject(projectPath, cur, func(c *project.Project) bool {
+			if !c.Cleaned {
+				return false
+			}
+			c.Cleaned = false
+			return true
+		}); err != nil {
+			d.audit.Log("project_save_error", "path", projectPath, "err", err.Error())
+			d.endCleanup(projectPath)
+			return
+		}
 	}
 	// Drain, then archive (X6): the archive agent waits for every task agent
 	// and integration still in flight. schedule admits no new task while
@@ -795,9 +797,7 @@ func (d *Daemon) launchArchiveAgent(projectPath string, p *project.Project) {
 		Repos:       workspaceReposFor(p),
 		ProjectPath: projectPath,
 		TasksDir:    filepath.Join(root, "tasks"),
-		// It runs sandboxed under ACP and has to push, so it needs the egress a
-		// task would have declared for itself.
-		Policies:          archivePolicies(),
+		// No Policies: the daemon pushes, so the sandbox needs no egress.
 		UnintegratedTasks: unintegrated,
 	}
 	// The agent also gets a writable backup mount, the project's dispatch
@@ -831,29 +831,40 @@ func (d *Daemon) launchArchiveAgent(projectPath string, p *project.Project) {
 }
 
 // afterArchiveSession is the archive agent's session-end callback. It re-reads
-// the project file and does two things, in this order:
+// the project file and does three things, in this order:
 //
-//  1. Clears the `cleanup: true` request flag, written as the daemon. This is
-//     the crash guard for the whole feature: while the flag is set every
-//     dispatch of this project launches the archive agent, so leaving it set
-//     would relaunch in a loop. It is cleared whether the agent succeeded (it
-//     set `archive: true`) or not — an agent that gave up should not be
-//     restarted on the next unrelated file event; the user re-issues `:cleanup`.
-//  2. Revisits the project so normal status routing resumes.
+//  1. If the agent set `cleaned: true` and its session ended cleanly, publishes
+//     every repo that is ahead of its remote (publishArchive). The agent never
+//     pushes; this is the daemon's push, verified and audit-logged.
+//  2. Clears the `cleanup: true` request flag (and the agent's `cleaned`),
+//     written as the daemon, setting `archive: true` in the same write only
+//     when the push succeeded. The clear is the crash guard for the whole
+//     feature: while the flag is set every dispatch of this project launches
+//     the archive agent, so leaving it set would relaunch in a loop. It is
+//     cleared whether the cleanup succeeded or not — an agent that gave up, or
+//     a rejected push, should not be restarted on the next unrelated file
+//     event; the user re-issues `:cleanup`. A daemon that dies before the
+//     clear leaves the request on disk, and the retry re-runs the (idempotent)
+//     push.
+//  3. Archives the project on success, else revisits it so normal status
+//     routing resumes.
 //
-// The order matters. revisitProject deliberately bypasses handleProject's
+// The order matters. `archive: true` is never on disk before the push it
+// stands for has landed, and the archive moves the directory only after the
+// flag is cleared. revisitProject deliberately bypasses handleProject's
 // daemon-write filter and re-reads from disk, so it must not run until the
 // cleared flag has landed — otherwise it would read the request back and
 // dispatch a second archive agent. If the clear fails to persist we skip the
 // revisit entirely for the same reason.
 //
-// An agent that ended without setting `archive: true` is recorded, not
-// punished: the project is left exactly as it was (nothing is archived without the flag), so there is nothing here worth
-// blocking over.
+// A cleanup that did not finish — the agent never set `cleaned: true`, or the
+// push failed — is recorded and notified, not punished: the project is left
+// exactly as it was (nothing is archived without the flag), so there is
+// nothing here worth blocking over.
 func (d *Daemon) afterArchiveSession(projectPath string, waitErr error) {
 	// Held until every step below is done, so a late project.yaml event — the
-	// agent's own `archive: true` write, typically — can't slip in and launch a
-	// second agent while we are still clearing the request.
+	// agent's own `cleaned: true` write, typically — can't slip in and launch a
+	// second agent while we are still pushing or clearing the request.
 	defer d.endCleanup(projectPath)
 
 	p, err := project.Load(projectPath)
@@ -863,25 +874,38 @@ func (d *Daemon) afterArchiveSession(projectPath string, waitErr error) {
 		}
 		return
 	}
-	// The cleanup succeeded only if the agent set `archive: true` AND its
-	// session ended cleanly. Anything else is recorded, not archived.
-	succeeded := p.Archive && waitErr == nil
-	if !succeeded {
-		reason := "session ended without the agent setting archive: true"
-		if waitErr != nil {
-			reason = fmt.Sprintf("archive session exited with error: %v", waitErr)
+	// The cleanup succeeded only if the agent set `cleaned: true`, its
+	// session ended cleanly AND the daemon's push succeeded. Anything else is
+	// recorded, not archived.
+	var reason string
+	switch {
+	case waitErr != nil:
+		reason = fmt.Sprintf("archive session exited with error: %v", waitErr)
+	case !p.Cleaned:
+		reason = "session ended without the agent setting cleaned: true"
+	default:
+		if err := archivePublish(d, projectPath, p); err != nil {
+			d.audit.Log("archive_push_failed", "path", projectPath, "err", err.Error())
+			reason = fmt.Sprintf("the daemon's push failed, so the project was not archived: %v", err)
 		}
+	}
+	succeeded := reason == ""
+	if !succeeded {
 		d.audit.Log("archive_incomplete", "path", projectPath, "reason", reason)
 		d.notifyProblem(projectPath, "cleanup_incomplete",
 			"Cleanup incomplete: "+workStreamName(projectPath),
-			fmt.Sprintf("The cleanup agent for %s ended without completing the cleanup.\n\n%s\nproject: %s", workStreamName(projectPath), reason, projectPath))
+			fmt.Sprintf("The cleanup of %s did not complete.\n\n%s\nproject: %s", workStreamName(projectPath), reason, projectPath))
 	}
-	if p.Cleanup {
+	if p.Cleanup || p.Cleaned || succeeded {
 		if _, err := d.updateProject(projectPath, p, func(cur *project.Project) bool {
-			if !cur.Cleanup {
+			if !cur.Cleanup && !cur.Cleaned && (!succeeded || cur.Archive) {
 				return false
 			}
 			cur.Cleanup = false
+			cur.Cleaned = false
+			if succeeded {
+				cur.Archive = true
+			}
 			return true
 		}); err != nil {
 			d.audit.Log("project_save_error", "path", projectPath, "err", err.Error())
@@ -889,7 +913,7 @@ func (d *Daemon) afterArchiveSession(projectPath string, waitErr error) {
 		}
 		d.audit.Log("cleanup_flag_cleared",
 			"path", projectPath,
-			"archive", fmt.Sprintf("%t", p.Archive),
+			"archive", fmt.Sprintf("%t", succeeded || p.Archive),
 		)
 	}
 	// Archive only after the request flag is cleared: the flag is the crash
