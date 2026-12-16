@@ -172,7 +172,7 @@ the daemon's own messages **to** the owner. `orch signal setup` writes both.
    is set and an inbound channel (WhatsApp or Signal) is enabled:
 
    ```sh
-   orch --root ~/orch --acp-image <image>          # with the TUI, wolves are primed by it
+   orch daemon --root ~/orch --acp-image <image>   # then attach with `orch tui` or `orch gui`
    ```
 
 8. **Talk to it.** From the owner's Signal app send `/status` (answered by the
@@ -360,7 +360,8 @@ installed; a phone with Signal.
 5. [ ] `orch signal status` exits 0 (reachable, account registered).
    `orch signal status --offline` skips the check.
 6. [ ] `orch signal test` → the message arrives in Signal (or in Note to Self).
-7. [ ] Start the daemon with the TUI: `orch --root <dir> --acp-image <image>`.
+7. [ ] Start the daemon (`orch daemon --root <dir> --acp-image <image>`) and
+   attach `orch tui`.
 8. [ ] From the phone send *"hi"* → a workingman-agent answer (the first may
    take a minute while its sandbox boots; before then *"starting up, try
    again"*).

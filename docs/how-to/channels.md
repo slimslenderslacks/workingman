@@ -32,7 +32,7 @@ orch whatsapp status       # masked config, Graph reachability, webhook listener
 orch whatsapp test         # send a test message to the owner
 
 # the workingman agent turns itself on whenever --acp-image is set
-orch --root ~/orch --acp-image <image> --headless
+orch daemon --root ~/orch --acp-image <image>
 ```
 
 `orch whatsapp setup` writes `~/.workingman/channels.yaml` (no secrets) and a
@@ -44,13 +44,12 @@ console, no secrets file; it needs a running signal-cli daemon): see
 `status` / `test` (no token at all; it needs the host's standalone-codemode
 gateway with the `slack` server): see [Slack](#slack).
 
-Running with the TUI (no `--headless`) works the same way; the difference is who
-starts a conversation in a new agent session: the TUI's watcher normally sends a
-session's opening prompt. Headless, the router does it for the workingman agent
-(it creates the ACP session and sends the standard "read
-`.orch/instructions.md`…" opening prompt before the first question). A *wolf*
-under `--headless` is not primed by anyone, so it launches but sits idle until a
-TUI attaches; run the TUI (or `orch tui`) when you want wolves to work.
+Channels work the same whether or not a TUI (`orch tui`) or the web GUI
+(`orch gui`) is attached: the daemon sends every new agent session its opening
+prompt itself. For the workingman agent the router does it (it creates the ACP
+session and sends the standard "read `.orch/instructions.md`…" opening prompt
+before the first question); wolves and the other ACP sessions are primed by the
+daemon, so they start working with no client attached.
 
 ## Signal
 
@@ -254,7 +253,7 @@ another conversation.
    the phone notified you about the test post: §6.7 Q1 of
    messaging-design.md). The command prints your reply and `round trip
    works`, and the post gets a ✅.
-6. [ ] Start the daemon (`orch --root <dir> --acp-image <image>`). `orch slack
+6. [ ] Start the daemon (`orch daemon --root <dir> --acp-image <image>`). `orch slack
    status` now shows the daemon gateway as still registered, and the
    conversation id resolved to your `D…` DM.
 7. [ ] Run `orch slack test --no-wait` with the daemon running: the
@@ -316,7 +315,7 @@ Free tunnels change their URL on restart; re-register the callback when it does.
 | Replying to the wolf message says the wolf ended / is from an earlier session | the wolf session ended or was relaunched; reply to the newer message, or `/wolf` |
 | "The workingman agent is starting up, try again in a minute." | agent not running yet or being relaunched (it restarts with 5s→5m backoff): check `workingman_agent_*` audit events; it needs `--acp-image` and `--workingman-agent` (auto-on whenever `--acp-image` is set) |
 | `/wolf` says the wolf cannot be attached | the wolf runs on the host in a terminal tab (`--wolf-host`); only ACP wolves can be tuned into |
-| Wolf never starts working under `--headless` | nobody sends a wolf its opening prompt headless; run the TUI |
+| Wolf launches but never starts working | the daemon primes it once `session.json` says running; look for `session_primed` or `session_prime_error` in the audit log |
 | Reply says "I cancelled it" | the turn exceeded `router.turn_timeout` |
 | Signal: `orch signal status` / `test` fails, or no messages arrive | signal-cli daemon not running, `http_url` mismatch, account not registered, sender not on `allow_from`: see [signal.md troubleshooting](signal.md#troubleshooting) |
 | Slack: `orch slack setup` / `status` cannot mint a gateway, or the slack server has 0 tools | standalone-codemode not running at `gateway_url`, the catalog has no `slack` (work setup only), or its backend failed to attach (re-run after a minute) |
@@ -348,8 +347,9 @@ test number; a tunnel tool; your own phone added as a recipient.
    the Graph check passes.
 2. [ ] `chmod`/`ls -l ~/.workingman/secrets.yaml` is `-rw-------`; `channels.yaml`
    contains no token.
-3. [ ] Start the tunnel, then the daemon *with* the TUI (wolves are primed by
-   it): `orch --root <dir> --acp-image <image>`. `orch whatsapp status` shows Graph
+3. [ ] Start the tunnel, then the daemon:
+   `orch daemon --root <dir> --acp-image <image>`, and attach `orch tui` to
+   watch the sessions. `orch whatsapp status` shows Graph
    reachable and the webhook listening; `curl http://127.0.0.1:8090/health`
    answers.
 4. [ ] In the Meta console, register the callback URL + verify token: it turns
@@ -359,8 +359,8 @@ test number; a tunnel tool; your own phone added as a recipient.
    arrives (first one may take a minute while the sandbox boots; before then you
    get *"starting up, try again"*).
 7. [ ] Ask *"which projects are open?"* → an answer that matches `orch status`.
-   (Optionally restart with `--headless` and repeat 6–7: the router creates and
-   primes the workingman agent's session itself.)
+   (Optionally quit `orch tui` and repeat 6–7: with no client attached the
+   router creates and primes the workingman agent's session itself.)
 8. [ ] `/help`, `/status`, `/who` answer instantly, without the agent.
 9. [ ] From a **different** phone (or edit `allow_from` temporarily) send a
    message → no reply, and `channels.log` shows `sender_not_allowlisted`.

@@ -43,9 +43,6 @@ type eventPublisher struct {
 	d    *Daemon
 	hub  *api.Hub
 	kick chan struct{}
-	// bus is set by WithEventBus: the publisher runs for in-process
-	// subscribers, so WithAPI(off) leaves it in place.
-	bus bool
 
 	// The previous pass's state; only the publisher goroutine touches it
 	// (and the first, synchronous pass, before the goroutine starts).

@@ -55,30 +55,6 @@ func TestInteractiveSessionTrackedRunningThenExited(t *testing.T) {
 	}
 }
 
-func TestInteractiveSessionsListedWithACPSessions(t *testing.T) {
-	d, l := openTestConcierge(t, "demo")
-	l.open["ix-demo"] = true
-
-	infos := d.listAllSessions()
-	if len(infos) != 1 {
-		t.Fatalf("infos = %+v", infos)
-	}
-	i := infos[0]
-	if !i.Terminal || i.AgentName != "interactive" || i.ID != "interactive:ix-demo" || i.TabName != "ix-demo" ||
-		i.SandboxName != "ix-demo" || i.Status != SessionStatusRunning || i.Project != "concierge" {
-		t.Errorf("info = %+v", i)
-	}
-	if i.Mounts[0] == "" {
-		t.Errorf("mounts = %v", i.Mounts)
-	}
-
-	// A status change is a change the watcher emits.
-	l.open["ix-demo"] = false
-	if sessionInfoSlicesEqual(infos, d.listAllSessions()) {
-		t.Error("running→exited not seen as a change")
-	}
-}
-
 func TestInteractiveSessionAppearsInSnapshotAndSurvivesRestart(t *testing.T) {
 	d, l := openTestConcierge(t, "demo")
 	l.open["ix-demo"] = true

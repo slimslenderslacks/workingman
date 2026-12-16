@@ -1,9 +1,10 @@
 # Run the daemon in the background and attach with `orch tui`
 
-`orch daemon` runs only the daemon, with no TUI, so you can leave it in the
-background and attach a TUI when you want one. `orch tui` attaches to it over
-the daemon's API socket. You get the same projects, tasks, live state and ACP
-tabs as the TUI built into `orch --root …`.
+`orch daemon` is the only way to run the daemon. It has no TUI of its own, so
+you can leave it in the background and attach a client when you want one:
+`orch tui` attaches over the daemon's API socket, and `orch gui` opens the web
+GUI against a loopback API. Both show the same projects, tasks, live state and
+ACP tabs.
 
 ## Start the daemon
 
@@ -26,9 +27,11 @@ nohup orch daemon --root ~/orch --acp-image <image> \
   --audit-log ~/.workingman/logs/audit.log > /dev/null 2>&1 &
 ```
 
-`orch daemon` takes the same flags as `orch --root …` (`orch daemon -h` lists
-them), with two differences: `--headless` is always on, and `--api` defaults to
-`unix`. The API listens on the socket `~/.workingman/api.sock` (mode 0600).
+`orch daemon -h` lists its flags. `--api` defaults to `unix`: the API listens
+on the socket `~/.workingman/api.sock` (mode 0600). A bare `orch --headless …`,
+as in launchd plists written by an older `orch service install`, still runs as
+`orch daemon` with a deprecation warning; any other bare `orch --root …` is an
+error.
 
 Once it is up, it prints one line on stderr:
 
@@ -99,8 +102,7 @@ When attached, reads and the live event stream go over the API, ACP tabs go
 through the session relay, and every write (`:stop`, `:start`, `:wolf`,
 Inbox answers, `:session`, …) is an API call. A refused action shows the same
 message the web GUI gives. `:concierge` summons the concierge through
-`POST /agents/concierge/summon` and opens its tab through the relay, as the
-built-in TUI does.
+`POST /agents/concierge/summon` and opens its tab through the relay.
 
 ## The API token
 
@@ -125,10 +127,11 @@ new token.
 
 ## And the launchd service?
 
-`orch service install` is unchanged ([run-as-service.md](run-as-service.md)):
-it runs `orch --headless --require-ac` under launchd, with the API off by
-default. To attach `orch tui` to the service, install it with the API on:
+`orch service install` ([run-as-service.md](run-as-service.md)) runs
+`orch daemon --require-ac` under launchd, with the API on its default unix
+socket, so plain `orch tui` attaches to it. For `orch gui`, install it with the
+loopback API:
 
 ```sh
-orch service install --root ~/orch -- --api=unix
+orch service install --root ~/orch -- --api=loopback
 ```

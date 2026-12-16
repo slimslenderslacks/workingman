@@ -3,14 +3,16 @@
 orch doesn't use tmux. Most agents run as ACP sessions (`--acp-image`). You
 watch those in the TUI's `a` tab view and never need a terminal of their own.
 The sessions that do need a human at a real TTY each open in a **new tab of
-the terminal orch runs in**:
+the terminal the daemon (`orch daemon`) was started from**. The daemon always
+opens them: `:session`, `:orch` and `:workspace` in an attached `orch tui` are
+API calls that ask the daemon to open the tab:
 
 | session | opened by | session name | tab title |
 |---|---|---|---|
 | host wolf (`--wolf-host`) | the daemon, when the project blocks | `wolf-<branch>` | project name |
-| `:session` claude (in the `session-<work-stream>` sandbox) | the TUI command | `session-<work-stream>` | project name |
-| `:orch` shell (bash in the work stream's orch directory) | the TUI command | `orch-<work-stream>` | project name |
-| `:workspace` shell (bash at the root of the wsp workspace) | the TUI command | `workspace-<work-stream>` | project name |
+| `:session` claude (in the `session-<work-stream>` sandbox) | the daemon, on the TUI command | `session-<work-stream>` | project name |
+| `:orch` shell (bash in the work stream's orch directory) | the daemon, on the TUI command | `orch-<work-stream>` | project name |
+| `:workspace` shell (bash at the root of the wsp workspace) | the daemon, on the TUI command | `workspace-<work-stream>` | project name |
 | any agent, when orch runs **without** `--acp-image` (or `--acp-kit`) | the daemon | `<kind>-<task-or-branch>` | project name |
 
 The tab title is always the project's (work stream's) name. The session name
@@ -85,8 +87,8 @@ inherit orch's environment. `PATH` (augmented at startup) and `SSH_AUTH_SOCK`
 
 The terminal is resolved when a tab is first needed, not at startup.
 
-1. **Detected.** orch detects the terminal it's running in from its
-   environment. Rex is checked before anything else: `REX_BLOCK` (which Rex
+1. **Detected.** The daemon detects the terminal it was started from, from
+   its environment (start.sh passes that environment on to `orch daemon`). Rex is checked before anything else: `REX_BLOCK` (which Rex
    sets in every terminal it opens), `TERM_PROGRAM=rex` or `TERM=xterm-rex`
    selects Rex. Rex is built on libghostty and is often started from another
    terminal, so its terminals can also carry Ghostty's (or that terminal's)
@@ -268,14 +270,15 @@ the id with an error wrapping `ErrNotFocused` when only that switch fails.
 
 ## Manual test plan
 
-Build with `go build -o orch ./cmd/orch` and start orch from Ghostty
-(`./start.sh`, or `./orch --root … --acp-image …`).
+Build with `go build -o orch ./cmd/orch`, start the daemon from Ghostty
+(`./start.sh`, or `./orch daemon --root … --acp-image … &`) and attach with
+`./orch tui` in a Ghostty tab.
 
 1. **New tab.** Select a work stream whose workspace exists and run
    `:workspace`. Expect a new Ghostty tab titled with the work stream's name,
    running bash at its wsp workspace root, selected and in front. The footer reads
    `opened workspace in a new tab → workspace-<work-stream>`.
-2. **Duplicate.** Switch back to orch's tab and run `:workspace` again. Expect no new
+2. **Duplicate.** Switch back to the TUI's tab and run `:workspace` again. Expect no new
    tab: Ghostty switches to the existing one, and orch's footer shows the
    `⚠ … already open — switched to it` warning.
 3. **Reopen after close.** Close the workspace tab (or `exit` in it), then run
@@ -292,7 +295,7 @@ Build with `go build -o orch ./cmd/orch` and start orch from Ghostty
    Concierge `ix-` tabs additionally print, when the session ends, that the
    sandbox still exists and must be removed manually (`sbx rm <name>`), then
    wait for Enter before closing. `:session` tabs print no such notice.
-5. **Host wolf.** Run `./orch --root … --acp-image … --wolf-host` and block a
+5. **Host wolf.** Run `./orch daemon --root … --acp-image … --wolf-host` and block a
    project (`status: blocked`). Expect a tab titled with the project name
    running claude. Enter on the wolf's row in the sessions pane switches to
    that tab. Close the tab, and the row disappears within a second.
@@ -303,7 +306,7 @@ Build with `go build -o orch ./cmd/orch` and start orch from Ghostty
 
 ### Rex
 
-Start orch from a terminal inside a Rex session (check `echo $REX_BLOCK` is
+Start the daemon from a terminal inside a Rex session (check `echo $REX_BLOCK` is
 set). The `daemon_start` audit line should show `terminal=rex`, even when Rex
 was started from Ghostty.
 

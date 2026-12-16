@@ -155,8 +155,8 @@ func behindProjects(missed []MissedSchedule) []prompts.BehindProject {
 
 // launchSleepyHead opens the sleepy-head agent if any schedule is behind. It
 // reports whether one was launched. Never launches with nothing missed or
-// while one is already running; a daemon with no runner (headless) just logs
-// what is behind.
+// while one is already running; an observation-only daemon (no runner) just
+// logs what is behind.
 func (d *Daemon) launchSleepyHead() bool {
 	missed := d.MissedSchedules()
 	if len(missed) == 0 {

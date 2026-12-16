@@ -26,7 +26,7 @@ import (
 // project.md, intake/*.md and tasks/*.yaml files, advances each project and
 // task through its state machine, and dispatches the work to agent sessions.
 // Build one with New and drive it with Run; the exported methods (ListSessions,
-// WatchSessions, WolfSessions, Snapshot, ...) are read-only views that are safe
+// WolfSessions, Snapshot, ...) are read-only views that are safe
 // to call from other goroutines while Run is going.
 //
 // When constructed without WithRunner the daemon is observation-only: it
@@ -324,9 +324,9 @@ const (
 	maxReviewErrors = 5
 )
 
-// sessionEntry bundles a live agent.Session with the metadata the TUI's
-// sessions view needs. Stored under Daemon.sessions and exposed via
-// ListSessions / WatchSessions.
+// sessionEntry bundles a live agent.Session with the metadata its API
+// session resource needs. Stored under Daemon.sessions and exposed via
+// ListSessions.
 //
 // taskName is only set for task and commit agents — the other kinds
 // (project, planning, wolf) don't operate on a single task. The TUI uses
@@ -708,8 +708,8 @@ func (d *Daemon) detachable(kind agent.Kind) bool {
 // launch the next agent for the same key — task→commit and commit→next-task
 // transitions are chained this way.
 //
-// kind is stored alongside the session so ListSessions / WatchSessions can
-// surface it to the TUI without consulting the runner Plan.
+// kind is stored alongside the session so ListSessions can surface it to
+// API clients without consulting the runner Plan.
 //
 // Returns false if a session is already running for key (caller should treat
 // the new launch as a duplicate).
@@ -739,7 +739,7 @@ func (d *Daemon) trackConfiguredSession(key string, sess agent.Session, kind age
 	}
 	d.sessionsMu.Unlock()
 	d.markSnapshotDirty()
-	// Nobody else may be watching (--headless): give it its opening prompt.
+	// Clients attached over the API may never open it: give it its opening prompt.
 	d.primeSession(key, sess, kind)
 
 	// Detachable (ACP-backed) sessions must not be waited on under d.ctx:

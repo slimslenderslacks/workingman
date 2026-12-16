@@ -14,8 +14,8 @@ import (
 // `:session` (a persistent, resumable claude session). Every method returns
 // the session name of the tab it opened. When the work stream's tab
 // is already open they focus it instead of opening a second one and return a
-// *terminal.AlreadyOpenError alongside the name. Wired from cmd/orch in
-// integrated daemon mode; nil in standalone `orch tui` and most tests, where
+// *terminal.AlreadyOpenError alongside the name. The API backend's launcher
+// when attached to a daemon; nil in standalone `orch tui` and most tests, where
 // the commands report that interactive sessions aren't available.
 type InteractiveLauncher interface {
 	OpenSession(ctx context.Context, projectPath string) (string, error)
@@ -48,7 +48,7 @@ type interactiveLaunchedMsg struct {
 // the outcome via interactiveLaunchedMsg.
 func (m model) openInteractive(kind string) (tea.Model, tea.Cmd) {
 	if m.interactive == nil {
-		m.statusMsg = "interactive sessions not available (run the integrated daemon)"
+		m.statusMsg = "interactive sessions not available (attach to a daemon)"
 		return m, nil
 	}
 	if m.projSel == "" {
@@ -132,7 +132,7 @@ func (m model) selectedTask() (TaskView, bool) {
 // session independent of any work stream, and returns its ACP tab id.
 // existing is true when it was already running. Backs `:concierge`. It is a
 // separate interface, satisfied by the same value wired in as the
-// InteractiveLauncher in integrated daemon mode, so standalone `orch tui` and
+// InteractiveLauncher when attached to a daemon, so standalone `orch tui` and
 // launchers that cannot summon simply report it unavailable.
 type ConciergeSummoner interface {
 	SummonConcierge(ctx context.Context) (id string, existing bool, err error)
@@ -151,7 +151,7 @@ type conciergeSummonedMsg struct {
 func (m model) summonConcierge() (tea.Model, tea.Cmd) {
 	summoner, ok := m.interactive.(ConciergeSummoner)
 	if !ok || summoner == nil {
-		m.statusMsg = "concierge unavailable (run the integrated daemon)"
+		m.statusMsg = "concierge unavailable (attach to a daemon)"
 		return m, nil
 	}
 	m.statusMsg = "summoning the concierge…"

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -94,11 +93,4 @@ func absPathIfSet(p string) string {
 		return ""
 	}
 	return absPath(p)
-}
-
-// SummonConcierge backs the TUI's `:concierge`: it starts the concierge ACP
-// session, or finds the running one, and returns the id of its ACP tab.
-func (l interactiveLauncher) SummonConcierge(ctx context.Context) (string, bool, error) {
-	s, existing, err := l.d.SummonConcierge(ctx)
-	return s.ID, existing, err
 }

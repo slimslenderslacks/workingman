@@ -107,7 +107,7 @@ Environment variables:
 
 ### orch flags passed by start.sh
 
-start.sh runs `orch daemon` (headless; the TUI attaches with `orch tui`) with:
+start.sh runs `orch daemon` (the TUI attaches with `orch tui`, the web GUI with `orch gui`) with:
 
 | Flag | Value |
 | --- | --- |
@@ -143,7 +143,7 @@ Default ORCH_SSH_KEY_REF: start-okta.sh `op://workingman/SSH github/private key?
 
 acp-wrapper runs one sandboxed Claude Code agent and exposes it over ACP. It creates the sbx sandbox from the prebuilt ACP image, mints a per-sandbox MCP gateway, runs the image's `claude-acp-client` inside the sandbox, and serves `<sessions-root>/<session-id>/agent.sock`, fanning the agent's ACP stdio out to every connected client. When the agent exits it removes the sandbox and deletes the gateway.
 
-The orch daemon never talks to a sandbox directly: for each agent session (planning, task, commit, the wolf, the workingman agent) it writes a `starting` session.json and execs a fresh acp-wrapper with the args below (`Runner.acpWrapperCommand`). One-shot stages get `--exit-when-empty` so the wrapper exits when the TUI disconnects and the next stage dispatches; conversational sessions get `--persistent`. The TUI and the daemon's channel router then attach to `agent.sock`.
+The orch daemon never talks to a sandbox directly: for each agent session (planning, task, commit, the wolf, the workingman agent) it writes a `starting` session.json and execs a fresh acp-wrapper with the args below (`Runner.acpWrapperCommand`). One-shot stages get `--exit-when-empty` so the wrapper exits when its last client (the daemon's primer, or an attached TUI) disconnects and the next stage dispatches; conversational sessions get `--persistent`. The daemon's primer, its channel router and any attached TUI (through the daemon's session relay) then attach to `agent.sock`.
 
 | Flag | Description |
 | --- | --- |

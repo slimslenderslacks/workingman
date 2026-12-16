@@ -90,30 +90,6 @@ func TestListSessionsEmptyConfigWhenUnknown(t *testing.T) {
 	}
 }
 
-// WatchSessions re-emits when only the launch config changed, so the TUI's
-// agent box never shows a stale one.
-func TestSessionInfoEqualComparesConfig(t *testing.T) {
-	base := SessionInfo{ID: "a", Harness: "h", Model: "m", Mounts: []string{"/x"}, MCPs: []string{"github"}, MCPDynamic: true}
-	if !sessionInfoEqual(base, base) {
-		t.Fatal("identical infos compare unequal")
-	}
-	for name, mutate := range map[string]func(*SessionInfo){
-		"harness":    func(s *SessionInfo) { s.Harness = "h2" },
-		"model":      func(s *SessionInfo) { s.Model = "m2" },
-		"mounts":     func(s *SessionInfo) { s.Mounts = []string{"/x", "/y"} },
-		"mcps":       func(s *SessionInfo) { s.MCPs = []string{"linear"} },
-		"mcpDynamic": func(s *SessionInfo) { s.MCPDynamic = false },
-	} {
-		other := base
-		other.Mounts = append([]string(nil), base.Mounts...)
-		other.MCPs = append([]string(nil), base.MCPs...)
-		mutate(&other)
-		if sessionInfoEqual(base, other) {
-			t.Errorf("%s change not detected", name)
-		}
-	}
-}
-
 // A session adopted on restart gets its config back from what is on disk:
 // session.json's template and mounts, the task file's model and static_mcps,
 // and the runner's gateway rules for the kind.

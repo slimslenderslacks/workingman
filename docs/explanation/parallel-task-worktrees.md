@@ -2782,7 +2782,7 @@ differences, and the sections they touch were not otherwise changed:
   built with `Git` set (`workspace.NewGitStub`, which `git init`s each repo
   with one empty commit). The daemon cuts worktrees only when the manager is
   git-backed (`worktreesEnabled`). Otherwise every task takes the legacy path,
-  as before. `orch --workspace-manager=stub` keeps the plain stub, so it runs
+  as before. `orch daemon --workspace-manager=stub` keeps the plain stub, so it runs
   without worktrees.
 - **The D7 legacy gate lives in `prepareTaskWorktree`, not `schedule`**
   (`schedule` arrives in phase 4). A task with no `task_branch` stays on the

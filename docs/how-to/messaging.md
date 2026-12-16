@@ -271,7 +271,7 @@ daemon to apply the change. It never changes a sandbox itself.
 ### Turning it on
 
 ```sh
-orch --root ~/orch --acp-image <image> --mcp-gateway-url http://localhost:3333   # --step-up-agent=auto is the default
+orch daemon --root ~/orch --acp-image <image> --mcp-gateway-url http://localhost:3333   # --step-up-agent=auto is the default
 ```
 
 `--step-up-agent=auto` (the default) starts it when `--acp-image` is set and

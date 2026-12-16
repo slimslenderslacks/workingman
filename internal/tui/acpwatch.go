@@ -88,14 +88,6 @@ type acpDialer func(ctx context.Context, socketPath string) (acpConn, error)
 // letting the connection's own behavior decide.
 type sandboxProbe func(ctx context.Context, sandboxName string) (alive bool, err error)
 
-// SandboxProber is implemented by an InteractiveLauncher that can answer
-// sandbox liveness from the daemon's cached `sbx ls` (Daemon.SandboxAlive).
-// Run's ACP watcher then probes through it instead of running `sbx ls`
-// itself, so the TUI and the daemon share one list.
-type SandboxProber interface {
-	SandboxAlive(ctx context.Context, sandboxName string) (bool, error)
-}
-
 // realDialer is the production dialer. It wraps acpclient.DialWith so a dial
 // failure yields a genuinely nil interface (returning a typed-nil *Client would
 // make the interface non-nil and defeat the caller's err check).
@@ -257,19 +249,6 @@ func watchACPSessions(ctx context.Context, root string, interval time.Duration, 
 	if interval <= 0 {
 		interval = 500 * time.Millisecond
 	}
-	return watchACPSessionsOn(ctx, root, interval, nil, dial, probe, prompt)
-}
-
-// acpStartingRecheck is how often an event-woken watcher (wake set) looks at
-// the store again while a session sits in session.StatusStarting, so a stale
-// one is reaped after acpStartingGracePeriod even when no event arrives.
-const acpStartingRecheck = 15 * time.Second
-
-// watchACPSessionsOn is watchACPSessions' loop. It lists the store once at
-// start, then again on every tick of interval when wake is nil, or else on
-// every receive from wake (an event backend sends one per session event)
-// and, while a session is starting, every acpStartingRecheck.
-func watchACPSessionsOn(ctx context.Context, root string, interval time.Duration, wake <-chan struct{}, dial acpDialer, probe sandboxProbe, prompt string) <-chan acpTabEvent {
 	out := make(chan acpTabEvent)
 	go func() {
 		defer close(out)
@@ -294,12 +273,8 @@ func watchACPSessionsOn(ctx context.Context, root string, interval time.Duration
 			wg.Wait()
 		}()
 
-		var tick <-chan time.Time
-		if wake == nil {
-			t := time.NewTicker(interval)
-			defer t.Stop()
-			tick = t.C
-		}
+		t := time.NewTicker(interval)
+		defer t.Stop()
 		for {
 			sessions, _ := store.List()
 			seen := make(map[string]bool, len(sessions))
@@ -388,16 +363,10 @@ func watchACPSessionsOn(ctx context.Context, root string, interval time.Duration
 				}
 			}
 
-			var recheck <-chan time.Time
-			if wake != nil && len(starting) > 0 {
-				recheck = time.After(acpStartingRecheck)
-			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-tick:
-			case <-wake:
-			case <-recheck:
+			case <-t.C:
 			}
 		}
 	}()

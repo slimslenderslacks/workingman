@@ -18,9 +18,7 @@ func WithAPI(cfg api.Config) Option {
 	return func(d *Daemon) {
 		if !cfg.Enabled() {
 			d.api = nil
-			if d.events != nil && !d.events.bus {
-				d.events = nil
-			}
+			d.events = nil
 			return
 		}
 		if d.events == nil {
@@ -32,23 +30,9 @@ func WithAPI(cfg api.Config) Option {
 	}
 }
 
-// WithEventBus runs the event publisher (api_events.go) whether or not the
-// API is on, without a listener, so an in-process client (the integrated
-// TUI) can subscribe to [Daemon.Events]. With the API on as well, both share
-// the one hub, so the TUI and the GUI see the same seqs.
-func WithEventBus() Option {
-	return func(d *Daemon) {
-		if d.events == nil {
-			d.events = newEventPublisher(d)
-		}
-		d.events.bus = true
-	}
-}
-
 // Events returns the event stream's hub, the one behind GET /api/v1/events:
-// subscribe in-process with its Subscribe or Stream. Nil unless WithAPI or
-// WithEventBus started the publisher. The first state is published when Run
-// starts.
+// subscribe in-process with its Subscribe or Stream. Nil unless WithAPI
+// started the publisher. The first state is published when Run starts.
 func (d *Daemon) Events() *api.Hub {
 	if d.events == nil {
 		return nil

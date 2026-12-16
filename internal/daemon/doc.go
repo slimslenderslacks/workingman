@@ -126,7 +126,8 @@
 //   - interactive.go: [Daemon.OpenInteractiveSession],
 //     [Daemon.OpenTaskSession], [Daemon.OpenOrchDirTab],
 //     [Daemon.OpenWorkspaceDirTab] and [Daemon.OpenTaskWorktreeDirTab], which
-//     back the TUI's :session, :orch and :workspace commands.
+//     back the open-session/open-shell API actions (the TUI's :session, :orch
+//     and :workspace).
 //   - problem_notify.go: [WithProblemSink] and notifyProblem, the once-per-
 //     reason post-office notifications for failed cleanups and archives,
 //     blocked projects and other daemon errors.
@@ -169,12 +170,12 @@
 //     no channels it is a silent no-op.
 //   - router_support.go: the read-only views the inbound-message router
 //     needs: [Daemon.WolfSessions], [Daemon.StatusSummary].
-//   - sessions.go: [Daemon.ListSessions] and [Daemon.WatchSessions], the live
-//     session feed for the TUI's sessions pane.
+//   - sessions.go: [Daemon.ListSessions], the live sessions behind the API's
+//     session resources.
 //   - interactive_tracking.go: the persisted record of sandboxed agents opened
 //     in terminal tabs (`:session`, concierge `ix-` sandboxes), running or
-//     exited by their tab; [Daemon.WatchSessions] lists them after the ACP
-//     sessions, and the snapshot and GET /interactive-sessions report them.
+//     exited by their tab; the snapshot and GET /interactive-sessions report
+//     them.
 //   - interactive_manage.go: [Daemon.RestartInteractiveSession] (a new tab on
 //     the exited agent's existing sandbox) and [Daemon.DeleteInteractiveSession]
 //     (`sbx rm` it and drop the record), behind the TUI's `r`/`d` and the
@@ -221,9 +222,7 @@
 //     internal/api Hub. State always comes from the diff, so writes made
 //     outside the daemon produce events too. A message that leaves the
 //     inbox (post-office finalised it) is a message.removed. The publisher
-//     runs with the API ([WithAPI]) or for in-process subscribers alone
-//     ([WithEventBus], which the integrated TUI uses); [Daemon.Events] is
-//     its hub.
+//     runs only with the API ([WithAPI]); [Daemon.Events] is its hub.
 //
 // # Key types
 //
@@ -234,14 +233,14 @@
 //     [WithNotifier], [WithChannels], [WithStateFile], [WithRuntimeInfo],
 //     [WithWorkingmanAgent], [WithStepUpAgent], [WithSessionIdleTimeout],
 //     [WithReviewGateway], [WithStallGrace], [WithSessionPromptSenders],
-//     [WithAPI], [WithEventBus].
+//     [WithAPI].
 //   - [ReviewGatewayConfig] — the standalone-codemode root and record
 //     directory ([ReviewGatewayStateDir]) for the daemon's github-only
 //     gateway, given to [WithReviewGateway].
 //   - [ChannelSender] — interface for sending to a channel topic;
 //     *channels.Registry implements it. Given to [WithChannels].
-//   - [SessionInfo] — one live session as the TUI's sessions pane shows it;
-//     cmd/orch turns [Daemon.WatchSessions] output into tui.SessionView.
+//   - [SessionInfo] — one live session, as [Daemon.ListSessions] reports it
+//     and the API's session resources are built from.
 //   - [WolfSession], [WorkingmanAgentSession], [SleepyHeadSession] — live
 //     sessions the router can
 //     attach to; cmd/orch adapts them to router.Session.
@@ -259,11 +258,14 @@
 //
 // # Collaborators
 //
-// Imported only by cmd/orch, which builds the Daemon, runs it next to the
-// TUI (or headless), feeds [Daemon.WatchSessions] to internal/tui, adapts
-// the daemon to router.Source for internal/router, and reads snapshots for
-// `orch status`. The TUI does not import this package; the two meet only in
-// cmd/orch.
+// Imported only by cmd/orch, which builds the Daemon, runs it (`orch
+// daemon`, always on its own: no TUI runs in its process), adapts it to
+// router.Source for internal/router, and reads snapshots for `orch status`
+// (and, in a test, by internal/tui's end-to-end smoke test, which attaches
+// to a real daemon over its API).
+// This package does not import internal/tui, even in tests: the TUI and the
+// GUI are clients of the daemon's API (internal/api), and that is the only
+// place they meet.
 //
 // It builds on [github.com/slimslenderslacks/work/internal/runner] to launch
 // sessions and [github.com/slimslenderslacks/work/internal/agent] for agent

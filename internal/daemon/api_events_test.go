@@ -14,6 +14,8 @@ import (
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/api"
 	"github.com/slimslenderslacks/work/internal/audit"
+	"github.com/slimslenderslacks/work/internal/postoffice"
+	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/task"
 )
 
@@ -331,7 +333,7 @@ func TestDaemonEventStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, err := newDaemon(t, []string{root}, audit.New(&safeBuf{}),
-		WithRuntimeInfo(RuntimeInfo{WorkspaceManager: "stub", Headless: true}), WithAPI(cfg))
+		WithRuntimeInfo(RuntimeInfo{WorkspaceManager: "stub"}), WithAPI(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,5 +451,73 @@ func TestDaemonEventStream(t *testing.T) {
 	}
 	if tasks.Cursor == 0 || tasks.Cursor > d.events.hub.Cursor() {
 		t.Errorf("list cursor %d, hub %d", tasks.Cursor, d.events.hub.Cursor())
+	}
+}
+
+// A message is message.created, message.closed when claimed, and
+// message.removed once post-office finalises it; one finalised unseen as
+// claimed is message.closed and message.removed together.
+func TestEventsMessageLifecycle(t *testing.T) {
+	root := writeFixtureRoot(t)
+	sessRoot := t.TempDir()
+	d, err := newDaemon(t, []string{root}, audit.New(&safeBuf{}), WithRunner(&runner.Runner{AcpLauncher: stubLauncher{}, SessionsRoot: sessRoot}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	d.ctx = ctx
+	d.events = newEventPublisher(d)
+	d.events.prime(ctx)
+	po, err := postoffice.Open(postoffice.DefaultDir(sessRoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	put := func(subject string) postoffice.Message {
+		m := postoffice.Message{
+			Version: postoffice.Version, ID: postoffice.NewID(now), Kind: postoffice.KindRequest,
+			From: postoffice.Sender{Agent: "step-up", Sandbox: "step-up"}, Recipient: postoffice.RecipientOperator,
+			Subject: subject, Body: "allow it?", Options: []string{"approve", "deny"}, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+		}
+		if err := po.Put(m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	claim := func(id string) {
+		if _, err := po.Claim(postoffice.Resolution{ID: id, Outcome: postoffice.OutcomeAnswered, Response: "approve",
+			Responder: &postoffice.Responder{Kind: postoffice.ResponderOperator, Via: "tui"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass := func() []api.Event { return d.events.pass(ctx) }
+
+	a := put("first")
+	if evs := pass(); types(evs) != api.EventMessageCreated {
+		t.Fatalf("after put: %s", types(evs))
+	}
+	claim(a.ID)
+	evs := pass()
+	if types(evs) != api.EventMessageClosed || decode[MessageResource](t, evs[0]).State != api.MessagesClosed {
+		t.Fatalf("after claim: %s", types(evs))
+	}
+	if _, err := po.Finalize(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	evs = pass()
+	if types(evs) != api.EventMessageRemoved || decode[MessageRemovedEvent](t, evs[0]).ID != a.ID {
+		t.Fatalf("after finalize: %s", types(evs))
+	}
+
+	b := put("second")
+	pass()
+	claim(b.ID)
+	if _, err := po.Finalize(b.ID); err != nil {
+		t.Fatal(err)
+	}
+	evs = pass()
+	if got := types(evs); got != api.EventMessageClosed+","+api.EventMessageRemoved {
+		t.Fatalf("after claim and finalize in one pass: %s", got)
 	}
 }

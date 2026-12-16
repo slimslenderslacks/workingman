@@ -106,7 +106,6 @@ Optional fields are omitted when empty.
 | `workspace_manager` | `--workspace-manager` (`wsp`/`stub`) |
 | `acp_kit`, `acp_image`, `acp_wrapper`, `sessions_root` | the matching flags (resolved sessions root) |
 | `audit_log`, `state_file` | absolute paths |
-| `headless` | `--headless` |
 | `roots` | the `--root` list |
 
 ### `projects[]`
@@ -346,7 +345,7 @@ The full contract, including events of later phases, is D3 in
   "source": "daemon",
   "live_state_available": true,
   "daemon": {"state": "running", "pid": 4242, "started_at": "2026-10-02T21:00:00Z",
-             "workspace_manager": "wsp", "acp_kit": "…", "headless": false,
+             "workspace_manager": "wsp", "acp_kit": "…",
              "sessions_root": "/Users/me/.workingman/sessions",
              "state_file": "/Users/me/.workingman/state/snapshot.json",
              "audit_log": "/Users/me/orch/audit.log", "roots": ["/Users/me/orch"]},

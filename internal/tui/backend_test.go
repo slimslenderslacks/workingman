@@ -206,22 +206,21 @@ func TestFileBackendFeeds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	f := NewFileBackend(nil, nil, "", "", nil).Open(ctx)
+	f := NewFileBackend(nil, "", "").Open(ctx)
 	if f.Projects != nil || f.Sessions != nil || f.ACP != nil || f.Inbox != nil || f.Status != "" {
 		t.Errorf("empty file backend opened feeds: %+v", f)
 	}
 
-	sess := make(chan []SessionView)
-	b := NewFileBackend([]string{t.TempDir()}, sess, "", t.TempDir(), nil)
+	b := NewFileBackend([]string{t.TempDir()}, "", t.TempDir())
 	f = b.Open(ctx)
-	if f.Projects == nil || f.Sessions != (<-chan []SessionView)(sess) || f.Inbox == nil {
-		t.Errorf("file backend feeds = %+v, want projects, the session feed and the inbox", f)
+	if f.Projects == nil || f.Sessions != nil || f.Inbox == nil {
+		t.Errorf("file backend feeds = %+v, want projects and the inbox, no sessions", f)
 	}
-	if _, err := NewFileBackend(nil, nil, "", "", nil).Claim(postoffice.Resolution{ID: "x"}); !errors.Is(err, errNoPostOffice) {
+	if _, err := NewFileBackend(nil, "", "").Claim(postoffice.Resolution{ID: "x"}); !errors.Is(err, errNoPostOffice) {
 		t.Errorf("Claim without a store = %v, want errNoPostOffice", err)
 	}
 	if b.Launcher() != nil {
-		t.Error("nil launcher came back non-nil")
+		t.Error("the file backend has a launcher")
 	}
 }
 

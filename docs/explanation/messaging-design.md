@@ -778,7 +778,7 @@ All answer paths converge on `postoffice.Store.Claim(id, resolution)`:
 
 | Path | Who calls `Claim` |
 |---|---|
-| TUI inbox reply | the TUI process |
+| TUI or web GUI inbox reply | the daemon, on the client's API call (a file-based `orch tui` with no daemon calls it itself) |
 | Reply on Slack, Signal, WhatsApp | the router, via the Dispatcher's store |
 | Agent `reply` | post-office |
 | Sender `cancel_request`, expiry | post-office |
