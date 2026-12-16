@@ -1,7 +1,8 @@
 # TUI reference: keys, views and gallery colours
 
-The TUI runs in the same process as the daemon (unless `--headless`), or
-standalone as `orch tui`. Other TUI features have their own pages:
+The TUI is `orch tui`, a client of the daemon (`orch daemon`): it attaches
+over the daemon's API, or reads the project files on its own when no daemon is
+running (see [how-to/background-daemon.md](../how-to/background-daemon.md#attach-with-orch-tui)). Other TUI features have their own pages:
 
 - the Inbox (`I`): [how-to/messaging.md § The TUI inbox](../how-to/messaging.md#the-tui-inbox)
 - `:hide` / `:show` / `tp`: [how-to/hide-work-streams.md](../how-to/hide-work-streams.md)

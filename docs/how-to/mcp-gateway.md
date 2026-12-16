@@ -67,11 +67,11 @@ acp-wrapper waits up to `--mcp-gateway-wait` (default 2m) on each launch.
 warns if nothing answers at `<url>/healthz`. Set `WORKINGMAN_MCP_GATEWAY_URL=""`
 to run without the gateway.
 
-These defaults exist only in `workingman-start`. If you run `orch` directly, you get
+These defaults exist only in `workingman-start`. If you run `orch daemon` directly, you get
 no gateway unless you pass the flags or export the variables:
 
 ```sh
-orch --root ~/orch --acp-image slimslenderslacks/claude-code-acp:0.90.0 \
+orch daemon --root ~/orch --acp-image slimslenderslacks/claude-code-acp:0.90.0 \
   --mcp-gateway-url http://localhost:3333 \
   --mcp-gateway-servers gmail,github     # default set for tasks without static_mcps
 # or: WORKINGMAN_MCP_GATEWAY_URL / WORKINGMAN_MCP_GATEWAY_SERVERS

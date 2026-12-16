@@ -8,7 +8,7 @@ orch service uninstall
 
 `orch service install` writes a launchd LaunchAgent
 (`~/Library/LaunchAgents/com.workingman.orch.plist`). It runs
-`orch --headless --require-ac` at login and restarts it if it dies. Logs go to
+`orch daemon --require-ac` at login and restarts it if it dies. Logs go to
 `~/.workingman/logs` (`--log-dir`). Everything after `--` is passed to the
 daemon, for example
 `orch service install --root ~/orch -- --extra-ca-certs ~/.workingman/extra-ca.pem`.
@@ -20,11 +20,12 @@ ssh-agent: commit signing and ssh push fail, and the daemon logs
 of `workingman-start`'s MCP gateway defaults. Pass `--mcp-gateway-url` and the other
 flags after `--`.
 
-The service runs the default command, whose `--api` is `off`, so `orch tui`
-cannot attach to it and opens the file-based TUI instead. Pass `--api=unix`
-after `--` to attach with `orch tui`
-([background-daemon.md](background-daemon.md#attach-with-orch-tui)). Use
-`--api=loopback` for the web GUI. To run the daemon in the background without
+The service serves the API on `orch daemon`'s default unix socket
+(`~/.workingman/api.sock`), so plain `orch tui` attaches to it
+([background-daemon.md](background-daemon.md#attach-with-orch-tui)). Pass
+`--api=loopback` after `--` for the web GUI (`orch gui`). A plist written by an
+older `orch service install` runs `orch --headless …`, which still works but
+warns that it is deprecated; re-run `orch service install` to update it. To run the daemon in the background without
 launchd, use `orch daemon` ([background-daemon.md](background-daemon.md)).
 
 post-office runs as its own service (`brew services start workingman`, see
@@ -33,7 +34,7 @@ keeps serving while orch restarts.
 
 ## Pause on battery: `--require-ac`
 
-`--require-ac` is on for the service and off for a plain `orch`, and does
+`--require-ac` is on for the service and off for a plain `orch daemon`, and does
 nothing off macOS. It polls `pmset -g batt` every 30s. **On battery the
 daemon pauses instead of exiting**:
 

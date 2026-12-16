@@ -100,7 +100,7 @@ failed check in the old order: okta, LLM secret, LLM TLS, git TLS, push.
 | `socket_listen` | bind `agent.sock` |
 | `agent_ready` (mark), `end` | `session.json` says running and the socket accepts connections |
 
-Without `--lifecycle-log` (a daemon run `--headless`, or an older daemon) the
+Without `--lifecycle-log` (a wrapper started by an older daemon) the
 wrapper's lines go to its stderr, i.e. `acp-wrapper.log`. A wrapper started
 without `--lifecycle-id` begins its own trace.
 

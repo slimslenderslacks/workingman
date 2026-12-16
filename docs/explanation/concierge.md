@@ -4,7 +4,7 @@ Design for a helper agent that is summoned on demand, comes up as an **ACP tab**
 and helps the user build **interactive sandboxes**: pick a harness, a model, the
 static MCP servers, whether dynamic MCPs (`mcp-find`/`mcp-add`) are on, the
 working directories and a sandbox name. The sandboxes it creates are **not ACP
-tabs**. Each is a new tab of the terminal orch runs in (Ghostty, or a window of
+tabs**. Each is a new tab of the terminal the daemon was started from (Ghostty, or a window of
 the current Rex session in Rex) running the sandbox's own
 interactive claude, built the way `:session` builds its sandbox
 (`Daemon.OpenInteractiveSession` → `Runner.LaunchInteractive` →
@@ -44,7 +44,7 @@ calls `Runner.LaunchInteractive` (`internal/runner/runner.go`). That function:
 1. gets the gateway manager `sessionGateway()` = `mcpGateway(nonBlank(r.SessionMCPServers), !r.MCPGatewayStatic)`;
    with `NoRecreate` (a concierge request without `replace`) it checks `sbx ls`
    for a mount conflict, so a rejected request never opens a tab;
-2. opens the tab **first** with `terminal.TabLauncher.Open` (a tab of the terminal orch runs in: Ghostty, or
+2. opens the tab **first** with `terminal.TabLauncher.Open` (a tab of the terminal the daemon was started from: Ghostty, or
    the current Rex session), running a small `sh` bootstrap (`bootstrapScript`,
    `internal/runner/session_bootstrap.go`) that prints the banner and the setup's
    progress from a private handoff directory. A tab with the same

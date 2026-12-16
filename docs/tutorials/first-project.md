@@ -21,8 +21,8 @@ For day-to-day use, run `workingman-start-personal` (or
 workingman-start-personal
 ```
 
-It does the following, then runs the daemon and the TUI in the foreground of
-the terminal you started it from:
+It does the following, then starts `orch daemon` in the background and
+returns once it is up:
 
 1. Starts the private ssh-agent and loads the signing key
    ([how-to/ssh-signing.md](../how-to/ssh-signing.md)). With an agent of your
@@ -36,14 +36,26 @@ must be loaded into sbx first (`sbx template load`, see
 [explanation/mcp-gateway.md](../explanation/mcp-gateway.md#loading-the-image)).
 It watches `~/orch`.
 
+The daemon has no TUI of its own. Attach one from any terminal, as many times
+as you like, or open the web GUI:
+
+```sh
+orch tui
+orch gui
+```
+
+Quitting the TUI leaves the daemon running.
+
 To run the bare daemon instead (no private agent, no gateway defaults):
 
 ```sh
 mkdir -p ~/orch
-orch --root ~/orch --audit-log ~/orch/audit.log
+orch daemon --root ~/orch --audit-log ~/orch/audit.log
 ```
 
-Repeat `--root` for multiple trees. Watch the audit log in another shell:
+and attach with `orch tui` from another terminal. Repeat `--root` for multiple
+trees ([how-to/background-daemon.md](../how-to/background-daemon.md) has the
+details). Watch the audit log in another shell:
 
 ```sh
 tail -f ~/orch/audit.log
@@ -63,7 +75,7 @@ wsp registry add git@github.com:<org>/<repo>.git
 To try the orchestration without wsp or repos to clone:
 
 ```sh
-orch --root ~/orch --workspace-manager=stub
+orch daemon --root ~/orch --workspace-manager=stub
 ```
 
 Task and commit agents then run in `$TMPDIR/orch-workspaces/<branch>/`, empty
@@ -154,8 +166,10 @@ step by step.
 
 ## 6. Stop
 
-Press `Ctrl-C` in the daemon's terminal. With `workingman-start-personal` or
-`-okta` this also shuts down the private ssh-agent. ACP sessions keep running for the next orch to reconnect to.
+Run `workingman-start --stop`. It stops the daemon cleanly and then the
+private ssh-agent. A bare `orch daemon` stops on `Ctrl-C` in its terminal (or
+`kill <pid>`). Quitting `orch tui` does not stop the daemon. ACP sessions keep
+running for the next daemon to reconnect to.
 Sessions in terminal tabs (the `--wolf-host` wolf) are closed, which closes
 their tabs.
 
