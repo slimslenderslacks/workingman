@@ -19,9 +19,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/power"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/scheduler"
-	"github.com/slimslenderslacks/work/internal/session"
 	"github.com/slimslenderslacks/work/internal/terminal"
-	"github.com/slimslenderslacks/work/internal/tui"
 	"github.com/slimslenderslacks/work/internal/workspace"
 )
 
@@ -37,11 +35,9 @@ func (r *rootsFlag) Set(s string) error {
 	return nil
 }
 
-// usageHeader is the top of `orch --help`: the daemon is the default command,
-// the subcommands are dispatched by main before flag parsing, so the flag
-// package's own listing (which follows) would not mention them.
-const usageHeader = `usage: orch --root <dir> [flags]        run the daemon, with the TUI unless --headless
-       orch daemon --root <dir> [flags] run only the daemon, API on its socket (--api=unix), e.g. in the background with &; see orch daemon -h
+// usageHeader is what `orch`, `orch help` and `orch --help` print: the
+// subcommands main dispatches on.
+const usageHeader = `usage: orch daemon --root <dir> [flags] run the daemon, API on its socket (--api=unix), e.g. in the background with &; see orch daemon -h
        orch tui --root <dir>            run only the TUI over a directory
        orch tui --api <api.sock|host:port>  attach the TUI to a running daemon's API (see orch tui -h)
        orch status [--json]             print the running daemon's state snapshot
@@ -74,8 +70,7 @@ slack subcommands:
   status   show the config, whether the gateway serves the slack tools, and the watch list and cursors
   test     post a test message and wait for a reply in its thread
 
-Run "orch <subcommand> -h" for a subcommand's flags. Daemon flags:
-
+Run "orch <subcommand> -h" for a subcommand's flags.
 `
 
 func main() {
@@ -113,7 +108,7 @@ func main() {
 	if len(args) > 0 && args[0] == "concierge" {
 		os.Exit(runConcierge(args[1:], os.Stdout, os.Stderr))
 	}
-	if len(args) > 0 && args[0] == "help" {
+	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "-help" || args[0] == "--help") {
 		fmt.Fprint(os.Stdout, usageHeader)
 		return
 	}
@@ -129,33 +124,65 @@ func main() {
 	if len(args) > 0 && args[0] == "slack" {
 		os.Exit(runSlack(args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
-	runDaemon(args)
+	daemonArgs, code := bareCommand(args, os.Stdout, os.Stderr)
+	if daemonArgs == nil {
+		os.Exit(code)
+	}
+	runDaemonCommand(daemonArgs)
 }
 
-// runDaemon is the default entry point. It builds the daemon and, unless
-// --headless is set, runs a TUI in the same process that subscribes to the
-// daemon's live session and project state. Headless mode is the CI path and
-// keeps the pre-TUI behaviour: pure daemon loop, no terminal UI.
-func runDaemon(args []string) {
-	serveDaemon(mustParseDaemonFlags(args, false))
+// bareCommand handles `orch` with no subcommand. With no arguments it prints
+// the usage. The daemon+TUI mode that used to live here is gone: a bare
+// invocation with --headless (as in launchd plists installed by an older
+// `orch service install`) warns and returns the arguments to run as
+// `orch daemon`, --headless stripped; anything else is an error. A nil
+// result means exit with the returned code.
+func bareCommand(args []string, stdout, stderr io.Writer) ([]string, int) {
+	if len(args) == 0 {
+		fmt.Fprint(stdout, usageHeader)
+		return nil, 0
+	}
+	if rest, headless := stripHeadless(args); headless {
+		fmt.Fprintln(stderr, "orch: warning: `orch --headless` is deprecated, running as `orch daemon` (re-run `orch service install` to update a launchd agent)")
+		return rest, 0
+	}
+	fmt.Fprintln(stderr, "orch: the integrated daemon+TUI mode was removed; run `orch daemon --root <dir> ...` and attach with `orch tui` or `orch gui` (see `orch help`)")
+	return nil, 2
 }
 
-// serveDaemon runs the daemon the flags describe: with the embedded TUI, or
-// without it for --headless and `orch daemon` (o.background, which also
-// detaches from the terminal; see prepareBackground).
+// stripHeadless removes --headless (or -headless, =true) from the flags in
+// args, those before any "--", and reports whether there was one.
+func stripHeadless(args []string) ([]string, bool) {
+	rest := make([]string, 0, len(args))
+	headless := false
+	for i, a := range args {
+		if a == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		switch a {
+		case "-headless", "--headless", "-headless=true", "--headless=true":
+			headless = true
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return rest, headless
+}
+
+// serveDaemon runs the daemon the flags describe, detached from the terminal
+// (see prepareBackground) with its log output in daemon.log.
 func serveDaemon(o *daemonFlags) {
 	apiCfg, err := apiConfigFor(o.apiMode, o.apiListen, o.sessionsRoot)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "orch: %v\n", err)
 		os.Exit(2)
 	}
-	if o.background {
-		if err := checkBackgroundAPI(apiCfg, os.Stderr); err != nil {
-			fmt.Fprintf(os.Stderr, "orch daemon: %v\n", err)
-			os.Exit(1)
-		}
-		prepareBackground()
+	if err := checkBackgroundAPI(apiCfg, os.Stderr); err != nil {
+		fmt.Fprintf(os.Stderr, "orch daemon: %v\n", err)
+		os.Exit(1)
 	}
+	prepareBackground()
 
 	if err := os.MkdirAll(filepath.Dir(o.auditPath), 0o755); err != nil {
 		log.Fatalf("mkdir audit log dir: %v", err)
@@ -247,8 +274,7 @@ func serveDaemon(o *daemonFlags) {
 	// In ACP mode (--acp-image or --acp-kit), non-interactive agents (planning/task/commit/
 	// archive) are launched as acp-wrapper-backed ACP sessions rather than
 	// terminal tabs running `sbx exec claude -p`. The wrapper is a host process: its
-	// stderr (diagnostics) goes to a log file so it never corrupts the TUI
-	// alt-screen. The wolf also runs as a (persistent) ACP session unless
+	// stderr (diagnostics) goes to a log file of its own. The wolf also runs as a (persistent) ACP session unless
 	// --wolf-host is set, in which case it keeps the tab launcher above.
 	if acp {
 		acpLogPath := filepath.Join(filepath.Dir(o.auditPath), "acp-wrapper.log")
@@ -296,10 +322,6 @@ func serveDaemon(o *daemonFlags) {
 	if apiCfg.Enabled() {
 		dopts = append(dopts, daemon.WithAPI(apiCfg))
 	}
-	if !o.headless {
-		// The integrated TUI is fed by the event publisher, API or not.
-		dopts = append(dopts, daemon.WithEventBus())
-	}
 	if o.requireAC {
 		dopts = append(dopts, daemon.WithPowerSource(power.New(), 0))
 	}
@@ -332,7 +354,7 @@ func serveDaemon(o *daemonFlags) {
 				ExtraCACerts:     extraCA,
 				SessionsRoot:     o.sessionsRoot,
 				AuditLog:         absPath(o.auditPath),
-				Headless:         o.headless,
+				Headless:         true,
 			}),
 		)
 	}
@@ -385,7 +407,6 @@ func serveDaemon(o *daemonFlags) {
 		"pid", fmt.Sprintf("%d", os.Getpid()),
 		"workspace_manager", o.workspaceMode,
 		"roots", strings.Join(o.roots, ","),
-		"headless", fmt.Sprintf("%t", o.headless),
 		"terminal", terminal.Detect(os.Getenv),
 		"acp_kit", o.acpKit,
 		"acp_image", o.acpImage,
@@ -396,138 +417,24 @@ func serveDaemon(o *daemonFlags) {
 		"api", string(apiCfg.Mode),
 	)
 
-	if o.headless {
-		restoreLog := func() {}
-		if o.background {
-			// Nobody may be watching stderr once the terminal is gone: send
-			// log output to daemon.log, as the TUI mode does, after saying
-			// where to find the daemon.
-			logPath, logFile := openDaemonLog(o.auditPath)
-			defer logFile.Close()
-			restoreLog = redirectStdlibLog(logFile)
-			defer restoreLog()
-			r.LifecycleLog = logPath
-			fmt.Fprintln(os.Stderr, daemonStartLine(os.Getpid(), apiCfg, logPath))
-		}
-		if err := d.Run(ctx); err != nil {
-			ch.stop(a)
-			a.Log("daemon_error", "err", err.Error())
-			restoreLog()
-			log.Fatal(err)
-		}
-		ch.stop(a)
-		a.Log("daemon_stop")
-		return
-	}
-
-	// Stdlib log writes to stderr by default; with the TUI on the alt-screen
-	// any stray log line would tear the rendering. Redirect to a sibling of
-	// the audit log so the output is preserved without corrupting the UI.
-	// Anything fatal that happens *before* this point still goes to stderr,
-	// which is what we want — the TUI isn't up yet.
+	// Nobody may be watching stderr once the terminal is gone: send log
+	// output to daemon.log after saying where to find the daemon. acp-wrappers
+	// append their `sandbox lifecycle:` lines there too, so a task sandbox's
+	// bring-up reads as one trace (internal/lifecycle).
 	logPath, logFile := openDaemonLog(o.auditPath)
 	defer logFile.Close()
 	restoreLog := redirectStdlibLog(logFile)
 	defer restoreLog()
-	// acp-wrappers append their `sandbox lifecycle:` lines here too, so a
-	// task sandbox's bring-up reads as one trace (internal/lifecycle).
 	r.LifecycleLog = logPath
-
-	daemonErrCh := make(chan error, 1)
-	go func() {
-		daemonErrCh <- d.Run(ctx)
-	}()
-
-	sessCh := adaptSessionFeed(ctx, d.WatchSessions(ctx, 0))
-
-	// The TUI watches the same ACP sessions root the runner writes to, so the
-	// `a`-key tab view shows one tab per live ACP session. Only meaningful when
-	// non-interactive agents run as ACP sessions (ACP mode); otherwise no
-	// ACP sessions exist, so we skip the watcher.
-	acpSessionsRoot := ""
-	if acp {
-		acpSessionsRoot = o.sessionsRoot
-		if acpSessionsRoot == "" {
-			if def, err := session.DefaultRoot(); err == nil {
-				acpSessionsRoot = def
-			}
-		}
+	fmt.Fprintln(os.Stderr, daemonStartLine(os.Getpid(), apiCfg, logPath))
+	if err := d.Run(ctx); err != nil {
+		ch.stop(a)
+		a.Log("daemon_error", "err", err.Error())
+		restoreLog()
+		log.Fatal(err)
 	}
-
-	// The TUI follows the daemon's event bus, the stream behind the API's
-	// /events, rather than polling the project roots, the sessions root and
-	// the post-office store.
-	tuiErr := tui.Run(ctx, tui.NewHubBackend(d.Events(), sessCh, acpSessionsRoot, postOfficeDir, interactiveLauncher{d}), tabs)
-
-	// TUI exited — either the user quit or ctx was already cancelled. Cancel
-	// to be sure, then wait for the daemon to wind down so its shutdown
-	// (watcher close, scheduler stop, sessions closed) completes before we
-	// return.
-	cancel()
-	daemonErr := <-daemonErrCh
 	ch.stop(a)
-
 	a.Log("daemon_stop")
-
-	// Restore stderr logging before surfacing errors so the user actually
-	// sees them. defer would also do this, but we want the message on the
-	// real stderr instead of buried in daemon.log.
-	restoreLog()
-	if daemonErr != nil {
-		a.Log("daemon_error", "err", daemonErr.Error())
-		fmt.Fprintf(os.Stderr, "daemon: %v\n", daemonErr)
-		os.Exit(1)
-	}
-	if tuiErr != nil {
-		fmt.Fprintf(os.Stderr, "tui: %v\n", tuiErr)
-		os.Exit(1)
-	}
-}
-
-// adaptSessionFeed bridges daemon.SessionInfo snapshots into the tui's
-// SessionView shape so the two packages stay decoupled. The output channel
-// closes when in closes or ctx is done.
-func adaptSessionFeed(ctx context.Context, in <-chan []daemon.SessionInfo) <-chan []tui.SessionView {
-	out := make(chan []tui.SessionView)
-	go func() {
-		defer close(out)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case infos, ok := <-in:
-				if !ok {
-					return
-				}
-				views := make([]tui.SessionView, len(infos))
-				for i, s := range infos {
-					views[i] = tui.SessionView{
-						ID:          s.ID,
-						AgentName:   s.AgentName,
-						Project:     s.Project,
-						TabName:     s.TabName,
-						Status:      string(s.Status),
-						StartedAt:   s.StartedAt,
-						TaskName:    s.TaskName,
-						Interactive: s.Interactive,
-						SandboxName: s.SandboxName,
-						Harness:     s.Harness,
-						Model:       s.Model,
-						Mounts:      s.Mounts,
-						MCPs:        s.MCPs,
-						MCPDynamic:  s.MCPDynamic,
-						Terminal:    s.Terminal,
-					}
-				}
-				select {
-				case out <- views:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}
-	}()
-	return out
 }
 
 // openDaemonLog opens daemon.log, the sibling of the audit log that stdlib
@@ -562,54 +469,6 @@ func redirectStdlibLog(w io.Writer) func() {
 		log.SetFlags(prevFlags)
 		log.SetPrefix(prevPrefix)
 	}
-}
-
-// interactiveLauncher adapts the daemon's interactive-session methods to the
-// tui.InteractiveLauncher interface, keeping the tui package decoupled from the
-// daemon the same way adaptSessionFeed does for the sessions feed.
-type interactiveLauncher struct{ d *daemon.Daemon }
-
-func (l interactiveLauncher) OpenSession(ctx context.Context, projectPath string) (string, error) {
-	return l.d.OpenInteractiveSession(ctx, projectPath)
-}
-
-func (l interactiveLauncher) OpenOrchDir(ctx context.Context, projectPath string) (string, error) {
-	return l.d.OpenOrchDirTab(ctx, projectPath)
-}
-
-func (l interactiveLauncher) OpenWorkspaceDir(ctx context.Context, projectPath string) (string, error) {
-	return l.d.OpenWorkspaceDirTab(ctx, projectPath)
-}
-
-func (l interactiveLauncher) WorkspaceDir(_ context.Context, projectPath string) (string, error) {
-	return l.d.WorkspaceDir(projectPath)
-}
-
-func (l interactiveLauncher) OpenTaskWorktreeDir(ctx context.Context, projectPath, taskPath string) (string, error) {
-	return l.d.OpenTaskWorktreeDirTab(ctx, projectPath, taskPath)
-}
-
-func (l interactiveLauncher) OpenTaskSession(ctx context.Context, projectPath, taskPath string) (string, error) {
-	return l.d.OpenTaskSession(ctx, projectPath, taskPath)
-}
-
-// SandboxAlive lets the TUI's ACP watcher share the daemon's cached `sbx ls`
-// (tui.SandboxProber).
-func (l interactiveLauncher) SandboxAlive(ctx context.Context, name string) (bool, error) {
-	return l.d.SandboxAlive(ctx, name)
-}
-
-func (l interactiveLauncher) RestartSession(ctx context.Context, name string) (string, error) {
-	return l.d.RestartInteractiveSession(ctx, name)
-}
-
-func (l interactiveLauncher) UnsummonAgent(ctx context.Context, who string) error {
-	_, err := l.d.UnsummonAgent(ctx, who)
-	return err
-}
-
-func (l interactiveLauncher) DeleteSession(ctx context.Context, name string) error {
-	return l.d.DeleteInteractiveSession(ctx, name)
 }
 
 // sshAgentUnusable reports whether current is an SSH_AUTH_SOCK that cannot

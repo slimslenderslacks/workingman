@@ -29,7 +29,7 @@ func TestServiceInstallUninstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"--headless", "--require-ac", "<string>/r</string>", "<string>--acp-kit</string>", filepath.Join(home, ".workingman", "logs", "audit.log")} {
+	for _, want := range []string{"<string>daemon</string>", "--require-ac", "<string>/r</string>", "<string>--acp-kit</string>", filepath.Join(home, ".workingman", "logs", "audit.log")} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("plist missing %q", want)
 		}

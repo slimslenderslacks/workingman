@@ -17,8 +17,8 @@ import (
 // follow it.
 const daemonUsageHeader = `usage: orch daemon --root <dir> [flags]
 
-Run only the daemon: no TUI, the API on its unix socket (--api=unix unless
---api says otherwise) so ` + "`orch tui`" + ` can attach. It can be put in the
+Run the daemon, with its API on a unix socket (--api=unix unless --api says
+otherwise) so ` + "`orch tui`" + ` can attach. It can be put in the
 background and outlives the terminal it was started from:
 
   orch daemon --root ~/orch &
@@ -32,10 +32,10 @@ Flags:
 
 `
 
-// runDaemonCommand implements `orch daemon`: the default command's daemon,
-// headless and background-friendly.
+// runDaemonCommand implements `orch daemon`: the daemon, background-friendly,
+// with `orch tui` and `orch gui` as clients over its API.
 func runDaemonCommand(args []string) {
-	serveDaemon(mustParseDaemonFlags(args, true))
+	serveDaemon(mustParseDaemonFlags(args))
 }
 
 // checkBackgroundAPI vets `orch daemon`'s API configuration before anything
