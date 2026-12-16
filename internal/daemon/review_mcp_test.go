@@ -463,3 +463,38 @@ func TestShutdownClosesMCPSessionBeforeGateway(t *testing.T) {
 		t.Error("fingerprint ok after shutdown")
 	}
 }
+
+// TestReviewMCPRepeatedSessionLossInvalidatesGateway: a gateway that answers
+// every tool call 404 "session not found", even on a freshly initialized
+// session, fails the probe after one retry and is invalidated, so the next
+// poll opens on a new gateway and the probe recovers.
+func TestReviewMCPRepeatedSessionLossInvalidatesGateway(t *testing.T) {
+	r := newMCPTestRig(t)
+	lostErr := fmt.Errorf("mcp: tools/call: %w: 404 Not Found: session not found", mcpgateway.ErrSessionLost)
+	r.next = func(n int, url string) (mcpSession, error) {
+		s := &fakeMCPSession{id: fmt.Sprintf("s%d", n+1), results: cannedPR()}
+		if strings.HasSuffix(url, "gw-0") {
+			s.errs = map[string]error{reviewMCPMethodGet: lostErr}
+		}
+		return s, nil
+	}
+	if _, ok := r.d.reviewPRFingerprint("p", watchedProject()); ok {
+		t.Fatal("fingerprint ok on a gateway that loses every session")
+	}
+	if r.openCount() != 2 {
+		t.Errorf("opens = %d, want 2 (one retry, no loop)", r.openCount())
+	}
+	if len(r.gw.invalidated) != 1 || !strings.HasSuffix(r.gw.invalidated[0], "gw-0") {
+		t.Errorf("invalidated = %v, want [gw-0]", r.gw.invalidated)
+	}
+	out := r.buf.String()
+	if c := strings.Count(out, "review_mcp_tool_error"); c != 1 {
+		t.Errorf("review_mcp_tool_error count = %d, want 1:\n%s", c, out)
+	}
+	if !strings.Contains(out, "review_mcp_gateway_gone") {
+		t.Errorf("audit missing review_mcp_gateway_gone:\n%s", out)
+	}
+	if _, ok := r.d.reviewPRFingerprint("p", watchedProject()); !ok {
+		t.Fatalf("fingerprint on the new gateway failed:\n%s", r.buf.String())
+	}
+}
