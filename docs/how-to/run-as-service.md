@@ -93,8 +93,10 @@ end
 rebuilding the binaries; Ctrl-C stops it. Arguments go to `orch daemon` after
 its defaults, so `./service.sh --require-ac` pauses on battery. Variables set
 inline override daemon.yaml, for example
-`ORCH_SSH_KEY_REF='op://…' ./service.sh`. Don't run it while the brew service
-is running: the second copy refuses to start (`~/.workingman/service.pid`).
+`ORCH_SSH_KEY_REF='op://…' ./service.sh`. It replaces a workingman that is
+already running: it stops the brew service (`brew services stop workingman`;
+start it again afterwards with `brew services start workingman`), another
+service.sh, and a leftover orch daemon or post-office.
 
 ## `orch service` is retired
 

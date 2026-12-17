@@ -356,6 +356,9 @@ Notes:
   durable diagnosis. It is `null` when that file is absent.
 - `pending_intake` lists the non-blank `intake/*.md` names, using the same scan
   as `pendingIntakeFiles` (`intake.go:113-132`).
+- `workspace_dir` is the host path of the work stream's wsp workspace
+  (`Daemon.WorkspaceDir`), omitted when it cannot be resolved. It is not
+  checked to exist. The TUI's detail pane runs git there for its summary.
 - `pull_requests[]` carries `{repo, number, url, head_sha, state}`. The
   `fingerprint` is left out of the summary: it is internal poll state, and it
   is available in the detail form under `?include=fingerprint`.

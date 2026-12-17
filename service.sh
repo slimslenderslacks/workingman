@@ -8,7 +8,9 @@
 # in a terminal (`./service.sh`, Ctrl-C to stop). Either way, attach with
 # `orch tui` (or `orch gui`). In order, it:
 #
-#   1. refuses to start while another service.sh runs (~/.workingman/service.pid);
+#   1. replaces a workingman that is already running: stops the brew service
+#      (unless this is it), another service.sh (~/.workingman/service.pid), and
+#      a leftover orch daemon or post-office (e.g. from the retired start.sh);
 #   2. in a source checkout, rebuilds orch, acp-wrapper, op-read and post-office;
 #   3. starts post-office (`post-office serve --listen 127.0.0.1:7077`) first,
 #      because the MCP gateway attaches it at its own startup;
@@ -154,13 +156,78 @@ trap 'exit 143' TERM
 # shellcheck source=ssh-agent-helper.sh
 . "$HERE/ssh-agent-helper.sh"
 
-# Refuse a second instance before touching sandboxd: restarting it would
-# rebind the running daemon's sandboxes to this run's agent (and stop them).
-if [ "$CHECK_AGENT" != 1 ]; then
-  if pid="$(running_service)"; then
-    err "workingman is already running (service pid $pid). Attach with \`orch tui\`; stop it with \`brew services stop workingman\`, or Ctrl-C / kill $pid for one started by hand."
-    exit 1
+# stop_pid PID NAME: SIGTERM a process we did not start and wait for it to go
+# (ORCH_STOP_WAIT seconds, default 60), then SIGKILL it.
+stop_pid() {
+  local i=0 wait_s="${ORCH_STOP_WAIT:-60}"
+  proc_alive "$1" || return 0
+  log "stopping $2 (pid $1)"
+  kill -TERM "$1" 2>/dev/null || return 0
+  while proc_alive "$1"; do
+    if [ "$i" -ge $((wait_s * 2)) ]; then
+      log "warning: $2 (pid $1) still running after ${wait_s}s; killing it" >&2
+      kill -KILL "$1" 2>/dev/null || true
+      sleep 1
+      break
+    fi
+    sleep 0.5
+    i=$((i + 1))
+  done
+}
+
+# brew_job_label: print the label of the loaded brew launchd job for
+# workingman, or fail. Older Homebrew uses homebrew.mxcl.<name>.
+brew_job_label() {
+  local l
+  for l in sh.brew.workingman homebrew.mxcl.workingman; do
+    if launchctl print "gui/$(id -u)/$l" >/dev/null 2>&1; then
+      printf '%s\n' "$l"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# replace_running: stop whatever workingman is already running so this run
+# takes over: the brew launchd job (unless that is us), another service.sh,
+# and leftovers it does not own (an orch daemon from the retired start.sh and
+# its supervisor, a post-office on PO_LISTEN). This has to happen before
+# sandboxd is touched: restarting it rebinds the running daemon's sandboxes to
+# this run's agent.
+replace_running() {
+  local label pid ppid cmd pcmd
+  # The brew job first: it has KeepAlive, so killing its process alone would
+  # just have launchd start it again.
+  if label="$(brew_job_label)" && [ "${XPC_SERVICE_NAME:-}" != "$label" ]; then
+    log "stopping the brew service ($label) so this run replaces it"
+    if ! brew services stop workingman >/dev/null 2>&1; then
+      launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+    fi
+    if brew_job_label >/dev/null; then
+      err "could not stop the brew service ($label); run \`brew services stop workingman\` and retry."
+      exit 1
+    fi
   fi
+  if pid="$(running_service)"; then
+    stop_pid "$pid" "the running service.sh"
+  fi
+  # Leftover orch daemons on this root (e.g. started by the retired start.sh).
+  # Stop a start.sh supervisor first, so it does not restart the daemon.
+  while read -r pid ppid cmd; do
+    case "$cmd" in *orch\ daemon\ *--root\ "$HOME/orch"\ * | *orch\ daemon\ *--root\ "$HOME/orch") ;; *) continue ;; esac
+    pcmd="$(ps -p "$ppid" -o command= 2>/dev/null || true)"
+    case "$pcmd" in *start.sh*) stop_pid "$ppid" "start.sh supervisor" ;; esac
+    stop_pid "$pid" "orch daemon"
+  done < <(ps -axo pid=,ppid=,command=)
+  # A post-office still listening on PO_LISTEN (this run's would fail to bind).
+  for pid in $(lsof -nP -iTCP:"${PO_LISTEN##*:}" -sTCP:LISTEN -t 2>/dev/null || true); do
+    case "$(ps -p "$pid" -o command= 2>/dev/null)" in *post-office\ serve*) stop_pid "$pid" post-office ;; esac
+  done
+}
+
+# Take over from a running instance before touching sandboxd.
+if [ "$CHECK_AGENT" != 1 ]; then
+  replace_running
   mkdir -p "$(dirname "$PID_FILE")"
   echo "$$" > "$PID_FILE"
 fi

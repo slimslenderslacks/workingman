@@ -68,7 +68,7 @@ One foreground process that owns the private ssh-agent, post-office and
 under launchd (job `sh.brew.workingman`, `homebrew.mxcl.workingman` with older Homebrew; KeepAlive); in a checkout, run
 `./service.sh` in a terminal and stop it with Ctrl-C. In order it:
 
-1. refuses to start while another service.sh is running (`~/.workingman/service.pid`), before sandboxd is touched;
+1. replaces a workingman that is already running, before sandboxd is touched: stops the brew service (`brew services stop workingman`, unless this run is that job), another service.sh (`~/.workingman/service.pid`; SIGTERM, then SIGKILL after ORCH_STOP_WAIT seconds, default 60), and any leftover `orch daemon` (with its retired start.sh supervisor) or `post-office serve` on 127.0.0.1:7077;
 2. in a source checkout, rebuilds the four binaries;
 3. starts `post-office serve --listen 127.0.0.1:7077`, first, because the MCP gateway attaches post-office while it starts up;
 4. reads the launch config with `eval "$(orch setup --print-env)"`: ORCH_SSH_KEY_REF, ORCH_SSH_ATKO_KEY_REF and WORKINGMAN_EXTRA_CA_CERTS from `~/.workingman/daemon.yaml`. A variable already set in the environment wins over the file;

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -438,6 +439,32 @@ func (l apiLauncher) OpenOrchDir(_ context.Context, path string) (string, error)
 // OpenWorkspaceDir is the project's open-shell action in its workspace.
 func (l apiLauncher) OpenWorkspaceDir(_ context.Context, path string) (string, error) {
 	return l.projectTab(path, api.ActionOpenShell, api.ShellWorkspace)
+}
+
+// The detail pane's git section is off without a WorkspaceResolver, so
+// losing this method would hide it silently.
+var _ WorkspaceResolver = apiLauncher{}
+
+// WorkspaceDir is GET /projects/{id}'s workspace_dir, which makes the
+// launcher a [WorkspaceResolver] for the detail pane's git summary. The
+// daemon runs on this host, so the TUI runs git in that directory itself.
+func (l apiLauncher) WorkspaceDir(ctx context.Context, path string) (string, error) {
+	id, err := l.b.projectID(path)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, apiRequestTimeout)
+	defer cancel()
+	var det struct {
+		WorkspaceDir string `json:"workspace_dir"`
+	}
+	if err := l.b.Client.Get(ctx, api.Prefix+"/projects/"+url.PathEscape(id), &det); err != nil {
+		return "", err
+	}
+	if det.WorkspaceDir == "" {
+		return "", fmt.Errorf("the daemon resolves no workspace for %s", projectDisplayName(path))
+	}
+	return det.WorkspaceDir, nil
 }
 
 // OpenTaskWorktreeDir is the task's open-shell action.

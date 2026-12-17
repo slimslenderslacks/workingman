@@ -116,8 +116,10 @@ type ProjectSummary struct {
 }
 
 // ProjectDetail is GET /projects/{id}: the summary plus the full
-// description, the repos, the wolf's blocked-session record and the pending
-// intake files.
+// description, the repos, the wolf's blocked-session record, the pending
+// intake files and the host path of the work stream's wsp workspace
+// (Daemon.WorkspaceDir; empty when it cannot be resolved), which the TUI's
+// detail pane summarizes the git changes of.
 type ProjectDetail struct {
 	ProjectSummary
 	Description    string             `json:"description,omitempty"`
@@ -125,6 +127,7 @@ type ProjectDetail struct {
 	NewRepos       []APIRepo          `json:"new_repos"`
 	BlockedSession *APIBlockedSession `json:"blocked_session"`
 	PendingIntake  []string           `json:"pending_intake"`
+	WorkspaceDir   string             `json:"workspace_dir,omitempty"`
 }
 
 // projectID is a project's API id, "p_<root index>.<work-stream>" (§A.1).
@@ -287,6 +290,9 @@ func (m *apiModel) detail(p *ProjectSnapshot, opts api.ProjectOptions) ProjectDe
 	}
 	for _, f := range pendingIntakeFiles(filepath.Dir(p.Path)) {
 		det.PendingIntake = append(det.PendingIntake, filepath.Base(f))
+	}
+	if p.LoadError == "" {
+		det.WorkspaceDir, _ = m.d.WorkspaceDir(p.Path)
 	}
 	return det
 }

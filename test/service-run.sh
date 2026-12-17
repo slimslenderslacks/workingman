@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Exercises service.sh as the formula's foreground service: it runs (stub)
-# post-office and orch daemon with the private agent, refuses a second
-# instance, restarts a crashed post-office in place, exits when orch daemon
+# post-office and orch daemon with the private agent, replaces a running
+# instance (and a stray orch daemon under a start.sh supervisor), restarts a crashed post-office in place, exits when orch daemon
 # dies, and on SIGTERM stops both and the agent. Runs the scripts from a copy
 # with no go.mod beside them (like Homebrew's libexec), so nothing is built,
 # and with stub sbx/orch/post-office/op-read on PATH, so the real sandboxd is
@@ -31,6 +31,10 @@ case "\$1" in *atko*) cat "$T/atko" ;; *) cat "$T/key" ;; esac
 STUB
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/sbx"
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/acp-wrapper"
+# No brew launchd job, and nothing else listening on post-office's port, so the
+# takeover never touches the real brew service or post-office.
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/launchctl"
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/lsof"
 # Stub orch: `setup --print-env` prints daemon.yaml's exports; `daemon` records
 # its args and agent, prints the startup line and runs until SIGTERM, or exits
 # 3 when $T/orch-crash appears. ORCH_STUB_FAIL=1 makes it die at startup.
@@ -94,11 +98,22 @@ d="$(dirname "$sock")"
 [ "$(cat "$T/orch-pubs")" = "$(printf '%s\n' "$d/default.pub" "$d/atko.pub")" ] || fail "orch pub paths: $(cat "$T/orch-pubs")"
 [ "$(cut -d' ' -f2 "$d/atko.pub")" = "$(cut -d' ' -f2 "$T/atko.pub")" ] || fail "atko.pub is not the atko key"
 
-# A second instance is refused before touching anything.
-if err="$(env HOME="$T/home" TMPDIR="$T" PATH="$T/bin:$PATH" "$T/libexec/service.sh" 2>&1)"; then fail "second instance started"; fi
-grep -q 'already running' <<<"$err" || fail "second instance error: $err"
-[ "$(cat "$T/home/.workingman/service.pid")" = "$SVC" ] || fail "second instance clobbered the pid file"
-SSH_AUTH_SOCK="$sock" ssh-add -l >/dev/null || fail "second instance killed the agent"
+# A second instance replaces the first: the first stops its children and
+# agent and exits 0, the second takes over the pid file.
+old_svc="$SVC"; old_orch="$(cat "$T/orch-pid")"; old_po="$(tail -n1 "$T/po-starts")"
+start_svc
+wait_for gone "$old_svc" || fail "first instance not stopped by the second"
+rc=0; wait "$old_svc" || rc=$?
+[ "$rc" -eq 0 ] || fail "replaced instance exited $rc"
+gone "$old_orch" || fail "replaced instance's orch daemon still running"
+gone "$old_po" || fail "replaced instance's post-office still running"
+[ ! -e "$d" ] || fail "replaced instance's agent dir not removed"
+wait_for exists "$T/orch-args" || fail "orch daemon never started (replacement)"
+[ "$(cat "$T/home/.workingman/service.pid")" = "$SVC" ] || fail "pid file does not hold the replacement's pid"
+grep -q 'stopping the running service.sh' "$T/service.log" || fail "replacement not logged"
+sock="$(cat "$T/orch-sock")"; d="$(dirname "$sock")"
+# The replaced instance's stubs wrote these after start_svc cleared them.
+rm -f "$T/orch-stopped" "$T/po-stopped"
 
 # post-office crashes: restarted in place; the daemon and agent are untouched.
 orch_pid="$(cat "$T/orch-pid")"
@@ -141,4 +156,27 @@ grep -q 'boom' "$T/service.log" || fail "orch startup failure not in the log"
 [ -f "$T/po-stopped" ] || fail "post-office not stopped after a failed start"
 [ -z "$(ls -d "$T"/orch-ssh.* 2>/dev/null)" ] || fail "agent dir left after failed start"
 [ ! -e "$T/home/.workingman/service.pid" ] || fail "pid file left after failed start"
+# A stray orch daemon on this root under a (retired) start.sh supervisor is
+# stopped, supervisor first, before the service starts its own.
+cat > "$T/start.sh" <<STUB
+#!/usr/bin/env bash
+"$T/bin/orch" daemon --root "$T/home/orch" &
+child=\$!
+trap 'kill -TERM \$child; wait \$child; exit 0' TERM
+wait \$child
+STUB
+chmod +x "$T/start.sh"
+rm -f "$T/orch-pid"
+"$T/start.sh" &
+stray_sup=$!
+wait_for exists "$T/orch-pid" || fail "stray orch daemon never started"
+stray_orch="$(cat "$T/orch-pid")"
+start_svc
+wait_for gone "$stray_sup" || fail "start.sh supervisor not stopped"
+wait_for gone "$stray_orch" || fail "stray orch daemon not stopped"
+wait_for exists "$T/orch-args" || fail "orch daemon never started after the stray"
+[ "$(cat "$T/orch-pid")" != "$stray_orch" ] || fail "service did not start its own daemon"
+grep -q 'stopping start.sh supervisor' "$T/service.log" || fail "supervisor stop not logged"
+kill -TERM "$SVC"; rc=0; wait "$SVC" || rc=$?; SVC=""
+[ "$rc" -eq 0 ] || fail "service exited $rc on SIGTERM (stray run)"
 echo "PASS"

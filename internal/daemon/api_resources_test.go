@@ -26,6 +26,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/session"
 	"github.com/slimslenderslacks/work/internal/task"
 	"github.com/slimslenderslacks/work/internal/taskgraph"
+	"github.com/slimslenderslacks/work/internal/workspace"
 )
 
 // apiFixture is a daemon over writeFixtureRoot plus what the resource
@@ -41,6 +42,7 @@ type apiFixture struct {
 	alpha    string // alpha's project.yaml
 	sessRoot string
 	worktree string
+	wsRoot   string // the stub workspace manager's root
 	sbxCalls *atomic.Int32
 	sbxFail  *atomic.Bool
 }
@@ -154,12 +156,12 @@ task_branch: wm/alpha-branch/build
 		t.Fatal(err)
 	}
 
-	r := &runner.Runner{AcpLauncher: stubLauncher{}, SessionsRoot: sessRoot}
+	r := &runner.Runner{AcpLauncher: stubLauncher{}, SessionsRoot: sessRoot, Workspaces: workspace.NewStub(filepath.Join(base, "ws"))}
 	d, err := newDaemon(t, []string{root}, audit.New(&safeBuf{}), WithRunner(r))
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &apiFixture{d: d, root: root, alpha: alpha, sessRoot: sessRoot, worktree: worktree, sbxCalls: &atomic.Int32{}, sbxFail: &atomic.Bool{}}
+	f := &apiFixture{d: d, root: root, alpha: alpha, sessRoot: sessRoot, worktree: worktree, wsRoot: filepath.Join(base, "ws"), sbxCalls: &atomic.Int32{}, sbxFail: &atomic.Bool{}}
 	d.sbxList = &sbx.ListCache{Client: sbx.Client{Attempts: 1, Run: func(context.Context, string, ...string) ([]byte, []byte, error) {
 		f.sbxCalls.Add(1)
 		if f.sbxFail.Load() {
@@ -283,6 +285,9 @@ func TestAPIProjectDetail(t *testing.T) {
 	}
 	if strings.Join(p.PendingIntake, ",") != "add-svg.md" {
 		t.Errorf("pending_intake = %v", p.PendingIntake)
+	}
+	if want := filepath.Join(f.wsRoot, "alpha-branch"); p.WorkspaceDir != want {
+		t.Errorf("workspace_dir = %q, want %q", p.WorkspaceDir, want)
 	}
 	if rec := f.get(t, api.Prefix+"/projects/p_0.nope", nil); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown project: %d", rec.Code)

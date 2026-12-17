@@ -58,23 +58,22 @@ brew install 1password-cli                     # if you don't have op yet
 brew tap docker/tap
 brew tap slimslenderslacks/tap
 brew tap jganoff/tap
-brew install docker/tap/sbx slimslenderslacks/tap/standalone-codemode jganoff/tap/wsp 
+brew install \
+  docker/tap/sbx \
+  slimslenderslacks/tap/standalone-codemode \
+  slimslenderslacks/tap/workingman \
+  jganoff/tap/wsp 
 
 # this requires that you're signed to the op cli
 eval "$(op signin)"                            # or just "op signin" if you're using 1password desktop cli integration
-standalone-codemode-setup --vault workingman   # setup local MCP gateway for sandboxes
-standalone-codemode-gateway authorize github   # most MCPs will use a host-based ocm but github needs explicit authorization
-standalone-codemode-gateway status             # this is the available catalog (sandbox can select from this catalog at runtime)
+standalone-codemode-setup --vault workingman   # setup local MCP gateway for sandboxes - secrets stored in 1p vault called workigman
 
 # setup sandbox runtime
 sbx login                       # will require a free docker login
-brew install slimslenderslacks/tap/workingman
-# ~/.workingman/extra-ca.pem (from the keychain, if your VPN inspects TLS) + api and post-office tokens;
-# copies the post-office token into the workingman vault, and records where 1Password keeps the
-# signing keys in ~/.workingman/daemon.yaml (--ssh-atko-key-ref none if you have no atko* key)
+# needs op vault addresses for commit signing keys (this is a signing key only!! not for auth)
 orch setup --ssh-key-ref 'op://workingman/SSH github/private key?ssh-format=openssh' \
-           --ssh-atko-key-ref 'op://workingman/SSH github okta/private key?ssh-format=openssh'
-brew services start workingman  # the orch daemon, watching ~/orch, and post-office (agent messaging, 127.0.0.1:7077)
+           --ssh-atko-key-ref 'op://workingman/SSH github atko/private key?ssh-format=openssh'
+brew services start workingman  # start the daemon watching ~/orch
 ```
 
 `standalone-codemode-setup`, run with `op` signed in as you, creates a
@@ -171,8 +170,12 @@ The daemon is already running (`brew services start workingman`, above),
 watching `~/orch`:
 
 ```sh
-orch tui                                    # attach a TUI (any terminal, any number of times)
-orch gui                                    # open the web GUI in your browser
+# authorize the github MCP
+standalone-codemode-gateway authorize github
+standalone-codemode-gateway status
+
+orch tui                                    # attach a TUI
+orch gui                                    # open the web GUI in your default browser
 
 mkdir -p ~/orch/my-feature
 # EITHER
