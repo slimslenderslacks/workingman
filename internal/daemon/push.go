@@ -38,21 +38,31 @@ type pushOpts struct {
 	// task names the push task the push is for, for the audit log ("" for
 	// a push of the daemon's own, e.g. the archive's).
 	task string
+	// why is what the push is for, for the audit log: "push_task",
+	// "archive", "review".
+	why string
 	// repo, when set, is the one "org/name" to push (a push task's
 	// source.repo); otherwise every repo of the project is pushed.
 	repo string
 }
 
-// repoPush is one repo's successful push.
+// repoPush is one repo's successful push, or (skipped) publishAhead's
+// decision that it needed none.
 type repoPush struct {
 	repo   string // the repo's directory in the workspace
 	url    string
 	result hostgit.PushResult
+	// ahead is publishAhead's pre-check of the repo (zero from a bare
+	// pushProjectBranch).
+	ahead hostgit.AheadResult
+	// skipped: publishAhead did not push the repo (in sync, or the archive's
+	// behind); result then says where both refs already are.
+	skipped bool
 }
 
 // pushed reports whether the push moved the remote ref (it was not already
 // at the local tip).
-func (r repoPush) pushed() bool { return r.result.Status != hostgit.UpToDate }
+func (r repoPush) pushed() bool { return !r.skipped && r.result.Status != hostgit.UpToDate }
 
 // pushError is a failed push of one repo. Output is git's output (empty when
 // the failure was not git's, e.g. a missing workspace), what goes into
@@ -102,7 +112,7 @@ func (d *Daemon) pushProjectBranch(projectPath string, p *project.Project, o pus
 	}
 	var done []repoPush
 	for _, r := range repos {
-		rp, err := d.pushRepo(ctx, projectPath, shared, p.Branch, r, o.task)
+		rp, err := d.pushRepo(ctx, projectPath, shared, p.Branch, r, o)
 		if err != nil {
 			return done, err
 		}
@@ -127,7 +137,7 @@ func pushRepos(p *project.Project, only string) ([]workspace.Repo, error) {
 }
 
 // pushRepo pushes one repo and audit-logs the outcome.
-func (d *Daemon) pushRepo(ctx context.Context, projectPath, shared, branch string, r workspace.Repo, taskName string) (repoPush, error) {
+func (d *Daemon) pushRepo(ctx context.Context, projectPath, shared, branch string, r workspace.Repo, o pushOpts) (repoPush, error) {
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
 	rp := repoPush{repo: r.DirName(), url: pushURL(r)}
@@ -138,7 +148,7 @@ func (d *Daemon) pushRepo(ctx context.Context, projectPath, shared, branch strin
 		if errors.As(err, &ge) {
 			pe.output = ge.Output
 		}
-		d.audit.Log("push", "path", projectPath, "task", taskName, "repo", rp.repo, "branch", branch,
+		d.audit.Log("push", "path", projectPath, "task", o.task, "why", o.why, "repo", rp.repo, "branch", branch,
 			"url", rp.url, "local", rp.result.Local, "remote", rp.result.Before,
 			"outcome", "rejected", "err", err.Error())
 		return rp, pe
@@ -155,7 +165,7 @@ func (d *Daemon) pushRepo(ctx context.Context, projectPath, shared, branch strin
 	if err != nil {
 		return fail(err)
 	}
-	d.audit.Log("push", "path", projectPath, "task", taskName, "repo", rp.repo, "branch", branch,
+	d.audit.Log("push", "path", projectPath, "task", o.task, "why", o.why, "repo", rp.repo, "branch", branch,
 		"url", rp.url, "local", res.Local, "remote_before", res.Before, "remote", res.Local,
 		"outcome", string(res.Status), "upstream_set", fmt.Sprint(res.UpstreamSet))
 	return rp, nil
@@ -179,7 +189,10 @@ func firstPublish(ctx context.Context, dir, branch, url string) (bool, error) {
 // project's commit reservation already taken (release ends it). It marks the
 // task running and pushes off the scheduling goroutine, under the project's
 // worktree lock, as a commit agent's launch would take it; the outcome is
-// routed by finishPushTask.
+// routed by finishPushTask. The push goes through publishAhead, so a remote
+// that is ahead of or diverged from the local branch blocks with a precise
+// reason before anything is pushed, while a remote already at the local tip
+// is still an up-to-date success.
 func (d *Daemon) startPushTask(projectPath string, p *project.Project, t *task.Task, release func()) {
 	if !d.beginHandler() {
 		release() // shutting down: the task stays ready for the next daemon
@@ -204,7 +217,10 @@ func (d *Daemon) startPushTask(projectPath string, p *project.Project, t *task.T
 		if d.runner != nil && d.runner.Workspaces != nil {
 			_, _ = d.runner.Workspaces.Create(d.ctx, p.Branch, workspaceReposFor(p))
 		}
-		pushes, err := d.pushProjectBranch(projectPath, p, pushOpts{task: t.Name, repo: repo})
+		pushes, err := d.publishAhead(projectPath, p, publishOpts{
+			pushOpts:   pushOpts{task: t.Name, why: "push_task", repo: repo},
+			pushInSync: true,
+		})
 		wtMu.Unlock()
 		d.finishPushTask(projectPath, p, t, pushes, err, release)
 		release()
