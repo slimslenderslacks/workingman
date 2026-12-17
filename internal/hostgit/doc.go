@@ -16,9 +16,9 @@
 //     agent-writable, but ignoring them keeps the daemon's git independent of
 //     the host's setup (git < 2.32 ignores GIT_CONFIG_GLOBAL and reads the
 //     user's ~/.gitconfig, which is trusted);
-//   - pins in the environment what git consults before config:
-//     GIT_SSH_COMMAND=ssh (beats core.sshCommand), GIT_SSH_VARIANT=ssh,
-//     GIT_ASKPASS="" (beats core.askPass), GIT_TERMINAL_PROMPT=0,
+//   - pins in the environment what git consults before config: the ssh
+//     transport (below) as GIT_SSH_COMMAND (beats core.sshCommand) and
+//     GIT_SSH_VARIANT, GIT_ASKPASS="" (beats core.askPass), GIT_TERMINAL_PROMPT=0,
 //     GIT_PAGER=cat, GIT_EDITOR=: and GIT_SEQUENCE_EDITOR=:,
 //     GIT_PROXY_COMMAND="" (a set variable makes git skip core.gitProxy,
 //     whose first value would otherwise win), and
@@ -28,14 +28,15 @@
 //   - adds config overrides through GIT_CONFIG_COUNT/KEY/VALUE, which take
 //     precedence over every config file and are inherited by the git
 //     processes git spawns: core.hooksPath=/dev/null (no hooks),
-//     core.fsmonitor=false, core.sshCommand=ssh, ssh.variant=ssh,
-//     core.pager=cat, core.editor and sequence.editor=:, empty core.askPass,
+//     core.fsmonitor=false, core.sshCommand and ssh.variant (the same
+//     transport), core.pager=cat, core.editor and sequence.editor=:, empty core.askPass,
 //     an empty credential.helper (which clears every helper configured
 //     before it, URL-scoped ones included), core.alternateRefsCommand=true
 //     (no command run against an alternate), core.attributesFile=/dev/null,
 //     protocol.ext.allow=never, gpg.program / gpg.ssh.program /
 //     gpg.x509.program pinned to gpg / ssh-keygen / gpgsm, and no submodule
-//     recursion on fetch and push;
+//     recursion on fetch and push, and no auto gc or maintenance
+//     (gc.auto=0, maintenance.auto=false);
 //   - neutralises the config that names a program under a name of the repo's
 //     choosing, found by listing the repo's effective config (`git config
 //     --list`, includes resolved) before the command runs: every
@@ -62,5 +63,25 @@
 // origin, remote.<url>.pushurl, url.<base>.insteadOf / pushInsteadOf and any
 // other repo config is never read for the network operation. A push is a
 // plain fast-forward of one ref, refs/heads/<branch>, never forced, and is
-// verified afterwards by reading the remote ref back.
+// verified afterwards by reading the remote ref back. [Fetch] brings one
+// branch from the pinned URL into a repo the same way: from a clean room whose
+// object directory is the repo's own, with only the final update-ref run in
+// the repo. [CommandURL] (and [OutputURL], [CombinedURL]) run an arbitrary
+// command against a pinned URL in a repo instead, and so refuse a repo whose
+// config redirects URLs (url.<base>.insteadOf / pushInsteadOf,
+// remote.<url>.*), which no override can undo.
+//
+// Which ssh program git runs is the daemon's choice, never the repo's: a
+// process-wide [Policy], installed once at startup with [SetPolicy], maps the
+// pinned URL to an [SSH] transport (program, arguments and variant — e.g. the
+// daemon's ssh-agent pinned to one key, or `ocm handler ssh` for the orgs that
+// need it; [OrgGlobs] matches github.com orgs case-insensitively for such a
+// rule). The URL-aware entry points (Push, RemoteRef, Verify, CheckAhead,
+// Fetch, CommandURL) select by their URL; [Command] and the others with no URL
+// use the policy's choice for "". The argv is shell-quoted into
+// GIT_SSH_COMMAND, as git runs it through sh -c. A transport the policy marks
+// unavailable (SSH.Err) fails a URL-aware command up front and, with no URL,
+// renders as an ssh program that fails with that error, so there is never a
+// fallback to another credential. [SSH.Env] renders a transport for git run
+// by other programs. With no policy installed every URL gets [Plain] `ssh`.
 package hostgit

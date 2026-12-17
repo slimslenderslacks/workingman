@@ -126,7 +126,7 @@ func Push(ctx context.Context, o PushOptions) (PushResult, error) {
 		return res, err
 	}
 	res.Before = before
-	out, err := Combined(ctx, room, "push", "--porcelain", o.URL, local+":"+ref)
+	out, err := CombinedURL(ctx, room, o.URL, "push", "--porcelain", o.URL, local+":"+ref)
 	res.Output = strings.TrimSpace(string(out))
 	if err != nil {
 		return res, &Error{Op: "git push " + o.URL + " " + ref, Output: res.Output, Err: err}
@@ -202,7 +202,7 @@ func checkRemote(url, ref, got, want string) error {
 }
 
 func remoteRef(ctx context.Context, room, url, ref string) (string, error) {
-	out, err := Combined(ctx, room, "ls-remote", "--refs", url, ref)
+	out, err := CombinedURL(ctx, room, url, "ls-remote", "--refs", url, ref)
 	if err != nil {
 		return "", &Error{Op: "git ls-remote " + url + " " + ref, Output: strings.TrimSpace(string(out)), Err: err}
 	}
@@ -213,6 +213,71 @@ func remoteRef(ctx context.Context, room, url, ref string) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// FetchOptions describes one Fetch.
+type FetchOptions struct {
+	// Dir is a checkout (or worktree) of the repo that receives the objects.
+	Dir string
+	// URL is the pinned remote, as for PushOptions.URL.
+	URL string
+	// Branch is fetched as refs/heads/<Branch> from URL.
+	Branch string
+	// Ref is the full ref in the repo set to the fetched commit, e.g.
+	// refs/remotes/origin/<Branch>. It is updated as a forced refspec
+	// (`+refs/heads/<Branch>:<Ref>`) would update it.
+	Ref string
+}
+
+// Fetch fetches refs/heads/<Branch> from o.URL into the repo at o.Dir and
+// points o.Ref at it, returning the commit. Like Push it runs the network
+// step in a clean room — whose object directory is the repo's own, so the
+// objects land in the repo — so none of the repo's config (origin,
+// url.<base>.insteadOf, remote.<url>.*, …) applies, and the transport is the
+// policy's for o.URL. Only the final update-ref runs in the repo.
+func Fetch(ctx context.Context, o FetchOptions) (string, error) {
+	if err := checkBranch(ctx, o.Branch); err != nil {
+		return "", err
+	}
+	if err := checkURL(o.URL); err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(o.Ref, "refs/") {
+		return "", fmt.Errorf("hostgit: invalid ref %q", o.Ref)
+	}
+	if _, err := Output(ctx, "", "check-ref-format", o.Ref); err != nil {
+		return "", fmt.Errorf("hostgit: invalid ref %q: %w", o.Ref, err)
+	}
+	objects, err := Output(ctx, o.Dir, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+	if err != nil {
+		return "", err
+	}
+	room, err := newSharedRoom(ctx, strings.TrimSpace(string(objects)))
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(room)
+
+	// Offer what the repo already has at Ref, so only new objects come over.
+	if have, err := revParse(ctx, o.Dir, o.Ref); err == nil {
+		if _, err := Output(ctx, room, "update-ref", "refs/heads/have", have); err != nil {
+			return "", err
+		}
+	}
+	src := "refs/heads/" + o.Branch
+	out, err := CombinedURL(ctx, room, o.URL, "fetch", "--no-tags", "--no-auto-maintenance",
+		"--no-write-commit-graph", "--no-write-fetch-head", o.URL, "+"+src+":refs/heads/fetched")
+	if err != nil {
+		return "", &Error{Op: "git fetch " + o.URL + " " + src, Output: strings.TrimSpace(string(out)), Err: err}
+	}
+	sha, err := revParse(ctx, room, "refs/heads/fetched")
+	if err != nil {
+		return "", err
+	}
+	if _, err := Output(ctx, o.Dir, "update-ref", o.Ref, sha); err != nil {
+		return "", err
+	}
+	return sha, nil
 }
 
 // AheadState is how a local branch relates to its remote counterpart.
@@ -340,6 +405,27 @@ func newCleanRoom(ctx context.Context, objects string) (string, error) {
 			os.RemoveAll(room)
 			return "", err
 		}
+	}
+	return room, nil
+}
+
+// newSharedRoom is a clean room whose objects directory is objects itself
+// (a symlink), so what it fetches lands in that repo. Git in it must never
+// prune: nothing in the room references the repo's objects, so Fetch turns
+// off auto-maintenance (gc.auto is never reached).
+func newSharedRoom(ctx context.Context, objects string) (string, error) {
+	room, err := newCleanRoom(ctx, "")
+	if err != nil {
+		return "", err
+	}
+	own := filepath.Join(room, "objects")
+	if err := os.RemoveAll(own); err != nil {
+		os.RemoveAll(room)
+		return "", err
+	}
+	if err := os.Symlink(objects, own); err != nil {
+		os.RemoveAll(room)
+		return "", err
 	}
 	return room, nil
 }

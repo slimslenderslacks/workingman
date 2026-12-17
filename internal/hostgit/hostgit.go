@@ -12,14 +12,13 @@ import (
 )
 
 // pinnedEnv is set on every command, after the inherited GIT_* variables are
-// dropped. See the package doc for why each one is here.
+// dropped, together with the transport's GIT_SSH_COMMAND / GIT_SSH_VARIANT.
+// See the package doc for why each one is here.
 var pinnedEnv = []string{
 	"GIT_CONFIG_NOSYSTEM=1",
 	"GIT_CONFIG_GLOBAL=/dev/null",
 	"GIT_TERMINAL_PROMPT=0",
 	"GIT_ASKPASS=",
-	"GIT_SSH_COMMAND=ssh",
-	"GIT_SSH_VARIANT=ssh",
 	"GIT_PAGER=cat",
 	"GIT_EDITOR=:",
 	"GIT_SEQUENCE_EDITOR=:",
@@ -28,12 +27,11 @@ var pinnedEnv = []string{
 }
 
 // pinnedConfig overrides the repo's config for keys that run a program or
-// change where git connects.
+// change where git connects. The transport adds core.sshCommand and
+// ssh.variant.
 var pinnedConfig = [][2]string{
 	{"core.hooksPath", "/dev/null"},
 	{"core.fsmonitor", "false"},
-	{"core.sshCommand", "ssh"},
-	{"ssh.variant", "ssh"},
 	{"core.pager", "cat"},
 	{"core.editor", ":"},
 	{"sequence.editor", ":"},
@@ -48,6 +46,8 @@ var pinnedConfig = [][2]string{
 	{"fetch.recurseSubmodules", "false"},
 	{"push.recurseSubmodules", "no"},
 	{"submodule.recurse", "false"},
+	{"gc.auto", "0"},
+	{"maintenance.auto", "false"},
 }
 
 // subcommandFlags are inserted right after the subcommand, for the settings
@@ -63,23 +63,61 @@ var subcommandFlags = map[string][]string{
 	"show":      {"--no-ext-diff", "--no-textconv"},
 }
 
-// Command builds the hardened `git -C dir args...`. When dir is not empty it
-// first lists the repo's effective config there to neutralise its named
-// filter, merge and hook drivers, and fails if that listing fails. dir may be
-// "" for commands that need no repo (`git version`, `git init <path>`).
+// Command builds the hardened `git -C dir args...` for a command with no
+// pinned remote URL, using the policy's transport for "" ([Transport]). When
+// dir is not empty it first lists the repo's effective config there to
+// neutralise its named filter, merge and hook drivers, and fails if that
+// listing fails. dir may be "" for commands that need no repo (`git
+// version`, `git init <path>`).
 func Command(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) {
-	overrides := append([][2]string(nil), pinnedConfig...)
+	return commandWith(ctx, dir, Transport(""), false, args)
+}
+
+// CommandURL is Command for a command that talks to the pinned remote url,
+// which the caller also puts in args: it uses the transport the policy picks
+// for url, and fails up front if that transport is unavailable. Git run in a
+// repo still applies that repo's url.<base>.insteadOf / pushInsteadOf and
+// remote.<url>.* config to a URL on the command line, so when dir is a repo
+// whose config has any of those CommandURL refuses to run. Prefer the
+// clean-room primitives ([Fetch], [Push], [RemoteRef]), which never read the
+// repo's config for the network step.
+func CommandURL(ctx context.Context, dir, url string, args ...string) (*exec.Cmd, error) {
+	ssh, err := transportFor(url)
+	if err != nil {
+		return nil, err
+	}
+	return commandWith(ctx, dir, ssh, true, args)
+}
+
+// transportFor is Transport(url) for a network command: url must be a
+// usable remote URL and its transport available.
+func transportFor(url string) (SSH, error) {
+	if err := checkURL(url); err != nil {
+		return SSH{}, err
+	}
+	ssh := Transport(url)
+	if ssh.Err != nil {
+		return ssh, fmt.Errorf("hostgit: ssh transport %q for %s: %w", ssh.Name, url, ssh.Err)
+	}
+	return ssh, nil
+}
+
+func commandWith(ctx context.Context, dir string, ssh SSH, pinnedURL bool, args []string) (*exec.Cmd, error) {
+	overrides := append(ssh.config(), pinnedConfig...)
 	if dir != "" {
-		drivers, err := namedDriverOverrides(ctx, dir)
+		drivers, redirects, err := namedDriverOverrides(ctx, dir, ssh)
 		if err != nil {
 			return nil, err
 		}
+		if pinnedURL && len(redirects) > 0 {
+			return nil, fmt.Errorf("hostgit: %s: repo config redirects URLs (%s); refusing to talk to a pinned URL from it", dir, strings.Join(redirects, ", "))
+		}
 		overrides = append(overrides, drivers...)
 	}
-	return command(ctx, dir, overrides, args), nil
+	return command(ctx, dir, ssh, overrides, args), nil
 }
 
-func command(ctx context.Context, dir string, overrides [][2]string, args []string) *exec.Cmd {
+func command(ctx context.Context, dir string, ssh SSH, overrides [][2]string, args []string) *exec.Cmd {
 	full := []string{"--no-pager"}
 	if dir != "" {
 		full = append(full, "-C", dir)
@@ -90,13 +128,14 @@ func command(ctx context.Context, dir string, overrides [][2]string, args []stri
 		full = append(full, args[1:]...)
 	}
 	cmd := exec.CommandContext(ctx, "git", full...)
-	cmd.Env = environ(overrides)
+	cmd.Env = environ(ssh, overrides)
 	return cmd
 }
 
 // environ is the inherited environment without GIT_* and SSH_ASKPASS*, plus
-// pinnedEnv and the overrides as GIT_CONFIG_COUNT/KEY_n/VALUE_n.
-func environ(overrides [][2]string) []string {
+// pinnedEnv, the transport's GIT_SSH_COMMAND / GIT_SSH_VARIANT, and the
+// overrides as GIT_CONFIG_COUNT/KEY_n/VALUE_n.
+func environ(ssh SSH, overrides [][2]string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
@@ -106,6 +145,7 @@ func environ(overrides [][2]string) []string {
 		env = append(env, kv)
 	}
 	env = append(env, pinnedEnv...)
+	env = append(env, ssh.Env()...)
 	env = append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(len(overrides)))
 	for i, o := range overrides {
 		n := strconv.Itoa(i)
@@ -117,15 +157,18 @@ func environ(overrides [][2]string) []string {
 // namedDriverOverrides lists the repo's config at dir (`git config --list
 // -z`, includes resolved, run itself with only the pinned overrides — listing
 // config runs nothing) and returns an override for every program-running key
-// under a driver name the repo chose.
-func namedDriverOverrides(ctx context.Context, dir string) ([][2]string, error) {
-	cmd := command(ctx, dir, pinnedConfig, []string{"config", "--list", "-z"})
+// under a driver name the repo chose, plus the keys that would redirect a URL
+// given on the command line (url.<base>.insteadOf / pushInsteadOf, and any
+// remote.<sub>.* whose name looks like a URL), which cannot be overridden.
+func namedDriverOverrides(ctx context.Context, dir string, ssh SSH) ([][2]string, []string, error) {
+	cmd := command(ctx, dir, ssh, append(ssh.config(), pinnedConfig...), []string{"config", "--list", "-z"})
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, gitError([]string{"config", "--list"}, err, stderr.String())
+		return nil, nil, gitError([]string{"config", "--list"}, err, stderr.String())
 	}
+	var redirects []string
 	filters := map[string]bool{}
 	merges := map[string]bool{}
 	hooks := map[string]bool{}
@@ -147,6 +190,14 @@ func namedDriverOverrides(ctx context.Context, dir string) ([][2]string, error) 
 			merges[sub] = true
 		case "hook":
 			hooks[sub] = true
+		case "url":
+			if v := strings.ToLower(rest[dot+1:]); v == "insteadof" || v == "pushinsteadof" {
+				redirects = append(redirects, key)
+			}
+		case "remote":
+			if strings.ContainsAny(sub, ":/") {
+				redirects = append(redirects, key)
+			}
 		}
 	}
 	var o [][2]string
@@ -163,7 +214,7 @@ func namedDriverOverrides(ctx context.Context, dir string) ([][2]string, error) 
 	for _, h := range sortedKeys(hooks) {
 		o = append(o, [2]string{"hook." + h + ".command", "true"})
 	}
-	return o, nil
+	return o, redirects, nil
 }
 
 func sortedKeys(m map[string]bool) []string {
@@ -183,6 +234,20 @@ func Output(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return output(cmd, args)
+}
+
+// OutputURL is Output for a command that talks to the pinned remote url
+// (see [CommandURL]).
+func OutputURL(ctx context.Context, dir, url string, args ...string) ([]byte, error) {
+	cmd, err := CommandURL(ctx, dir, url, args...)
+	if err != nil {
+		return nil, err
+	}
+	return output(cmd, args)
+}
+
+func output(cmd *exec.Cmd, args []string) ([]byte, error) {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -199,6 +264,20 @@ func Combined(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return combined(cmd, args)
+}
+
+// CombinedURL is Combined for a command that talks to the pinned remote url
+// (see [CommandURL]).
+func CombinedURL(ctx context.Context, dir, url string, args ...string) ([]byte, error) {
+	cmd, err := CommandURL(ctx, dir, url, args...)
+	if err != nil {
+		return nil, err
+	}
+	return combined(cmd, args)
+}
+
+func combined(cmd *exec.Cmd, args []string) ([]byte, error) {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return out, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
