@@ -10,7 +10,9 @@ import (
 // S5) in integration order, head first: every task at `success` that is not a
 // push task, plus every push task at `ready` whose dependencies are all
 // committed (a push task has no task-agent phase and joins the queue
-// directly). The queue is ordered by `succeeded_at`, earliest first; a task
+// directly; push tasks are legacy/manual — nothing writes new ones since the
+// daemon publishes before review agents run — but the daemon still executes
+// any that exist, see internal/daemon/push.go). The queue is ordered by `succeeded_at`, earliest first; a task
 // with no `succeeded_at` (a legacy file, or one a human set to success by
 // hand) sorts before every stamped one, and name breaks ties.
 //

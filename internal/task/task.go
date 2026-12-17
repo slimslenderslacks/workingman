@@ -370,10 +370,10 @@ type Integration struct {
 // to dedup signals against tasks and to resolve the right thread once a fix
 // lands.
 //
-// Kind may also be "pr-push" (SourceKindPush): a task the review agent inserts,
-// depending on a batch of commit-only fix tasks, whose sole job is to publish
-// those accumulated commits to one repo's PR branch — Repo names that repo. See
-// IsPushTask.
+// Kind may also be "pr-push" (SourceKindPush): a legacy/manual task, depending
+// on a batch of commit-only fix tasks, whose sole job is to publish those
+// accumulated commits to one repo's PR branch — Repo names that repo. Nothing
+// writes new ones any more; see IsPushTask.
 //
 // Kind may also be "intake" (SourceKindIntake): a back-reference the planning
 // agent records on each task it creates for an intake request, with Ref the
@@ -464,11 +464,14 @@ func (t *Task) DisplayHarness() string {
 }
 
 // SourceKindPush is the Source.Kind marking a push task: it carries no code work
-// of its own, it publishes the commit-only fixes other review tasks left in the
-// worktree. The review agent inserts one (depending on those fixes) to batch a
-// set of changes for bulk review rather than pushing every fix commit
-// individually. The daemon routes such a task straight to the commit agent in
-// push mode, skipping the (work-less) task-agent phase.
+// of its own, it publishes the commit-only fixes other tasks left on the
+// project branch. Push tasks are legacy/manual: the daemon now publishes
+// committed work automatically before a review agent runs, so nothing writes
+// new push tasks, but an existing (or hand-written) one is still executed by
+// the daemon (internal/daemon/push.go): once its dependencies are committed it
+// joins the commit queue and the daemon pushes the project branch itself on
+// the host, with no task-agent phase and no sandbox (any `policies:` on the
+// task are ignored).
 const SourceKindPush = "pr-push"
 
 // IsPushTask reports whether this task is a review-agent push task (see
