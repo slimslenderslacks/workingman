@@ -39,8 +39,8 @@ An agent named "the wolf" is summoned anytime the overall system appears to be s
   of the sandbox, and keeps us from even allowing an agent within a sandbox to configure itself to use MCPs.  MCP workloads are manasged _outside_ agent sandboxes.
 - **Concierge**: a helper agent that builds interactive sandboxes in
   new terminal tabs (`orch concierge` / `:concierge`). Since we never run an agent on the _host_ machine, the concierge can help you get access to a sandboxed agent with access to project resources.
-- Runs in the background (`orch daemon`, attach with `orch tui`) or as a
-  **launchd service** that pauses on battery.
+- Runs as a **launchd service** (`brew services start workingman`); attach
+  with `orch tui` or `orch gui`.
 
 ## Quick start
 
@@ -69,8 +69,12 @@ standalone-codemode-gateway status             # this is the available catalog (
 # setup sandbox runtime
 sbx login                       # will require a free docker login
 brew install slimslenderslacks/tap/workingman
-orch setup                      # ~/.workingman/extra-ca.pem (from the keychain, if your VPN inspects TLS) + api and post-office tokens; copies the post-office token into the workingman vault
-brew services start workingman  # post-office, the agent messaging server, on 127.0.0.1:7077
+# ~/.workingman/extra-ca.pem (from the keychain, if your VPN inspects TLS) + api and post-office tokens;
+# copies the post-office token into the workingman vault, and records where 1Password keeps the
+# signing keys in ~/.workingman/daemon.yaml (--ssh-atko-key-ref none if you have no atko* key)
+orch setup --ssh-key-ref 'op://workingman/SSH github/private key?ssh-format=openssh' \
+           --ssh-atko-key-ref 'op://workingman/SSH github okta/private key?ssh-format=openssh'
+brew services start workingman  # the orch daemon, watching ~/orch, and post-office (agent messaging, 127.0.0.1:7077)
 ```
 
 `standalone-codemode-setup`, run with `op` signed in as you, creates a
@@ -80,11 +84,23 @@ account your user), and starts the gateway with `brew services`; see
 [docs/how-to/mcp-gateway.md](docs/how-to/mcp-gateway.md). `orch setup` then
 uses that service account to copy the post-office token into the vault as
 `mcp/post-office/post_office_token`, where the gateway reads it; re-run it
-any time to bring the two back in sync.
+any time to bring the two back in sync. The `--ssh-key-ref` and
+`--ssh-atko-key-ref` references are recorded in `~/.workingman/daemon.yaml`
+and kept on later runs without the flags; on a personal laptop the key is
+usually in `workingman-personal`
+([docs/how-to/setup.md § daemon.yaml](docs/how-to/setup.md#daemonyaml)).
+
+`brew services start workingman` runs `workingman-service` under launchd, at
+login and again whenever it exits. It loads the signing keys from 1Password
+into a private ssh-agent (commits are signed with it inside the sandboxes,
+and the daemon pushes with it from the host; the key never enters a sandbox
+or touches disk), restarts the `sbx` daemon bound to that agent, starts
+post-office and runs `orch daemon`. See
+[docs/how-to/run-as-service.md](docs/how-to/run-as-service.md) and, for the
+keys, [docs/how-to/ssh-signing.md](docs/how-to/ssh-signing.md).
 
 The `workingman` formula installs the `orch`, `acp-wrapper`, `op-read` and `post-office`
-binaries and the start scripts as `workingman-start`,
-`workingman-start-okta`, `workingman-start-personal`,
+binaries and the scripts as `workingman-service` (the brew service),
 `workingman-check-signing`, `workingman-check-ca`, `workingman-sbx-create`
 and `workingman-sbx-rm`
 ([docs/reference/setup-scripts.md](docs/reference/setup-scripts.md#installed-command-names)).
@@ -93,50 +109,8 @@ Example project and task files are in `$(brew --prefix)/share/workingman/example
 
 You also need:
 
-- **Commit signing**: agents sign their commits with an SSH key, so the host
-  must provide an `ssh-agent` that already holds that key, in openssh format,
-  with no prompts: 1Password's own agent asks a human to approve every
-  signing operation, and unattended agents would hang. Workingman never reads
-  a key from disk; it only needs a running agent's socket.
-
-  The easiest way is `workingman-start-okta` or `workingman-start-personal`.
-  Each starts a private ssh-agent, loads the signing keys into it from
-  1Password (the default key and, optionally, the key for the atko\* orgs,
-  via `op-read` and the service account that
-  `standalone-codemode-setup` set up), exports `SSH_AUTH_SOCK`, and runs
-  `workingman-start`. They differ only in which vault holds the key
-  (`workingman` or `workingman-personal`); see
-  [docs/how-to/ssh-signing.md](docs/how-to/ssh-signing.md) for the keychain
-  and token details.
-
-  To do it by hand, start an agent, load the key, and run `workingman-start`
-  with the socket exported:
-
-  ```sh
-  eval "$(ssh-agent -s)"                # sets SSH_AUTH_SOCK
-  ssh-add /path/to/signing-key          # openssh-format private key
-  ssh-add -l                            # confirm the key is loaded
-  export ORCH_SSH_DEFAULT_PUB=/path/to/signing-key.pub   # its public half
-  workingman-start
-  ```
-
-  The daemon pushes and clones with that agent, pinned to
-  `ORCH_SSH_DEFAULT_PUB` (without it, those fail with `no daemon ssh-agent`),
-  except for repos in the atko\* orgs, which it pushes and clones with
-  `/usr/local/bin/ocm handler ssh`. See
-  [docs/explanation/ssh-agent.md](docs/explanation/ssh-agent.md#which-credential-a-host-push--clone-uses).
-
-  `workingman-start` takes the agent from `SSH_AUTH_SOCK` and refuses to
-  start if it is unset or holds no key. It then restarts the `sbx` daemon so that it is
-  bound to that agent; sbx exposes the agent inside each sandbox at
-  `/run/ssh-agent.sock`, and the sandboxes that commit (the commit agent
-  and the like) use it to sign. The private key never enters a sandbox. An
-  agent started by `workingman-start-okta`/`-personal` is stopped when
-  the daemon stops (`workingman-start --stop`);
-  one you started yourself is left running.
-  See [docs/how-to/ssh-signing.md](docs/how-to/ssh-signing.md).
 - **Docker Sandboxes (`sbx`)**: its daemon running (`sbx daemon start -d`;
-  `workingman-start` restarts it bound to your signing ssh-agent, see Commit signing above). Agents run in
+  the workingman service restarts it bound to its signing ssh-agent). Agents run in
   sandboxes created from the prebuilt images published to your docker registry.
   Default sandbox images are pulled from Docker Hub on first use, so there is nothing to install on
   the host for the agent itself 
@@ -188,14 +162,17 @@ You also need:
 ### Upgrading
 
 `brew upgrade workingman` updates everything; run
-`brew services restart workingman` afterwards to restart post-office.
+`brew services restart workingman` afterwards to restart the daemon and
+post-office on the new version.
 
 ### Basic usage
 
+The daemon is already running (`brew services start workingman`, above),
+watching `~/orch`:
+
 ```sh
-workingman-start-personal                   # daemon in the background, watching ~/orch
-                                            # (or workingman-start-okta, or workingman-start with your own SSH_AUTH_SOCK)
 orch tui                                    # attach a TUI (any terminal, any number of times)
+orch gui                                    # open the web GUI in your browser
 
 mkdir -p ~/orch/my-feature
 # EITHER
@@ -207,71 +184,33 @@ touch ~/orch/my-feature/project.yaml
 The project agent will try to help you fill in a blank `project.yaml`, the planning agent
 writes `tasks/*.yaml`, and task and commit agents work through them until the
 project is `done`. Press `a` in the TUI to watch the sessions and `I` for the
-Inbox. Quitting the TUI leaves the daemon running; `workingman-start --stop`
-stops it (and the private ssh-agent). ACP sessions keep running for the next
-orch to reconnect to.
+Inbox. Quitting the TUI or closing the GUI leaves the daemon running.
+`brew services stop workingman` stops it (with post-office and the private
+ssh-agent), and `brew services restart workingman` restarts it; ACP sessions
+keep running for the next daemon to reconnect to. `brew services info
+workingman` says whether it is running.
 
-`workingman-start` returns once the daemon is up. It runs `orch daemon` under
-a small detached supervisor that owns the private ssh-agent for the daemon's
-lifetime, serving the API and web GUI on loopback (`orch gui`). Startup output
-goes to `~/orch/start.log`, the daemon's log to `~/orch/daemon.log`, and a
-second `workingman-start` is refused while one is running.
+The service's output, and what post-office and the daemon print, goes to
+`$(brew --prefix)/var/log/workingman/workingman.log`; the daemon's own log is
+`~/orch/daemon.log`. `orch tui` attaches to the one running daemon with no
+flags; see [docs/how-to/background-daemon.md](docs/how-to/background-daemon.md)
+for `--api`, the file-based TUI and running `orch daemon` by hand.
 
 The full walkthrough is in
 [docs/tutorials/first-project.md](docs/tutorials/first-project.md).
-
-### Running the daemon in the background
-
-`orch daemon` is the daemon; the TUI and the web GUI are separate clients
-that attach to it over its API (there is no mode that runs the daemon and a
-TUI in one process). It serves the API on the unix socket
-`~/.workingman/api.sock`. It ignores SIGHUP and never reads stdin, so it can
-be left in the background:
-
-```sh
-orch daemon --root ~/orch --acp-image <image> --audit-log ~/.workingman/logs/audit.log &
-nohup orch daemon --root ~/orch --acp-image <image> \
-  --audit-log ~/.workingman/logs/audit.log > /dev/null 2>&1 &
-```
-
-It prints its pid, the socket and its log file on startup. Log output goes to
-`daemon.log` beside `--audit-log`. That flag defaults to the relative path
-`logs/audit.log`, so give an absolute path. Stop the daemon with `kill <pid>`
-(SIGTERM or SIGINT both shut it down cleanly). A second daemon on the same
-socket is refused. Started by hand, `orch daemon` does not go through
-`workingman-start`. Give it an `SSH_AUTH_SOCK` that holds
-the signing key and `ORCH_SSH_DEFAULT_PUB` naming its public half, and pass the flags you need yourself. `workingman-start` does
-all of that for you and is the usual way to get a background daemon.
-
-Attach a TUI to it from any terminal:
-
-```sh
-orch tui                               # attach to the running daemon if exactly one is found
-orch tui --api ~/.workingman/api.sock  # choose a daemon (a socket, or a loopback host:port)
-orch tui --no-api --root ~/orch        # the file-based TUI, without a daemon
-```
-
-With no daemon running, `orch tui` falls back to the file-based TUI. With
-several, it lists them and asks for `--api`. An attached TUI shows the same
-projects, tasks, live state and ACP tabs as the web GUI, and its writes go
-through the API. It reads the bearer token from `~/.workingman/api/token`,
-which the daemon creates (or `orch api token` does). `--api-token`,
-`--api-token-file` and `$WORKINGMAN_API_TOKEN` override it.
-
-The launchd service (`orch service install`) is unchanged. See
-[docs/how-to/background-daemon.md](docs/how-to/background-daemon.md) for
-details and
-[docs/how-to/run-as-service.md](docs/how-to/run-as-service.md) for the
-service.
 
 ### Building from source
 
 For contributors working on workingman itself: building needs Go and
 [Task](https://taskfile.dev). `task build` builds the four binaries into the
-checkout, and `./start.sh` (and the other scripts, under their `.sh` names)
-rebuilds `orch`, `acp-wrapper` and `op-read` on every start when run from the
-checkout. `task post-office:install` installs post-office as a launchd agent
-in place of `brew services`. Don't run both. See [agents.md](agents.md) and
+checkout. To try a change against the real service, `task daemon-restart`
+(a developer task) rebuilds them, copies them into the installed workingman's
+`libexec` and runs `brew services restart workingman`;
+`task daemon-restart:brew` goes back to the Homebrew build (so does
+`brew upgrade` or `brew reinstall workingman`). Alternatively, stop the brew
+service and run `./service.sh` (the other scripts also run under their `.sh`
+names), which rebuilds the binaries and runs the service in the foreground
+of a terminal. See [agents.md](agents.md) and
 `task --list` for the rest; releases are covered in
 [docs/how-to/release.md](docs/how-to/release.md).
 
