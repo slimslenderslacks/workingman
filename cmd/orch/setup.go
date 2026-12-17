@@ -278,10 +278,9 @@ func setupMain(args []string, stdout, stderr io.Writer, deps setupDeps, now time
 	fmt.Fprintln(stdout)
 	if caReady {
 		fmt.Fprintf(stdout, `Sandboxes trust the extra CA when orch runs with it. %s records it as
-extra_ca_certs, which the daemon's launch script exports (orch setup --print-env);
-to run orch by hand instead:
-  export %s=%s
-  orch service install ... -- --extra-ca-certs %s
+extra_ca_certs, which workingman-service exports (orch setup --print-env);
+to run orch daemon by hand instead:
+  export %s=%s      (or orch daemon --extra-ca-certs %s)
 Check it from a throwaway sandbox with: workingman-check-ca %s
 `, launchconfig.FileName, sbx.ExtraCAEnv, caPath, caPath, caPath)
 	}

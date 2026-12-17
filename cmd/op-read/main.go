@@ -8,7 +8,7 @@
 //	op-read 'op://<vault>/<item>/<field>[?ssh-format=openssh]'
 //	op-read --version
 //
-// start.sh runs it once per start and pipes its output straight into
+// service.sh (via ssh-agent-helper.sh) runs it once per start and pipes its output straight into
 // `ssh-add -` to load the commit-signing key into the daemon's private
 // ssh-agent. The service account token comes from OP_SERVICE_ACCOUNT_TOKEN,
 // else the macOS keychain (service workingman:service_account, account
@@ -30,7 +30,7 @@ import (
 )
 
 // timeout bounds the whole read (token lookup, auth, resolve) so a
-// network hang cannot stall start.sh forever.
+// network hang cannot stall service.sh forever.
 const timeout = 60 * time.Second
 
 func main() {

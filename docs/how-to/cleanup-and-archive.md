@@ -53,7 +53,7 @@ pinned from the project's `org`/`name` (not the repo's `origin`):
   never forced. A diverged branch is rejected, with git's output.
 
 The push authenticates with the daemon's own `SSH_AUTH_SOCK` (the private
-agent `start.sh` starts); `workingman-check-signing` checks that GitHub
+agent `service.sh` starts); `workingman-check-signing` checks that GitHub
 accepts its key (see [ssh-signing.md](ssh-signing.md)). Only once every push
 has succeeded does the daemon write `archive: true`. A failed push is reported
 as an incomplete cleanup with git's output, and the project is not archived.

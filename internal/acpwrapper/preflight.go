@@ -123,7 +123,7 @@ func preflight(ctx context.Context, run commandFunc, out sbx.OutputFunc, c Confi
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING signing preflight FAILED — the SSH "+
 			"agent forwarded into sandbox %q lacks %s. Commit signing with it is DISABLED for this session "+
 			"so `git commit` still succeeds (UNSIGNED) instead of hard-failing. Likely sandboxd was restarted without "+
-			"the private ssh-agent started by workingman-start, or the agent has no atko identity; run workingman-check-signing to fix.\n",
+			"the private ssh-agent started by workingman-service, or the agent has no atko identity; run workingman-check-signing to fix.\n",
 			c.SessionID, c.SandboxName, strings.Join(signMissing, ", "))
 	} else if signChecked {
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: signing preflight OK — forwarded agent holds the signing key(s)\n", c.SessionID)

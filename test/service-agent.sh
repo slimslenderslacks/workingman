@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Exercises start-personal.sh --check-agent (private agent + start.sh) and
+# Exercises service.sh --check-agent (launch config + private agent) and
 # ssh-agent-helper.sh's two identities (default + atko) and their public-key
-# files, with a stub op-read and throwaway keys.
+# files, with stub op-read / orch and throwaway keys.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
@@ -19,12 +19,26 @@ case "\$1" in
   *) echo "op-read: no such item: \$1" >&2; exit 1 ;;
 esac
 STUB
-chmod +x "$T/bin/op-read"
+# Stub orch: only `orch setup --print-env`, printing $T/launch-env (what
+# daemon.yaml would hold).
+cat > "$T/bin/orch" <<STUB
+#!/usr/bin/env bash
+[ "\$*" = "setup --print-env" ] || exit 2
+[ ! -f "$T/launch-env" ] || cat "$T/launch-env"
+STUB
+chmod +x "$T/bin/op-read" "$T/bin/orch"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 KEY='op://x/y/z?ssh-format=openssh'
 ATKO='op://x/atko/z?ssh-format=openssh'
 
-out="$(ORCH_OP_READ="$T/bin/op-read" TMPDIR="$T" ORCH_SSH_KEY_REF="$KEY" ORCH_SSH_ATKO_KEY_REF="$ATKO" "$HERE/start-personal.sh" --check-agent)"
+# svc ARGS...: service.sh --check-agent with the stubs; the refs come from
+# daemon.yaml (the stub's launch-env) unless the caller's env sets them.
+svc() {
+  env -u ORCH_SSH_KEY_REF -u ORCH_SSH_ATKO_KEY_REF HOME="$T/home" ORCH_BIN="$T/bin/orch" ORCH_OP_READ="$T/bin/op-read" TMPDIR="$T" "$@" "$HERE/service.sh" --check-agent
+}
+mkdir -p "$T/home"
+printf "export ORCH_SSH_KEY_REF='%s'\nexport ORCH_SSH_ATKO_KEY_REF='%s'\n" "$KEY" "$ATKO" > "$T/launch-env"
+out="$(svc)"
 sock="$(sed -n 's/^SSH_AUTH_SOCK=//p' <<<"$out")"
 pid="$(sed -n 's/^SSH_AGENT_PID=//p' <<<"$out")"
 [ -n "$sock" ] && [ -n "$pid" ] || fail "no sock/pid reported: $out"
@@ -42,6 +56,7 @@ helper() {
   env TMPDIR="$T" ORCH_OP_READ="$T/bin/op-read" "$@" bash -c '
     set -euo pipefail
     HERE="$1"; . "$HERE/ssh-agent-helper.sh"
+    trap _agent_cleanup EXIT
     start_private_agent >/dev/null
     printf "sock=%s\n" "$SSH_AUTH_SOCK"
     printf "default=%s\n" "${ORCH_SSH_DEFAULT_PUB:-}"
@@ -94,13 +109,37 @@ grep -q 'warning: could not load the atko key' <<<"$err" || fail "no warning for
 grep -qx 'atko=' "$T/o" || fail "ORCH_SSH_ATKO_PUB set for a duplicate key"
 [ -z "$(ls -d "$T"/orch-ssh.* 2>/dev/null)" ] || fail "helper runs left agent dirs behind"
 
+# The environment beats daemon.yaml: an inline ORCH_SSH_KEY_REF picks the key.
+: > "$T/op-read-calls"
+out="$(svc ORCH_SSH_KEY_REF="$ATKO" ORCH_SSH_ATKO_KEY_REF=none)" || fail "env override failed: $out"
+[ "$(cat "$T/op-read-calls")" = "$ATKO" ] || fail "env ORCH_SSH_KEY_REF did not override daemon.yaml: $(cat "$T/op-read-calls")"
+
+# daemon.yaml without ssh_atko_key_ref: no atko identity, no op-read call for it.
+printf "export ORCH_SSH_KEY_REF='%s'\n" "$KEY" > "$T/launch-env"
+: > "$T/op-read-calls"
+out="$(svc)" || fail "start without an atko ref failed: $out"
+grep -q 'no atko key' <<<"$out" || fail "no 'no atko key' note: $out"
+[ "$(wc -l < "$T/op-read-calls")" -eq 1 ] || fail "op-read called for an unset atko ref"
+
+# No daemon.yaml (or no ssh_key_ref): abort, pointing at orch setup, no agent left.
+rm -f "$T/launch-env"
+err="$(svc 2>&1 >/dev/null)" && fail "expected abort without ssh_key_ref"
+grep -q 'orch setup --ssh-key-ref' <<<"$err" || fail "missing-ref error does not point at orch setup: $err"
+[ -z "$(ls -d "$T"/orch-ssh.* 2>/dev/null)" ] || fail "leftover agent dir without a ref"
+
+# orch setup --print-env failing (invalid daemon.yaml): abort.
+printf '#!/bin/sh\necho "orch setup: bad yaml" >&2; exit 1\n' > "$T/bin/orch-bad"; chmod +x "$T/bin/orch-bad"
+err="$(svc ORCH_BIN="$T/bin/orch-bad" 2>&1 >/dev/null)" && fail "expected abort when --print-env fails"
+grep -q 'daemon.yaml' <<<"$err" || fail "print-env failure not reported: $err"
+
 # Failure path: op-read fails -> startup aborts, nothing left behind.
+printf "export ORCH_SSH_KEY_REF='%s'\n" "$KEY" > "$T/launch-env"
 printf '#!/bin/sh\nexit 1\n' > "$T/bin/op-read"
-if ORCH_OP_READ="$T/bin/op-read" TMPDIR="$T" "$HERE/start-personal.sh" --check-agent >/dev/null 2>&1; then fail "expected abort when op-read fails"; fi
+if svc >/dev/null 2>&1; then fail "expected abort when op-read fails"; fi
 [ -z "$(ls -d "$T"/orch-ssh.* 2>/dev/null)" ] || fail "leftover agent dir after failure"
 
 # Missing binary -> startup aborts with a build hint, nothing left behind.
-err="$(ORCH_OP_READ="$T/bin/no-such-op-read" TMPDIR="$T" "$HERE/start-personal.sh" --check-agent 2>&1 >/dev/null)" && fail "expected abort when op-read is missing"
+err="$(svc ORCH_OP_READ="$T/bin/no-such-op-read" 2>&1 >/dev/null)" && fail "expected abort when op-read is missing"
 grep -q 'op-read' <<<"$err" || fail "missing-binary error does not name op-read: $err"
 [ -z "$(ls -d "$T"/orch-ssh.* 2>/dev/null)" ] || fail "leftover agent dir after missing binary"
 echo "PASS"

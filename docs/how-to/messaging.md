@@ -51,14 +51,15 @@ Once per machine:
 brew install slimslenderslacks/tap/workingman   # installs post-office with orch, acp-wrapper and op-read
 post-office setup             # writes the bearer token to ~/.workingman/post-office/token and copies it into the vault
 post-office setup --print     # prints only the token
-brew services start workingman  # runs post-office serve --listen 127.0.0.1:7077 at login
+brew services start workingman  # runs post-office serve --listen 127.0.0.1:7077 (with the daemon) at login
 # or in the foreground:
 post-office serve             # http://127.0.0.1:7077/mcp
 ```
 
-In a source checkout, `task post-office:install` installs a launchd agent
-(`com.workingman.post-office`) instead of the brew service; use one or the
-other, not both.
+post-office is not a service of its own: `workingman-service` (service.sh)
+starts it first and restarts it with backoff if it exits, so it runs in the
+same `brew services` job as the daemon. In a source checkout, `./service.sh`
+in a terminal does the same ([run-as-service.md](run-as-service.md)).
 
 `post-office setup` (and `orch setup`, which runs it) copies the token into
 the standalone-codemode vault (`--vault`, default `$OP_VAULT`, else
@@ -67,21 +68,21 @@ skips that. The gateway's `post-office` catalog entry
 (in `mcp-servers.json` and `mcp-servers-personal.json`) sends it as
 `Authorization: Bearer ${post_office_token}`. If you rotate the token
 (`post-office setup --rotate`), setup updates the vault and restarts
-post-office (`launchctl kickstart -k` of `com.workingman.post-office` or the
-`brew services` agent; when neither is loaded it says so, and you restart it
-yourself). Re-running `orch setup` puts a vault copy that has drifted back in
+post-office (`launchctl kickstart -k` of the `brew services` job,
+`sh.brew.workingman` or `homebrew.mxcl.workingman`, which restarts the daemon
+too; when it is not loaded it says so, and you restart it yourself). Re-running `orch setup` puts a vault copy that has drifted back in
 sync. Until the vault and the running post-office agree, every call gets 401.
 
 `post-office serve` flags: `--listen` (default `127.0.0.1:7077`), `--dir`
 (the store, default `$WORKINGMAN_POST_OFFICE_DIR` or
 `~/.workingman/post-office`), `--sessions-root`, `--gateways-dir` and
-`--max-wait` (the longest one tool call blocks, default 50 s). The brew
-service logs to `$(brew --prefix)/var/log/workingman/post-office.log` (the
-checkout's launchd agent to `~/Library/Logs/workingman/post-office.log`). Only one copy runs
+`--max-wait` (the longest one tool call blocks, default 50 s). Under the brew
+service it logs to `$(brew --prefix)/var/log/workingman/workingman.log`, with
+service.sh and the daemon (`./service.sh`: the terminal). Only one copy runs
 at a time (`post-office.lock`).
 
 orch itself needs nothing extra. It needs the MCP gateway
-(`--mcp-gateway-url`, which `workingman-start` sets) so that sandboxes can reach
+(`--mcp-gateway-url`, which `workingman-service` sets) so that sandboxes can reach
 post-office at all.
 
 ## Give a task the messaging capability

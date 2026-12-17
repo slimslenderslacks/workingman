@@ -3,13 +3,13 @@
 Three scripts drive the local setup. `brew install slimslenderslacks/tap/workingman`
 puts them on PATH (see the [Quick start](../../README.md#quick-start)):
 
-* [workingman-start](#startsh) (start.sh) — check prerequisites (binaries, ssh agent, sbx daemon, signing) and start the orch daemon. `workingman-start-okta` and `workingman-start-personal` start the private ssh-agent first and then run it.
+* [workingman-service](#servicesh) (service.sh) — the Homebrew service (`brew services start workingman`): start post-office and the private ssh-agent, check prerequisites (binaries, sbx daemon, signing) and run the orch daemon in the foreground.
 * [workingman-sbx-create](#sbx-createsh) (sbx-create.sh) — create an MCP gateway, configure secrets and network policy, then create and run a sandbox.
 * [workingman-sbx-rm](#sbx-rmsh) (sbx-rm.sh) — delete the sandbox's gateway and remove the sandbox.
 The variables and flags each script reads or passes, and how the installed
 names map to the scripts, are listed in
 [reference/setup-scripts.md](../reference/setup-scripts.md).
-In a source checkout the same scripts run as `./start.sh` etc.
+In a source checkout the same scripts run as `./service.sh` etc.
 
 Run `orch setup` once first. It prepares `~/.workingman`: `extra-ca.pem` from the
 macOS keychain when the VPN's root CA is there ([custom-ca.md](custom-ca.md)), the
@@ -20,8 +20,8 @@ authenticating as the service account `standalone-codemode-setup` created
 ([mcp-gateway.md](mcp-gateway.md)). Its `vault` line says what happened: `copied` (the
 vault had no token), `in sync` (nothing written), or `updated, restarted post-office`
 (the vault held a different token, e.g. after `post-office setup --rotate`, so it is
-replaced and the post-office launchd agent, `com.workingman.post-office` or the
-`brew services` one, is restarted to match). A vault error fails the step and the
+replaced and the `brew services` workingman job, which runs post-office, is restarted
+to match, the daemon with it). A vault error fails the step and the
 command exits non-zero; `--no-vault` skips it.
 It is idempotent and keeps whatever already exists, so re-running it is how the
 vault copy is refreshed; everything else in `~/.workingman` is runtime state the
@@ -58,7 +58,7 @@ setup cannot read (bad YAML, unknown key, malformed value) fails that step and i
 for you to fix or remove.
 
 Scripts must not parse the YAML. `orch setup --print-env` prints the file as shell
-exports and does nothing else; the launch script runs
+exports and does nothing else; service.sh runs
 
 ```sh
 eval "$(orch setup --print-env)"
@@ -72,27 +72,35 @@ stdout. `--print-env` accepts only `--sessions-root` beside it.
 
 On a laptop whose VPN inspects TLS, also see [Use a custom CA (VPN / TLS inspection)](custom-ca.md) and `workingman-check-ca`.
 
-## start.sh
+## service.sh
 
-`workingman-start` starts `orch daemon` in the background with `--api=loopback` and
-returns; attach with `orch tui`, and the web GUI is served on `127.0.0.1:7078` (open it
-with `orch gui`). `workingman-start --stop` stops the daemon and its private ssh-agent
-(see [background-daemon.md](background-daemon.md)). Its arguments are passed to
-`orch daemon` after the defaults, and the last value of a flag wins: `workingman-start
+`brew services start workingman` runs `workingman-service` under launchd
+(KeepAlive) at login and whenever it exits; `brew services stop workingman`
+stops it and `brew services restart workingman` restarts it
+([run-as-service.md](run-as-service.md)). It runs in the foreground and owns
+post-office, the private ssh-agent and `orch daemon`, which it runs with
+`--api=loopback`: attach with `orch tui`, and the web GUI is served on
+`127.0.0.1:7078` (open it with `orch gui`). In a checkout, run `./service.sh`
+in a terminal instead; it rebuilds the binaries first and Ctrl-C stops it.
+Its arguments are passed to
+`orch daemon` after the defaults, and the last value of a flag wins: `./service.sh
 --api=unix` serves the API on `~/.workingman/api.sock` instead (no web GUI; `--api=off`
-would leave nothing able to attach), and `workingman-start --api-listen 127.0.0.1:0` picks a free port
+would leave nothing able to attach), and `./service.sh --api-listen 127.0.0.1:0` picks a free port
 (recorded in `~/.workingman/api.json`, where `orch gui` finds it). Repeatable
 flags such as `--root` add to the defaults rather than replace them.
-`--check-agent` must come first and does not start orch.
+`workingman-service --check-agent` reads daemon.yaml, loads the keys into a
+private agent, prints its status, tears it down and does not start orch.
+Output goes to `$(brew --prefix)/var/log/workingman/workingman.log`, the
+daemon's log to `~/orch/daemon.log`.
 
 Its environment variables and the orch flags it passes are in
-[reference/setup-scripts.md § start.sh](../reference/setup-scripts.md#startsh).
+[reference/setup-scripts.md § service.sh](../reference/setup-scripts.md#servicesh).
 
 ### checks
 
-* orch and acp-wrapper are found (on PATH when installed with Homebrew; rebuilt first when run from a source checkout with go)
-* make sure we have an ssh agent.sock on the host for commit signing and the daemon's non-atko pushes and clones
-* make sure we have an sbx binary on the path and a running daemon
+* orch, acp-wrapper, op-read and post-office are found (on PATH when installed with Homebrew; rebuilt first when run from a source checkout with go)
+* start a private ssh agent.sock on the host, loaded with the keys daemon.yaml names, for commit signing and the daemon's non-atko pushes and clones
+* make sure we have an sbx binary on the path, and restart the sbx daemon bound to that agent
 * `workingman-check-signing` (check-signing.sh) probes that we can sign something from within a sandbox (and that github will accept it), and also that we can reach and auth github.com
 
 ### setup deps

@@ -52,7 +52,7 @@ const usageHeader = `usage: orch daemon --root <dir> [flags] run the daemon, API
        orch whatsapp <subcommand>       set up and check the WhatsApp channel (see docs/how-to/channels.md)
        orch signal <subcommand>         set up and check the Signal channel (see docs/how-to/channels.md)
        orch slack <subcommand>          set up and check the Slack channel (see docs/how-to/channels.md)
-       orch service install|uninstall|status   run the daemon in the background via launchd (macOS)
+       orch service status|uninstall    check the brew service (brew services start workingman); remove a retired launchd agent
        orch version                     print the version, commit and build date (also --version)
 
 whatsapp subcommands:
@@ -134,7 +134,7 @@ func main() {
 
 // bareCommand handles `orch` with no subcommand. With no arguments it prints
 // the usage. The daemon+TUI mode that used to live here is gone: a bare
-// invocation with --headless (as in launchd plists installed by an older
+// invocation with --headless (as in launchd plists installed by the retired
 // `orch service install`) warns and returns the arguments to run as
 // `orch daemon`, --headless stripped; anything else is an error. A nil
 // result means exit with the returned code.
@@ -144,7 +144,7 @@ func bareCommand(args []string, stdout, stderr io.Writer) ([]string, int) {
 		return nil, 0
 	}
 	if rest, headless := stripHeadless(args); headless {
-		fmt.Fprintln(stderr, "orch: warning: `orch --headless` is deprecated, running as `orch daemon` (re-run `orch service install` to update a launchd agent)")
+		fmt.Fprintln(stderr, "orch: warning: `orch --headless` is deprecated, running as `orch daemon` (a launchd agent from the retired `orch service install`? remove it with `orch service uninstall` and use `brew services start workingman`)")
 		return rest, 0
 	}
 	fmt.Fprintln(stderr, "orch: the integrated daemon+TUI mode was removed; run `orch daemon --root <dir> ...` and attach with `orch tui` or `orch gui` (see `orch help`)")
@@ -200,13 +200,13 @@ func serveDaemon(o *daemonFlags) {
 		a.Seed(lines)
 	}
 
-	// Commit signing relies on the private ssh-agent that start.sh starts
-	// and exports as SSH_AUTH_SOCK. We never redirect it: if it is unset or is
+	// Commit signing relies on the private ssh-agent that service.sh
+	// (workingman-service) starts and exports as SSH_AUTH_SOCK. We never redirect it: if it is unset or is
 	// the macOS launchd agent (no signing key), warn loudly instead.
 	if sshAgentUnusable(os.Getenv("SSH_AUTH_SOCK")) {
 		a.Log("ssh_auth_sock_unusable",
 			"path", os.Getenv("SSH_AUTH_SOCK"),
-			"detail", "SSH_AUTH_SOCK is unset or the macOS launchd agent; commit signing will fail — start orch via workingman-start-okta/-personal so it runs with the private ssh-agent")
+			"detail", "SSH_AUTH_SOCK is unset or the macOS launchd agent; commit signing will fail — run orch through workingman-service (brew services start workingman) so it runs with the private ssh-agent")
 	} else {
 		// A host-side signature must use the private agent too, never
 		// 1Password's: see pinHostGitSigningProgram. The ssh transport of

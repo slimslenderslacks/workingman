@@ -3,10 +3,11 @@
 ## Logs and views
 
 - **Audit log** (`--audit-log`; default `logs/audit.log` relative to where
-  `orch` runs, or `~/orch/audit.log` with `./start.sh`): one line per event.
+  `orch` runs, or `~/orch/audit.log` under `workingman-service`): one line per event.
   The TUI doesn't display it, so `tail -f` it in a separate terminal.
   `daemon.log`, `channels.log` and `acp-wrapper.log` are written next to it.
-  Under `orch service install` they go to `~/.workingman/logs`.
+  Under `brew services` the stdout/stderr of service.sh, post-office and the
+  daemon go to `$(brew --prefix)/var/log/workingman/workingman.log`.
 - **Terminal tabs**: agents that run on the host instead of under ACP (the
   wolf with `--wolf-host`, and every agent without `--acp-image`) each get a
   terminal tab named after their project. Press Enter on the session row in
@@ -36,9 +37,9 @@
   and notifications from agents with the `post-office` MCP, with the `✉` badge
   shown in every mode. See
   [how-to/messaging.md](../how-to/messaging.md#the-tui-inbox).
-- **Web GUI**: `start.sh` runs the daemon with `--api=loopback`, which serves
+- **Web GUI**: `service.sh` runs the daemon with `--api=loopback`, which serves
   the GUI on `127.0.0.1:7078`. Open it with `orch gui`
-  ([how-to/setup.md § start.sh](../how-to/setup.md#startsh)).
+  ([how-to/setup.md § service.sh](../how-to/setup.md#servicesh)).
 
 ## Files the daemon writes
 
@@ -71,4 +72,3 @@ Under `~/.workingman/`:
 | `concierge/` | the concierge's `summon` marker, requests and results |
 | `channels.yaml`, `secrets.yaml` | channel configuration ([channels-config.md](channels-config.md)) |
 | `api.json` | where the daemon API / web GUI listens (`orch gui` reads it) |
-| `logs/` | daemon logs under `orch service install` |

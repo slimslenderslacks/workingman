@@ -46,7 +46,7 @@ func TestBareCommandNoArgsPrintsUsage(t *testing.T) {
 	}
 }
 
-// `orch --headless ...`, as launchd plists from an older `orch service
+// `orch --headless ...`, as launchd plists from the retired `orch service
 // install` run it, warns and runs as `orch daemon` without the flag.
 func TestBareCommandHeadlessRunsAsDaemon(t *testing.T) {
 	cases := []struct {

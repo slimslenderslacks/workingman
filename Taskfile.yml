@@ -44,7 +44,7 @@ tasks:
       - acp-wrapper
 
   op-read:
-    desc: Build op-read, which start.sh uses to load the signing key from 1Password (Go SDK, service account)
+    desc: Build op-read, which service.sh uses to load the signing key from 1Password (Go SDK, service account)
     cmds:
       - go build -ldflags "{{.LDFLAGS}}" -o op-read ./cmd/op-read
     sources:
@@ -66,16 +66,6 @@ tasks:
       - go.sum
     generates:
       - post-office
-
-  post-office:install:
-    desc: Install post-office to ~/.local/bin and its launchd agent (macOS); run `post-office setup` first
-    deps: [post-office]
-    cmds:
-      - mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/workingman"
-      - install -m 0755 post-office "$HOME/.local/bin/post-office"
-      - sed "s|__HOME__|$HOME|g" launchd/com.workingman.post-office.plist > "$HOME/Library/LaunchAgents/com.workingman.post-office.plist"
-      - launchctl bootout "gui/$(id -u)/com.workingman.post-office" 2>/dev/null || true
-      - launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.workingman.post-office.plist"
 
   test:
     desc: Run go vet and the Go test suite (mirrors ci.yml)

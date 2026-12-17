@@ -3,8 +3,9 @@
 # sbx sandboxes.
 #
 # Background: the orch commit agent SSH-signs commits using a key held by the
-# private ssh-agent that start.sh starts (key loaded from 1Password by
-# op-read with a service account, never on disk) and exports as SSH_AUTH_SOCK. sbx exposes an agent inside
+# private ssh-agent that service.sh (workingman-service) starts (key loaded from
+# 1Password by op-read with a service account, never on disk) and exports as
+# SSH_AUTH_SOCK. sbx exposes an agent inside
 # every sandbox at /run/ssh-agent.sock, but only by proxying whatever agent the
 # *sandboxd daemon* was launched with. If Docker Desktop later restarts sandboxd
 # (an update, a crash, a sleep/wake that bounces the VM), it comes back bound to
@@ -13,7 +14,7 @@
 #
 # The private agent socket is taken from SSH_AUTH_SOCK in this shell if it is a
 # live non-system agent, otherwise from the environment of the running
-# start.sh process.
+# `orch daemon` process (service.sh starts it with the private agent's socket).
 #
 # The agent holds two identities (see ssh-agent-helper.sh): the default key
 # and, optionally, the atko* key. Their public halves sit beside the socket as
@@ -23,8 +24,8 @@
 # file (one you supplied yourself) only needs to hold some key.
 #
 # It distinguishes the failure modes:
-#   - no private agent / agent lacks an identity -> restart start.sh (no
-#     sandboxd restart helps).
+#   - no private agent / agent lacks an identity -> restart the service
+#     (`brew services restart workingman`); no sandboxd restart helps.
 #   - sandboxd forwarding an empty (or another) agent -> restart sandboxd with
 #     that socket.
 #
@@ -43,7 +44,7 @@ for arg in "$@"; do
   case "$arg" in
     -y|--yes)   ASSUME_YES=1 ;;
     --check)    CHECK_ONLY=1 ;;
-    -h|--help)  sed -n '2,36p' "$0"; exit 0 ;;
+    -h|--help)  sed -n '2,35p' "$0"; exit 0 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -52,16 +53,16 @@ log()  { printf '%s\n' "$*"; }
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 # --- locate the private agent socket ---------------------------------------
-# Echoes the socket path of the private start.sh agent, or nothing.
+# Echoes the socket path of the private agent, or nothing.
 detect_agent_sock() {
   local cand pid
   cand="${SSH_AUTH_SOCK:-}"
   if [ -n "$cand" ] && [ -S "$cand" ] && [[ "$cand" != *com.apple.launchd* ]]; then
     printf '%s\n' "$cand"; return
   fi
-  # Fall back to the environment of the running start.sh (ps eww prints it).
-  # Run through Homebrew's bin link, its command line says workingman-start.
-  for pid in $(pgrep -f 'start\.sh|workingman-start' 2>/dev/null || true); do
+  # Fall back to the environment of the running orch daemon (ps eww prints
+  # it). Not service.sh's own: it exports SSH_AUTH_SOCK only after it starts.
+  for pid in $(pgrep -f '(^|/)orch daemon( |$)' 2>/dev/null || true); do
     cand="$(ps eww -p "$pid" 2>/dev/null | tr ' ' '\n' | sed -n 's/^SSH_AUTH_SOCK=//p' | head -n1)"
     if [ -n "$cand" ] && [ -S "$cand" ] && [[ "$cand" != *com.apple.launchd* ]]; then
       printf '%s\n' "$cand"; return
@@ -97,7 +98,7 @@ restart_sandboxd() {
 # --- preflight ------------------------------------------------------------
 command -v sbx >/dev/null 2>&1 || fail "sbx not found on PATH"
 AGENT_SOCK="$(detect_agent_sock)"
-[ -n "$AGENT_SOCK" ] || fail "no private ssh-agent found: SSH_AUTH_SOCK is unset/the system agent and no running start.sh exports one. Start orch via start-okta.sh / start-personal.sh (workingman-start-okta / workingman-start-personal)."
+[ -n "$AGENT_SOCK" ] || fail "no private ssh-agent found: SSH_AUTH_SOCK is unset/the system agent and no running orch daemon has one. Start workingman with \`brew services start workingman\` (or ./service.sh in a checkout), which starts the private agent."
 
 # Does the private agent itself hold the key right now? ssh-add -l exits
 # 0 (has identities), 1 (none — empty), or 2 (cannot connect).
@@ -105,8 +106,8 @@ if AGENT_KEYS="$(SSH_AUTH_SOCK="$AGENT_SOCK" ssh-add -l 2>&1)"; then
   :
 else
   case $? in
-    1) fail "private ssh-agent at $AGENT_SOCK has NO identities — restart start.sh (check op-read can authenticate non-interactively); a sandboxd restart will not help." ;;
-    *) fail "cannot connect to the private ssh-agent at $AGENT_SOCK — start.sh may have exited (the agent dies with it)." ;;
+    1) fail "private ssh-agent at $AGENT_SOCK has NO identities — restart the service (brew services restart workingman; check op-read can authenticate non-interactively); a sandboxd restart will not help." ;;
+    *) fail "cannot connect to the private ssh-agent at $AGENT_SOCK — the service may have stopped (the agent dies with it)." ;;
   esac
 fi
 
@@ -122,7 +123,7 @@ for name in default atko; do
   IDENTITIES="$IDENTITIES$name $fp"$'\n'
 done
 if [ -z "$IDENTITIES" ]; then
-  log "note: no default.pub/atko.pub beside $AGENT_SOCK (agent not started by start-okta.sh / start-personal.sh); only checking that it holds a key."
+  log "note: no default.pub/atko.pub beside $AGENT_SOCK (agent not started by service.sh); only checking that it holds a key."
 elif [ ! -f "$AGENT_DIR/atko.pub" ]; then
   log "warning: the private agent has no atko identity (ORCH_SSH_ATKO_KEY_REF was 'none' or failed to load at startup); commits in atko* repos will fail to sign."
 fi
@@ -138,7 +139,7 @@ missing_identities() {
 }
 
 missing="$(missing_identities "$AGENT_KEYS")"
-[ -z "$missing" ] || fail "private ssh-agent at $AGENT_SOCK is missing identities: ${missing% } — restart start.sh; a sandboxd restart will not help."
+[ -z "$missing" ] || fail "private ssh-agent at $AGENT_SOCK is missing identities: ${missing% } — restart the service (brew services restart workingman); a sandboxd restart will not help."
 names="$(printf '%s' "$IDENTITIES" | awk '{printf "%s%s", sep, $1; sep=" + "}')"
 log "private ssh-agent: OK (holds ${names:-a key}) at $AGENT_SOCK"
 

@@ -1,118 +1,127 @@
 # Setup scripts reference
 
-The environment variables and flags read or passed by `start.sh`
-(`workingman-start`), `start-okta.sh`/`start-personal.sh`
-(`workingman-start-okta`/`workingman-start-personal`), the `acp-wrapper`
-binary and `sbx-create.sh` (`workingman-sbx-create`). For how to use the
-scripts, see [how-to/setup.md](../how-to/setup.md).
+The environment variables and flags read or passed by `service.sh`
+(`workingman-service`, the daemon's launchd service), the `acp-wrapper`
+binary and `sbx-create.sh` (`workingman-sbx-create`). For how to use them,
+see [how-to/setup.md](../how-to/setup.md) and
+[how-to/run-as-service.md](../how-to/run-as-service.md).
 
 ## Installed command names
 
 `brew install slimslenderslacks/tap/workingman` installs everything below;
 the same scripts also run from a source checkout under their file names
-(`./start.sh` etc.). The formula keeps the scripts under their own names in
+(`./service.sh` etc.). The formula keeps the scripts under their own names in
 `libexec` and links them into `bin` with `workingman-` names. It installs the
 binaries into `bin` under their own names:
 
 | Command in `bin` (on PATH) | Installed as |
 | --- | --- |
-| workingman-start | libexec/start.sh |
-| workingman-start-okta | libexec/start-okta.sh |
-| workingman-start-personal | libexec/start-personal.sh |
+| workingman-service | libexec/service.sh (the formula's `service do` entrypoint: `brew services start workingman`) |
 | workingman-check-signing | libexec/check-signing.sh |
 | workingman-check-ca | libexec/check-ca.sh |
 | workingman-sbx-create | libexec/sbx-create.sh |
 | workingman-sbx-rm | libexec/sbx-rm.sh |
-| — | libexec/ssh-agent-helper.sh (sourced by start-okta.sh / start-personal.sh, not run) |
+| — | libexec/ssh-agent-helper.sh (sourced by service.sh, not run) |
 | orch, acp-wrapper, op-read, post-office | bin (the binaries themselves) |
 | — | share/workingman/examples (example `project.yaml` and `tasks/`) |
-| — | share/workingman/com.workingman.post-office.plist (the checkout's launchd agent, for reference; `brew services` replaces it) |
 
 `$(brew --prefix)/share/workingman` is the formula's share directory, so the
 example project is at `$(brew --prefix)/share/workingman/examples/project.yaml`.
+
+`workingman-start`, `workingman-start-okta` and `workingman-start-personal`
+(start.sh, start-okta.sh, start-personal.sh) are gone: what differed between
+the okta and personal scripts (the key references, the extra CA) is now
+`~/.workingman/daemon.yaml`, written by `orch setup`
+([how-to/setup.md § daemon.yaml](../how-to/setup.md#daemonyaml)), and
+`brew services` replaces start.sh's background supervisor.
 
 How the scripts find what they need:
 
 - Each script resolves its own directory (`HERE`) through symlinks (a portable
   loop, since macOS has no `readlink -f`), so a `bin` link still finds its
-  siblings in `libexec`. start-okta.sh and start-personal.sh source
-  `ssh-agent-helper.sh` and exec `start.sh`, start.sh runs `check-signing.sh`,
-  and check-ca.sh reads the CA install script from `sbx-create.sh`.
-- start.sh runs `go build` for orch, acp-wrapper and op-read only in a source
-  checkout (`go.mod` and `cmd/` next to it) with go on PATH. A checkout
-  without go warns and uses the prebuilt binaries. An installed copy never
-  builds and never warns.
-- Binaries: `ORCH_BIN` / `ORCH_ACP_WRAPPER` / `ORCH_OP_READ` if set, else
-  `$HERE/<name>` if executable (a checkout's build output), else `<name>` on
-  PATH (Homebrew's `bin`). start.sh exits with an error if orch or acp-wrapper
-  is not found.
-- The scripts read nothing else from the checkout. `launchd/` and
-  `~/.local/bin` are used only by `task post-office:install`. `examples/` is
-  only referenced by docs, which point at the installed copy in
+  siblings in `libexec`. service.sh sources `ssh-agent-helper.sh` and runs
+  `check-signing.sh`, and check-ca.sh reads the CA install script from
+  `sbx-create.sh`.
+- service.sh runs `go build` for orch, acp-wrapper, op-read and post-office
+  only in a source checkout (`go.mod` and `cmd/` next to it) with go on PATH.
+  A checkout without go warns and uses the prebuilt binaries. An installed
+  copy never builds and never warns.
+- Binaries: `ORCH_BIN` / `ORCH_ACP_WRAPPER` / `ORCH_POST_OFFICE` /
+  `ORCH_OP_READ` if set, else `$HERE/<name>` if executable (a checkout's build
+  output), else `<name>` on PATH (Homebrew's `bin`). service.sh exits with an
+  error if one is not found.
+- The scripts read nothing else from the checkout. `examples/` is only
+  referenced by docs, which point at the installed copy in
   `$(brew --prefix)/share/workingman/examples`.
-- check-signing.sh finds the running start.sh's ssh-agent by matching
-  `start.sh` or `workingman-start` in the process list, and the identities it
-  should hold from the `default.pub` / `atko.pub` files beside its socket (see
+- check-signing.sh takes the private agent's socket from its own
+  `SSH_AUTH_SOCK`, else from the environment of the running `orch daemon`
+  process, and the identities it should hold from the `default.pub` /
+  `atko.pub` files beside its socket (see
   [Agent identities](#agent-identities-and-public-key-files)). It checks that
   each one is in the private agent and in the agent sandboxes see, and warns
   when there is no atko identity.
 
-post-office runs as the formula's service: `brew services start workingman`
-runs `post-office serve --listen 127.0.0.1:7077` at login, restarts it if it
-exits, and logs to `$(brew --prefix)/var/log/workingman/post-office.log`. In
-a source checkout, the Taskfile's `post-office:install` (which copies
-post-office to `~/.local/bin` and loads `launchd/com.workingman.post-office.plist`)
-does the same with a launchd agent; use one or the other. post-office uses only `HOME`
-(for `~/.workingman/...`). It does not depend on the working directory, PATH
-or `~/.local/bin`. It does need the token from a one-time `post-office setup`:
-without one, serve refuses to start.
+## service.sh
 
-## start.sh
+One foreground process that owns the private ssh-agent, post-office and
+`orch daemon` until it gets SIGTERM. `brew services start workingman` runs it
+under launchd (job `sh.brew.workingman`, `homebrew.mxcl.workingman` with older Homebrew; KeepAlive); in a checkout, run
+`./service.sh` in a terminal and stop it with Ctrl-C. In order it:
 
-Starts `orch daemon` in the background and returns once it prints its startup
-line. After the setup (build in a checkout, sandboxd restart, gateway wait) it
-re-runs itself under `nohup` as a detached supervisor, which runs `orch daemon`
-in the foreground, owns the private ssh-agent, and kills it when the daemon
-exits. A second start is refused while a supervisor is running, before
-sandboxd is touched.
+1. refuses to start while another service.sh is running (`~/.workingman/service.pid`), before sandboxd is touched;
+2. in a source checkout, rebuilds the four binaries;
+3. starts `post-office serve --listen 127.0.0.1:7077`, first, because the MCP gateway attaches post-office while it starts up;
+4. reads the launch config with `eval "$(orch setup --print-env)"`: ORCH_SSH_KEY_REF, ORCH_SSH_ATKO_KEY_REF and WORKINGMAN_EXTRA_CA_CERTS from `~/.workingman/daemon.yaml`. A variable already set in the environment wins over the file;
+5. starts the private ssh-agent and loads the keys with op-read ([below](#private-ssh-agent-ssh-agent-helpersh)), exporting SSH_AUTH_SOCK and ORCH_SSH_DEFAULT_PUB / ORCH_SSH_ATKO_PUB;
+6. restarts sandboxd bound to that agent (`sbx daemon stop`, `sbx daemon start -d`), runs `check-signing.sh --yes`, and waits for the MCP gateway;
+7. runs `orch daemon` with the flags [below](#orch-flags-passed-by-servicesh) and supervises both children.
+
+What happens when something exits:
+
+| Event | What service.sh does |
+| --- | --- |
+| orch daemon exits (crash, or any exit it did not ask for) | stops post-office and the agent, exits with the daemon's status (1 if that was 0). launchd restarts the whole job after its throttle interval, so the new daemon gets a fresh agent, a sandboxd bound to it and a checked gateway, as on a first start |
+| post-office exits | restarts only post-office, after ORCH_SERVICE_PO_DELAY seconds (default 5), doubling up to 300 while it keeps failing and resetting once a run lasts 60s. The daemon, the agent and sandboxd are left alone (restarting sandboxd stops every sandbox) |
+| SIGTERM or SIGINT (`brew services stop workingman`, Ctrl-C) | SIGTERMs orch daemon, then post-office, waits for both, kills the agent and removes its socket dir, exits 0. ACP sessions keep running, as on any daemon shutdown |
+| a setup step fails | stops what it started (post-office, the agent), exits non-zero; under launchd the job is retried after the throttle interval |
+
+`launchctl kickstart -k` of that job (what `post-office setup --rotate` and
+`orch setup` do after a token change) therefore restarts the daemon and the agent along with post-office.
 
 | Argument | Description |
 | --- | --- |
-| --stop | SIGTERM the supervisor (pid in `~/.workingman/start.pid`), which stops the daemon and then the private agent; waits up to ORCH_STOP_WAIT. Needs no agent. |
-| --check-agent | verify the ssh agent, print its socket and exit (no build, no sbx restart, no orch) |
+| --check-agent | read the launch config, start the private agent and load the keys, print its socket and pid, tear it down and exit (no build, no post-office, no sbx restart, no orch daemon) |
 | anything else | passed to `orch daemon` after the defaults below (last value of a flag wins) |
 
 | File | Contents |
 | --- | --- |
-| ~/.workingman/start.pid | supervisor pid; removed when it exits |
-| ~/orch/start.log | supervisor and daemon stderr for the current run (previous run: start.log.prev) |
+| ~/.workingman/daemon.yaml | the launch config (`orch setup`); read, never written |
+| ~/.workingman/service.pid | service.sh's pid; removed when it exits |
+| $(brew --prefix)/var/log/workingman/workingman.log | service.sh, post-office and orch daemon stdout/stderr under brew services (in a checkout: the terminal) |
 | ~/orch/daemon.log | the daemon's log (beside --audit-log) |
 
-Environment variables:
+Environment variables (under launchd there is no login shell, so only the
+formula's PATH and launchd's defaults such as HOME are set; the rest take
+their defaults):
 
 | Variable | Description / default |
 | --- | --- |
-| CHECK_AGENT | verify the ssh agent, print its socket and exit (`--check-agent`) |
-| AGENT_DIR | ssh agent socket dir; set from ORCH_AGENT_DIR, removed when the supervisor exits (or the launcher, if it fails before handing over) only if handed over |
-| AGENT_PID | ssh agent pid; set from ORCH_AGENT_PID, killed likewise only if handed over |
-| ORCH_AGENT_PID / ORCH_AGENT_DIR | exported by start-okta.sh / start-personal.sh to hand start.sh ownership of the private agent they started; absent for an agent you supply yourself |
-| ORCH_PID | orch daemon pid (in the supervisor) |
-| ORCH_START_WAIT | seconds the launcher waits for the daemon's startup line; default 60 |
-| ORCH_STOP_WAIT | seconds `--stop` waits for the supervisor to exit; default 60 |
-| _WORKINGMAN_SUPERVISE | internal: set to 1 by the launcher for the supervisor run; never set it yourself |
-| ORCH_BIN | orch binary; default `$HERE/orch` if executable, else `orch` on PATH |
-| ORCH_ACP_WRAPPER | acp-wrapper binary passed as `--acp-wrapper`; default `$HERE/acp-wrapper` if executable, else `acp-wrapper` on PATH |
-| SSH_AUTH_SOCK | required: socket of a running ssh-agent holding the signing keys (exported by start-okta.sh / start-personal.sh); sandboxd is bound to it |
-| ORCH_SSH_DEFAULT_PUB / ORCH_SSH_ATKO_PUB | exported by start-okta.sh / start-personal.sh (see [Agent identities](#agent-identities-and-public-key-files)); start.sh passes them on to orch daemon unchanged |
+| PATH | the plist's (Homebrew's `std_service_path_env`); service.sh appends `/opt/homebrew/bin`, `/usr/local/bin`, `~/.docker/bin`, `~/.local/bin` and the system directories that exist and are missing, for sbx, ocm, ssh-agent and curl |
+| ORCH_SSH_KEY_REF / ORCH_SSH_ATKO_KEY_REF | override daemon.yaml's `ssh_key_ref` / `ssh_atko_key_ref` (see [ssh-agent-helper.sh](#private-ssh-agent-ssh-agent-helpersh)). No `ssh_key_ref` anywhere is an error pointing at `orch setup --ssh-key-ref`; no atko ref means `none` |
+| WORKINGMAN_EXTRA_CA_CERTS | overrides daemon.yaml's `extra_ca_certs`. PEM bundle of extra CAs every sandbox must trust, for a laptop whose VPN does TLS inspection; read by orch itself (`--extra-ca-certs`), so service.sh passes no flag. See [docs/explanation/sandbox-custom-ca.md](../explanation/sandbox-custom-ca.md) |
+| ORCH_BIN / ORCH_ACP_WRAPPER / ORCH_POST_OFFICE | orch, acp-wrapper (passed as `--acp-wrapper`) and post-office binaries; default `$HERE/<name>` if executable, else `<name>` on PATH |
+| ORCH_SERVICE_PO_DELAY | first post-office restart delay in seconds; default 5 |
+| ORCH_SKIP_AGENT_CHECK | 1 skips the check-signing.sh step |
 | ACP_IMAGE | slimslenderslacks/claude-code-acp:0.90.0 (pulled from Docker Hub on first use; `""` with no ACP_KIT turns ACP off) |
 | ACP_KIT | unset (none). Optional sbx kit layered onto every sandbox; the image does not need one |
-| WORKINGMAN_MCP_GATEWAY_URL | http://localhost:3333 |
+| WORKINGMAN_MCP_GATEWAY_URL | http://localhost:3333 (`""` turns the gateway off) |
 | WORKINGMAN_MCP_GATEWAY_SERVERS | github |
-| WORKINGMAN_EXTRA_CA_CERTS | unset (off). PEM bundle of extra CAs every sandbox must trust, for a laptop whose VPN does TLS inspection; read by orch itself (`--extra-ca-certs`), so start.sh passes no flag and only echoes it. See [docs/explanation/sandbox-custom-ca.md](../explanation/sandbox-custom-ca.md) |
+| WORKINGMAN_MCP_GATEWAY_WAIT | seconds to wait for the gateway's `/healthz`; default 120, then a warning |
+| WORKINGMAN_AGENT_MCP_DYNAMIC | 1 |
 
-### orch flags passed by start.sh
+### orch flags passed by service.sh
 
-start.sh runs `orch daemon` (the TUI attaches with `orch tui`, the web GUI with `orch gui`) with:
+service.sh runs `orch daemon` (the TUI attaches with `orch tui`, the web GUI with `orch gui`) with:
 
 | Flag | Value |
 | --- | --- |
@@ -123,33 +132,35 @@ start.sh runs `orch daemon` (the TUI attaches with `orch tui`, the web GUI with 
 | --acp-image | ACP_IMAGE |
 | --acp-kit | ACP_KIT (empty by default) |
 | --acp-wrapper | ORCH_ACP_WRAPPER |
-| --extra-ca-certs | not passed; defaults to `$WORKINGMAN_EXTRA_CA_CERTS` (empty = off). Validated at startup: orch exits if the file is unreadable or holds no PEM certificate, and warns (subject + notAfter) about expired ones. Under launchd, pass it as a daemon flag: `orch service install --root ~/orch -- --extra-ca-certs ~/.workingman/extra-ca.pem` |
+| --extra-ca-certs | not passed; defaults to `$WORKINGMAN_EXTRA_CA_CERTS` (empty = off). Validated at startup: orch exits if the file is unreadable or holds no PEM certificate, and warns (subject + notAfter) about expired ones |
+| --require-ac | not passed: the daemon runs on battery too. Pass it after `./service.sh` to pause on battery ([run-as-service.md](../how-to/run-as-service.md#pause-on-battery---require-ac)) |
 
-## start-okta.sh and start-personal.sh
+## Private ssh-agent (ssh-agent-helper.sh)
 
-Wrappers that start the private ssh-agent, load its two signing keys from
-1Password with `op-read` (shared logic in `ssh-agent-helper.sh`), export
-`SSH_AUTH_SOCK` and the public-key paths, and `exec start.sh` with their
-arguments, handing it the agent; the agent
-then lives until the background daemon stops. They are the only 1Password
-dependency in workingman. start-okta.sh also sets WORKINGMAN_EXTRA_CA_CERTS.
+Sourced by service.sh: `start_private_agent` starts a private ssh-agent,
+loads its two signing keys from 1Password with `op-read`, and exports
+`SSH_AUTH_SOCK` and the public-key paths. The caller owns the agent: its
+EXIT trap calls `_agent_cleanup`, which kills it and removes its socket dir,
+so the agent lives exactly as long as service.sh. It is the only 1Password
+dependency in workingman.
 
 Environment variables:
 
 | Variable | Description / default |
 | --- | --- |
-| ORCH_SSH_KEY_REF | op:// reference to the openssh-format **default** key, for every repo outside the atko\* orgs (e.g. slimslenderslacks); required, startup aborts if it cannot be loaded. Default below (must be in a vault the service account can read — never Personal) |
-| ORCH_SSH_ATKO_KEY_REF | op:// reference to the openssh-format **atko** key, for repos in the atko\* (Okta) orgs: the private half of `~/.ssh/github-okta.pub`. Optional: if it cannot be loaded startup prints a warning and continues with the default key only. `none` skips it without the warning. Default below |
+| ORCH_SSH_KEY_REF | op:// reference to the openssh-format **default** key, for every repo outside the atko\* orgs (e.g. slimslenderslacks); required, startup aborts if it cannot be loaded. From daemon.yaml's `ssh_key_ref` (must be in a vault the service account can read — never Personal) |
+| ORCH_SSH_ATKO_KEY_REF | op:// reference to the openssh-format **atko** key, for repos in the atko\* (Okta) orgs: the private half of `~/.ssh/github-okta.pub`. Optional: if it cannot be loaded startup prints a warning and continues with the default key only. `none` (or unset) skips it without the warning. From daemon.yaml's `ssh_atko_key_ref` |
 | ORCH_OP_READ | op-read binary that resolves the two refs; default `$HERE/op-read` if executable, else `op-read` on PATH |
-| OP_SERVICE_ACCOUNT_TOKEN | 1Password service account token; when unset, read from the macOS keychain |
+| OP_SERVICE_ACCOUNT_TOKEN | 1Password service account token; when unset (always, under launchd), read from the macOS keychain |
 | OP_SA_KEYCHAIN_SERVICE / OP_SA_KEYCHAIN_ACCOUNT / OP_SA_KEYCHAIN | keychain item holding the token; default service `workingman:service_account`, account `jim.clark`, default keychain search list |
 
-Defaults:
+The references the start-okta / start-personal scripts used to default to are
+now values you give `orch setup`:
 
-| Script | ORCH_SSH_KEY_REF | ORCH_SSH_ATKO_KEY_REF |
+| Laptop | `--ssh-key-ref` | `--ssh-atko-key-ref` |
 | --- | --- | --- |
-| start-okta.sh | `op://workingman/SSH github/private key?ssh-format=openssh` | `op://workingman/SSH github okta/private key?ssh-format=openssh` |
-| start-personal.sh | `op://workingman-personal/SSH github/private key?ssh-format=openssh` | `op://workingman-personal/SSH github okta/private key?ssh-format=openssh` |
+| Okta | `op://workingman/SSH github/private key?ssh-format=openssh` | `op://workingman/SSH github okta/private key?ssh-format=openssh` |
+| personal | `op://workingman-personal/SSH github/private key?ssh-format=openssh` | `op://workingman-personal/SSH github okta/private key?ssh-format=openssh`, or `none` |
 
 op-read runs once per identity, and each key flows op-read → pipe → `ssh-add -`:
 a private key never touches a file, argv or stdout.

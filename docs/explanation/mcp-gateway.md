@@ -299,7 +299,7 @@ by hand before the interactive `claude`:
 ### Image
 
 This behavior shipped in acp-kit's image **`slimslenderslacks/claude-code-acp:0.90.0`**,
-which is the `ACP_IMAGE` default in `start.sh` (orch `--acp-image`, acp-wrapper
+which is the `ACP_IMAGE` default in `service.sh` (orch `--acp-image`, acp-wrapper
 `--template`). The image tag is acp-kit's `IMAGE_VERSION`. It is versioned
 separately from the ACP bridge version (still 0.88.0) and bumped whenever
 anything in the image changes.
@@ -325,7 +325,7 @@ the fix has a new tag, the new image is used as soon as it is pulled or
 loaded. (If the same tag had been rebuilt, the cached old image would keep
 being used.) If a tag is neither loaded nor pushed to the registry,
 `sbx create` fails at PREPARE IMAGE. To use a different image, set
-`ACP_IMAGE` before running `start.sh`. `ACP_IMAGE=""` turns ACP off unless
+`ACP_IMAGE` before running `./service.sh`. `ACP_IMAGE=""` turns ACP off unless
 `ACP_KIT` is set, in which case the kit installs `claude-acp-client` onto the
 stock template on every create.
 
@@ -382,7 +382,7 @@ launched for it with `--require-okta-gateway`, which:
   that could not be minted) fails the launch instead of starting the agent
   with `mcp-gateway`; the daemon retries with backoff.
 - **gets a dynamic gateway.** The workingman agent's gateway is minted over
-  `--mcp-gateway-servers` (start.sh: `github`) with `"dynamic": true`, so it
+  `--mcp-gateway-servers` (service.sh: `github`) with `"dynamic": true`, so it
   also serves `mcp-find` / `mcp-add` and the agent can attach catalog
   servers itself (e.g. Slack) mid-session.
   `--workingman-agent-mcp-dynamic=false` (`WORKINGMAN_AGENT_MCP_DYNAMIC=0`)
@@ -409,20 +409,20 @@ The daemon audit-logs the kit, image, gateway URL, servers and
 
 ### The image, and an optional kit
 
-`--acp-image` (start.sh's `ACP_IMAGE`) decides which `claude-acp-client`
+`--acp-image` (service.sh's `ACP_IMAGE`) decides which `claude-acp-client`
 every new sandbox gets: the image bakes it, along with the ACP bridge and the
-`claude` shim. No kit is needed. `--acp-kit` (start.sh's `ACP_KIT`, empty by
+`claude` shim. No kit is needed. `--acp-kit` (service.sh's `ACP_KIT`, empty by
 default) optionally layers an sbx kit on top, for example an acp-kit checkout
 under development. Its install step rewrites `claude-acp-client`, so a stale
 kit brings `mcp-gateway` back. orch makes a local `--acp-kit` absolute at
 startup (so a relative path does not depend on orch's cwd), and warns
 (`acp_kit_warning`, and on stderr) when the kit is missing, has a
 `spec.yaml` that predates okta-gateway, or has an `IMAGE_VERSION` that does
-not match `--acp-image`'s tag. start.sh prints the image, kit and gateway it
+not match `--acp-image`'s tag. service.sh prints the image, kit and gateway it
 uses before starting orch.
 
 `WORKINGMAN_MCP_GATEWAY_URL` / `_SERVERS` get their defaults
-(`http://localhost:3333`, `github`) only in start.sh. Running `./orch`
+(`http://localhost:3333`, `github`) only in service.sh. Running `./orch`
 directly without them gives no sandbox an `MCP_URL`.
 
 ## Reuse, recreation, cleanup and restarts
@@ -697,7 +697,7 @@ Where to look: for ACP sessions, `acp-wrapper.log` next to orch's audit log
   `--mcp-gateway-wait` (2m), logging `gateway … not ready …; waiting` and
   `ready after …`. If it never answers, the launch **fails** with `MCP gateway
   (okta-gateway) unavailable` instead of starting the agent without
-  `MCP_URL`; the daemon retries it like any failed launch. `start.sh` waits
+  `MCP_URL`; the daemon retries it like any failed launch. `service.sh` waits
   the same way (`WORKINGMAN_MCP_GATEWAY_WAIT`, default 120s) before starting
   orch.
 - **Gateway up, but a server missing.** Each requested server the new
@@ -735,7 +735,7 @@ Where to look: for ACP sessions, `acp-wrapper.log` next to orch's audit log
   **deny** rule overrides any allow. See `sbx policy log`.
 - **The agent still sees `mcp-gateway`.** Check, in order: that orch has a
   gateway URL (`mcp_gateway_config` in the audit log; running `./orch`
-  without start.sh leaves it empty); which kit and image it used
+  without service.sh leaves it empty); which kit and image it used
   (`daemon_start` / `workingman_agent_started`, and any `acp_kit_warning` —
   see [The image, and an optional kit](#the-image-and-an-optional-kit)); and whether
   the sandbox predates the okta-gateway change (see

@@ -19,10 +19,11 @@
 //     gateway agree on the new token.
 //
 // [LaunchdRestarter] restarts post-office with `launchctl kickstart -k`
-// under whichever launchd agent runs it: com.workingman.post-office (the
-// checkout's launchd/com.workingman.post-office.plist) or the Homebrew
-// service (`brew services start workingman`), labelled sh.brew.workingman,
-// or homebrew.mxcl.workingman by older Homebrew. When none
+// under whichever launchd agent runs it: the Homebrew service (`brew
+// services start workingman`, whose workingman-service job runs post-office
+// beside the daemon, so the daemon restarts too), labelled
+// sh.brew.workingman, or homebrew.mxcl.workingman by older Homebrew, or a
+// com.workingman.post-office agent left by the retired checkout plist. When none
 // is loaded, or off macOS, it restarts nothing and says so.
 //
 // Errors name the vault and key, never the token.

@@ -30,8 +30,9 @@
 // (on macOS, for good, once the file is replaced by a rename at the wrong
 // moment).
 //
-// Run as a launchd service (see `orch service install`) the daemon lives in the
-// background and gates itself on AC power; see docs/how-to/run-as-service.md.
+// Run as a launchd service (`brew services start workingman`, which runs
+// workingman-service) the daemon lives in the background; with --require-ac
+// it gates itself on AC power. See docs/how-to/run-as-service.md.
 //
 // Without [WithRunner] the daemon only observes: it audit-logs what it would
 // dispatch but launches nothing.

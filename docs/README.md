@@ -32,7 +32,7 @@ links to the tutorials, how-tos and explanations for each.
 
 | Doc | What it covers |
 |---|---|
-| [setup.md](how-to/setup.md) | Local setup with `start.sh`, `sbx-create.sh` and `sbx-rm.sh`: prerequisite checks, signing key and the interactive sandbox protocol. |
+| [setup.md](how-to/setup.md) | Local setup with `service.sh`, `sbx-create.sh` and `sbx-rm.sh`: prerequisite checks, signing key and the interactive sandbox protocol. |
 | [ssh-signing.md](how-to/ssh-signing.md) | Set up the private ssh-agent for sandbox commit signing and the daemon's host-side push: the 1Password service account, the key's vault, `check-signing.sh`. |
 | [mcp-gateway.md](how-to/mcp-gateway.md) | Run standalone-codemode in the background and point orch at it; choose a sandbox's servers. |
 | [sandbox-image.md](how-to/sandbox-image.md) | Use the prebuilt sandbox image, the optional acp-kit, and when the workingman agent's sandbox is recreated. |
@@ -43,7 +43,7 @@ links to the tutorials, how-tos and explanations for each.
 | [signal.md](how-to/signal.md) | Set up the Signal channel through signal-cli and bind the workingman agent and the wolf to it. |
 | [whatsapp-bridge.md](how-to/whatsapp-bridge.md) | Pair a personal WhatsApp number through the Baileys bridge backend, and what it risks. |
 | [background-daemon.md](how-to/background-daemon.md) | Run `orch daemon` in the background (`&`, `nohup`), find its log, stop it, and attach with `orch tui`: discovery, `--api`, `--no-api`, the API token. |
-| [run-as-service.md](how-to/run-as-service.md) | Run orch as a macOS launchd service, pause on battery (`--require-ac`), catch up missed schedules with sleepy-head. |
+| [run-as-service.md](how-to/run-as-service.md) | Run workingman as a macOS launchd service (`brew services start workingman`, which runs `service.sh`), pause on battery (`--require-ac`), catch up missed schedules with sleepy-head. |
 | [recurring-projects.md](how-to/recurring-projects.md) | Make a project re-plan itself on a `cron:` schedule, with a stop condition. |
 | [cleanup-and-archive.md](how-to/cleanup-and-archive.md) | Retire a finished project with `:cleanup`: the cleanup agent, the automatic archive, failure notifications. |
 | [hide-work-streams.md](how-to/hide-work-streams.md) | Keep a parked work stream out of the TUI gallery with `:hide` / `:show` / `tp`. |
@@ -57,7 +57,7 @@ links to the tutorials, how-tos and explanations for each.
 | [tui.md](reference/tui.md) | TUI keys: moving between panes, the ACP view, selecting and copying text, gallery border colours. |
 | [observability.md](reference/observability.md) | Audit and other logs, terminal and ACP session tabs, the workingman agent, files the daemon writes. |
 | [packages.md](reference/packages.md) | Generated index of every `internal/` package: role, synopsis, exported types, import graph. Read it first to find your way around the code. |
-| [setup-scripts.md](reference/setup-scripts.md) | Environment variables and flags of `start.sh`, `acp-wrapper` and `sbx-create.sh`. |
+| [setup-scripts.md](reference/setup-scripts.md) | Environment variables and flags of `service.sh`, `acp-wrapper` and `sbx-create.sh`. |
 | [channels-config.md](reference/channels-config.md) | `channels.yaml` keys, routes and topics, routing rules and chat commands, audit events, limits, WhatsApp backends and hermes-agent parity tables. |
 | [state-snapshot.md](reference/state-snapshot.md) | The daemon state snapshot (`--state-file`, `orch status`): schema version 1, session keys, audit events. |
 | [wolf-notify.md](reference/wolf-notify.md) | Wolf start/end messages sent over channels: format, rate limit, audit events. |

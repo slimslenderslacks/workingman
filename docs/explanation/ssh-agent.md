@@ -13,8 +13,9 @@ sandbox pushes. The split of responsibilities is:
 
 ## How SSH_AUTH_SOCK flows
 
-1. `start-okta.sh` / `start-personal.sh` (via `ssh-agent-helper.sh`) start a
-   private `ssh-agent` (`$TMPDIR/orch-ssh.*/agent.sock`) and load two
+1. `service.sh` (`workingman-service`, the `brew services` job; via
+   `ssh-agent-helper.sh`) starts a
+   private `ssh-agent` (`$TMPDIR/orch-ssh.*/agent.sock`) and loads two
    identities into it from 1Password: the **default** key
    (`op-read "$ORCH_SSH_KEY_REF" | ssh-add -`, required) and the **atko** key
    for the atko\* orgs (`ORCH_SSH_ATKO_KEY_REF`, optional: a failed load is a
@@ -22,13 +23,15 @@ sandbox pushes. The split of responsibilities is:
    is written beside the socket as `default.pub` / `atko.pub` and exported as
    `ORCH_SSH_DEFAULT_PUB` / `ORCH_SSH_ATKO_PUB`
    ([setup-scripts.md](../reference/setup-scripts.md#agent-identities-and-public-key-files)).
-   They export `SSH_AUTH_SOCK` to that socket and `exec start.sh`, handing it the agent via
-   `ORCH_AGENT_PID` / `ORCH_AGENT_DIR` so it kills only an agent those scripts
-   started. `start.sh` itself requires a live agent with a key in
-   `SSH_AUTH_SOCK` and no longer touches 1Password.
-2. `start.sh` then runs `sbx daemon stop; sbx daemon start -d` (output discarded, `|| true`)
-   so **sandboxd inherits that SSH_AUTH_SOCK**, and starts `orch daemon` with
-   it too.
+   Both refs come from `~/.workingman/daemon.yaml` (`orch setup --print-env`)
+   unless set in the environment. service.sh exports `SSH_AUTH_SOCK` to that
+   socket and owns the agent in-process: its EXIT trap calls `_agent_cleanup`,
+   which kills the agent and removes its socket dir, so the agent lives exactly
+   as long as service.sh.
+2. service.sh then runs `sbx daemon stop; sbx daemon start -d` (output
+   discarded; a failed start aborts startup) so **sandboxd inherits that
+   SSH_AUTH_SOCK**, runs `check-signing.sh --yes`, and starts `orch daemon`
+   with it too.
 3. sbx exposes an agent in every sandbox at `/run/ssh-agent.sock` (set as the
    sandbox's `SSH_AUTH_SOCK`), proxying to whatever agent *sandboxd* was launched
    with. Not the sbx client's env, not a bind-mounted host socket.
@@ -210,17 +213,17 @@ made.
 
 ## 1Password usage
 
-1Password is read only at startup, once per identity: the start-okta.sh /
-start-personal.sh `op-read "$ORCH_SSH_KEY_REF"` and
+1Password is read only at startup, once per identity: service.sh's
+`op-read "$ORCH_SSH_KEY_REF"` and
 `op-read "$ORCH_SSH_ATKO_KEY_REF"` (step 1). The keys then live
-only in the private agent's memory until the daemon stops (start.sh's background supervisor kills the agent when `orch daemon` exits, e.g. on `start.sh --stop`). Every later consumer reuses that agent and
+only in the private agent's memory until the daemon stops (service.sh's EXIT trap kills the agent when it exits: on `brew services stop`, Ctrl-C, or after `orch daemon` exits). Every later consumer reuses that agent and
 never reaches 1Password:
 
 | Site | When | Touches 1Password? |
 |------|------|--------------------|
-| `start-*.sh` `op-read \| ssh-add -` | once per identity per start | **yes — the only calls** |
-| `start.sh` `sbx daemon stop/start -d`, `check-signing.sh --yes` | startup | no: binds sandboxd to the in-memory agent |
-| `check-signing.sh` (manual / cron) restart of sandboxd | on demand | no: re-reads the agent *socket* from start.sh's env, never the key |
+| `service.sh` `op-read \| ssh-add -` | once per identity per start | **yes — the only calls** |
+| `service.sh` `sbx daemon stop/start -d`, `check-signing.sh --yes` | startup | no: binds sandboxd to the in-memory agent |
+| `check-signing.sh` (manual / cron) restart of sandboxd | on demand | no: re-reads the agent *socket* from `SSH_AUTH_SOCK` or the running `orch daemon`'s env, never the key |
 | `gitsign.Preflight` (`sbx exec ... ssh-add -L`) | every ACP / `:session` launch | no: queries the forwarded agent |
 | sandbox `git commit` / `git rebase` | per commit | no: `gpg.ssh.program=ssh-keygen` + forwarded agent |
 | daemon push / ls-remote / fetch through `hostgit` | per review-agent launch, push task or cleanup, per workspace base-branch fetch | no: non-atko repos use the `daemon-agent` transport (`-o IdentityAgent=<daemon socket>`, pinned to the default key, `BatchMode`), which overrides a 1Password `IdentityAgent` in `~/.ssh/config`. atko\* repos use `ocm handler ssh`, which does not prompt either. No fallback to plain `ssh` ([above](#which-credential-a-host-push--clone-uses)) |
@@ -228,8 +231,9 @@ never reaches 1Password:
 | `gitsign.Resolve` / `Identity` (`git config --get`) | per launch | no: reads config only |
 
 If the private agent itself is empty or dead, the only fix is restarting
-start-okta.sh / start-personal.sh, which costs one new `op-read` per identity. `test/start-agent.sh` (with a stub
-op-read via `ORCH_OP_READ`) asserts it is called exactly once per identity.
+service.sh (`brew services restart workingman`), which costs one new `op-read` per identity. `test/service-agent.sh` (with a stub
+op-read via `ORCH_OP_READ`) asserts it is called exactly once per identity;
+`test/service-run.sh` covers the supervised run.
 
 ### op-read: Go SDK + service account
 
@@ -237,7 +241,7 @@ op-read via `ORCH_OP_READ`) asserts it is called exactly once per identity.
 CLI. It uses the 1Password Go SDK (`github.com/1password/onepassword-sdk-go`,
 pure Go, no CGO), authenticated as a 1Password **service account**, so there
 is no `op signin`, unlocked CLI session or biometric prompt. It writes the
-secret to stdout only, for the start-*.sh scripts to pipe into `ssh-add -`; errors name the
+secret to stdout only, for service.sh (ssh-agent-helper.sh) to pipe into `ssh-add -`; errors name the
 reference, never the token or the key.
 
 - **Token.** `OP_SERVICE_ACCOUNT_TOKEN` if set (CI, sandboxes, tests);
@@ -246,8 +250,7 @@ reference, never the token or the key.
   (service, account and keychain overridable with `OP_SA_KEYCHAIN_SERVICE`,
   `OP_SA_KEYCHAIN_ACCOUNT`, `OP_SA_KEYCHAIN`). standalone-codemode's gateway
   reads the same item, and `standalone-codemode-setup` stores it. To seed it
-  by hand (also documented in comments in start-okta.sh and start-personal.sh),
-  copy the token to the clipboard and run (`-U` replaces an existing item):
+  by hand, copy the token to the clipboard and run (`-U` replaces an existing item):
 
   ```sh
   printf 'add-generic-password -U -a jim.clark -s workingman:service_account -w %s\n' "$(pbpaste)" | security -i
@@ -257,13 +260,13 @@ reference, never the token or the key.
   keeps only 128 characters, and a service account token is far longer.)
   To keep it in a separate keychain file instead of the login keychain, put
   its name after `%s` in the format and set `OP_SA_KEYCHAIN=<name>.keychain-db`.
-- **Reference.** `ORCH_SSH_KEY_REF`, default
-  `op://workingman/SSH github/private key?ssh-format=openssh`. A service account
+- **Reference.** `ORCH_SSH_KEY_REF`, from daemon.yaml's `ssh_key_ref` (no
+  default; e.g. `op://workingman/SSH github/private key?ssh-format=openssh`). A service account
   only sees vaults it has been granted and **never a Personal vault**, so the
   SSH key item has to be moved or copied into a shared vault (here
   `workingman`) that the service account can read.
-  The atko identity's `ORCH_SSH_ATKO_KEY_REF` follows the same rules (defaults
-  in [setup-scripts.md](../reference/setup-scripts.md)).
+  The atko identity's `ORCH_SSH_ATKO_KEY_REF` follows the same rules (example
+  refs in [setup-scripts.md](../reference/setup-scripts.md#private-ssh-agent-ssh-agent-helpersh)).
 - **Format.** The SDK's `Secrets().Resolve` honours `?ssh-format=openssh` on an
   SSH key's private key field. As a belt-and-braces fallback, if a reference
   asks for that format but the value comes back as a PKCS#1/PKCS#8/SEC 1 PEM
@@ -291,16 +294,16 @@ Likely causes, most likely first:
    degrades: the signing preflight (`withSigningPreflightResult`) drops
    signing and records `SigningBroken` in `session.json`, and commits are made
    unsigned. The daemon's own pushes are unaffected. `check-signing.sh`
-   detects and repairs this, but nothing runs it automatically, and
-   `start.sh` hides failures of `sbx daemon stop/start` (`>/dev/null || true`),
-   so a failed restart at startup is silent.
+   detects and repairs this, but nothing runs it automatically after
+   startup (service.sh runs it once, and aborts if `sbx daemon start -d`
+   fails).
 2. **`no daemon ssh-agent`** in `blocked_reason` (`transport=daemon-agent`):
    orch started without a usable `SSH_AUTH_SOCK` (an `ssh_auth_sock_unusable`
    event at startup), or with no readable `default.pub` (set
-   `ORCH_SSH_DEFAULT_PUB`, or start through `workingman-start-okta` /
-   `-personal`, which write it). The startup `host_git_ssh` event's
+   `ORCH_SSH_DEFAULT_PUB`, or start through `workingman-service`, which
+   writes it). The startup `host_git_ssh` event's
    `daemon_agent` field says `unavailable: …` with the detail. Restart the
-   daemon through a start script.
+   daemon through `brew services restart workingman` (or `./service.sh`).
 3. **The default key is not authorised for the repo**
    (`transport=daemon-agent`, `Permission denied (publickey)` in git's
    output). The daemon offers only the default key (`IdentitiesOnly`), never
@@ -343,7 +346,7 @@ Run these as the user the daemon runs as. First find the daemon's agent and
 its default identity:
 
 ```sh
-SOCK=$(ls -d "$TMPDIR"/orch-ssh.*/agent.sock | head -1)  # or SSH_AUTH_SOCK from start.sh's output
+SOCK=$(ls -d "$TMPDIR"/orch-ssh.*/agent.sock | head -1)  # or SSH_AUTH_SOCK from service.sh's output
 PUB=$(dirname "$SOCK")/default.pub                       # ORCH_SSH_DEFAULT_PUB
 SSH_AUTH_SOCK=$SOCK ssh-add -l                           # default and (if loaded) atko keys
 ssh-keygen -lf "$PUB"                                    # = `key` in the audit log

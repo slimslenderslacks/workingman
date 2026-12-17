@@ -1,11 +1,12 @@
 # Set up commit signing and push (private ssh-agent)
 
-`workingman-start-okta` and `workingman-start-personal` (start-okta.sh /
-start-personal.sh) start a **private `ssh-agent`** for the daemon, load the
-signing key into it straight from 1Password, so the key is never written to
-disk, export the agent's `SSH_AUTH_SOCK` and run `workingman-start`
-(start.sh). sbx forwards the agent into every sandbox, where it signs
-commits.
+`workingman-service` (service.sh, what `brew services start workingman`
+runs) starts a **private `ssh-agent`** for the daemon, loads the signing keys
+into it straight from 1Password, so a key is never written to disk, exports
+the agent's `SSH_AUTH_SOCK` and runs `orch daemon` with it. sbx forwards the
+agent into every sandbox, where it signs commits. Which keys it loads is set
+once per laptop in `~/.workingman/daemon.yaml` (`orch setup --ssh-key-ref …
+--ssh-atko-key-ref …`, see [setup.md § daemon.yaml](setup.md#daemonyaml)).
 
 The same agent authenticates the daemon's `git push`. Sandboxes never push
 (they have no network route to github.com): the daemon pushes project branches
@@ -19,25 +20,35 @@ land unsigned.
 signing operation and unattended runs would hang. How the socket gets into
 sandboxes, and how the daemon's host-side push uses it, are in
 [explanation/ssh-agent.md](../explanation/ssh-agent.md). The variables are
-listed in [reference/setup-scripts.md § start.sh](../reference/setup-scripts.md#startsh).
+listed in [reference/setup-scripts.md § service.sh](../reference/setup-scripts.md#servicesh).
 
 ## 1. Put the key where the service account can read it
 
-The key is read by `op-read`, which the Homebrew formula installs with orch. op-read resolves the `op://` reference `ORCH_SSH_KEY_REF` with
+The key is read by `op-read`, which the Homebrew formula installs with orch. op-read resolves the `op://` reference in daemon.yaml's `ssh_key_ref` (`ORCH_SSH_KEY_REF`) with
 the **1Password Go SDK**, authenticated as a **1Password service account**.
 There is no `op` CLI, no `op signin` and no biometric prompt. It pipes the
 openssh-format key straight into `ssh-add -`.
 
-The default reference is the item **"SSH github"** in vault
-**"workingman"** for `workingman-start-okta`
-(`op://workingman/SSH github/private key?ssh-format=openssh`) and in
-vault **"workingman-personal"** for `workingman-start-personal` (see
-[reference/setup-scripts.md](../reference/setup-scripts.md#start-oktash-and-start-personalsh)).
+Record the references with `orch setup`. The usual items are **"SSH
+github"** (the default key) and **"SSH github okta"** (the atko\* orgs' key)
+in vault **"workingman"** on an Okta laptop, or **"workingman-personal"** on a
+personal one:
+
+```sh
+orch setup --ssh-key-ref 'op://workingman/SSH github/private key?ssh-format=openssh' \
+           --ssh-atko-key-ref 'op://workingman/SSH github okta/private key?ssh-format=openssh'
+# personal laptop without an atko key:
+orch setup --ssh-key-ref 'op://workingman-personal/SSH github/private key?ssh-format=openssh' \
+           --ssh-atko-key-ref none
+```
+
+(see [reference/setup-scripts.md](../reference/setup-scripts.md#private-ssh-agent-ssh-agent-helpersh)).
+There is no built-in default any more: with no `ssh_key_ref` the service
+refuses to start and says to run `orch setup --ssh-key-ref`.
 
 A service account can never see a *Personal* (Private) vault. Move or copy
 the SSH key item into a shared vault and grant the service account read access
-to it. If you use a vault or item name other than the default, set
-`ORCH_SSH_KEY_REF`.
+to it.
 
 ## 2. Store the service account token
 
@@ -64,30 +75,33 @@ token is far longer. To store it in another keychain file, put its name after
 To look the token up somewhere else, set `OP_SA_KEYCHAIN_SERVICE` and
 `OP_SA_KEYCHAIN_ACCOUNT`, or set `OP_SA_KEYCHAIN` to a keychain name or path
 (for example `jim.clark.keychain-db`) instead of the default search list.
-If the start script finds no token, it fails at startup with a message saying how to
-provide one.
+If op-read finds no token, the service fails at startup with a message saying how to
+provide one (in `$(brew --prefix)/var/log/workingman/workingman.log`). Under
+launchd there is never an `OP_SERVICE_ACCOUNT_TOKEN`, so the keychain item
+is what the brew service uses.
 
 ## 3. Check it
 
 ```sh
-workingman-start-personal --check-agent   # start the private agent, load the key, print status, tear down
+workingman-service --check-agent          # read daemon.yaml, start the private agent, load the keys, print status, tear down
 workingman-check-signing                  # diagnose sandboxd forwarding an empty agent
 workingman-check-signing --yes            # ...and restart sandboxd with the private agent's socket
 ```
 
 ## How it behaves
 
-- The agent lives as long as `workingman-start`. When it exits, the agent is
-  killed and its socket directory is removed.
-- If orch is started without the agent (`SSH_AUTH_SOCK` unset, or under the
-  macOS launchd agent), the daemon logs an `ssh_auth_sock_unusable` audit
+- The agent lives as long as `workingman-service`. When it exits (`brew
+  services stop`, or the daemon exiting), the agent is killed and its socket
+  directory is removed; launchd's restart starts a fresh one.
+- If orch is started without the agent (`SSH_AUTH_SOCK` unset, or the macOS
+  launchd agent, as with the retired `orch service install`), the daemon logs an `ssh_auth_sock_unusable` audit
   event, and commit signing and the daemon's ssh push will fail. orch never falls back to
   1Password's agent.
-- **1Password is read once per daemon lifetime.** the start script's `op-read` is the
+- **1Password is read once per service start.** service.sh's `op-read` is the
   only 1Password call in workingman. After that the key exists only in the
   private agent's memory. Per-session preflights, commits, pushes and
   `workingman-check-signing`'s sandboxd restart all reuse that agent and never reach
-  1Password. To fix an empty *private* agent, restart `workingman-start-personal` (or `-okta`), which does one
+  1Password. To fix an empty *private* agent, `brew services restart workingman`, which does one
   new `op-read`.
 - orch appends `gpg.ssh.program=ssh-keygen` through `GIT_CONFIG_*`, so
   1Password's `op-ssh-sign` never runs on the host. This is logged as a
@@ -142,7 +156,7 @@ files](../reference/setup-scripts.md#agent-identities-and-public-key-files)).
 If the agent has no atko identity, atko repos commit unsigned. The default
 key is never used for them.
 
-If those files don't exist (orch started without the start scripts), the key
+If those files don't exist (orch started without workingman-service), the key
 comes from your host git config as it applies to the repo's pinned push URL,
 `git@github.com:<org>/<name>.git`. The daemon resolves it in a throwaway repo
 whose only setting is `remote.origin.url`, so a rule like

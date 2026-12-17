@@ -251,7 +251,7 @@ type Config struct {
 	// VM boundary (connect: connection refused) — and overriding SSH_AUTH_SOCK
 	// to that path would only clobber sbx's working socket. So signing relies on
 	// sandboxd being started with the private workingman ssh-agent (started by
-	// start.sh, key loaded from 1Password) as its SSH_AUTH_SOCK, and the wrapper leaves SSH_AUTH_SOCK alone.
+	// service.sh, key loaded from 1Password) as its SSH_AUTH_SOCK, and the wrapper leaves SSH_AUTH_SOCK alone.
 	//
 	// IMPORTANT: Signing being enabled means signing is *configured*, not
 	// that it will *work* — signingPreflight verifies the forwarded agent
