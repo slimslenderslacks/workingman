@@ -135,7 +135,8 @@ type Daemon struct {
 	// poll runs every projectPollEvery and gives a queued event
 	// projectStallAfter to be handled (<= 0: defaultProjectPollInterval,
 	// defaultProjectStallAfter). dropEvent, when set, discards the fsnotify
-	// events it returns true for, as if fsnotify had lost them (test hook).
+	// events it returns true for, as if fsnotify had lost them, and
+	// projectPolled, when set, is called after each poll pass (test hooks).
 	projectFilesMu    sync.Mutex
 	projectRead       map[string]os.FileInfo
 	projectQueued     map[string]queuedVersion
@@ -143,6 +144,7 @@ type Daemon struct {
 	projectPollEvery  time.Duration
 	projectStallAfter time.Duration
 	dropEvent         func(fsnotify.Event) bool
+	projectPolled     func()
 
 	// sessionEndDone, when set, is called with a tracked session's key once
 	// its onEnd callback has returned (test hook).

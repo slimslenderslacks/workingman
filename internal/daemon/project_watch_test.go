@@ -489,8 +489,15 @@ func TestPollQueuesIntakeFileWhoseEventWasLost(t *testing.T) {
 	}
 	buf := &safeBuf{}
 	var drop atomic.Bool
+	polled := make(chan struct{}, 1)
 	d, err := newDaemon(t, []string{root}, audit.New(buf), withProjectPoll(100*time.Millisecond, time.Hour), func(d *Daemon) {
 		d.dropEvent = func(ev fsnotify.Event) bool { return drop.Load() && isIntakeFile(ev.Name) }
+		d.projectPolled = func() {
+			select {
+			case polled <- struct{}{}:
+			default:
+			}
+		}
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -523,7 +530,16 @@ func TestPollQueuesIntakeFileWhoseEventWasLost(t *testing.T) {
 		t.Errorf("project = %+v (%v), want status ready", p, err)
 	}
 
-	time.Sleep(500 * time.Millisecond)
+	// The file is past projectPollGrace by now: any later pass that still
+	// owed it an event would log a second intake_event_missed. The first
+	// pass awaited may have started before the queue, so wait out a few.
+	for range 3 {
+		select {
+		case <-polled:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the poll stopped running")
+		}
+	}
 	if n := strings.Count(buf.String(), "intake_event_missed"); n != 1 {
 		t.Errorf("intake_event_missed %d times, want once:\n%s", n, buf.String())
 	}
@@ -571,8 +587,7 @@ func TestRearmWatchRearmsSubdirsAndRescansIntake(t *testing.T) {
 		t.Fatalf("the intake file was not queued by the re-arm:\n%s", snap)
 	}
 
-	d.rearmWatch(dir)
-	time.Sleep(100 * time.Millisecond)
+	d.rearmWatch(dir) // rescanIntake logs before it returns
 	if n := strings.Count(buf.String(), "intake_rescanned"); n != 1 {
 		t.Errorf("intake_rescanned %d times, want once:\n%s", n, buf.String())
 	}

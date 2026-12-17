@@ -72,6 +72,9 @@ func (d *Daemon) projectPollLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			d.pollProjectFiles()
+			if d.projectPolled != nil {
+				d.projectPolled()
+			}
 		}
 	}
 }
