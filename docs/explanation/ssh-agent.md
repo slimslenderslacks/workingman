@@ -38,22 +38,37 @@ daemon, on the host, through `internal/hostgit`.
 
 ## Pushing from the host
 
-Two things push, both in the daemon (`internal/daemon/push.go`,
-`pushProjectBranch`):
+Every push is the daemon's, and all of them go through one rule,
+`publishAhead` (`internal/daemon/publish.go`): per repo, `hostgit.CheckAhead`
+against the pinned URL, then `pushProjectBranch` for what is ahead. Three
+things call it:
 
-- a **push task** (`source.kind: pr-push`, inserted by the review agent) when
-  it reaches the head of the commit queue — no commit agent is launched for
-  it;
+- the **review loop**, before every review-agent launch on a watched project
+  (`review: true` or an open PR): `dispatchReviewAgent` takes the commit
+  reservation and `publishThenReview` publishes every repo that is ahead of
+  (or missing on) the remote, so a review agent never runs with
+  committed-but-unpublished work. A repo whose remote is behind or diverged
+  from the local branch (a reviewer's "Commit suggestion", GitHub's "Update
+  branch") is not pushed: the project is blocked with that reason. What was
+  published shows in the state snapshot as `review_poll.last_publish`;
 - the **archive** (`:cleanup`), after the archive agent's session ends with
   `cleaned: true`, for each repo whose project branch is ahead of the remote
   (`internal/daemon/archive_push.go`); only then does the daemon write
-  `archive: true`.
+  `archive: true`. This is the only publish a non-review project ever gets;
+- a **push task** (`source.kind: pr-push`), now a manual/legacy path: the
+  review agent no longer writes them, but an existing or hand-written one
+  still runs, with no commit agent, when it reaches the head of the commit
+  queue (`internal/daemon/push.go`). It gets the same behind/diverged
+  pre-check, and a repo already level with the remote is an up-to-date
+  success.
 
-Each is a plain fast-forward of `refs/heads/<project branch>`, never forced,
-with an upstream recorded only on a first publish, verified afterwards by
-reading the remote ref back, and audit-logged (`push`). A rejection blocks the
-push task and the project (or fails the cleanup) with git's output; nothing
-retries it with `--force`.
+Each push is a plain fast-forward of `refs/heads/<project branch>`, never
+forced, with an upstream recorded only on a first publish, verified afterwards
+by reading the remote ref back, and audit-logged (`publish_check` per repo,
+then `push`). A dirty shared checkout is audit-warned (`publish_dirty`) and
+pushed anyway: only commits are published. A rejection blocks the project (and
+a push task) or fails the cleanup with git's output; nothing retries it with
+`--force`.
 
 ### Why on the host, and why hardened
 
@@ -125,7 +140,7 @@ never reaches 1Password:
 | `check-signing.sh` (manual / cron) restart of sandboxd | on demand | no: re-reads the agent *socket* from start.sh's env, never the key |
 | `gitsign.Preflight` (`sbx exec ... ssh-add -l`) | every ACP / `:session` launch | no: queries the forwarded agent |
 | sandbox `git commit` / `git rebase` | per commit | no: `gpg.ssh.program=ssh-keygen` + forwarded agent |
-| daemon push / fetch through `hostgit` | per push task / cleanup, per workspace fetch | no, unless `~/.ssh/config` sets `IdentityAgent` to 1Password's agent for github.com: plain `ssh` with the daemon's `SSH_AUTH_SOCK` (see the known gap above) |
+| daemon push / fetch through `hostgit` | per review-agent launch, push task or cleanup, per workspace fetch | no, unless `~/.ssh/config` sets `IdentityAgent` to 1Password's agent for github.com: plain `ssh` with the daemon's `SSH_AUTH_SOCK` (see the known gap above) |
 | host-side `wsp` (workspace provisioning) | per workspace create / repo add | no: orch sets `GIT_SSH_COMMAND=... -o IdentityAgent=SSH_AUTH_SOCK` and `gpg.ssh.program=ssh-keygen` at startup, overriding a 1Password `IdentityAgent` in `~/.ssh/config` or `op-ssh-sign` in git config |
 | `gitsign.Resolve` / `Identity` (`git config --get`) | per launch | no: reads config only |
 
@@ -189,7 +204,7 @@ directly through its own `SSH_AUTH_SOCK`. Likely causes, most likely first:
    with `start.sh`, and holds a *single* key from `ORCH_SSH_KEY_REF`, chosen
    as the signing key. If it is not a key GitHub authorises for the repo/org
    (SSO authorisation, deploy key, a different account), signing works but
-   the daemon's push is denied: the push task blocks (or the cleanup fails)
+   the daemon's push is denied: the project blocks (or the cleanup fails)
    with `Permission denied (publickey)` in git's output.
 3. **The host cannot reach github.com over ssh**, or the host key is not in
    the host user's `known_hosts`: the same push failure, with git's output

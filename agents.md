@@ -273,9 +273,9 @@ admits tasks from `Ready()` in the DAG built by `internal/taskgraph` —
 already in flight, within the global `--max-parallel-tasks` cap, skipping
 tasks whose hints overlap one in flight — marks each running, and calls
 `launchTaskAgent` for it. Every task agent has a session slot of its own,
-`<project.yaml>#task:<name>`. A push task (`t.IsPushTask()`) skips the task
-agent entirely and joins the commit queue, where the daemon pushes it itself
-(see below).
+`<project.yaml>#task:<name>`. A push task (`t.IsPushTask()`, manual/legacy:
+nothing writes them any more) skips the task agent entirely and joins the
+commit queue, where the daemon pushes it itself (see §4).
 
 **Workspace/session.** *No* `WorkingDir`. The daemon's `launchTaskAgent`
 first provisions/reuses the project's **shared workspace** with
@@ -362,20 +362,29 @@ The queue is rebuilt from disk, so a daemon restart between task-end and
 commit-start resumes it with no special case. A transient integration
 failure relaunches the commit agent for the same task (`launchCommitAgent`).
 
-**Push tasks run in the daemon, not here.** When the queue's head is a push
-task (`source.kind: pr-push`), `startCommitAgent` launches no agent:
-`startPushTask` (`internal/daemon/push.go`) keeps the same commit reservation,
-takes the project's worktree lock and publishes the project branch on the host
-through `internal/hostgit` — for `source.repo` only (every repo of the project
-if it is empty), a plain fast-forward of `refs/heads/<branch>` to the URL
-pinned from the repo's project.yaml identity, never forced, recording an
-upstream only on a first publish (no upstream yet and the branch is not on the
-remote), then verified by reading the remote ref back. A repo already level
-with the remote succeeds without pushing. Success writes the task `committed`
-with `commits:` (each repo's now-published tip) and a `summary:` and goes on
-through `afterCommitSession` as a commit agent's result would; a rejected push
-writes the task `blocked` and blocks the project with git's output in
-`blocked_reason` (→ wolf). Every push is audit-logged (`push`,
+**Push tasks run in the daemon, not here.** Push tasks (`source.kind:
+pr-push`) are a manual/legacy path: the review agent no longer writes them,
+since the daemon publishes a watched project before every review-agent launch
+(§7), but an existing task file or one a human writes for an explicit push
+still runs. When the queue's head is a push task, `startCommitAgent` launches
+no agent: `startPushTask` (`internal/daemon/push.go`) keeps the same commit
+reservation, takes the project's worktree lock and publishes the project
+branch on the host through `publishAhead` (`internal/daemon/publish.go`) —
+for `source.repo` only (every repo of the project if it is empty). Each repo
+is first checked with `hostgit.CheckAhead` against the URL pinned from its
+project.yaml identity: a remote that is behind or diverged from the local
+branch (someone pushed to the PR branch) is refused before anything is pushed,
+with a precise reason; otherwise `pushProjectBranch` makes a plain
+fast-forward of `refs/heads/<branch>` through `internal/hostgit`, never
+forced, recording an upstream only on a first publish (no upstream yet and the
+branch is not on the remote), then verified by reading the remote ref back. A
+repo already level with the remote is an up-to-date success. A dirty shared
+checkout is audit-warned (`publish_dirty`) and pushed anyway. Success writes
+the task `committed` with `commits:` (each repo's now-published tip) and a
+`summary:` and goes on through `afterCommitSession` as a commit agent's result
+would; a refused or rejected push writes the task `blocked` and blocks the
+project with the reason (git's output for a rejection) in `blocked_reason`
+(→ wolf). Every push is audit-logged (`publish_check`, `push`,
 `push_task_started`, `push_task_committed`, `push_task_failed`), and a push
 task a crashed daemon left `running` is released at startup
 (`push_interrupted`) and re-run — the push is idempotent. See
@@ -763,8 +772,11 @@ worktree lock: for each repo it asks `hostgit.CheckAhead` how the project
 branch compares with the branch at the repo's pinned URL, skips a repo that is
 in sync or behind (`archive_push_skipped`), and pushes one that is ahead, not
 on the remote yet, or diverged (whose rejection then comes back with git's
-output) through `pushProjectBranch` — the same hardened, fast-forward-only,
-verified and audit-logged push a push task gets. It stops at the first repo
+output) through `pushProjectBranch` — `publishAhead`'s lenient rule, and the
+same hardened, fast-forward-only, verified and audit-logged push the
+pre-review publish (§7) and push tasks get. For a project that is not watching
+a PR (no `review: true`, no open PR) this is the only time its branch is ever
+published. It stops at the first repo
 that fails (`archive_push_failed`). It then clears the `cleanup` request flag
 and `cleaned` (written as `daemon`), setting `archive: true` in the same write
 only on success, and archives the project. Anything short of success logs
@@ -788,13 +800,13 @@ is covered by the idle timeout only.
 *(Not in design.md — added to close the loop between "all tasks committed"
 and a PR actually being merged.)*
 
-**Trigger.** A project enters `status: reviewing` via
-`transitionProjectComplete` (`internal/daemon/review.go`) once every task is
-committed and either `p.Review` is set or the project has repos and hasn't
-opted out (`p.NoReview`) and isn't an idle recurring-cron project. From there,
-`ensureReviewPoll` registers an adaptive-backoff cron poll
-(`reviewPollSpecs`: 2m/4m/8m/16m/32m/1h, keyed `projectPath + "#review"`) and
-kicks an immediate reconcile. `onReviewPoll` re-fires it on each tick unless a
+**Trigger.** Once every task is committed, `transitionProjectComplete`
+(`internal/daemon/review.go`) settles the project `status: idle`; when it is
+watching a PR (`p.WatchingPR()`: `review: true`, or a recorded PR that is not
+merged/closed) `transitionProjectIdleWatching` also calls `ensureReviewPoll`,
+which registers an adaptive-backoff cron poll (`reviewPollSpecs`:
+2m/4m/8m/16m/32m/1h, keyed `projectPath + "#review"`) and kicks an immediate
+reconcile. `onReviewPoll` re-fires it on each tick unless a
 cheap host-side GitHub MCP fingerprint (head SHA, latest comment/review ids,
 thread counts, check states) matches the baseline from the last reconcile, in
 which case it only backs off the cadence without launching an agent. When the
@@ -802,8 +814,34 @@ MCP probe is unavailable it falls back to the fingerprint the review agent
 recorded in `project.yaml` as the baseline, and fails open (runs the agent)
 while still backing off. A `:review` command
 (`ReviewNow`) or a poll detecting change snaps the cadence back to the front
-and dispatches immediately (`dispatchReviewAgent`, deduped against any
-project-root session already running).
+and dispatches immediately.
+
+**The daemon publishes first.** Every launch — completion, restart re-arm,
+poll tick, `:review` — goes through `dispatchReviewAgent` (deduped against any
+project-root session, any task/commit work in flight, or a planner), and it
+keeps an invariant: *a watched project's review agent never runs with
+committed-but-unpublished work.* It takes the commit reservation as
+`#publish`, so no task admission or integration can start, and
+`publishThenReview` runs `publishAhead` (`internal/daemon/publish.go`) off
+the scheduling goroutine under the worktree lock: per repo,
+`hostgit.CheckAhead` against the pinned URL, then push what is **ahead**
+(including a first publish, which records the upstream) through
+`pushProjectBranch`, skip what is **in-sync**, and refuse — before pushing
+anything — a repo whose remote is **behind** or **diverged** (a reviewer's
+"Commit suggestion", GitHub's "Update branch"), with a precise reason
+("remote <b> is ahead of local (<remote> vs <local>) … fetch/rebase needed").
+A dirty shared checkout is audit-warned (`publish_dirty`) and pushed anyway:
+only commits are published. On success the agent is launched (unless the
+project left idle-and-watching while the push ran:
+`review_publish_skip_launch`, left for the next dispatch), and each repo's
+outcome is kept for the state snapshot as `review_poll.last_publish` (`repo`,
+`sha`, `state` — `created` / `fast-forwarded` / `in-sync` — and `at`). On
+failure (a refusal or a rejected push; `review_publish_failed`) the project is blocked
+with the reason, the poll unregistered and the review state cleared, and no
+review agent runs. Every repo's check and push is audit-logged
+(`publish_check`, `push` with `why=review`). A project that is not watching a
+PR is never published here; its branch is published only at archive
+(`:cleanup`, §6).
 
 **Workspace/session.** `WorkingDir` = control dir (runs like planning — no
 wsp workspace of its own), plus `Repos`/`Branch` forwarded, and
@@ -830,39 +868,43 @@ running `gh`, `git push`, or cloning anything. Its only GitHub writes are
 `review.tmpl` forbids every tool that writes git content through the API
 (`create_or_update_file`, `delete_file`, `push_files`, `create_branch`,
 `merge_pull_request`, `update_pull_request_branch`, `fork_repository`,
-`create_repository`, …) even when offered or asked for — publishing happens
-only through the push tasks it creates, which the daemon runs. Writes only
-within the control dir: new task files (fix tasks and push tasks) and
+`create_repository`, …) even when offered or asked for — publishing is the
+daemon's, before the agent runs, and the prompt says not to create `pr-push`
+tasks. Writes only within the control dir: new (fix) task files and
 `project.yaml` (the `pull_requests:` list and `status:`). Never touches
 source, never commits.
 
-**Prompt structure (`review.tmpl`).** A five-step reconcile procedure per
-poll: (1) read the project's goal/state; (2) locate every open PR across the
-project's repos for `{{.Branch}}`, record `pull_requests:`, and branch
-immediately on "all merged/closed" (→ `done`) or "none open" (→ `done` unless
-`review: true`, then stay `reviewing`); (3) for each still-open PR, gather
+**Prompt structure (`review.tmpl`).** A six-step reconcile procedure per
+poll, opening with "the daemon publishes every committed task to the remote
+before it launches you" and "do not create `pr-push` tasks": (1) read the
+project's goal/state; (2) locate every open PR across the project's repos for
+`{{.Branch}}`, opening one with `create_pull_request` when none is open and
+the branch is on the remote ahead of the default branch (if it isn't, there is
+no committed work for that repo yet), record `pull_requests:`, and branch
+immediately on "all merged/closed" or "none recorded" (→ `idle`, which keeps
+watching only while `review: true`); (3) for each still-open PR, gather
 unresolved review threads and failed checks at the current head SHA only;
 (4) disposition each signal against existing tasks correlated by
-`source.kind`/`source.ref`/`source.repo` — reuse an in-flight or
-already-published fix, create a new **commit-only fix task** (never pushes;
-tagged with `source: {kind: pr-comment|pr-check, ref, repo, pr}`), reply and
-resolve a thread that's out of scope, or escalate a contested comment/
-non-converging check to `status: blocked` (→ wolf); (4b) batch
-committed-but-unpublished fixes per repo into a **push task**
-(`source.kind: pr-push`, `depends_on` every fix task it publishes — one push
-task per repo, never dripped per-fix; the daemon pushes it); (5) set the final status (`working` if
-it created any task, `blocked` if it escalated, otherwise leave `reviewing`
-unchanged). Ends with the two task-schema templates (fix / push) and the
-fixed status enums, including the review-specific `reviewing` project state.
+`source.kind`/`source.ref`/`source.repo` — a `committed` fix is on the PR, so
+reply to and resolve its thread; skip an in-flight one; create a new
+**commit-only fix task** (tagged with `source: {kind: pr-comment|pr-check,
+ref, repo, pr}`); reply and resolve a thread that's out of scope; or escalate
+a contested comment / non-converging check to `status: blocked` (→ wolf);
+(5) set the final status (`working` if it created any task, `blocked` if it
+escalated, otherwise `idle`); (6) record each PR's fingerprint. Ends with the
+fix-task schema and the fixed status enums.
 
 **Completion signal / lifecycle.** `afterReviewSession`
 (`internal/daemon/review.go`) reads the resulting project status:
-`reviewing` unchanged → clean cycle, reset the fix-cycle counter and store a
-fresh PR fingerprint baseline; `working` → count a fix cycle
+`idle` and still watching → clean cycle, reset the fix-cycle counter and store
+a fresh PR fingerprint baseline; `working` → count a fix cycle
 (`bumpReviewFixCycles`), unregister the poll while tasks run, and either
 block (`maxReviewFixCycles` exceeded — churn without convergence) or
-`revisitProject` to dispatch the new tasks; `done`/`blocked` → stop polling
-and clear all review state, then `revisitProject`. A non-nil session
+`revisitProject` to dispatch the new tasks — except that a `working` whose
+only new ready tasks are push tasks (an older prompt or a hand-written one;
+`pushOnlyCycle`, `review_push_cycle`) is not counted, since publishing is not
+a fix; `idle` and no longer watching, or `blocked` → stop polling and clear
+all review state, then `revisitProject`. A non-nil session
 `waitErr` (the agent process itself failed, e.g. the github MCP sandbox
 couldn't be created) is tracked separately (`bumpReviewErrors`) and, after
 `maxReviewErrors` consecutive failures, blocks the project with a
