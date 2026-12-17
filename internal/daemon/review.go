@@ -15,6 +15,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/policy"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/runner"
+	"github.com/slimslenderslacks/work/internal/task"
 )
 
 // reviewPollSpecs is the adaptive backoff ladder for the #review poll: a project
@@ -439,10 +440,11 @@ func (d *Daemon) reviewAgentPlan(projectPath string, p *project.Project) runner.
 //   - idle, still watching → nothing to do this cycle (PR clean, or no PR yet
 //     with review:true). The PR is converging, so reset the fix-churn counter
 //     and keep polling.
-//   - working → it created fix tasks. Count a fix cycle, stop polling while the
-//     tasks run, and route to them — unless the PR has churned through too many
-//     consecutive fix cycles without ever coming back clean, in which case block
-//     for the wolf.
+//   - working → it created fix tasks. Count a fix cycle (unless every new
+//     task is a push task: publishing is not a fix, see pushOnlyCycle), stop
+//     polling while the tasks run, and route to them — unless the PR has
+//     churned through too many consecutive fix cycles without ever coming back
+//     clean, in which case block for the wolf.
 //   - idle, not watching / blocked → the loop is over (PR merged/closed, or a
 //     contested comment the reconciler escalated). Stop polling and route the
 //     new status.
@@ -505,6 +507,16 @@ func (d *Daemon) afterReviewSession(projectPath string, waitErr error) {
 		if hasPendingIntake(projectPath) || d.hasPendingSeed(projectPath) {
 			d.revisitProject(projectPath)
 		}
+	case p.Status == project.StatusWorking && pushOnlyCycle(projectPath):
+		// Only push tasks were created (an older prompt, or a hand-written
+		// one): publishing is not a fix, so it does not count toward
+		// maxReviewFixCycles — the daemon runs them and comes straight back.
+		if d.scheduler != nil {
+			d.scheduler.Unregister(reviewPollKey(projectPath))
+		}
+		d.clearReviewPolling(projectPath)
+		d.audit.Log("review_push_cycle", "path", projectPath)
+		d.revisitProject(projectPath)
 	case p.Status == project.StatusWorking:
 		n := d.bumpReviewFixCycles(projectPath)
 		if d.scheduler != nil {
@@ -532,6 +544,24 @@ func (d *Daemon) afterReviewSession(projectPath string, waitErr error) {
 		d.clearReviewState(projectPath)
 		d.revisitProject(projectPath)
 	}
+}
+
+// pushOnlyCycle reports whether every ready task in projectPath's tasks dir is
+// a push task, and there is at least one. A review agent only runs once a
+// watched project's tasks are all committed (pending ones are routed first),
+// so the ready tasks after its session are the ones it just created.
+func pushOnlyCycle(projectPath string) bool {
+	pushes := 0
+	for _, t := range loadTasksLenient(filepath.Join(filepath.Dir(projectPath), "tasks")) {
+		if t.Status != task.StatusReady {
+			continue
+		}
+		if !t.IsPushTask() {
+			return false
+		}
+		pushes++
+	}
+	return pushes > 0
 }
 
 // bumpReviewFixCycles increments and returns the consecutive-fix-cycle count for

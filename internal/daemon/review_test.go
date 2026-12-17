@@ -998,3 +998,108 @@ func TestReviewBusyNeitherPublishesNorLaunches(t *testing.T) {
 		}
 	})
 }
+
+// TestReviewFirstPublishOpensPROneCycle: a watched project whose committed
+// work has never reached the remote goes from idle-and-watching to its PR
+// opening in a single review cycle. The daemon publishes the branch before
+// the review agent runs, so the agent finds it on the remote and opens the PR
+// at once — no push task, no extra fix cycle, and the poll keeps watching.
+func TestReviewFirstPublishOpensPROneCycle(t *testing.T) {
+	e := newReviewPublishEnv(t)
+	tip := e.commit("gateway", "landed.txt")
+	if got := e.remoteTip("gateway"); got != "" {
+		t.Fatalf("precondition: branch already on the remote at %q", got)
+	}
+
+	e.rd.revisitProject(e.path)
+	e.waitReviewLaunched()
+
+	// What the review agent sees: the branch on the remote, at the tip.
+	if got := e.remoteTip("gateway"); got != tip {
+		t.Fatalf("remote tip = %q at review launch, want %q", got, tip)
+	}
+	// The agent opens the PR and records it, staying idle and watching.
+	p := e.load()
+	p.Status = project.StatusIdle
+	p.PullRequests = []project.PullRequest{{Repo: "docker/gateway", Number: 1, HeadSHA: tip, State: "open"}}
+	if err := project.SaveAs(e.path, p, project.WriterAgent); err != nil {
+		t.Fatal(err)
+	}
+	e.lch.closeKind(t, agent.ReviewAgent)
+
+	eventually(t, "the clean review cycle", func() bool { return strings.Contains(e.buf.String(), "review_clean") })
+	if strings.Contains(e.buf.String(), "review_fix_cycle") || strings.Contains(e.buf.String(), "review_push_cycle") {
+		t.Errorf("first publish took more than one cycle:\n%s", e.buf.String())
+	}
+	for _, tk := range loadTasksLenient(e.tasksDir) {
+		if tk.IsPushTask() {
+			t.Errorf("push task %q written for a first publish", tk.Name)
+		}
+	}
+	if got := e.load(); got.Status != project.StatusIdle || !got.WatchingPR() || len(got.PullRequests) != 1 {
+		t.Errorf("project = %s watching=%v prs=%+v, want idle, watching the opened PR", got.Status, got.WatchingPR(), got.PullRequests)
+	}
+	if spec := e.sched.Spec(reviewPollKey(e.path)); spec == "" {
+		t.Error("review poll unregistered after the PR opened")
+	}
+}
+
+// TestReviewPushOnlyCycleNotCounted: a review session that leaves the project
+// working with only push tasks ready (an older prompt, or a hand-written push
+// task) is not a fix cycle — it must not walk the project toward the
+// maxReviewFixCycles block — while one that also created a fix task is.
+func TestReviewPushOnlyCycleNotCounted(t *testing.T) {
+	push := func(name string) *task.Task {
+		return &task.Task{Name: name, Status: task.StatusReady, DependsOn: []string{"landed"},
+			Source: &task.Source{Kind: task.SourceKindPush, Repo: "docker/gateway"}}
+	}
+	cases := []struct {
+		name      string
+		ready     []*task.Task
+		wantCycle bool
+	}{
+		{"push only", []*task.Task{push("publish-gateway")}, false},
+		{"push and fix", []*task.Task{push("publish-gateway"), {Name: "fix", Status: task.StatusReady,
+			Source: &task.Source{Kind: "pr-comment", Ref: "PRRT_1", Repo: "docker/gateway", PR: 1}}}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			d, buf, _ := newReviewDaemon(t, root)
+			projectPath := filepath.Join(root, "project.yaml")
+			tasksDir := filepath.Join(root, "tasks")
+			if err := os.MkdirAll(tasksDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			mustSaveTask(t, filepath.Join(tasksDir, "landed.yaml"), &task.Task{Name: "landed", Status: task.StatusCommitted})
+			for _, tk := range tc.ready {
+				mustSaveTask(t, filepath.Join(tasksDir, tk.Name+".yaml"), tk)
+			}
+			if err := project.SaveAs(projectPath, &project.Project{
+				Description: "x", Branch: "b", Status: project.StatusWorking,
+				Repos:        []project.Repo{{Org: "docker", Name: "gateway"}},
+				PullRequests: []project.PullRequest{{Repo: "docker/gateway", Number: 1, State: "open"}},
+			}, project.WriterAgent); err != nil {
+				t.Fatal(err)
+			}
+			d.bumpReviewFixCycles(projectPath) // an earlier fix cycle
+
+			d.afterReviewSession(projectPath, nil)
+
+			want := 2 // the earlier cycle is kept either way
+			if tc.wantCycle {
+				want = 3
+			}
+			if n := d.bumpReviewFixCycles(projectPath); n != want {
+				t.Errorf("fix-cycle counter bumped to %d, want %d", n, want)
+			}
+			log := buf.String()
+			if got := strings.Contains(log, "review_fix_cycle"); got != tc.wantCycle {
+				t.Errorf("review_fix_cycle logged = %v, want %v:\n%s", got, tc.wantCycle, log)
+			}
+			if got := strings.Contains(log, "review_push_cycle"); got == tc.wantCycle {
+				t.Errorf("review_push_cycle logged = %v, want %v:\n%s", got, !tc.wantCycle, log)
+			}
+		})
+	}
+}

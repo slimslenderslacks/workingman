@@ -423,6 +423,34 @@ func TestRenderReview(t *testing.T) {
 			t.Errorf("review prompt should forbid %q:\n%s", want, out)
 		}
 	}
+	// The daemon publishes every committed task before the review agent runs,
+	// so the agent opens the PR straight away and never writes push tasks: no
+	// push-task schema, no publish step, no github.com push policy. The fix
+	// task's api.github.com policy and the never-write-git-content-through-
+	// the-MCP rule stay.
+	for _, want := range []string{
+		"Do not create `pr-push` tasks; publishing is automatic.",
+		"publishes every\ncommitted task",
+		"create_pull_request",
+		"NEVER write git content through the github MCP",
+		`resource: "api.github.com"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in review prompt:\n%s", want, out)
+		}
+	}
+	for _, unwanted := range []string{
+		"kind: pr-push",
+		"push task",
+		"Step 4b",
+		`resource: "github.com"`,
+		"AND published",
+		"not yet published",
+	} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("review prompt still carries push-task text %q:\n%s", unwanted, out)
+		}
+	}
 }
 
 // TestRenderCommitPush: the commit agent never pushes — the daemon publishes
