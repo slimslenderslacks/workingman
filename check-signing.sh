@@ -15,10 +15,18 @@
 # live non-system agent, otherwise from the environment of the running
 # start.sh process.
 #
+# The agent holds two identities (see ssh-agent-helper.sh): the default key
+# and, optionally, the atko* key. Their public halves sit beside the socket as
+# default.pub / atko.pub; every identity found there must be present both in
+# the private agent and in the agent sandboxes see. No atko.pub is reported as
+# a warning (atko* repos cannot sign), not a failure. An agent with neither
+# file (one you supplied yourself) only needs to hold some key.
+#
 # It distinguishes the failure modes:
-#   - no private agent / agent has no key -> restart start.sh (no sandboxd
-#     restart helps).
-#   - sandboxd forwarding an empty agent -> restart sandboxd with that socket.
+#   - no private agent / agent lacks an identity -> restart start.sh (no
+#     sandboxd restart helps).
+#   - sandboxd forwarding an empty (or another) agent -> restart sandboxd with
+#     that socket.
 #
 # Usage:
 #   ./check-signing.sh            # detect; prompt before restarting sandboxd
@@ -35,7 +43,7 @@ for arg in "$@"; do
   case "$arg" in
     -y|--yes)   ASSUME_YES=1 ;;
     --check)    CHECK_ONLY=1 ;;
-    -h|--help)  sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help)  sed -n '2,36p' "$0"; exit 0 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -93,15 +101,46 @@ AGENT_SOCK="$(detect_agent_sock)"
 
 # Does the private agent itself hold the key right now? ssh-add -l exits
 # 0 (has identities), 1 (none — empty), or 2 (cannot connect).
-if SSH_AUTH_SOCK="$AGENT_SOCK" ssh-add -l >/dev/null 2>&1; then
+if AGENT_KEYS="$(SSH_AUTH_SOCK="$AGENT_SOCK" ssh-add -l 2>&1)"; then
   :
 else
   case $? in
-    1) fail "private ssh-agent at $AGENT_SOCK has NO identities — restart start.sh (check 'op' can authenticate non-interactively); a sandboxd restart will not help." ;;
+    1) fail "private ssh-agent at $AGENT_SOCK has NO identities — restart start.sh (check op-read can authenticate non-interactively); a sandboxd restart will not help." ;;
     *) fail "cannot connect to the private ssh-agent at $AGENT_SOCK — start.sh may have exited (the agent dies with it)." ;;
   esac
 fi
-log "private ssh-agent: OK (holds the signing key) at $AGENT_SOCK"
+
+# The identities the agent should hold: "name fingerprint" per line, from the
+# public-key files beside the socket (ssh-agent-helper.sh's contract).
+AGENT_DIR="$(dirname "$AGENT_SOCK")"
+IDENTITIES=""
+for name in default atko; do
+  pub="$AGENT_DIR/$name.pub"
+  [ -f "$pub" ] || continue
+  fp="$(ssh-keygen -lf "$pub" 2>/dev/null | awk '{print $2}')"
+  [ -n "$fp" ] || fail "$pub is not a readable public key"
+  IDENTITIES="$IDENTITIES$name $fp"$'\n'
+done
+if [ -z "$IDENTITIES" ]; then
+  log "note: no default.pub/atko.pub beside $AGENT_SOCK (agent not started by start-okta.sh / start-personal.sh); only checking that it holds a key."
+elif [ ! -f "$AGENT_DIR/atko.pub" ]; then
+  log "warning: the private agent has no atko identity (ORCH_SSH_ATKO_KEY_REF was 'none' or failed to load at startup); commits in atko* repos will fail to sign."
+fi
+
+# missing_identities KEYLIST: echoes the names of expected identities whose
+# fingerprint is not in KEYLIST (ssh-add -l output).
+missing_identities() {
+  local name fp
+  while read -r name fp; do
+    [ -n "$name" ] || continue
+    printf '%s\n' "$1" | grep -qF -- "$fp" || printf '%s ' "$name"
+  done <<<"$IDENTITIES"
+}
+
+missing="$(missing_identities "$AGENT_KEYS")"
+[ -z "$missing" ] || fail "private ssh-agent at $AGENT_SOCK is missing identities: ${missing% } — restart start.sh; a sandboxd restart will not help."
+names="$(printf '%s' "$IDENTITIES" | awk '{printf "%s%s", sep, $1; sep=" + "}')"
+log "private ssh-agent: OK (holds ${names:-a key}) at $AGENT_SOCK"
 
 # --- probe the agent as a sandbox sees it ---------------------------------
 # The truth we care about is what ssh-keygen sees inside a sandbox, i.e. what
@@ -115,14 +154,16 @@ cleanup() {
 trap cleanup EXIT
 
 probe_forwarded() {
-  # echoes "ok" if the forwarded agent has the key, "empty" if not, "createfail"
-  # if the sandbox couldn't even be created (sandboxd itself unhealthy).
+  # echoes "ok" if the forwarded agent has every expected identity (any key,
+  # when none are known), "empty" if not, "createfail" if the sandbox couldn't
+  # even be created (sandboxd itself unhealthy).
   if ! sbx create claude --name "$PROBE" "$PROBE_WS" >/dev/null 2>&1; then
     echo createfail; return
   fi
   local out
   out="$(sbx exec "$PROBE" -- ssh-add -l 2>&1 || true)"
-  if printf '%s' "$out" | grep -q "SHA256:"; then echo ok; else echo empty; fi
+  if ! printf '%s' "$out" | grep -q "SHA256:"; then echo empty; return; fi
+  if [ -n "$(missing_identities "$out")" ]; then echo empty; else echo ok; fi
 }
 
 # Push needs more than a key: github must accept it. github answers `ssh -T`
@@ -155,17 +196,17 @@ result="$(probe_forwarded)"
 
 case "$result" in
   ok)
-    log "sandbox agent: OK — signing key is reachable inside sandboxes."
+    log "sandbox agent: OK — the signing identities are reachable inside sandboxes."
     push="$(probe_push)"
     case "$push" in
       ok) log "ssh push: OK — github.com accepts the forwarded key. Nothing to fix."; exit 0 ;;
-      denied) fail "ssh push: github.com rejected the forwarded key (Permission denied). The key from ORCH_SSH_KEY_REF is not authorised for push; a sandboxd restart will not help." ;;
+      denied) fail "ssh push: github.com rejected every forwarded key (Permission denied). Neither the ORCH_SSH_KEY_REF nor the ORCH_SSH_ATKO_KEY_REF key is authorised on github.com; a sandboxd restart will not help." ;;
       policyfail) fail "ssh push: could not add the github.com network rule to the probe sandbox ('sbx policy allow network --sandbox $PROBE github.com'); cannot test push." ;;
       *) fail "ssh push: could not reach github.com:22 from the sandbox (firewall? try 'sbx policy log'); a sandboxd restart will not help." ;;
     esac
     ;;
   empty)
-    log "sandbox agent: BROKEN — the private agent has the key, but sandboxes see an EMPTY agent."
+    log "sandbox agent: BROKEN — the private agent has the identities, but sandboxes see an EMPTY (or a different) agent."
     log "  => sandboxd is forwarding the wrong agent (it was likely restarted since orch launched)."
     ;;
   createfail)
@@ -187,7 +228,7 @@ PROBE_WS="$(mktemp -d)"
 trap cleanup EXIT
 log "re-probing after restart..."
 if [ "$(probe_forwarded)" = "ok" ]; then
-  log "FIXED — signing key is now reachable inside sandboxes."
+  log "FIXED — the signing identities are now reachable inside sandboxes."
   exit 0
 fi
 fail "still broken after restart — check that sandboxd inherited SSH_AUTH_SOCK=$AGENT_SOCK"

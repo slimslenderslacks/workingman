@@ -21,10 +21,13 @@ fail() { echo "FAIL: $*" >&2; [ -f "$T/home/orch/start.log" ] && sed 's/^/  star
 mkdir -p "$T/libexec" "$T/bin" "$T/home"
 cp "$HERE/start.sh" "$HERE/start-personal.sh" "$HERE/ssh-agent-helper.sh" "$T/libexec/"
 ssh-keygen -q -t ed25519 -N '' -f "$T/key" -C test
+ssh-keygen -q -t ed25519 -N '' -f "$T/atko" -C atko
 
+# Stub op-read: start-personal.sh's default atko ref (the "SSH github okta"
+# item) gets the atko key, anything else the default key.
 cat > "$T/bin/op-read" <<STUB
 #!/usr/bin/env bash
-cat "$T/key"
+case "\$1" in *'SSH github okta'*) cat "$T/atko" ;; *) cat "$T/key" ;; esac
 STUB
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/sbx"
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/acp-wrapper"
@@ -35,6 +38,7 @@ cat > "$T/bin/orch" <<STUB
 [ "\${ORCH_STUB_FAIL:-0}" = 1 ] && { echo "orch: boom" >&2; exit 3; }
 printf '%s\n' "\$*" > "$T/orch-args"
 printf '%s\n' "\$SSH_AUTH_SOCK" > "$T/orch-sock"
+printf '%s\n' "\${ORCH_SSH_DEFAULT_PUB:-}" "\${ORCH_SSH_ATKO_PUB:-}" > "$T/orch-pubs"
 trap 'echo stopped > "$T/orch-stopped"; exit 0' TERM
 echo "orch daemon: running as pid \$\$, API on 127.0.0.1:7078" >&2
 while :; do sleep 0.2; done
@@ -54,6 +58,12 @@ grep -q -- '^daemon .*--api=loopback.*--some-flag$' "$T/orch-args" || fail "orch
 sock="$(cat "$T/orch-sock")"
 case "$sock" in "$T"/orch-ssh.*/agent.sock) ;; *) fail "orch did not get the private agent: $sock" ;; esac
 SSH_AUTH_SOCK="$sock" ssh-add -l | grep -q ED25519 || fail "private agent gone after the launcher exited"
+# orch gets both identities' public keys, beside the socket, each the right key.
+d="$(dirname "$sock")"
+[ "$(cat "$T/orch-pubs")" = "$(printf '%s\n' "$d/default.pub" "$d/atko.pub")" ] || fail "orch pub paths: $(cat "$T/orch-pubs")"
+[ "$(cut -d' ' -f2 "$d/default.pub")" = "$(cut -d' ' -f2 "$T/key.pub")" ] || fail "default.pub is not the default key"
+[ "$(cut -d' ' -f2 "$d/atko.pub")" = "$(cut -d' ' -f2 "$T/atko.pub")" ] || fail "atko.pub is not the atko key"
+[ "$(SSH_AUTH_SOCK="$sock" ssh-add -l | wc -l)" -eq 2 ] || fail "private agent does not hold both identities"
 
 # A second start is refused, and leaves the running agent alone.
 if err="$(run "$T/libexec/start-personal.sh" 2>&1)"; then fail "second start succeeded"; fi

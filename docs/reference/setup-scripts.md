@@ -51,7 +51,11 @@ How the scripts find what they need:
   only referenced by docs, which point at the installed copy in
   `$(brew --prefix)/share/workingman/examples`.
 - check-signing.sh finds the running start.sh's ssh-agent by matching
-  `start.sh` or `workingman-start` in the process list.
+  `start.sh` or `workingman-start` in the process list, and the identities it
+  should hold from the `default.pub` / `atko.pub` files beside its socket (see
+  [Agent identities](#agent-identities-and-public-key-files)). It checks that
+  each one is in the private agent and in the agent sandboxes see, and warns
+  when there is no atko identity.
 
 post-office runs as the formula's service: `brew services start workingman`
 runs `post-office serve --listen 127.0.0.1:7077` at login, restarts it if it
@@ -98,7 +102,8 @@ Environment variables:
 | _WORKINGMAN_SUPERVISE | internal: set to 1 by the launcher for the supervisor run; never set it yourself |
 | ORCH_BIN | orch binary; default `$HERE/orch` if executable, else `orch` on PATH |
 | ORCH_ACP_WRAPPER | acp-wrapper binary passed as `--acp-wrapper`; default `$HERE/acp-wrapper` if executable, else `acp-wrapper` on PATH |
-| SSH_AUTH_SOCK | required: socket of a running ssh-agent holding the signing key (exported by start-okta.sh / start-personal.sh); sandboxd is bound to it |
+| SSH_AUTH_SOCK | required: socket of a running ssh-agent holding the signing keys (exported by start-okta.sh / start-personal.sh); sandboxd is bound to it |
+| ORCH_SSH_DEFAULT_PUB / ORCH_SSH_ATKO_PUB | exported by start-okta.sh / start-personal.sh (see [Agent identities](#agent-identities-and-public-key-files)); start.sh passes them on to orch daemon unchanged |
 | ACP_IMAGE | slimslenderslacks/claude-code-acp:0.90.0 (pulled from Docker Hub on first use; `""` with no ACP_KIT turns ACP off) |
 | ACP_KIT | unset (none). Optional sbx kit layered onto every sandbox; the image does not need one |
 | WORKINGMAN_MCP_GATEWAY_URL | http://localhost:3333 |
@@ -122,9 +127,10 @@ start.sh runs `orch daemon` (the TUI attaches with `orch tui`, the web GUI with 
 
 ## start-okta.sh and start-personal.sh
 
-Wrappers that start the private ssh-agent, load the signing key from 1Password
-with `op-read` (shared logic in `ssh-agent-helper.sh`), export `SSH_AUTH_SOCK`
-and `exec start.sh` with their arguments, handing it the agent; the agent
+Wrappers that start the private ssh-agent, load its two signing keys from
+1Password with `op-read` (shared logic in `ssh-agent-helper.sh`), export
+`SSH_AUTH_SOCK` and the public-key paths, and `exec start.sh` with their
+arguments, handing it the agent; the agent
 then lives until the background daemon stops. They are the only 1Password
 dependency in workingman. start-okta.sh also sets WORKINGMAN_EXTRA_CA_CERTS.
 
@@ -132,12 +138,46 @@ Environment variables:
 
 | Variable | Description / default |
 | --- | --- |
-| ORCH_SSH_KEY_REF | op:// reference to the openssh-format signing key; default `op://workingman/SSH github/private key?ssh-format=openssh` (must be in a vault the service account can read — never Personal) |
-| ORCH_OP_READ | op-read binary that resolves ORCH_SSH_KEY_REF; default `$HERE/op-read` if executable, else `op-read` on PATH |
+| ORCH_SSH_KEY_REF | op:// reference to the openssh-format **default** key, for every repo outside the atko\* orgs (e.g. slimslenderslacks); required, startup aborts if it cannot be loaded. Default below (must be in a vault the service account can read — never Personal) |
+| ORCH_SSH_ATKO_KEY_REF | op:// reference to the openssh-format **atko** key, for repos in the atko\* (Okta) orgs: the private half of `~/.ssh/github-okta.pub`. Optional: if it cannot be loaded startup prints a warning and continues with the default key only. `none` skips it without the warning. Default below |
+| ORCH_OP_READ | op-read binary that resolves the two refs; default `$HERE/op-read` if executable, else `op-read` on PATH |
 | OP_SERVICE_ACCOUNT_TOKEN | 1Password service account token; when unset, read from the macOS keychain |
 | OP_SA_KEYCHAIN_SERVICE / OP_SA_KEYCHAIN_ACCOUNT / OP_SA_KEYCHAIN | keychain item holding the token; default service `workingman:service_account`, account `jim.clark`, default keychain search list |
 
-Default ORCH_SSH_KEY_REF: start-okta.sh `op://workingman/SSH github/private key?ssh-format=openssh`; start-personal.sh the same item in the `workingman-personal` vault.
+Defaults:
+
+| Script | ORCH_SSH_KEY_REF | ORCH_SSH_ATKO_KEY_REF |
+| --- | --- | --- |
+| start-okta.sh | `op://workingman/SSH github/private key?ssh-format=openssh` | `op://workingman/SSH github okta/private key?ssh-format=openssh` |
+| start-personal.sh | `op://workingman-personal/SSH github/private key?ssh-format=openssh` | `op://workingman-personal/SSH github okta/private key?ssh-format=openssh` |
+
+op-read runs once per identity, and each key flows op-read → pipe → `ssh-add -`:
+a private key never touches a file, argv or stdout.
+
+### Agent identities and public-key files
+
+The private agent holds up to two identities. These files and variables are
+the contract that orch (push transport, commit signing) relies on:
+
+| Identity | Loaded from | Public key file | Exported as | If missing |
+| --- | --- | --- | --- | --- |
+| default | ORCH_SSH_KEY_REF | `<agent dir>/default.pub` | ORCH_SSH_DEFAULT_PUB | startup aborts |
+| atko | ORCH_SSH_ATKO_KEY_REF | `<agent dir>/atko.pub` | ORCH_SSH_ATKO_PUB | warning; file absent and variable unset, so atko\* repos fail to sign |
+
+- `<agent dir>` is the directory of SSH_AUTH_SOCK (`$TMPDIR/orch-ssh.XXXXXX`,
+  mode 0700), so anything that knows the socket finds the files. They are
+  removed with the agent when the daemon stops.
+- Each file is mode 0600 and holds exactly one `ssh-add -L` line
+  (`<type> <base64> <comment>`), usable as `user.signingkey` or as ssh's
+  `IdentityFile` with `IdentitiesOnly=yes`.
+- Which key is which is fixed by the ref it was loaded from: the helper diffs
+  the agent's key list before and after each `ssh-add`. Agent listing order
+  plays no part, so never pick "the first key in the agent".
+- Inherited ORCH_SSH_DEFAULT_PUB / ORCH_SSH_ATKO_PUB values are cleared
+  before loading, so a set variable always names a key that is in this agent.
+- A failed atko load (op-read error, or the same key as the default) is a
+  warning rather than an error so that personal-only setups, which have no
+  atko key, keep working. Set ORCH_SSH_ATKO_KEY_REF=none to say so explicitly.
 
 ## acp-wrapper
 

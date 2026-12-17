@@ -14,7 +14,7 @@ HERE="$(cd -P "$(dirname "$src")" && pwd)"
 
 export WORKINGMAN_EXTRA_CA_CERTS=~/.workingman/extra-ca.pem
 
-# Start the private ssh-agent, load the signing key from the "workingman" vault
+# Start the private ssh-agent, load the two signing keys from the "workingman" vault
 # via op-read, and export SSH_AUTH_SOCK for start.sh. See ssh-agent-helper.sh.
 # A service account cannot see a Personal vault, so the item must live in a
 # shared vault granted to the service account.
@@ -30,7 +30,8 @@ export WORKINGMAN_EXTRA_CA_CERTS=~/.workingman/extra-ca.pem
 # 128 characters, and a service account token is far longer). To keep it in a
 # separate keychain file instead of the login keychain, put its name after %s
 # in the format and set OP_SA_KEYCHAIN=<name>.keychain-db.
-# ORCH_SSH_KEY_REF: the op:// reference to the openssh-format signing key.
+# ORCH_SSH_KEY_REF: the op:// reference to the openssh-format default signing
+# key, used for every repo outside the atko* orgs.
 # Set it to read the key from a different vault or item, e.g.
 #
 #   ORCH_SSH_KEY_REF='op://<vault>/SSH github/private key?ssh-format=openssh' ./start-okta.sh
@@ -46,6 +47,21 @@ else
   echo "start: using default Okta key reference: $ORCH_SSH_KEY_REF (set ORCH_SSH_KEY_REF to override)"
 fi
 export ORCH_SSH_KEY_REF
+
+# ORCH_SSH_ATKO_KEY_REF: the op:// reference to the second identity, the key
+# for repos in the atko* (Okta) orgs (the private half of
+# ~/.ssh/github-okta.pub). Unset, it defaults to the "SSH github okta" item in
+# the same vault. If it cannot be loaded, startup warns and continues with the
+# default key only (atko* repos then fail to sign); set it to `none` to skip it
+# without the warning.
+DEFAULT_SSH_ATKO_KEY_REF='op://workingman/SSH github okta/private key?ssh-format=openssh'
+if [ -n "${ORCH_SSH_ATKO_KEY_REF:-}" ]; then
+  echo "start: using ORCH_SSH_ATKO_KEY_REF from the environment: $ORCH_SSH_ATKO_KEY_REF"
+else
+  ORCH_SSH_ATKO_KEY_REF="$DEFAULT_SSH_ATKO_KEY_REF"
+  echo "start: using default atko key reference: $ORCH_SSH_ATKO_KEY_REF (set ORCH_SSH_ATKO_KEY_REF to override, or to 'none' to skip)"
+fi
+export ORCH_SSH_ATKO_KEY_REF
 
 # shellcheck source=ssh-agent-helper.sh
 . "$HERE/ssh-agent-helper.sh"
