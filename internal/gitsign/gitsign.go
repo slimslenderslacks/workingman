@@ -141,26 +141,28 @@ func ExecRun(ctx context.Context, name string, args ...string) ([]byte, error) {
 }
 
 // Preflight verifies, once the sandbox exists, that the SSH agent sbx forwards
-// into it actually holds a key — the runtime precondition ssh-keygen needs to
-// sign. Config resolution proves signing is *configured*; this proves the key is
-// *reachable*, a separate, runtime-varying fact: the private ssh-agent can be empty, or
-// sandboxd can have been restarted since orch launched and lost the private
-// workingman ssh-agent. Without this the gap only surfaces at commit time as a signing failure
-// — and worse, with commit.gpgsign forced on, `git commit` hard-fails rather
-// than landing an unsigned commit.
+// into it holds the keys s signs with — the runtime precondition ssh-keygen
+// needs to sign. Config resolution proves signing is *configured*; this proves
+// each chosen key is *reachable*, a separate, runtime-varying fact: the private
+// ssh-agent can be empty or lack the atko identity, or sandboxd can have been
+// restarted since orch launched and lost the private workingman ssh-agent.
+// Without this the gap only surfaces at commit time — and with commit.gpgsign
+// forced on, `git commit` hard-fails rather than landing an unsigned commit.
 //
-// Returns checked=false when signing isn't configured (nothing to verify), and
-// otherwise ok=true iff the forwarded agent lists at least one identity.
-// `ssh-add -l` exits non-zero (so run returns an error) when the agent has no
-// identities or is unreachable, so a good result is a nil error whose output
-// carries a key fingerprint.
-func Preflight(ctx context.Context, run RunFunc, sbxPath, sandbox, signingKey string) (checked, ok bool) {
-	if signingKey == "" {
-		return false, false
+// Returns checked=false when nothing signs (nothing to verify), and otherwise
+// the keys of s the agent does not hold (all of them when `ssh-add -L` fails,
+// as it does for an empty or unreachable agent). Callers sign with
+// s.Without(missing).
+func Preflight(ctx context.Context, run RunFunc, sbxPath, sandbox string, s Signing) (checked bool, missing []string) {
+	if !s.Enabled() {
+		return false, nil
 	}
 	if sbxPath == "" {
 		sbxPath = "sbx"
 	}
-	out, err := run(ctx, sbxPath, "exec", sandbox, "--", "ssh-add", "-l")
-	return true, err == nil && strings.Contains(string(out), "SHA256:")
+	out, err := run(ctx, sbxPath, "exec", sandbox, "--", "ssh-add", "-L")
+	if err != nil {
+		return true, s.Keys()
+	}
+	return true, MissingKeys(string(out), s.Keys())
 }

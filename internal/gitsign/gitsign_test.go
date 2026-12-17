@@ -84,29 +84,45 @@ func TestSigningEnvArgs(t *testing.T) {
 }
 
 func TestPreflight(t *testing.T) {
-	// Not configured → not checked, so no `sbx exec` runs.
+	def, atko := testKey(t), testKey(t)
+	// Nothing signs → not checked, so no `sbx exec` runs.
 	ran := false
 	run := func(context.Context, string, ...string) ([]byte, error) { ran = true; return nil, nil }
-	if checked, ok := Preflight(context.Background(), run, "sbx", "s", ""); checked || ok {
-		t.Errorf("no signing key: checked=%v ok=%v, want false false", checked, ok)
+	if checked, _ := Preflight(context.Background(), run, "sbx", "s", Signing{}); checked {
+		t.Error("no signing: checked, want not checked")
 	}
 	if ran {
-		t.Error("Preflight ran a command despite no signing key configured")
+		t.Error("Preflight ran a command despite no signing configured")
 	}
 
-	// Agent holds a key → checked and ok.
+	// The agent holds the chosen key → checked, nothing missing. It lists
+	// keys with `ssh-add -L`, which carries the key itself, not just a
+	// fingerprint.
+	var gotArgs []string
 	okRun := func(_ context.Context, name string, args ...string) ([]byte, error) {
-		return []byte("256 SHA256:abc123 key (ED25519)\n"), nil
+		gotArgs = args
+		return []byte(authorized(def.pub, "default") + authorized(atko.pub, "atko")), nil
 	}
-	if checked, ok := Preflight(context.Background(), okRun, "sbx", "s", "k"); !checked || !ok {
-		t.Errorf("agent with key: checked=%v ok=%v, want true true", checked, ok)
+	if checked, missing := Preflight(context.Background(), okRun, "sbx", "s", Single(def.lit)); !checked || len(missing) != 0 {
+		t.Errorf("agent with key: checked=%v missing=%v, want true []", checked, missing)
+	}
+	if want := []string{"exec", "s", "--", "ssh-add", "-L"}; !reflect.DeepEqual(gotArgs, want) {
+		t.Errorf("preflight args = %v, want %v", gotArgs, want)
 	}
 
-	// `ssh-add -l` exits non-zero when the agent has no identities → checked but not ok.
+	// The agent holds a key, but not the one this repo's org signs with.
+	defOnly := func(context.Context, string, ...string) ([]byte, error) {
+		return []byte(authorized(def.pub, "default")), nil
+	}
+	if _, missing := Preflight(context.Background(), defOnly, "sbx", "s", Single(atko.lit)); !reflect.DeepEqual(missing, []string{atko.lit}) {
+		t.Errorf("agent without the atko key: missing=%v, want the atko key", missing)
+	}
+
+	// `ssh-add -L` exits non-zero when the agent has no identities → every key missing.
 	emptyRun := func(context.Context, string, ...string) ([]byte, error) {
 		return []byte("The agent has no identities."), errors.New("exit status 1")
 	}
-	if checked, ok := Preflight(context.Background(), emptyRun, "sbx", "s", "k"); !checked || ok {
-		t.Errorf("empty agent: checked=%v ok=%v, want true false", checked, ok)
+	if checked, missing := Preflight(context.Background(), emptyRun, "sbx", "s", Single(def.lit)); !checked || len(missing) != 1 {
+		t.Errorf("empty agent: checked=%v missing=%v, want true [key]", checked, missing)
 	}
 }

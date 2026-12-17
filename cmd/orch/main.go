@@ -268,6 +268,9 @@ func serveDaemon(o *daemonFlags) {
 		MCPGatewayServers: splitList(o.mcpGatewayServers),
 		MCPGatewayStatic:  o.mcpGatewayStatic,
 		ExtraCACerts:      extraCA,
+		// Sandboxes sign atko* repos with the atko identity: the same org
+		// rule as the host-git push transport (installHostGitSSHPolicy).
+		SigningOrgs: o.sshOCMOrgs,
 
 		WorkingmanAgentMCPStatic: !o.workingmanMCPDynamic,
 	}

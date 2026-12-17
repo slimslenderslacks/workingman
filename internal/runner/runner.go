@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/gitsign"
+	"github.com/slimslenderslacks/work/internal/hostgit"
 	"github.com/slimslenderslacks/work/internal/lifecycle"
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
 	"github.com/slimslenderslacks/work/internal/policy"
@@ -26,6 +28,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/task"
 	"github.com/slimslenderslacks/work/internal/terminal"
 	"github.com/slimslenderslacks/work/internal/workspace"
+	"github.com/slimslenderslacks/work/internal/worktree"
 )
 
 // Plan is the request shape. Fields that don't apply to a Kind are ignored.
@@ -623,6 +626,13 @@ type Runner struct {
 	// default) leaves every argv byte-identical to before.
 	ExtraCACerts string
 
+	// SigningOrgs is the comma-separated org globs (orch's --ssh-ocm-orgs)
+	// whose repos sandboxes sign with the agent's atko identity; the rest
+	// sign with its default identity (gitsign.Keys). Passed as `acp-wrapper
+	// --signing-orgs`; empty leaves the wrapper's default,
+	// hostgit.DefaultOCMOrgs.
+	SigningOrgs string
+
 	// SessionsRoot is where per-session directories live; passed to
 	// `acp-wrapper --sessions-root` and used to write the initial session.json.
 	// Defaults to ~/.workingman/sessions when empty.
@@ -1098,13 +1108,19 @@ type InteractiveSpec struct {
 	// Ignored for a host command (empty SandboxName).
 	GitName  string
 	GitEmail string
-	// SigningKey is the host user's SSH signing public key (user.signingkey),
-	// set only when the host is fully configured for SSH commit signing. When
-	// set (and SandboxName is set), LaunchInteractive preflights the sandbox's
-	// forwarded SSH agent and, if it holds the key, injects the git config that
-	// makes commits SSH-sign — mirroring the ACP commit agent so a `:session`
-	// user's commits are signed too. Ignored for a host command.
-	SigningKey string
+	// Signing is how commits in the tab SSH-sign: the key each of the
+	// session's repos signs with, chosen on the host by org (gitsign.Keys,
+	// SigningRepos). When enabled (and SandboxName is set), LaunchInteractive
+	// preflights the sandbox's forwarded SSH agent for those keys, drops the
+	// ones it lacks, writes a mixed-org session's per-repo includes and
+	// injects the git config that makes commits SSH-sign — mirroring the ACP
+	// commit agent so a `:session` user's commits are signed too. Ignored for
+	// a host command.
+	Signing gitsign.Signing
+	// SigningRepos are the repos Signing was chosen for (gitsign.Keys.For).
+	// The runner does not read them; the daemon records them so a restart
+	// of the tab chooses its keys the same way.
+	SigningRepos []gitsign.Repo
 	// ExitNotice, when set, is printed in the tab after the command ends, and
 	// the tab waits for Enter so the terminal doesn't close over it. It is for
 	// sandboxes that outlive their tab (the concierge's), telling the user
@@ -1340,11 +1356,11 @@ func (r *Runner) setupInteractive(ctx context.Context, spec InteractiveSpec, h H
 	// would make every `git commit` in this interactive tab hard-fail, so
 	// a failed preflight degrades to unsigned (signingKey cleared) exactly
 	// like acpwrapper.Run does for the commit agent.
-	signingKey := spec.SigningKey
-	if signingKey != "" {
+	signing := spec.Signing
+	if signing.Enabled() {
 		step("Checking commit signing…")
 	}
-	prep, err := r.prepareSandbox(ctx, spec.SandboxName, sb, signingKey != "", spec.ClaudeSessionID)
+	prep, err := r.prepareSandbox(ctx, spec.SandboxName, sb, signing, spec.ClaudeSessionID)
 	if err != nil {
 		return nil, fmt.Errorf("runner: ensure interactive sandbox %q: %w", spec.SandboxName, err)
 	}
@@ -1363,24 +1379,36 @@ func (r *Runner) setupInteractive(ctx context.Context, spec InteractiveSpec, h H
 		if sb, err = r.ensureSessionSandbox(ctx, spec.SandboxName, spec.Workspaces, gw, h, spec.NoRecreate, nil, step); err != nil {
 			return nil, fmt.Errorf("runner: ensure interactive sandbox %q: %w", spec.SandboxName, err)
 		}
-		if prep, err = r.prepareSandbox(ctx, spec.SandboxName, sb, signingKey != "", spec.ClaudeSessionID); err != nil {
+		if prep, err = r.prepareSandbox(ctx, spec.SandboxName, sb, signing, spec.ClaudeSessionID); err != nil {
 			return nil, fmt.Errorf("runner: ensure interactive sandbox %q: %w", spec.SandboxName, err)
 		}
 	}
-	if signingKey != "" && !prep.signingOK {
-		signingKey = ""
-		step("Commit signing is off: the forwarded SSH agent holds no key.")
+	if signing.Enabled() && len(prep.signingMissing) > 0 {
+		signing = signing.Without(prep.signingMissing)
+		fps := make([]string, len(prep.signingMissing))
+		for i, k := range prep.signingMissing {
+			fps[i] = gitsign.Fingerprint(k)
+		}
+		step("Commit signing is off for repos whose key the forwarded SSH agent lacks: " + strings.Join(fps, ", "))
 		r.audit("interactive_signing_disabled",
 			"sandbox", spec.SandboxName,
-			"reason", "forwarded SSH agent holds no key",
+			"reason", "forwarded SSH agent lacks the signing key",
+			"keys", strings.Join(fps, ","),
 		)
+	}
+	// A mixed-org session's per-repo keys live in include files inside the
+	// sandbox (gitsign.Signing); write them before the tab starts.
+	if err := gitsign.Install(ctx, gitsign.RunFunc(r.tracedSbxRun(ctx)), sbxBin, spec.SandboxName, signing); err != nil {
+		signing = gitsign.Signing{}
+		step("Commit signing is off: " + err.Error())
+		r.audit("interactive_signing_disabled", "sandbox", spec.SandboxName, "reason", err.Error())
 	}
 	// `sbx run --name` re-attaches to (and starts) the persisted sandbox,
 	// running its own agent on the tab's pty; -e applies to that session.
 	runArgs := []string{"run", "--name", spec.SandboxName}
 	runArgs = append(runArgs, sb.env...)
 	runArgs = append(runArgs, gitsign.IdentityEnvArgs(spec.GitName, spec.GitEmail)...)
-	runArgs = append(runArgs, gitsign.SigningEnvArgs(signingKey)...)
+	runArgs = append(runArgs, signing.EnvArgs()...)
 	agentArgs := sessionAgentArgs(spec.ClaudeSessionID, prep.resume, spec.Model)
 	if h.IsCodex() {
 		agentArgs = codexSessionArgs(prep.resume, spec.Model)
@@ -1453,6 +1481,7 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 
 	mcpServers, mcpDynamic := r.MCPServersFor(p), r.MCPGatewayDynamic(p.Kind)
 	command := r.acpWrapperCommand(h, sessionID, sandboxName, sessionsRoot, p.ProjectPath, p.Kind.String(), workspaces, mcpServers, mcpDynamic, p.Policies, p.TaskPath, p.Model, p.SaveSandbox, p.Persistent)
+	command = append(command, r.signingArgs(signingRepos(p, workingDir, planningWorktree))...)
 	command = append(command, r.lifecycleArgs(tr)...)
 	spec := agent.Spec{
 		Kind:      p.Kind,
@@ -1622,6 +1651,69 @@ func (r *Runner) CheckHarness(name string) error {
 	}
 	_, err := r.resolveHarness(name)
 	return err
+}
+
+// signingArgs are acp-wrapper's --signing-orgs / --signing-repo flags: the
+// org rule and the repos (from project.yaml, never from repo config) whose
+// orgs pick the session's signing keys.
+func (r *Runner) signingArgs(repos []gitsign.Repo) []string {
+	var args []string
+	if o := strings.TrimSpace(r.SigningOrgs); o != "" {
+		args = append(args, "--signing-orgs", o)
+	}
+	for _, repo := range repos {
+		args = append(args, "--signing-repo", repo.String())
+	}
+	return args
+}
+
+// signingRepos are the repos a session of p commits in, for picking signing
+// keys: the project's repos in its shared workspace, whose clones' git dirs
+// are also the common dirs of every task worktree. Task, commit and archive
+// agents commit; planning and the wolf see the same workspace. Every other
+// kind has none and signs with the default identity.
+func signingRepos(p Plan, workingDir, planningWorktree string) []gitsign.Repo {
+	var shared string
+	switch p.Kind {
+	case agent.TaskAgent:
+		shared = workingDir
+		if p.TaskWorktree != "" {
+			// <shared>/.worktrees/<task> (worktree.DirName).
+			parent := filepath.Dir(p.TaskWorktree)
+			if filepath.Base(parent) != worktree.DirName {
+				return nil
+			}
+			shared = filepath.Dir(parent)
+		}
+	case agent.CommitAgent, agent.ArchiveAgent:
+		shared = workingDir
+	case agent.PlanningAgent, agent.WolfAgent:
+		shared = planningWorktree
+	}
+	if shared == "" {
+		return nil
+	}
+	return SigningRepos(shared, p.Repos)
+}
+
+// SigningRepos are repos, as cloned into the wsp workspace shared, for
+// gitsign: org and name from the repo's identity (github.com/<org>/<name>,
+// i.e. project.yaml), git dir <shared>/<dir>/.git. A repo with no github.com
+// identity is left out.
+func SigningRepos(shared string, repos []workspace.Repo) []gitsign.Repo {
+	var out []gitsign.Repo
+	for _, wr := range repos {
+		org, ok := hostgit.GitHubOrg(wr.Identity)
+		if !ok {
+			continue
+		}
+		out = append(out, gitsign.Repo{
+			Org:    org,
+			Name:   path.Base(wr.Identity),
+			GitDir: filepath.Join(shared, wr.DirName(), ".git"),
+		})
+	}
+	return out
 }
 
 // acpWrapperCommand builds the argv that launches one acp-wrapper host process

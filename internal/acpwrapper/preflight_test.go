@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/slimslenderslacks/work/internal/gitsign"
 	"github.com/slimslenderslacks/work/internal/lifecycle"
 	"github.com/slimslenderslacks/work/internal/sbx"
 )
@@ -16,10 +18,12 @@ import (
 // checksSbx scripts the sbx calls of preflight: `sbx secret ls`, and the
 // one batched exec of the in-sandbox checks, answered per check.
 type checksSbx struct {
-	secrets  string // `sbx secret ls --json`; "" no secrets
-	failExec bool   // the batched exec cannot run at all
-	llm, git string // the TLS probes' output
-	noKey    bool   // ssh-add -l: the forwarded agent holds no key
+	secrets  string   // `sbx secret ls --json`; "" no secrets
+	failExec bool     // the batched exec cannot run at all
+	llm, git string   // the TLS probes' output
+	noKey    bool     // ssh-add -L: the forwarded agent holds no key
+	agent    string   // ssh-add -L output when it holds keys; "" both test keys
+	install  []string // the signing include install exec, if any
 	mu       sync.Mutex
 	cmds     []string
 }
@@ -56,11 +60,15 @@ func (f *checksSbx) run(_ context.Context, _ string, args ...string) ([]byte, er
 		return []byte(f.llm), nil
 	case strings.Contains(joined, "ls-remote"):
 		return []byte(f.git), nil
-	case strings.HasSuffix(joined, "ssh-add -l"):
+	case strings.HasSuffix(joined, "ssh-add -L"):
 		if f.noKey {
 			return []byte("The agent has no identities."), errors.New("exit status 1")
 		}
-		return []byte("256 SHA256:abc key (ED25519)"), nil
+		return []byte(f.agentKeys()), nil
+	case strings.Contains(joined, "workingman/signing"):
+		f.mu.Lock()
+		f.install = append([]string(nil), args...)
+		f.mu.Unlock()
 	}
 	return nil, nil
 }
@@ -75,9 +83,16 @@ func (f *checksSbx) step(name, _, _ string) (string, int) {
 		if f.noKey {
 			return "The agent has no identities.", 1
 		}
-		return "256 SHA256:abc key (ED25519)", 0
+		return f.agentKeys(), 0
 	}
 	return "", 0
+}
+
+func (f *checksSbx) agentKeys() string {
+	if f.agent != "" {
+		return f.agent
+	}
+	return testSigningKeyLine + "\n" + testAtkoKeyLine + "\n"
 }
 
 func newChecksSbx() *checksSbx {
@@ -100,13 +115,13 @@ func (f *checksSbx) count(name string) int {
 func TestPreflightBatchesChecks(t *testing.T) {
 	f := newChecksSbx()
 	f.secrets = `{"custom_secrets":[{"scope":"global","targets":["` + gatewayHost + `"]}]}`
-	c := Config{SandboxName: "acp-s", SbxPath: "sbx", SessionID: "s", SigningKey: "ssh-ed25519 K"}
+	c := Config{SandboxName: "acp-s", SbxPath: "sbx", SessionID: "s", Signing: gitsign.Single(testSigningKey)}
 	tr, lines := testTrace("lc-1")
 	got, err := preflight(lifecycle.With(context.Background(), tr), f.run, f.out, c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.useGateway || got.SigningKey == "" || got.signingPreflightFailed {
+	if !got.useGateway || !got.Signing.Enabled() || got.signingPreflightFailed {
 		t.Errorf("config = %+v", got)
 	}
 	if n := f.count("sbx:exec"); n != 1 {
@@ -142,7 +157,7 @@ func TestPreflightFailures(t *testing.T) {
 			f.git = "fatal: unable to access: SSL certificate problem: unable to get local issuer certificate\ngit=128"
 		}, "git TLS preflight FAILED", nil},
 		{"no key", func(f *checksSbx) { f.noKey = true }, "", func(t *testing.T, c Config) {
-			if c.SigningKey != "" || !c.signingPreflightFailed {
+			if c.Signing.Enabled() || !c.signingPreflightFailed {
 				t.Errorf("signing not degraded: %+v", c)
 			}
 		}},
@@ -153,7 +168,7 @@ func TestPreflightFailures(t *testing.T) {
 				f := newChecksSbx()
 				f.failExec = failExec
 				tc.setup(f)
-				c := Config{SandboxName: "acp-s", SbxPath: "sbx", SessionID: "s", SigningKey: "ssh-ed25519 K",
+				c := Config{SandboxName: "acp-s", SbxPath: "sbx", SessionID: "s", Signing: gitsign.Single(testSigningKey),
 					sbxSleep: func(context.Context, time.Duration) error { return nil }}
 				got, err := preflight(context.Background(), f.run, f.out, c)
 				if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
@@ -168,6 +183,36 @@ func TestPreflightFailures(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A mixed-org session whose agent lacks the atko identity: the atko repo is
+// dropped and the other repo's include is written into the sandbox, after
+// the checks and before the agent starts.
+func TestPreflightMixedOrgInstallsIncludes(t *testing.T) {
+	for _, failExec := range []bool{false, true} {
+		t.Run(fmt.Sprintf("failExec=%v", failExec), func(t *testing.T) {
+			f := newChecksSbx()
+			f.failExec = failExec
+			f.agent = testSigningKeyLine + "\n"
+			c := Config{SandboxName: "acp-s", SbxPath: "sbx", SessionID: "s", Signing: testMixedSigning(),
+				sbxSleep: func(context.Context, time.Duration) error { return nil }}
+			got, err := preflight(context.Background(), f.run, f.out, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !got.signingPreflightFailed || !reflect.DeepEqual(got.Signing.Keys(), []string{testSigningKey}) {
+				t.Fatalf("signing = %+v failed=%v, want the default key only", got.Signing, got.signingPreflightFailed)
+			}
+			install := strings.Join(f.install, " ")
+			if !strings.Contains(install, testSigningKey) || strings.Contains(install, testAtkoKey) {
+				t.Errorf("install exec = %q, want the default key's include only", install)
+			}
+			env := strings.Join(got.execArgs(), " ")
+			if !strings.Contains(env, "includeIf.gitdir:/ws/workingman/.git.path") || strings.Contains(env, "/ws/svc/.git") {
+				t.Errorf("execArgs = %s", env)
+			}
+		})
 	}
 }
 

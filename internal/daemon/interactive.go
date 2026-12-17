@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/gitsign"
+	"github.com/slimslenderslacks/work/internal/hostgit"
 	"github.com/slimslenderslacks/work/internal/lifecycle"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/runner"
@@ -156,7 +157,7 @@ func (d *Daemon) OpenInteractiveSession(ctx context.Context, projectPath string)
 	// agents, so the session can see the code and the project.yaml / tasks.
 	// cwd is the worktree.
 	return d.launchSession(ctx, workStream, "", []string{workspaceDir, orchDir}, workspaceDir,
-		d.sharedSessionBanner(projectPath, p))
+		d.sharedSessionBanner(projectPath, p), runner.SigningRepos(workspaceDir, workspaceReposFor(p)))
 }
 
 // OpenTaskSession is `:session` for a task that has its own worktree (its
@@ -198,7 +199,7 @@ func (d *Daemon) OpenTaskSession(ctx context.Context, projectPath, taskPath stri
 	orchDir := filepath.Dir(projectPath)
 	workspaces := append(append([]string{t.Worktree}, mounts...), orchDir)
 	return d.launchSession(ctx, filepath.Base(orchDir), t.Name, workspaces, t.Worktree,
-		taskSessionBanner(p, t))
+		taskSessionBanner(p, t), runner.SigningRepos(shared, workspaceReposFor(p)))
 }
 
 // loadInteractiveProject checks the daemon can open a `:session` and loads
@@ -224,22 +225,22 @@ func (d *Daemon) loadInteractiveProject(projectPath string) (*project.Project, e
 // interactive claude in a tab, with the given mounts (first is primary), cwd
 // and banner. The suffix (a task name) gives a task's session a sandbox, tab
 // and conversation of its own.
-func (d *Daemon) launchSession(ctx context.Context, workStream, suffix string, workspaces []string, cwd, banner string) (string, error) {
+func (d *Daemon) launchSession(ctx context.Context, workStream, suffix string, workspaces []string, cwd, banner string, signingRepos []gitsign.Repo) (string, error) {
 	name, title, convo := "session-"+workStream, workStream, workStream
 	if suffix != "" {
 		name += "-" + suffix
 		title += " " + suffix
 		convo += "/" + suffix
 	}
-	// Resolve the host git identity and SSH-signing config so a `:session`
+	// Resolve the host git identity and the signing keys so a `:session`
 	// tab commits as the user and SSH-signs, just like the ACP commit
-	// agent. Both read from the host git config; Key() is empty unless the
-	// host is fully set up for SSH signing, and the runner preflights the
-	// forwarded agent before actually forcing commit.gpgsign on.
+	// agent: each repo's key is chosen by its project.yaml org
+	// (sessionSigning), and the runner preflights the forwarded agent for
+	// those keys before actually forcing commit.gpgsign on.
 	tr := lifecycle.From(ctx)
 	span := tr.Begin("git_identity")
 	gitName, gitEmail := gitsign.Identity()
-	signingKey := gitsign.Resolve().Key()
+	signing := d.sessionSigning(signingRepos)
 	span.End(nil)
 	spec := runner.InteractiveSpec{
 		SandboxName: sanitizeSandboxName(name),
@@ -252,7 +253,8 @@ func (d *Daemon) launchSession(ctx context.Context, workStream, suffix string, w
 		Title:           title,
 		GitName:         gitName,
 		GitEmail:        gitEmail,
-		SigningKey:      signingKey,
+		Signing:         signing,
+		SigningRepos:    signingRepos,
 		Banner:          banner,
 	}
 
@@ -281,6 +283,27 @@ func (d *Daemon) launchSession(ctx context.Context, workStream, suffix string, w
 	}
 	d.audit.Log("interactive_open", kv...)
 	return target, nil
+}
+
+// sessionSigning chooses an interactive session's signing keys: by each
+// repo's org, with the same org globs as the daemon's push transport
+// (runner.SigningOrgs, i.e. --ssh-ocm-orgs), from the agent's identity
+// contract or else the host git config for the repo's pinned URL. repos come
+// from project.yaml, never from a repo's config; none signs with the default
+// identity.
+func (d *Daemon) sessionSigning(repos []gitsign.Repo) gitsign.Signing {
+	orgs := hostgit.DefaultOCMOrgs
+	if d.runner != nil && strings.TrimSpace(d.runner.SigningOrgs) != "" {
+		orgs = d.runner.SigningOrgs
+	}
+	globs, err := hostgit.ParseOrgGlobs(orgs)
+	if err != nil {
+		// orch validates --ssh-ocm-orgs at startup; fall back to the default
+		// rather than sign atko repos with the default key.
+		d.audit.Log("interactive_signing_orgs_invalid", "orgs", orgs, "error", err.Error())
+		globs, _ = hostgit.ParseOrgGlobs(hostgit.DefaultOCMOrgs)
+	}
+	return gitsign.LoadKeys(globs).For(repos)
 }
 
 // sharedSessionBanner is what a `:session` tab on the shared workspace prints
@@ -427,7 +450,9 @@ func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxR
 	tr.SetSandbox(sanitizeSandboxName(name))
 	span = tr.Begin("git_identity")
 	gitName, gitEmail := gitsign.Identity()
-	signingKey := gitsign.Resolve().Key()
+	// A concierge sandbox mounts arbitrary host paths, not a project's
+	// repos, so there is no pinned org to choose by: the default identity.
+	signing := d.sessionSigning(nil)
 	span.End(nil)
 	spec := runner.InteractiveSpec{
 		SandboxName:     sanitizeSandboxName(name),
@@ -438,7 +463,7 @@ func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxR
 		Title:           name,
 		GitName:         gitName,
 		GitEmail:        gitEmail,
-		SigningKey:      signingKey,
+		Signing:         signing,
 		Banner:          conciergeBanner(req),
 		ExitNotice:      conciergeExitNotice(sanitizeSandboxName(name)),
 		Harness:         req.Harness,

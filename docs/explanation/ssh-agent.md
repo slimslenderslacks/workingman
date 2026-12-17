@@ -21,9 +21,11 @@ daemon, on the host, through `internal/hostgit`.
    sandbox's `SSH_AUTH_SOCK`), proxying to whatever agent *sandboxd* was launched
    with. Not the sbx client's env, not a bind-mounted host socket.
 4. `acpwrapper` deliberately leaves `SSH_AUTH_SOCK` alone and only injects git
-   signing config (`gitsign.SigningEnvArgs`, `gpg.ssh.program=ssh-keygen`), then
-   runs the signing preflight (`gitsign.Preflight`, `ssh-add -l`). Inside the
-   sandbox the forwarded agent is used **for signing only**: a commit agent's
+   signing config (`gitsign.Signing.EnvArgs`, `gpg.ssh.program=ssh-keygen`,
+   each repo's key chosen by its project.yaml org, see
+   [how-to/ssh-signing.md](../how-to/ssh-signing.md#inside-the-sandbox)), then
+   runs the signing preflight (`gitsign.Preflight`, `ssh-add -L`: the agent
+   must hold each key the session's repos sign with). Inside the sandbox the forwarded agent is used **for signing only**: a commit agent's
    commits and rebases, a task agent's commits on its task branch, the archive
    agent's final commit.
 5. No sandbox pushes. The commit agent has no push mode, the archive agent
@@ -138,7 +140,7 @@ never reaches 1Password:
 | `start-*.sh` `op-read \| ssh-add -` | once per start | **yes — the only call** |
 | `start.sh` `sbx daemon stop/start -d`, `check-signing.sh --yes` | startup | no: binds sandboxd to the in-memory agent |
 | `check-signing.sh` (manual / cron) restart of sandboxd | on demand | no: re-reads the agent *socket* from start.sh's env, never the key |
-| `gitsign.Preflight` (`sbx exec ... ssh-add -l`) | every ACP / `:session` launch | no: queries the forwarded agent |
+| `gitsign.Preflight` (`sbx exec ... ssh-add -L`) | every ACP / `:session` launch | no: queries the forwarded agent |
 | sandbox `git commit` / `git rebase` | per commit | no: `gpg.ssh.program=ssh-keygen` + forwarded agent |
 | daemon push / fetch through `hostgit` | per review-agent launch, push task or cleanup, per workspace fetch | no, unless `~/.ssh/config` sets `IdentityAgent` to 1Password's agent for github.com: plain `ssh` with the daemon's `SSH_AUTH_SOCK` (see the known gap above) |
 | host-side `wsp` (workspace provisioning) | per workspace create / repo add | no: orch sets `GIT_SSH_COMMAND=... -o IdentityAgent=SSH_AUTH_SOCK` and `gpg.ssh.program=ssh-keygen` at startup, overriding a 1Password `IdentityAgent` in `~/.ssh/config` or `op-ssh-sign` in git config |

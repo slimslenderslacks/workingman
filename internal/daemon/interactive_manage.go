@@ -72,7 +72,6 @@ func restartSpec(rec InteractiveSession) runner.InteractiveSpec {
 		Title:           title,
 		GitName:         gitName,
 		GitEmail:        gitEmail,
-		SigningKey:      gitsign.Resolve().Key(),
 		Model:           rec.Model,
 		StaticMCPs:      slices.Clone(rec.MCPs),
 		NoRecreate:      true,
@@ -86,6 +85,11 @@ func restartSpec(rec InteractiveSession) runner.InteractiveSpec {
 	}
 	if rec.Kind == InteractiveKindConcierge {
 		spec.ExitNotice = conciergeExitNotice(rec.Sandbox)
+	}
+	for _, s := range rec.SigningRepos {
+		if r, err := gitsign.ParseRepo(s); err == nil {
+			spec.SigningRepos = append(spec.SigningRepos, r)
+		}
 	}
 	return spec
 }
@@ -113,6 +117,7 @@ func (d *Daemon) RestartInteractiveSession(ctx context.Context, name string) (st
 		}
 	}
 	spec := restartSpec(rec)
+	spec.Signing = d.sessionSigning(spec.SigningRepos)
 	target, err := d.runner.LaunchInteractive(ctx, spec)
 	var already *terminal.AlreadyOpenError
 	if errors.As(err, &already) {

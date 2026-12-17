@@ -204,6 +204,10 @@ func GitHubOrg(urlOrIdentity string) (org string, ok bool) {
 	return org, true
 }
 
+// DefaultOCMOrgs is the default --ssh-ocm-orgs: the org globs whose repos
+// push through ocm and sign with the agent's atko identity (gitsign).
+const DefaultOCMOrgs = "atko*"
+
 // OrgGlobs is a set of path.Match patterns for GitHub org names, matched
 // case-insensitively (GitHub org names are case-insensitive; git's includeIf
 // globs are not).

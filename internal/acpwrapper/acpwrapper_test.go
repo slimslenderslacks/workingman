@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/slimslenderslacks/work/internal/gitsign"
 	"github.com/slimslenderslacks/work/internal/policy"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/session"
@@ -251,7 +252,7 @@ func TestExecArgsInjectsSigningConfig(t *testing.T) {
 		Workspaces:  []string{"/host/repo"},
 		GitName:     "Jim Clark",
 		GitEmail:    "jim@example.com",
-		SigningKey:  "ssh-ed25519 AAAAKEY",
+		Signing:     gitsign.Single(testSigningKey),
 	}
 	got := c.execArgs()
 	want := append(claudeEnvArgs(),
@@ -261,7 +262,7 @@ func TestExecArgsInjectsSigningConfig(t *testing.T) {
 		"-e", "GIT_COMMITTER_EMAIL=jim@example.com",
 		"-e", "GIT_CONFIG_COUNT=4",
 		"-e", "GIT_CONFIG_KEY_0=user.signingkey",
-		"-e", "GIT_CONFIG_VALUE_0=ssh-ed25519 AAAAKEY",
+		"-e", "GIT_CONFIG_VALUE_0="+testSigningKey,
 		"-e", "GIT_CONFIG_KEY_1=gpg.format",
 		"-e", "GIT_CONFIG_VALUE_1=ssh",
 		"-e", "GIT_CONFIG_KEY_2=gpg.ssh.program",
@@ -277,11 +278,11 @@ func TestExecArgsInjectsSigningConfig(t *testing.T) {
 }
 
 func TestExecArgsOmitsSigningWhenNoKey(t *testing.T) {
-	// No SigningKey → no GIT_CONFIG_* signing env at all.
+	// No signing → no GIT_CONFIG_* signing env at all.
 	c := Config{SandboxName: "acp-s", Workspaces: []string{"/host/repo"}}
 	for _, a := range c.execArgs() {
 		if strings.HasPrefix(a, "GIT_CONFIG_") {
-			t.Fatalf("unexpected signing env %q with no SigningKey", a)
+			t.Fatalf("unexpected signing env %q with no signing", a)
 		}
 	}
 }
@@ -294,7 +295,7 @@ func TestExecArgsNeverOverridesSSHAuthSock(t *testing.T) {
 	c := Config{
 		SandboxName: "acp-s",
 		Workspaces:  []string{"/host/repo"},
-		SigningKey:  "ssh-ed25519 AAAAKEY",
+		Signing:     gitsign.Single(testSigningKey),
 	}
 	for _, a := range c.execArgs() {
 		if strings.HasPrefix(a, "SSH_AUTH_SOCK=") {
@@ -312,7 +313,7 @@ func TestEnsureSandboxMountsOnlyWorkspacesWhenSigning(t *testing.T) {
 		KitPath:     "/kits/acp",
 		SbxPath:     "sbx",
 		Workspaces:  []string{"/repo"},
-		SigningKey:  "ssh-ed25519 AAAAKEY",
+		Signing:     gitsign.Single(testSigningKey),
 	}
 	if _, err := ensureSandbox(context.Background(), f.run, c); err != nil {
 		t.Fatalf("ensureSandbox: %v", err)
@@ -916,61 +917,69 @@ func TestHubStdinNoInterleave(t *testing.T) {
 }
 
 func TestSigningPreflight(t *testing.T) {
-	base := Config{SandboxName: "acp-s", SbxPath: "sbx", SigningKey: "ssh-ed25519 AAAA"}
+	base := Config{SandboxName: "acp-s", SbxPath: "sbx", Signing: gitsign.Single(testSigningKey)}
 
 	// Signing not configured -> not checked, and run is never invoked.
 	noKey := base
-	noKey.SigningKey = ""
+	noKey.Signing = gitsign.Signing{}
 	if checked, _ := signingPreflight(context.Background(), func(context.Context, string, ...string) ([]byte, error) {
 		t.Fatal("run must not be called when signing is unconfigured")
 		return nil, nil
 	}, noKey); checked {
-		t.Errorf("expected checked=false when SigningKey is empty")
+		t.Errorf("expected checked=false when nothing signs")
 	}
 
-	// Forwarded agent lists a key -> ok.
+	// Forwarded agent holds the key -> nothing missing.
 	okRun := func(context.Context, string, ...string) ([]byte, error) {
-		return []byte("256 SHA256:abc123 github (ED25519)\n"), nil
+		return []byte(testAtkoKeyLine + "\n" + testSigningKeyLine + "\n"), nil
 	}
-	if checked, ok := signingPreflight(context.Background(), okRun, base); !checked || !ok {
-		t.Errorf("agent-with-key: got checked=%v ok=%v, want true true", checked, ok)
+	if checked, missing := signingPreflight(context.Background(), okRun, base); !checked || len(missing) != 0 {
+		t.Errorf("agent-with-key: got checked=%v missing=%v, want true []", checked, missing)
 	}
 
-	// Empty agent: `ssh-add -l` exits non-zero, so run returns an error and no
-	// fingerprint -> checked but not ok.
+	// The agent holds a key, but not this session's -> missing.
+	otherRun := func(context.Context, string, ...string) ([]byte, error) {
+		return []byte(testAtkoKeyLine + "\n"), nil
+	}
+	if _, missing := signingPreflight(context.Background(), otherRun, base); !reflect.DeepEqual(missing, []string{testSigningKey}) {
+		t.Errorf("agent-with-other-key: missing=%v, want the session key", missing)
+	}
+
+	// Empty agent: `ssh-add -L` exits non-zero, so run returns an error ->
+	// checked, key missing.
 	emptyRun := func(context.Context, string, ...string) ([]byte, error) {
 		return []byte("The agent has no identities.\n"), errors.New("exit status 1")
 	}
-	if checked, ok := signingPreflight(context.Background(), emptyRun, base); !checked || ok {
-		t.Errorf("empty-agent: got checked=%v ok=%v, want true false", checked, ok)
+	if checked, missing := signingPreflight(context.Background(), emptyRun, base); !checked || len(missing) != 1 {
+		t.Errorf("empty-agent: got checked=%v missing=%v, want true [key]", checked, missing)
 	}
 
-	// The probe runs exactly `sbx exec <sandbox> -- ssh-add -l`.
+	// The probe runs exactly `sbx exec <sandbox> -- ssh-add -L`.
 	var gotArgs []string
 	capRun := func(_ context.Context, name string, args ...string) ([]byte, error) {
 		gotArgs = append([]string{name}, args...)
-		return []byte("SHA256:x"), nil
+		return nil, nil
 	}
 	signingPreflight(context.Background(), capRun, base)
-	want := []string{"sbx", "exec", "acp-s", "--", "ssh-add", "-l"}
+	want := []string{"sbx", "exec", "acp-s", "--", "ssh-add", "-L"}
 	if !reflect.DeepEqual(gotArgs, want) {
 		t.Errorf("preflight argv = %v, want %v", gotArgs, want)
 	}
 }
 
 // TestWithSigningPreflightResultDisablesOnFailure is the crux of the fix:
-// a failed preflight (checked && !ok) must clear SigningKey so execArgs stops
+// a failed preflight (a missing key) must drop the key so execArgs stops
 // forcing commit.gpgsign=true — otherwise every git commit in the sandbox
-// hard-fails signing against an agent with no key, rather than landing
+// hard-fails signing against an agent without the key, rather than landing
 // unsigned. It must also flag signingPreflightFailed so the degradation is
 // recorded into session.json (see TestSessionRecordReflectsSigningBroken)
 // instead of only appearing in a stderr log line.
 func TestWithSigningPreflightResultDisablesOnFailure(t *testing.T) {
-	base := Config{SandboxName: "acp-s", Workspaces: []string{"/repo"}, SigningKey: "ssh-ed25519 AAAA"}
+	base := Config{SandboxName: "acp-s", Workspaces: []string{"/repo"}, Signing: gitsign.Single(testSigningKey)}
 
-	got := withSigningPreflightResult(base, true, false)
-	if got.SigningKey != "" {
-		t.Errorf("SigningKey = %q, want cleared after failed preflight", got.SigningKey)
+	got := withSigningPreflightResult(base, true, []string{testSigningKey})
+	if got.Signing.Enabled() {
+		t.Errorf("Signing = %+v, want off after failed preflight", got.Signing)
 	}
 	if !got.signingPreflightFailed {
 		t.Errorf("signingPreflightFailed = false, want true after failed preflight")
@@ -985,25 +994,35 @@ func TestWithSigningPreflightResultDisablesOnFailure(t *testing.T) {
 	}
 }
 
+// TestWithSigningPreflightResultMixedKeepsHeldKeys: in a mixed-org session a
+// missing atko key leaves the atko repo unsigned and the other repo signing.
+func TestWithSigningPreflightResultMixedKeepsHeldKeys(t *testing.T) {
+	base := Config{SandboxName: "acp-s", Workspaces: []string{"/ws"}, Signing: testMixedSigning()}
+	got := withSigningPreflightResult(base, true, []string{testAtkoKey})
+	if !got.signingPreflightFailed || !reflect.DeepEqual(got.Signing.Keys(), []string{testSigningKey}) {
+		t.Errorf("after missing atko key: %+v failed=%v", got.Signing, got.signingPreflightFailed)
+	}
+}
+
 // TestWithSigningPreflightResultLeavesOtherCasesUnchanged asserts the two
 // non-failure outcomes (signing unconfigured, or preflight passed) leave
 // Config untouched, so a passing preflight keeps forcing commit.gpgsign=true
 // exactly as before.
 func TestWithSigningPreflightResultLeavesOtherCasesUnchanged(t *testing.T) {
-	base := Config{SandboxName: "acp-s", Workspaces: []string{"/repo"}, SigningKey: "ssh-ed25519 AAAA"}
+	base := Config{SandboxName: "acp-s", Workspaces: []string{"/repo"}, Signing: gitsign.Single(testSigningKey)}
 
 	tests := []struct {
-		name        string
-		checked, ok bool
+		name    string
+		checked bool
 	}{
-		{"not configured", false, false},
-		{"preflight passed", true, true},
+		{"not configured", false},
+		{"preflight passed", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := withSigningPreflightResult(base, tt.checked, tt.ok)
-			if got.SigningKey != base.SigningKey {
-				t.Errorf("SigningKey = %q, want unchanged %q", got.SigningKey, base.SigningKey)
+			got := withSigningPreflightResult(base, tt.checked, nil)
+			if !reflect.DeepEqual(got.Signing, base.Signing) {
+				t.Errorf("Signing = %+v, want unchanged %+v", got.Signing, base.Signing)
 			}
 			if got.signingPreflightFailed {
 				t.Errorf("signingPreflightFailed = true, want false")
@@ -1017,8 +1036,8 @@ func TestWithSigningPreflightResultLeavesOtherCasesUnchanged(t *testing.T) {
 // SigningBroken field, so the degradation is visible to a reconnecting
 // TUI/daemon reading session state, not only to a stderr tail.
 func TestSessionRecordReflectsSigningBroken(t *testing.T) {
-	c := Config{SessionID: "s", SandboxName: "acp-s", SigningKey: "ssh-ed25519 AAAA"}
-	c = withSigningPreflightResult(c, true, false)
+	c := Config{SessionID: "s", SandboxName: "acp-s", Signing: gitsign.Single(testSigningKey)}
+	c = withSigningPreflightResult(c, true, []string{testSigningKey})
 
 	rec := c.sessionRecord(session.StatusRunning, time.Time{}, time.Time{})
 	if !rec.SigningBroken {

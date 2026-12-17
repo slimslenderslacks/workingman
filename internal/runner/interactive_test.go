@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/slimslenderslacks/work/internal/agent"
+	"github.com/slimslenderslacks/work/internal/gitsign"
 	"github.com/slimslenderslacks/work/internal/sbx"
 	"github.com/slimslenderslacks/work/internal/terminal"
 )
@@ -26,7 +27,8 @@ type fakeSbx struct {
 	secrets     string // `sbx secret ls --json` output
 	resume      bool   // the transcript probe finds an existing conversation
 	failSecrets bool   // `sbx secret ls` fails
-	noKey       bool   // `ssh-add -l`: the forwarded agent holds no key
+	noKey       bool   // `ssh-add -L`: the forwarded agent holds no key
+	agentKeys   string // `ssh-add -L` output when it holds keys; "" both test keys
 	failCA      bool   // the extra CA install fails
 	failExec    bool   // the steps exec itself fails
 	codex       bool   // the agent probe reports a codex sandbox (else claude)
@@ -87,7 +89,10 @@ func (f *fakeSbx) step(name, _, _ string) (string, int) {
 		if f.noKey {
 			return "The agent has no identities.", 1
 		}
-		return "256 SHA256:abc key (ED25519)", 0
+		if f.agentKeys != "" {
+			return f.agentKeys, 0
+		}
+		return testSigningKeyLine + "\n" + testAtkoKeyLine + "\n", 0
 	case stepExtraCA:
 		if f.failCA {
 			return "sudo: a password is required", 1
@@ -317,7 +322,7 @@ func TestLaunchInteractiveInjectsSigning(t *testing.T) {
 		Name:        "session-widget",
 		GitName:     "Jim Clark",
 		GitEmail:    "jim@example.com",
-		SigningKey:  "ssh-ed25519 AAAAKEY",
+		Signing:     gitsign.Single(testSigningKey),
 	})
 	if err != nil {
 		t.Fatalf("LaunchInteractive: %v", err)
@@ -334,7 +339,7 @@ func TestLaunchInteractiveInjectsSigning(t *testing.T) {
 		"-e", "GIT_COMMITTER_EMAIL=jim@example.com",
 		"-e", "GIT_CONFIG_COUNT=4",
 		"-e", "GIT_CONFIG_KEY_0=user.signingkey",
-		"-e", "GIT_CONFIG_VALUE_0=ssh-ed25519 AAAAKEY",
+		"-e", "GIT_CONFIG_VALUE_0="+testSigningKey,
 		"-e", "GIT_CONFIG_KEY_1=gpg.format",
 		"-e", "GIT_CONFIG_VALUE_1=ssh",
 		"-e", "GIT_CONFIG_KEY_2=gpg.ssh.program",
@@ -353,7 +358,7 @@ func TestLaunchInteractiveInjectsSigning(t *testing.T) {
 // while the git identity is still injected.
 func TestLaunchInteractiveSigningDegradesWhenAgentEmpty(t *testing.T) {
 	launcher := &fakeLauncher{}
-	// `ssh-add -l` exits non-zero when the agent has no identities.
+	// `ssh-add -L` exits non-zero when the agent has no identities.
 	fs := &fakeSbx{noKey: true}
 	r := &Runner{
 		Launcher: launcher,
@@ -368,7 +373,7 @@ func TestLaunchInteractiveSigningDegradesWhenAgentEmpty(t *testing.T) {
 		Name:        "session-widget",
 		GitName:     "Jim Clark",
 		GitEmail:    "jim@example.com",
-		SigningKey:  "ssh-ed25519 AAAAKEY",
+		Signing:     gitsign.Single(testSigningKey),
 	})
 	if err != nil {
 		t.Fatalf("LaunchInteractive: %v", err)
@@ -383,6 +388,37 @@ func TestLaunchInteractiveSigningDegradesWhenAgentEmpty(t *testing.T) {
 	// Identity must still be present — only signing degrades.
 	if !containsArg(cmd, "GIT_AUTHOR_NAME=Jim Clark") {
 		t.Errorf("identity env dropped along with signing; command: %v", cmd)
+	}
+}
+
+// TestLaunchInteractiveMixedOrgSigning: a session over an atko repo and a
+// personal one signs each with its own key, through includes written into
+// the sandbox before the tab starts; a key the agent lacks is dropped.
+func TestLaunchInteractiveMixedOrgSigning(t *testing.T) {
+	launcher := &fakeLauncher{}
+	fs := &fakeSbx{agentKeys: testSigningKeyLine + "\n"} // no atko identity
+	r := &Runner{Launcher: launcher, SbxPath: "/bin/sbx", sbxRun: fs.run}
+	if _, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
+		SandboxName: "session-widget",
+		Workspaces:  []string{"/ws/widget"},
+		Cwd:         "/ws/widget",
+		Name:        "session-widget",
+		Signing:     testMixedSigning(),
+	}); err != nil {
+		t.Fatalf("LaunchInteractive: %v", err)
+	}
+	var install string
+	for _, c := range fs.snapshot() {
+		if j := strings.Join(c, " "); strings.Contains(j, "workingman/signing") {
+			install = j
+		}
+	}
+	if !strings.Contains(install, testSigningKey) || strings.Contains(install, testAtkoKey) {
+		t.Errorf("include install exec = %q, want the default key's include only", install)
+	}
+	env := strings.Join(innerCommand(launcher.last.Command), " ")
+	if !strings.Contains(env, "includeIf.gitdir:/ws/workingman/.git.path") || strings.Contains(env, "/ws/svc/.git") || strings.Contains(env, "user.signingkey") {
+		t.Errorf("command = %s", env)
 	}
 }
 

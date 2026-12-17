@@ -209,6 +209,8 @@ The orch daemon never talks to a sandbox directly: for each agent session (plann
 | --mcp-dynamic | dynamic gateway that also serves mcp-find / mcp-add |
 | --mcp-gateway-state | dir recording each sandbox's gateway (default &lt;sessions-root&gt;/../gateways) |
 | --policy | sbx policy rule `allow:network:<resource>` style, applied after create (repeatable) |
+| --signing-orgs | comma-separated org globs (case-insensitive) whose repos sign with the agent's atko identity; orch passes its `--ssh-ocm-orgs` (default `atko*`) |
+| --signing-repo | `<org>/<name>=<git dir>` of a project repo the agent commits in, from project.yaml (repeatable); its org picks its signing key. None: the default identity. See [how-to/ssh-signing.md § Inside the sandbox](../how-to/ssh-signing.md#inside-the-sandbox) |
 | --static-mcp | deprecated, ignored |
 
 ## sbx-create.sh

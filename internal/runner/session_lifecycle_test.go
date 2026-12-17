@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/agent"
+	"github.com/slimslenderslacks/work/internal/gitsign"
 	"github.com/slimslenderslacks/work/internal/lifecycle"
 	"github.com/slimslenderslacks/work/internal/workspace"
 )
@@ -137,7 +138,7 @@ func TestLaunchInteractiveReuseLogsLifecycle(t *testing.T) {
 	l := recordLifecycle(r)
 	if _, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
 		SandboxName: "ix-a", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-a", ClaudeSessionID: "id-1",
-		SigningKey: "ssh-ed25519 KEY",
+		Signing: gitsign.Single(testSigningKey),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +159,7 @@ func TestLaunchInteractiveReuseLogsLifecycle(t *testing.T) {
 		t.Errorf("steps = %v", steps)
 	}
 	argv := innerCommand(launcher.last.Command)
-	if s := strings.Join(argv, " "); !strings.HasSuffix(s, "-- --resume id-1") || !strings.Contains(s, "GIT_CONFIG_VALUE_0=ssh-ed25519 KEY") {
+	if s := strings.Join(argv, " "); !strings.HasSuffix(s, "-- --resume id-1") || !strings.Contains(s, "GIT_CONFIG_VALUE_0="+testSigningKey) {
 		t.Errorf("attach = %s", s)
 	}
 }
