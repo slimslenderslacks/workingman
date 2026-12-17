@@ -300,6 +300,23 @@ type ReviewPollInfo struct {
 	// GitHub MCP probe) or "agent" (the fingerprint the review agent recorded
 	// in project.yaml). Empty without a baseline.
 	BaselineSource string `json:"baseline_source,omitempty"`
+	// LastPublish is what the daemon's publish before the last review-agent
+	// launch did, one entry per repo; absent before the first one. A review
+	// agent only runs once every committed task is on the remote.
+	LastPublish []PublishInfo `json:"last_publish,omitempty"`
+}
+
+// PublishInfo is one repo's outcome of the daemon's pre-review publish.
+type PublishInfo struct {
+	// Repo is the repo's directory in the workspace.
+	Repo string `json:"repo"`
+	// SHA is the local branch tip, now verified on the remote.
+	SHA string `json:"sha"`
+	// State is "created" or "fast-forwarded" when it was pushed, "in-sync"
+	// when the remote already had it.
+	State string `json:"state"`
+	// At is when the publish finished.
+	At time.Time `json:"at"`
 }
 
 // SessionSnapshot is one agent session.

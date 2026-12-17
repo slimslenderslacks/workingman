@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -514,11 +515,12 @@ func (d *Daemon) projectLive(projectPath string, sessions []SessionSnapshot) *Pr
 	live.ReviewErrors = d.reviewErrors[projectPath]
 	idx := d.reviewBackoff[projectPath]
 	baseline, hasBaseline := d.reviewFinger[projectPath]
+	lastPublish := slices.Clone(d.reviewPublish[projectPath])
 	d.reviewMu.Unlock()
 
 	if d.scheduler != nil {
 		if spec := d.scheduler.Spec(reviewPollKey(projectPath)); spec != "" {
-			live.ReviewPoll = &ReviewPollInfo{Schedule: spec, BackoffIndex: idx, HasBaseline: hasBaseline, BaselineSource: baseline.source}
+			live.ReviewPoll = &ReviewPollInfo{Schedule: spec, BackoffIndex: idx, HasBaseline: hasBaseline, BaselineSource: baseline.source, LastPublish: lastPublish}
 		}
 		live.CronSchedule = d.scheduler.Spec(projectPath)
 	}
