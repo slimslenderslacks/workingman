@@ -15,6 +15,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/daemon"
+	"github.com/slimslenderslacks/work/internal/hostgit"
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
 	"github.com/slimslenderslacks/work/internal/power"
 	"github.com/slimslenderslacks/work/internal/runner"
@@ -214,6 +215,7 @@ func serveDaemon(o *daemonFlags) {
 			a.Log("host_git_env", "set", kv)
 		}
 	}
+	installHostGitSSHPolicy(o, a)
 
 	// Resolve an optional local --acp-kit to an absolute path up front: every
 	// acp-wrapper (and session.json) gets this value, and a relative one would
@@ -469,6 +471,34 @@ func redirectStdlibLog(w io.Writer) func() {
 		log.SetFlags(prevFlags)
 		log.SetPrefix(prevPrefix)
 	}
+}
+
+// installHostGitSSHPolicy pins the ssh transport of the daemon's own git
+// (hostgit: pushes, ls-remote) per repo org: ocm for --ssh-ocm-orgs, the
+// private agent's default identity for the rest. It is installed whether or
+// not the agent is usable, so that with no agent non-ocm pushes fail with
+// "no daemon ssh-agent" instead of reaching 1Password through plain ssh.
+func installHostGitSSHPolicy(o *daemonFlags, a *audit.Logger) {
+	cfg := sshPolicyConfig{
+		OCMOrgs:    o.sshOCMOrgs,
+		OCMBin:     o.sshOCMBin,
+		OCMVariant: o.sshOCMVariant,
+		DefaultPub: os.Getenv("ORCH_SSH_DEFAULT_PUB"),
+	}
+	if sock := os.Getenv("SSH_AUTH_SOCK"); !sshAgentUnusable(sock) {
+		cfg.AgentSock = sock
+	}
+	p, err := buildSSHPolicy(cfg)
+	if err != nil {
+		log.Fatalf("orch: %v", err)
+	}
+	if p.OCM.Err != nil {
+		a.Log("host_git_ssh_ocm_missing", "bin", o.sshOCMBin, "orgs", o.sshOCMOrgs, "detail", p.OCM.Err.Error())
+	}
+	if err := hostgit.SetPolicy(p.Policy()); err != nil {
+		log.Fatalf("orch: %v", err)
+	}
+	a.Log("host_git_ssh", p.auditFields()...)
 }
 
 // sshAgentUnusable reports whether current is an SSH_AUTH_SOCK that cannot

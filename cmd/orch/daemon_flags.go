@@ -46,6 +46,9 @@ type daemonFlags struct {
 	apiMode              string
 	apiListen            string
 	requireAC            bool
+	sshOCMOrgs           string
+	sshOCMBin            string
+	sshOCMVariant        string
 
 	// apiExplicit reports whether --api was given on the command line, as
 	// opposed to left at its default.
@@ -86,6 +89,9 @@ func defineDaemonFlags(fs *flag.FlagSet) *daemonFlags {
 	fs.StringVar(&o.apiMode, "api", "unix", `serve the HTTP API from the daemon process: "unix" (a socket, ~/.workingman/api.sock, mode 0600; what orch tui attaches to), "loopback" (TCP, 127.0.0.1:7078, which also serves the web GUI; see orch gui) or "off" (nothing can attach). Requests need the bearer token from ~/.workingman/api/token (see orch api token). A failure to listen is logged as api_listen_error and the daemon runs on without the API. See docs/proposals/workingman-gui.md §A.6`)
 	fs.StringVar(&o.apiListen, "api-listen", "", `where the API listens: a socket path with --api=unix, or a loopback host:port with --api=loopback (non-loopback addresses are refused; port 0 picks one and records it in ~/.workingman/api.json)`)
 	fs.BoolVar(&o.requireAC, "require-ac", false, "pause dispatching new work and cron firings while the laptop is on battery (macOS, via pmset), resuming on AC; skipped cron ticks are recorded as missed. No-op off macOS. `orch service install` turns it on")
+	fs.StringVar(&o.sshOCMOrgs, "ssh-ocm-orgs", "atko*", "comma-separated GitHub org globs (path.Match, case-insensitive) whose repos the daemon's host-side git reaches through --ssh-ocm-bin; every other repo goes through the daemon's private ssh-agent, pinned to its default identity. There is no fallback between the two")
+	fs.StringVar(&o.sshOCMBin, "ssh-ocm-bin", "/usr/local/bin/ocm", "the ocm binary run as `<bin> handler ssh` for --ssh-ocm-orgs repos (a bare name is looked up on PATH). Resolved at startup; if it is missing, host_git_ssh_ocm_missing is logged and only those repos' pushes fail")
+	fs.StringVar(&o.sshOCMVariant, "ssh-ocm-variant", "ssh", `GIT_SSH_VARIANT for the ocm transport: "ssh" (git passes OpenSSH options) or "simple" (host and command only)`)
 	return o
 }
 
