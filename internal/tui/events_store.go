@@ -21,8 +21,8 @@ import (
 // daemon's event stream (the frames of GET /api/v1/events) rather than by
 // polling files. It is source-agnostic: it consumes a channel of api.Event
 // frames, hello and reset included, and a refetch func that returns the
-// whole state as a full replay has it, so the in-process hub
-// ([NewHubBackend]) and a client of the API socket feed it alike.
+// whole state as a full replay has it; the API backend
+// ([NewAPIBackend], remote_events.go) feeds it from the daemon's socket.
 //
 //   - hello{replay:"full"} forgets everything; the created events that
 //     follow are the state.
@@ -50,10 +50,9 @@ type eventStore struct {
 	dirtyP   map[string]bool                 // project ids to re-render
 
 	// projectFiles, when set, reads a project's files for what its resource
-	// lacks (repos, dependency reasons, task ages); deliveries the channels
-	// a message went to. Both nil when the store can only see the API.
+	// lacks (repos, dependency reasons, task ages); nil when the store can
+	// only see the API.
 	projectFiles func(path string) (ProjectView, bool)
-	deliveries   func(id string) []string
 
 	// What changed since the last render.
 	projectsDirty, sessionsDirty, inboxDirty bool
@@ -563,9 +562,6 @@ func (st *eventStore) inboxItems(now time.Time) ([]InboxItem, time.Time) {
 			if !it.Stalled {
 				soonest(c.At.Add(inboxStallAfter + time.Millisecond))
 			}
-		}
-		if st.deliveries != nil {
-			it.DeliveredTo = st.deliveries(m.ID)
 		}
 		out = append(out, it)
 	}

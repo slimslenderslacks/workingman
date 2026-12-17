@@ -257,12 +257,11 @@ func runTUI(args []string) {
 	}
 	// The standalone `orch tui` mode has no daemon to subscribe to, so the
 	// sessions pane gets a nil source — the pane renders "(none)" in that
-	// case. To see live sessions, run `orch --root=...` (the integrated
-	// mode wires the daemon's WatchSessions into the TUI) or attach to a
-	// running daemon with --api.
+	// case. To see live sessions, run `orch daemon --root=...` and attach
+	// to it with --api.
 	// Standalone tui has no daemon/runner, so :session, :orch and :workspace are unavailable
 	// (nil launcher).
-	if err := tui.Run(ctx, tui.NewFileBackend(o.roots, nil, "", postOfficeDir, nil), nil); err != nil {
+	if err := tui.Run(ctx, tui.NewFileBackend(o.roots, "", postOfficeDir), nil); err != nil {
 		log.Fatal(err)
 	}
 }

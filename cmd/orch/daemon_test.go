@@ -14,33 +14,26 @@ import (
 	"github.com/slimslenderslacks/work/internal/api"
 )
 
-func TestParseDaemonFlagsAPIDefaultAndHeadless(t *testing.T) {
+func TestParseDaemonFlagsAPIDefault(t *testing.T) {
 	cases := []struct {
-		name       string
-		args       []string
-		background bool
-		api        string
-		explicit   bool
-		headless   bool
+		name     string
+		args     []string
+		api      string
+		explicit bool
 	}{
-		{"root command defaults to off", []string{"--root", "/r"}, false, "off", false, false},
-		{"root command --headless", []string{"--root", "/r", "--headless"}, false, "off", false, true},
-		{"root command explicit unix", []string{"--root", "/r", "--api=unix"}, false, "unix", true, false},
-		{"daemon defaults to unix", []string{"--root", "/r"}, true, "unix", false, true},
-		{"daemon explicit off wins", []string{"--root", "/r", "--api=off"}, true, "off", true, true},
-		{"daemon explicit loopback wins", []string{"--root", "/r", "--api", "loopback"}, true, "loopback", true, true},
-		{"daemon is always headless", []string{"--root", "/r", "--headless=false"}, true, "unix", false, true},
+		{"defaults to unix", []string{"--root", "/r"}, "unix", false},
+		{"explicit off wins", []string{"--root", "/r", "--api=off"}, "off", true},
+		{"explicit loopback wins", []string{"--root", "/r", "--api", "loopback"}, "loopback", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			var out bytes.Buffer
-			o, err := parseDaemonFlags(c.args, c.background, &out)
+			o, err := parseDaemonFlags(c.args, &out)
 			if err != nil {
 				t.Fatalf("parse: %v\n%s", err, out.String())
 			}
-			if o.apiMode != c.api || o.apiExplicit != c.explicit || o.headless != c.headless || o.background != c.background {
-				t.Errorf("api=%q explicit=%v headless=%v background=%v, want %q %v %v %v",
-					o.apiMode, o.apiExplicit, o.headless, o.background, c.api, c.explicit, c.headless, c.background)
+			if o.apiMode != c.api || o.apiExplicit != c.explicit {
+				t.Errorf("api=%q explicit=%v, want %q %v", o.apiMode, o.apiExplicit, c.api, c.explicit)
 			}
 			if len(o.roots) != 1 || o.roots[0] != "/r" {
 				t.Errorf("roots = %v", o.roots)
@@ -49,58 +42,47 @@ func TestParseDaemonFlagsAPIDefaultAndHeadless(t *testing.T) {
 	}
 }
 
-// Both commands parse the same flag set: a daemon flag such as
-// --max-parallel-tasks or --acp-image works with either.
 func TestParseDaemonFlagsSharedFlags(t *testing.T) {
-	for _, background := range []bool{false, true} {
-		o, err := parseDaemonFlags([]string{"--root", "/a", "--root", "/b", "--acp-image", "img:1", "--max-parallel-tasks", "3", "--workingman-agent=off", "--api-listen", "/tmp/x.sock"}, background, &bytes.Buffer{})
-		if err != nil {
-			t.Fatalf("background=%v: %v", background, err)
-		}
-		if len(o.roots) != 2 || o.acpImage != "img:1" || o.maxParallelTasks != 3 || o.workingmanMode != workingmanOff || o.apiListen != "/tmp/x.sock" {
-			t.Errorf("background=%v: %+v", background, o)
-		}
+	o, err := parseDaemonFlags([]string{"--root", "/a", "--root", "/b", "--acp-image", "img:1", "--max-parallel-tasks", "3", "--workingman-agent=off", "--api-listen", "/tmp/x.sock"}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(o.roots) != 2 || o.acpImage != "img:1" || o.maxParallelTasks != 3 || o.workingmanMode != workingmanOff || o.apiListen != "/tmp/x.sock" {
+		t.Errorf("%+v", o)
 	}
 }
 
 func TestParseDaemonFlagsErrors(t *testing.T) {
 	var out bytes.Buffer
-	if _, err := parseDaemonFlags(nil, true, &out); err == nil || !strings.Contains(out.String(), "at least one --root is required") || !strings.Contains(out.String(), "usage: orch daemon") {
+	if _, err := parseDaemonFlags(nil, &out); err == nil || !strings.Contains(out.String(), "at least one --root is required") || !strings.Contains(out.String(), "usage: orch daemon") {
 		t.Errorf("no --root: %v\n%s", err, out.String())
 	}
 	out.Reset()
-	if _, err := parseDaemonFlags([]string{"--root", "/r", "stray"}, true, &out); err == nil || !strings.Contains(out.String(), `unexpected argument "stray"`) {
+	if _, err := parseDaemonFlags([]string{"--root", "/r", "stray"}, &out); err == nil || !strings.Contains(out.String(), `unexpected argument "stray"`) {
 		t.Errorf("stray argument: %v\n%s", err, out.String())
 	}
 	out.Reset()
-	if _, err := parseDaemonFlags([]string{"--root", "/r", "--no-such-flag"}, true, &out); err == nil {
+	if _, err := parseDaemonFlags([]string{"--root", "/r", "--no-such-flag"}, &out); err == nil {
 		t.Error("an unknown flag was accepted")
+	}
+	out.Reset()
+	if _, err := parseDaemonFlags([]string{"--root", "/r", "--headless"}, &out); err == nil {
+		t.Error("--headless is still a daemon flag")
 	}
 }
 
 func TestDaemonCommandUsage(t *testing.T) {
 	var out bytes.Buffer
-	if _, err := parseDaemonFlags([]string{"-h"}, true, &out); !errors.Is(err, flag.ErrHelp) {
+	if _, err := parseDaemonFlags([]string{"-h"}, &out); !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("-h: %v", err)
 	}
 	usage := out.String()
 	for _, want := range []string{
 		"usage: orch daemon --root <dir>", "orch daemon --root ~/orch &", "nohup orch daemon", "SIGHUP", "daemon.log", "orch tui",
-		"-api string", `(default "unix")`, "-acp-image", "-max-parallel-tasks", "-headless",
+		"-api string", `(default "unix")`, "-acp-image", "-max-parallel-tasks",
 	} {
 		if !strings.Contains(usage, want) {
 			t.Errorf("orch daemon -h does not mention %q:\n%s", want, usage)
-		}
-	}
-
-	out.Reset()
-	if _, err := parseDaemonFlags([]string{"-h"}, false, &out); !errors.Is(err, flag.ErrHelp) {
-		t.Fatalf("root -h: %v", err)
-	}
-	usage = out.String()
-	for _, want := range []string{"orch daemon --root <dir>", `(default "off")`} {
-		if !strings.Contains(usage, want) {
-			t.Errorf("orch -h does not mention %q:\n%s", want, usage)
 		}
 	}
 }

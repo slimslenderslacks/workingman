@@ -26,7 +26,7 @@ import (
 // project.md, intake/*.md and tasks/*.yaml files, advances each project and
 // task through its state machine, and dispatches the work to agent sessions.
 // Build one with New and drive it with Run; the exported methods (ListSessions,
-// WatchSessions, WolfSessions, Snapshot, ...) are read-only views that are safe
+// WolfSessions, Snapshot, ...) are read-only views that are safe
 // to call from other goroutines while Run is going.
 //
 // When constructed without WithRunner the daemon is observation-only: it
@@ -141,7 +141,8 @@ type Daemon struct {
 	// poll runs every projectPollEvery and gives a queued event
 	// projectStallAfter to be handled (<= 0: defaultProjectPollInterval,
 	// defaultProjectStallAfter). dropEvent, when set, discards the fsnotify
-	// events it returns true for, as if fsnotify had lost them (test hook).
+	// events it returns true for, as if fsnotify had lost them, and
+	// projectPolled, when set, is called after each poll pass (test hooks).
 	projectFilesMu    sync.Mutex
 	projectRead       map[string]os.FileInfo
 	projectQueued     map[string]queuedVersion
@@ -149,6 +150,7 @@ type Daemon struct {
 	projectPollEvery  time.Duration
 	projectStallAfter time.Duration
 	dropEvent         func(fsnotify.Event) bool
+	projectPolled     func()
 
 	// sessionEndDone, when set, is called with a tracked session's key once
 	// its onEnd callback has returned (test hook).
@@ -334,9 +336,9 @@ const (
 	maxReviewErrors = 5
 )
 
-// sessionEntry bundles a live agent.Session with the metadata the TUI's
-// sessions view needs. Stored under Daemon.sessions and exposed via
-// ListSessions / WatchSessions.
+// sessionEntry bundles a live agent.Session with the metadata its API
+// session resource needs. Stored under Daemon.sessions and exposed via
+// ListSessions.
 //
 // taskName is only set for task and commit agents — the other kinds
 // (project, planning, wolf) don't operate on a single task. The TUI uses
@@ -619,7 +621,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 // previously-chained event for that same key to finish before it runs. Events
 // under different directories share no chain and so proceed in parallel.
 func (d *Daemon) dispatchEvent(ev fsnotify.Event) {
-	if filepath.Base(ev.Name) == project.FileName && (ev.Op.Has(fsnotify.Write) || ev.Op.Has(fsnotify.Create)) {
+	if (filepath.Base(ev.Name) == project.FileName || isIntakeFile(ev.Name)) && (ev.Op.Has(fsnotify.Write) || ev.Op.Has(fsnotify.Create)) {
 		d.noteProjectQueued(ev.Name)
 	}
 	d.chain(filepath.Dir(ev.Name), func() { d.handle(ev) })
@@ -719,8 +721,8 @@ func (d *Daemon) detachable(kind agent.Kind) bool {
 // launch the next agent for the same key — task→commit and commit→next-task
 // transitions are chained this way.
 //
-// kind is stored alongside the session so ListSessions / WatchSessions can
-// surface it to the TUI without consulting the runner Plan.
+// kind is stored alongside the session so ListSessions can surface it to
+// API clients without consulting the runner Plan.
 //
 // Returns false if a session is already running for key (caller should treat
 // the new launch as a duplicate).
@@ -750,7 +752,7 @@ func (d *Daemon) trackConfiguredSession(key string, sess agent.Session, kind age
 	}
 	d.sessionsMu.Unlock()
 	d.markSnapshotDirty()
-	// Nobody else may be watching (--headless): give it its opening prompt.
+	// Clients attached over the API may never open it: give it its opening prompt.
 	d.primeSession(key, sess, kind)
 
 	// Detachable (ACP-backed) sessions must not be waited on under d.ctx:

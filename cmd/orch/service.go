@@ -18,7 +18,8 @@ const serviceUsage = `usage: orch service install --root <dir> [--root <dir>...]
        orch service uninstall
        orch service status
 
-Runs the daemon headless in the background as a launchd LaunchAgent (macOS).
+Runs ` + "`orch daemon`" + ` in the background as a launchd LaunchAgent (macOS); attach
+to it with ` + "`orch tui`" + `.
 The agent starts with --require-ac: while on battery the daemon pauses new
 work and cron firings (recorded as missed) and resumes on AC. Flags after "--"
 are passed to the daemon verbatim.

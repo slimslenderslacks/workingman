@@ -31,10 +31,10 @@ executor was built. If it is wrong, the fix is confined to
    proxy). If your default policy already allows it, use another host
    everywhere below.
 5. [ ] Start orch with the gateway and the kit, after post-office:
-   `workingman-start-personal` (or `-okta`), or `orch --root ~/orch --acp-image <image> --mcp-gateway-url
-   http://localhost:3333 --workspace-manager=stub`. The audit log shows
-   `step_up_agent_flag` with Step-Up on, and the TUI shows the `step-up`
-   session.
+   `workingman-start-personal` (or `-okta`), or `orch daemon --root ~/orch --acp-image <image> --mcp-gateway-url
+   http://localhost:3333 --workspace-manager=stub`, then attach `orch tui`.
+   The audit log shows `step_up_agent_flag` with Step-Up on, and the TUI shows
+   the `step-up` session.
 
 ## The project
 

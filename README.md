@@ -214,7 +214,9 @@ The full walkthrough is in
 
 ### Running the daemon in the background
 
-`orch daemon` runs the daemon with no TUI, serving its API on the unix socket
+`orch daemon` is the daemon; the TUI and the web GUI are separate clients
+that attach to it over its API (there is no mode that runs the daemon and a
+TUI in one process). It serves the API on the unix socket
 `~/.workingman/api.sock`. It ignores SIGHUP and never reads stdin, so it can
 be left in the background:
 
@@ -228,8 +230,8 @@ It prints its pid, the socket and its log file on startup. Log output goes to
 `daemon.log` beside `--audit-log`. That flag defaults to the relative path
 `logs/audit.log`, so give an absolute path. Stop the daemon with `kill <pid>`
 (SIGTERM or SIGINT both shut it down cleanly). A second daemon on the same
-socket is refused. `orch daemon` takes the same flags as `orch --root …`, but
-does not go through `workingman-start`. Give it an `SSH_AUTH_SOCK` that holds
+socket is refused. Started by hand, `orch daemon` does not go through
+`workingman-start`. Give it an `SSH_AUTH_SOCK` that holds
 the signing key, and pass the flags you need yourself. `workingman-start` does
 all of that for you and is the usual way to get a background daemon.
 
@@ -243,7 +245,7 @@ orch tui --no-api --root ~/orch        # the file-based TUI, without a daemon
 
 With no daemon running, `orch tui` falls back to the file-based TUI. With
 several, it lists them and asks for `--api`. An attached TUI shows the same
-projects, tasks, live state and ACP tabs as the built-in one, and its writes go
+projects, tasks, live state and ACP tabs as the web GUI, and its writes go
 through the API. It reads the bearer token from `~/.workingman/api/token`,
 which the daemon creates (or `orch api token` does). `--api-token`,
 `--api-token-file` and `$WORKINGMAN_API_TOKEN` override it.

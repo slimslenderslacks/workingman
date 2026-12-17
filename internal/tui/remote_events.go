@@ -14,7 +14,7 @@ import (
 // its API socket. A refetch lists the resources (GET /projects, each
 // project's /tasks, /sessions, /messages) and turns them into the events a
 // full replay would send, so the event store (events_store.go) takes them
-// as it takes the in-process hub's; the stream is GET /events, read as SSE,
+// as it would any full replay; the stream is GET /events, read as SSE,
 // resumed with Last-Event-ID whenever it drops.
 
 // Reconnect pacing for a dropped event stream: the first retry comes at

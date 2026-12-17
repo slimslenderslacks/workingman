@@ -25,10 +25,10 @@ type Config struct {
 	RequireAC bool
 }
 
-// Args is the daemon argv after the binary: headless, AC-gated, the roots,
-// then the passthrough flags.
+// Args is the daemon argv after the binary: the daemon subcommand, AC-gated,
+// the roots, then the passthrough flags.
 func (c Config) Args() []string {
-	args := []string{"--headless"}
+	args := []string{"daemon"}
 	if c.RequireAC {
 		args = append(args, "--require-ac")
 	}

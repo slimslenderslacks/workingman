@@ -504,8 +504,8 @@ func (d *Daemon) driveStepUpSession(ctx context.Context, store *postoffice.Store
 	root, _ := d.runner.ResolveSessionsRoot()
 	conv, err := attach(ctx, ref, acpchat.Options{
 		Root: root,
-		// The agent's own session: create it when no TUI does, so a headless
-		// daemon still gets a working Step-Up.
+		// The agent's own session: create it if no client has, so the
+		// Step-Up works with nobody attached.
 		CreateIfMissing: true,
 		DiscoverTimeout: stepUpDiscoverTimeout,
 		// bypassPermissions is set at session/new; nothing should ask.

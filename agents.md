@@ -61,17 +61,19 @@ is not that split: `Runner.UsesACP(kind)` is the single place that answers
     (`internal/runner/runner.go: Runner.startACP`), when the daemon is wired
     with an `AcpLauncher` (production always is). The wrapper creates the
     sandbox (from the `--acp-image` image), execs the ACP client, and serves
-    `<SessionsRoot>/<id>/agent.sock` for the TUI to stream. There is no
+    `<SessionsRoot>/<id>/agent.sock` for the daemon and its clients (`orch tui`,
+    `orch gui`, through the daemon's session relay) to stream. There is no
     terminal tab to switch to for these. The wrapper is launched
-    `--exit-when-empty`: it ends when the TUI watcher that drove the one
-    prompt disconnects.
+    `--exit-when-empty`: it ends when the last client disconnects, normally
+    the daemon's primer (`internal/daemon/priming.go`) once the one prompt's
+    turn ends.
   - The workingman and Step-Up agents are autonomous too, but run as
     *persistent* ACP sessions the daemon supervises and relaunches (§8, §9).
 - **Interactive** (wolf, sleepy-head, concierge) — a human is expected in the
   loop. Each is a *persistent* ACP session (conversational: no
   exit-when-empty) when an `AcpLauncher` is configured, so the TUI, the daemon
   and messaging channels can all tune in to one conversation.
-  - The **wolf** ends when its work is done (§5). `orch --wolf-host`
+  - The **wolf** ends when its work is done (§5). `orch daemon --wolf-host`
     (`Runner.WolfOnHost`) keeps the pre-ACP host wolf — in a new terminal tab
     (`internal/terminal`, docs/explanation/terminal-tabs.md) — as an escape
     hatch.
@@ -591,13 +593,13 @@ whatever files resolve the block. Whatever ends the session, the daemon's
 left behind (bypassing the daemon-write filter, since wolf writes as
 `updated_by: agent`).
 
-How an **ACP wolf ends** (the wrapper owns all of this, so it works headless and
+How an **ACP wolf ends** (the wrapper owns all of this, so it works with no client attached and
 across daemon restarts; the host wolf just lives until its terminal tab closes). The
 first turn finishing is *not* an end — the wolf typically finishes its first
 turn by asking the user something. It ends on the first of:
 
 1. **Project unblocked (the normal exit).** `acp-wrapper --unblock-grace D`
-   (default 2m, `Runner.PersistentUnblockGrace` / `orch --wolf-unblock-grace`,
+   (default 2m, `Runner.PersistentUnblockGrace` / `orch daemon --wolf-unblock-grace`,
    negative disables) polls the project file and, once its `status` has been
    anything but `blocked` *continuously* for D (a re-block inside the grace
    resets the clock; a deleted file counts as unblocked), closes the ACP
@@ -605,7 +607,7 @@ turn by asking the user something. It ends on the first of:
    message after flipping the status — hence the template's "make the status
    change your last write".
 2. **Idle timeout.** `acp-wrapper --idle-timeout D` (default 24h,
-   `Runner.PersistentIdleTimeout` / `orch --wolf-idle-timeout`, negative
+   `Runner.PersistentIdleTimeout` / `orch daemon --wolf-idle-timeout`, negative
    disables) ends the session after D with no ACP frame in either direction.
    Merely having a TUI open doesn't count as activity. It is the backstop for a
    block nobody answered; the durable `blocked-session.yaml` means little is
@@ -660,11 +662,12 @@ chat (observe mode), as are its tool-permission requests (rejected on timeout).
 The wolf prompt stays channel-agnostic: it just asks in the conversation and
 stops. Code: `internal/daemon/channels_notify.go`, `internal/router`.
 
-**Known limits.** (a) The opening prompt, like every ACP agent's, is delivered
-by a TUI watcher, so a `--headless` daemon with nobody watching never prompts an
-ACP wolf (the same is already true of planning/task/commit; use `--wolf-host` for
-a TUI-less setup). The one exception is the workingman agent (§8): the router
-creates and primes its session itself, because nothing else would. (b) `acpclient.Connect`
+**Known limits.** (a) The daemon primes every ACP session it tracks, the wolf
+included (`internal/daemon/priming.go`): it attaches with `acpchat`
+(`CreateIfMissing`) and claims the opening prompt with
+`session.Store.ClaimOpeningPrompt`, so a wolf starts working with no TUI
+attached, and a TUI that attaches first and claims the prompt does not get it
+sent twice. The workingman agent (§8) is primed by the router instead. (b) `acpclient.Connect`
 issues `session/new`, so a TUI that restarts mid-conversation reconnects to the
 same `claude-acp-client` process but starts a fresh ACP session (the replayed
 transcript is only history; the agent's context for new turns is new). Binding
@@ -1060,7 +1063,7 @@ stops relaunching) and the next boot starts a fresh one — it is owned by this
 run's flags, not by any project. It appears in the TUI session list like any
 other session.
 
-**Flag.** `orch --workingman-agent[=auto|on|off]`. The default `auto` turns it
+**Flag.** `orch daemon --workingman-agent[=auto|on|off]`. The default `auto` turns it
 on in ACP mode (`--acp-image`, or `--acp-kit`), whether or not `channels.yaml` configures any
 channels: a human can talk to it from its TUI session tab as well as from an
 inbound channel. `--workingman-agent` / `=on` forces it
@@ -1072,9 +1075,8 @@ on (and is a startup error outside ACP mode); `=off` disables it.
 failing). The inbound-message router attaches through it with `acpchat` (see
 `docs/how-to/channels.md`; live wolves are listed by `Daemon.WolfSessions`).
 
-**Who starts its conversation.** In a TUI session the watcher discovers the
-persistent session, runs `session/new` and sends the usual opening prompt. Under
-`--headless` nobody does, so the router attaches with `CreateIfMissing`, and when
+**Who starts its conversation.** The router, not the daemon's primer (which
+skips this agent) and not a TUI: it attaches with `CreateIfMissing`, and when
 `Conversation.Created()` reports it had to create the ACP session it first sends
 `router.OpeningPrompt` ("Read .orch/instructions.md and .orch/context.yaml, then
 follow the instructions.") and discards the reply, so the agent has read
@@ -1202,9 +1204,9 @@ overlap).
 
 **Who gives it its turns.** Nobody types into Step-Up, so the daemon drives it
 (`driveStepUp` in `internal/daemon/step_up.go`). The driver attaches to the
-live session with `acpchat` (`CreateIfMissing`, so a headless daemon works;
-with the TUI running, the TUI's watcher creates the ACP session and sends the
-opening prompt) and watches the post-office store (`inbox/` and `done/`,
+live session with `acpchat` (`CreateIfMissing`, so it works with no TUI
+attached; the daemon's primer skips Step-Up, so when the driver creates the
+ACP session it sends the opening prompt too) and watches the post-office store (`inbox/` and `done/`,
 fsnotify plus a 10 s poll). It sends `StepUpPrompt` — "serve your post-office
 inbox … and end your turn" — when:
 
@@ -1249,7 +1251,7 @@ by `reconcileSessions` under its key when this daemon supervises one, exempt
 from the stranded-session reaper, and labelled by its kind in `ListSessions`
 and the snapshot. `Daemon.StepUpAgentSession()` returns the live session.
 
-**Flag.** `orch --step-up-agent[=auto|on|off]`. `auto` (the default) turns it
+**Flag.** `orch daemon --step-up-agent[=auto|on|off]`. `auto` (the default) turns it
 on in ACP mode (`--acp-image`, or `--acp-kit`) **and** when post-office accepts connections on
 `127.0.0.1:7077` (`postoffice.DefaultAddr`) at startup. `--step-up-agent` /
 `=on` forces it on (a startup error outside ACP mode); `=off` disables it.
@@ -1329,7 +1331,7 @@ iota block). **Template:** `concierge.tmpl`. **Interactive:** yes. *(Design:
 interactive sandbox they want — harness, model, static MCP servers, dynamic
 MCPs on or off, working directories, a name — and has the daemon open it. The
 sandbox it asks for is not an ACP session: it is `ix-<name>`, opened in a new
-tab of the terminal orch runs in and built like `:session`'s
+tab of the terminal the daemon was started from and built like `:session`'s
 (`Runner.LaunchInteractive`).
 
 **Trigger.** Summoned by a human, never by a status change: `:concierge` in
@@ -1378,7 +1380,7 @@ or `POST /agents/concierge/unsummon`), which removes its sandbox and session so
 the next summon starts fresh. Sandboxes it launched are left alone: ending one
 prints that `ix-<name>` still exists and must be removed with `sbx rm`.
 
-**Flag.** `orch --concierge[=auto|on|off]`. `auto` (the default) turns it on in
+**Flag.** `orch daemon --concierge[=auto|on|off]`. `auto` (the default) turns it on in
 ACP mode (`--acp-image` or `--acp-kit`); `on` forces it (a startup error outside
 ACP mode); `off` disables it. Logged as `concierge_flag`. Related:
 `--concierge-dir`, `--concierge-dir-root` (repeatable).

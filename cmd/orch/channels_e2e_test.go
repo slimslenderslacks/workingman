@@ -1,7 +1,7 @@
 package main
 
 // End-to-end test of the WhatsApp channels feature, through the same wiring
-// `orch --headless` uses (setupChannels → daemon options → daemonChannels.start):
+// `orch daemon` uses (setupChannels → daemon options → daemonChannels.start):
 //
 //	Meta (fake, signed POSTs) ──► real webhook on an ephemeral port ──► access policy
 //	      ──► router ──► acpchat ──► fake ACP agents (wolf, workingman) behind real unix sockets
@@ -158,7 +158,7 @@ func newE2EEnvWith(t *testing.T, config func(env *e2eEnv) string) *e2eEnv {
 	opts := []daemon.Option{
 		daemon.WithRunner(r),
 		daemon.WithStateFile(env.state, 0),
-		daemon.WithRuntimeInfo(daemon.RuntimeInfo{SessionsRoot: sessionsRoot, AuditLog: filepath.Join(logDir, "audit.log"), Headless: true}),
+		daemon.WithRuntimeInfo(daemon.RuntimeInfo{SessionsRoot: sessionsRoot, AuditLog: filepath.Join(logDir, "audit.log")}),
 		daemon.WithWorkingmanAgent(daemon.WorkingmanAgentConfig{Dir: filepath.Join(base, "workingman-agent")}),
 	}
 	opts = append(opts, env.dc.options(env.a)...)
@@ -170,7 +170,7 @@ func newE2EEnvWith(t *testing.T, config func(env *e2eEnv) string) *e2eEnv {
 	ctx, cancel := context.WithCancel(context.Background())
 	env.cancel = cancel
 	env.done = make(chan struct{})
-	env.dc.start(ctx, env.a, env.d) // as runDaemon does, before Run
+	env.dc.start(ctx, env.a, env.d) // as serveDaemon does, before Run
 	go func() {
 		defer close(env.done)
 		_ = env.d.Run(ctx)
@@ -180,7 +180,7 @@ func newE2EEnvWith(t *testing.T, config func(env *e2eEnv) string) *e2eEnv {
 	return env
 }
 
-// shutdown stops everything the way runDaemon does on SIGINT and waits for the
+// shutdown stops everything the way serveDaemon does on SIGINT and waits for the
 // daemon to return. Safe to call twice.
 func (e *e2eEnv) shutdown() {
 	e.stopMu.Do(func() {
@@ -382,7 +382,7 @@ func TestChannelsEndToEnd(t *testing.T) {
 		t.Errorf("the workingman agent's answer carried the wolf label")
 	}
 	wm := env.launcher.ofKind(agent.WorkingmanAgent)
-	// The headless daemon created the agent's ACP session itself, so the router
+	// The daemon created the agent's ACP session itself, so the router
 	// must have given it its opening prompt before the first question.
 	if got := wm.promptsSeen(); len(got) != 2 || got[0] != router.OpeningPrompt || got[1] != "which projects are open?" {
 		t.Errorf("the workingman agent saw prompts %q, want its opening prompt then the question", got)
@@ -445,7 +445,7 @@ func TestChannelsEndToEnd(t *testing.T) {
 
 // onlyAfterOpening reports whether prompts is want, optionally preceded by
 // the opening prompt the daemon primes every ACP session with (one-shot and
-// persistent alike, so a --headless daemon runs on its own).
+// persistent alike, so a daemon runs on its own).
 func onlyAfterOpening(prompts []string, want string) bool {
 	if len(prompts) > 0 && prompts[0] == runner.OpeningPrompt {
 		prompts = prompts[1:]

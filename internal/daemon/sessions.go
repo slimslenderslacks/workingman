@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -23,8 +22,8 @@ const (
 )
 
 // SessionInfo is the read-only snapshot of one live agent session that the
-// TUI's sessions pane renders. Construction goes through ListSessions or
-// WatchSessions; callers never build this struct directly.
+// API's session resources are built from. Construction goes through
+// ListSessions; callers never build this struct directly.
 type SessionInfo struct {
 	// ID is the daemon's stable key for the session — the absolute path of
 	// the project.yaml driving it (the workingman agent, which has no
@@ -73,11 +72,6 @@ type SessionInfo struct {
 	Mounts     []string
 	MCPs       []string
 	MCPDynamic bool
-	// Terminal marks an interactive session: an agent running in a terminal
-	// tab (`:session`, the concierge's sandboxes) rather than over ACP. Its
-	// SandboxName is set, but the row attaches by focusing the tab (TabName);
-	// Status is running or exited. See interactive_tracking.go.
-	Terminal bool
 }
 
 // ListSessions returns a snapshot of every session the daemon is currently
@@ -124,86 +118,4 @@ func (d *Daemon) ListSessions() []SessionInfo {
 		return out[i].StartedAt.Before(out[j].StartedAt)
 	})
 	return out
-}
-
-// listAllSessions is ListSessions followed by the interactive terminal-tab
-// sessions: what the TUI's agents pane lists.
-func (d *Daemon) listAllSessions() []SessionInfo {
-	return append(d.ListSessions(), d.interactiveSessionInfos()...)
-}
-
-// WatchSessions polls Daemon.sessions on interval and emits a snapshot
-// whenever the result differs from the previous one. The first snapshot is
-// emitted immediately. The channel closes when ctx is cancelled.
-// interval <= 0 falls back to 200ms — short by default because session
-// register/end transitions are user-visible state changes the TUI should
-// reflect quickly.
-//
-// The channel is unbuffered: a slow consumer applies backpressure to the
-// poller, matching WatchProjects.
-func (d *Daemon) WatchSessions(ctx context.Context, interval time.Duration) <-chan []SessionInfo {
-	if interval <= 0 {
-		interval = 200 * time.Millisecond
-	}
-	out := make(chan []SessionInfo)
-	go func() {
-		defer close(out)
-		snap := d.listAllSessions()
-		select {
-		case out <- snap:
-		case <-ctx.Done():
-			return
-		}
-		prev := snap
-		t := time.NewTicker(interval)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				snap := d.listAllSessions()
-				if sessionInfoSlicesEqual(prev, snap) {
-					continue
-				}
-				prev = snap
-				select {
-				case out <- snap:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}
-	}()
-	return out
-}
-
-func sessionInfoSlicesEqual(a, b []SessionInfo) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if !sessionInfoEqual(a[i], b[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func sessionInfoEqual(a, b SessionInfo) bool {
-	return a.ID == b.ID &&
-		a.AgentName == b.AgentName &&
-		a.Project == b.Project &&
-		a.TabName == b.TabName &&
-		a.Status == b.Status &&
-		a.StartedAt.Equal(b.StartedAt) &&
-		a.TaskName == b.TaskName &&
-		a.Interactive == b.Interactive &&
-		a.SandboxName == b.SandboxName &&
-		a.Harness == b.Harness &&
-		a.Model == b.Model &&
-		slices.Equal(a.Mounts, b.Mounts) &&
-		slices.Equal(a.MCPs, b.MCPs) &&
-		a.MCPDynamic == b.MCPDynamic &&
-		a.Terminal == b.Terminal
 }

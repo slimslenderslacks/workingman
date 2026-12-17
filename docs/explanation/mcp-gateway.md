@@ -673,8 +673,8 @@ values to the audit log as `mcp_gateway_config`.
 # host: the gateway, with the full catalog available
 ./bin/gateway --port 3333 --catalog catalog.yaml
 
-# host: orch
-./orch --root ~/orch --acp-image slimslenderslacks/claude-code-acp:0.90.0 \
+# host: the orch daemon (attach with ./orch tui)
+./orch daemon --root ~/orch --acp-image slimslenderslacks/claude-code-acp:0.90.0 \
   --mcp-gateway-url http://localhost:3333 \
   --mcp-gateway-servers github
 ```

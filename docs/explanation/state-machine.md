@@ -477,7 +477,7 @@ that key rather than the project's.
 With an `AcpLauncher` (the production wiring) the wolf is a **persistent ACP
 session** — `acp-wrapper --persistent` in its own `<work-stream>-wolf` sandbox
 — rather than a host terminal tab, so the TUI, the daemon and messaging channels
-can share its conversation; `orch --wolf-host` keeps the old host wolf, opened
+can share its conversation; `orch daemon --wolf-host` keeps the old host wolf, opened
 in a new terminal tab titled after the project. See
 `agents.md` §5 for the trade-offs (what the sandboxed wolf can't see) and the
 full lifecycle. The session-end edge in this diagram is therefore defined by the

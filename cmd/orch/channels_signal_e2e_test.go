@@ -1,7 +1,7 @@
 package main
 
 // End-to-end test of the Signal channel through the same wiring `orch
-// --headless` uses (setupChannels → daemon options → daemonChannels.start),
+// daemon` uses (setupChannels → daemon options → daemonChannels.start),
 // against a fake signal-cli daemon:
 //
 //	fake signal-cli (SSE envelopes) ──► signal channel ──► access policy

@@ -198,7 +198,7 @@ func TestLiveSnapshotCarriesInMemoryState(t *testing.T) {
 	sched := scheduler.New()
 	d, err := newDaemon(t, []string{root}, audit.New(auditBuf),
 		WithScheduler(sched),
-		WithRuntimeInfo(RuntimeInfo{WorkspaceManager: "stub", AcpKit: "kit-ref", Headless: true, AuditLog: "/x/audit.log"}),
+		WithRuntimeInfo(RuntimeInfo{WorkspaceManager: "stub", AcpKit: "kit-ref", AuditLog: "/x/audit.log"}),
 		WithStateFile(filepath.Join(t.TempDir(), "state", "snapshot.json"), 5),
 	)
 	if err != nil {
@@ -243,7 +243,7 @@ func TestLiveSnapshotCarriesInMemoryState(t *testing.T) {
 	}
 	di := s.Daemon
 	if di == nil || di.State != DaemonStateRunning || di.PID != os.Getpid() || di.StartedAt.IsZero() ||
-		di.WorkspaceManager != "stub" || di.AcpKit != "kit-ref" || !di.Headless || di.StateFile != d.StateFile() ||
+		di.WorkspaceManager != "stub" || di.AcpKit != "kit-ref" || di.StateFile != d.StateFile() ||
 		len(di.Roots) != 1 || di.Roots[0] != root {
 		t.Errorf("daemon info = %+v", di)
 	}

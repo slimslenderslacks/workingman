@@ -17,7 +17,7 @@ func cfg() Config {
 }
 
 func TestArgs(t *testing.T) {
-	want := []string{"--headless", "--require-ac", "--root", "/r/a", "--root", "/r/b&c", "--acp-kit", "kit"}
+	want := []string{"daemon", "--require-ac", "--root", "/r/a", "--root", "/r/b&c", "--acp-kit", "kit"}
 	if got := cfg().Args(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Args = %v, want %v", got, want)
 	}

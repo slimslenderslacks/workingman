@@ -83,8 +83,8 @@ The comment is laid out in this order:
 
    | Role | Meaning |
    |---|---|
-   | `daemon` | Runs only on the orch daemon side (`orch` without the TUI): watching, dispatch, launching agents, channels. |
-   | `tui` | Runs only on the TUI side (`orch` with the terminal UI). |
+   | `daemon` | Runs only on the orch daemon side (`orch daemon`): watching, dispatch, launching agents, channels. |
+   | `tui` | Runs only on the TUI side (`orch tui`, a client of the daemon's API). |
    | `shared` | Used by both the daemon and the TUI (and possibly acp-wrapper): data models, on-disk formats, small helpers. |
    | `wrapper` | Belongs to the `acp-wrapper` host process (`cmd/acp-wrapper`). |
 

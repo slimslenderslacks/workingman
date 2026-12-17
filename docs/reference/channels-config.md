@@ -7,7 +7,7 @@ the pieces fit together and the security model, see
 
 ## Configuration reference
 
-`orch --channels-config <file>` — default `~/.workingman/channels.yaml`, or
+`orch daemon --channels-config <file>` — default `~/.workingman/channels.yaml`, or
 `$WORKINGMAN_CHANNELS_CONFIG`. A missing file (or one with every channel
 `enabled: false`) disables channels and the daemon behaves exactly as before.
 Unknown keys are errors, so a typo cannot silently weaken the config.
@@ -87,7 +87,7 @@ whatsapp_verify_token: a-long-random-string
 
 Daemon flags that matter here: `--channels-config`, `--workingman-agent[=auto|on|off]`,
 `--acp-image`, `--sessions-root`, `--state-file`, `--wolf-host`,
-`--wolf-unblock-grace`, `--wolf-idle-timeout`, `--headless` (`orch --help`).
+`--wolf-unblock-grace`, `--wolf-idle-timeout` (`orch daemon -h`).
 
 ## Routes and topics
 

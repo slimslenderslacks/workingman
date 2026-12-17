@@ -8,7 +8,7 @@
 // access, so they are unit-testable anywhere. Writing the file and calling
 // launchctl lives in cmd/orch (`orch service install|uninstall|status`).
 //
-// The agent runs `orch --headless --require-ac ...` with RunAtLoad and
+// The agent runs `orch daemon --require-ac ...` with RunAtLoad and
 // KeepAlive. The daemon itself pauses while on battery (see
 // internal/daemon/power_gate.go), so launchd never has to be power-aware.
 //
