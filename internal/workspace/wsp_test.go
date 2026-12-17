@@ -2,12 +2,16 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/slimslenderslacks/work/internal/hostgit"
 )
 
 // ---- Pure JSON-parsing tests ----
@@ -316,5 +320,289 @@ func TestGhCreateArgs(t *testing.T) {
 	// Any non-"public" value falls back to private.
 	if got := ghCreateArgs("a/b", "weird"); got[3] != "--private" {
 		t.Errorf("unknown visibility should be private, got %v", got)
+	}
+}
+
+// ---- Per-repo ssh transport ----
+
+var (
+	testOCM   = hostgit.SSH{Name: "ocm", Argv: []string{"/usr/local/bin/ocm", "handler", "ssh"}, Variant: "ssh"}
+	testAgent = hostgit.SSH{Name: "daemon-agent", Argv: []string{"ssh", "-o", "IdentityAgent=/tmp/orch agent.sock", "-o", "IdentitiesOnly=yes"}, Variant: "ssh"}
+)
+
+// testPolicy is the orch policy's shape: ocm for atko* github.com repos,
+// the daemon agent for everything else.
+func testPolicy(ocm hostgit.SSH) func(string) hostgit.SSH {
+	return func(url string) hostgit.SSH {
+		if (hostgit.OrgGlobs{"atko*"}).Match(url) {
+			return ocm
+		}
+		return testAgent
+	}
+}
+
+// wspCall is one recorded invocation of the stub wsp.
+type wspCall struct {
+	Dir, Args, SSHCommand, SSHVariant, GitSSH string
+}
+
+// stubWsp writes a wsp stand-in that records its cwd, argv and ssh env, one
+// call per line, and answers each subcommand with minimal JSON: an empty
+// registry, and a workspace named anything at ws.
+func stubWsp(t *testing.T) (m *WspManager, ws string, calls func() []wspCall) {
+	t.Helper()
+	dir := t.TempDir()
+	ws = filepath.Join(dir, "ws")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(dir, "calls")
+	script := `#!/bin/sh
+printf '%s\t%s\t%s\t%s\t%s\n' "$PWD" "$*" "$GIT_SSH_COMMAND" "$GIT_SSH_VARIANT" "${GIT_SSH-unset}" >>"` + log + `"
+case "$1 $2" in
+"registry ls") echo '{"repos":[]}' ;;
+"registry add") echo '{"ok":true}' ;;
+"repo add") echo '{"ok":true}' ;;
+new*) echo '{"ok":true,"path":"` + ws + `"}' ;;
+ls*) echo '{"workspaces":[{"name":"feat","path":"` + ws + `"}]}' ;;
+rm*) echo '{"ok":true}' ;;
+*) echo "unexpected: $*" >&2; exit 2 ;;
+esac
+`
+	bin := filepath.Join(dir, "wsp")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The process-wide pin orch used to set, and a GIT_SSH: neither may
+	// reach wsp.
+	t.Setenv("GIT_SSH_COMMAND", "ssh -o IdentityAgent=SSH_AUTH_SOCK")
+	t.Setenv("GIT_SSH", "/tmp/evil-ssh")
+	m = &WspManager{Binary: bin, GH: "false", Transport: testPolicy(testOCM)}
+	return m, ws, func() []wspCall {
+		data, err := os.ReadFile(log)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		var out []wspCall
+		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+			if line == "" {
+				continue
+			}
+			f := strings.Split(line, "\t")
+			out = append(out, wspCall{Dir: f[0], Args: f[1], SSHCommand: f[2], SSHVariant: f[3], GitSSH: f[4]})
+		}
+		return out
+	}
+}
+
+// networkCalls drops the calls that clone and fetch nothing (ls, registry
+// ls), leaving the ones whose transport matters.
+func networkCalls(calls []wspCall) []wspCall {
+	var out []wspCall
+	for _, c := range calls {
+		if strings.HasPrefix(c.Args, "ls ") || strings.HasPrefix(c.Args, "registry ls ") {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func checkCall(t *testing.T, c wspCall, args string, ssh hostgit.SSH) {
+	t.Helper()
+	if c.Args != args {
+		t.Errorf("wsp %q, want %q", c.Args, args)
+	}
+	if c.SSHCommand != ssh.Command() || c.SSHVariant != "ssh" {
+		t.Errorf("wsp %s: GIT_SSH_COMMAND=%q GIT_SSH_VARIANT=%q, want %s transport %q",
+			c.Args, c.SSHCommand, c.SSHVariant, ssh.Name, ssh.Command())
+	}
+	if c.GitSSH != "unset" {
+		t.Errorf("wsp %s: GIT_SSH=%q leaked through", c.Args, c.GitSSH)
+	}
+}
+
+func TestWspCreateAtkoRepoUsesOCM(t *testing.T) {
+	m, _, calls := stubWsp(t)
+	if _, err := m.Create(context.Background(), "feat", []Repo{{Identity: "github.com/atko-eng/svc"}}); err != nil {
+		t.Fatal(err)
+	}
+	got := networkCalls(calls())
+	if len(got) != 2 {
+		t.Fatalf("calls = %+v", got)
+	}
+	checkCall(t, got[0], "registry add --json git@github.com:atko-eng/svc.git", testOCM)
+	checkCall(t, got[1], "new --json feat github.com/atko-eng/svc", testOCM)
+}
+
+func TestWspCreatePersonalRepoUsesDaemonAgent(t *testing.T) {
+	m, _, calls := stubWsp(t)
+	if _, err := m.Create(context.Background(), "feat", []Repo{{Identity: "github.com/slimslenderslacks/workingman"}}); err != nil {
+		t.Fatal(err)
+	}
+	got := networkCalls(calls())
+	if len(got) != 2 {
+		t.Fatalf("calls = %+v", got)
+	}
+	checkCall(t, got[0], "registry add --json git@github.com:slimslenderslacks/workingman.git", testAgent)
+	checkCall(t, got[1], "new --json feat github.com/slimslenderslacks/workingman", testAgent)
+	// The local-only commands carry the no-URL transport too, never the
+	// inherited process-wide pin.
+	for _, c := range calls() {
+		if c.SSHCommand != testAgent.Command() {
+			t.Errorf("wsp %s: GIT_SSH_COMMAND=%q", c.Args, c.SSHCommand)
+		}
+	}
+}
+
+func TestWspCreateMixedOrgsRunsPerTransport(t *testing.T) {
+	m, ws, calls := stubWsp(t)
+	repos := []Repo{
+		{Identity: "github.com/slimslenderslacks/workingman"},
+		{Identity: "github.com/atko-eng/svc"},
+		{Identity: "github.com/slimslenderslacks/standalone-codemode"},
+		{Identity: "github.com/ATKO-sec/tool"},
+	}
+	if _, err := m.Create(context.Background(), "feat", repos); err != nil {
+		t.Fatal(err)
+	}
+	got := networkCalls(calls())
+	if len(got) != 6 {
+		t.Fatalf("calls = %+v", got)
+	}
+	checkCall(t, got[0], "registry add --json git@github.com:slimslenderslacks/workingman.git", testAgent)
+	checkCall(t, got[1], "registry add --json git@github.com:atko-eng/svc.git", testOCM)
+	checkCall(t, got[2], "registry add --json git@github.com:slimslenderslacks/standalone-codemode.git", testAgent)
+	checkCall(t, got[3], "registry add --json git@github.com:ATKO-sec/tool.git", testOCM)
+	checkCall(t, got[4], "new --json feat github.com/slimslenderslacks/workingman github.com/slimslenderslacks/standalone-codemode", testAgent)
+	checkCall(t, got[5], "repo add --json github.com/atko-eng/svc github.com/ATKO-sec/tool", testOCM)
+	if got[5].Dir != ws {
+		t.Errorf("wsp repo add ran in %q, want the workspace %q", got[5].Dir, ws)
+	}
+}
+
+func TestWspAddReposMixedOrgsRunsPerTransport(t *testing.T) {
+	m, ws, calls := stubWsp(t)
+	repos := []Repo{
+		{Identity: "github.com/atko-eng/svc"},
+		{Identity: "github.com/slimslenderslacks/workingman"},
+	}
+	if err := m.AddRepos(context.Background(), "feat", repos); err != nil {
+		t.Fatal(err)
+	}
+	got := networkCalls(calls())
+	if len(got) != 4 {
+		t.Fatalf("calls = %+v", got)
+	}
+	checkCall(t, got[2], "repo add --json github.com/atko-eng/svc", testOCM)
+	checkCall(t, got[3], "repo add --json github.com/slimslenderslacks/workingman", testAgent)
+	for _, c := range got[2:] {
+		if c.Dir != ws {
+			t.Errorf("wsp %s ran in %q, want %q", c.Args, c.Dir, ws)
+		}
+	}
+}
+
+func TestWspCreateUnavailableTransportFailsUpFront(t *testing.T) {
+	m, _, calls := stubWsp(t)
+	ocm := testOCM
+	ocm.Err = errors.New("ocm not found")
+	m.Transport = testPolicy(ocm)
+	_, err := m.Create(context.Background(), "feat", []Repo{
+		{Identity: "github.com/slimslenderslacks/workingman"},
+		{Identity: "github.com/atko-eng/svc"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "ocm not found") {
+		t.Fatalf("err = %v, want ocm not found", err)
+	}
+	// No fallback, and nothing half-built: wsp never ran.
+	if c := calls(); len(c) != 0 {
+		t.Errorf("wsp ran: %+v", c)
+	}
+}
+
+// fakeSSH puts an `ssh` on PATH that serves git@<any>:<org>/<repo>.git from
+// bare repos under root (it runs git's remote command there) and records
+// that it ran. It is what hostgit's default transport runs.
+func fakeSSH(t *testing.T, root string) (ran func() bool) {
+	t.Helper()
+	bin := t.TempDir()
+	mark := filepath.Join(bin, "ran")
+	script := "#!/bin/sh\nfor last; do :; done\ntouch \"" + mark + "\"\ncd \"" + root + "\" && eval \"$last\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() bool { _, err := os.Stat(mark); return err == nil }
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "commit.gpgsign=false",
+		"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main"}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// bareWithBranch makes a bare repo at path whose refs/heads/<branch> is one
+// commit with message msg, and returns that commit.
+func bareWithBranch(t *testing.T, path, branch, msg string) string {
+	t.Helper()
+	src := t.TempDir()
+	git(t, src, "init", "-q")
+	git(t, src, "commit", "-q", "--allow-empty", "-m", msg)
+	git(t, src, "branch", "-M", branch)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, src, "clone", "-q", "--bare", src, path)
+	return git(t, src, "rev-parse", "HEAD")
+}
+
+func TestApplyBaseBranchesFetchesPinnedURLNotOrigin(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	root := t.TempDir()
+	ran := fakeSSH(t, root)
+	want := bareWithBranch(t, filepath.Join(root, "org", "repo.git"), "base", "pinned")
+	// An agent rewrote origin to a repo of its choosing.
+	evil := filepath.Join(t.TempDir(), "evil.git")
+	evilSHA := bareWithBranch(t, evil, "base", "injected")
+
+	ws := t.TempDir()
+	repoDir := filepath.Join(ws, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repoDir, "init", "-q")
+	git(t, repoDir, "commit", "-q", "--allow-empty", "-m", "wsp default")
+	git(t, repoDir, "remote", "add", "origin", evil)
+
+	err := applyBaseBranches(context.Background(), ws, "feat", []Repo{{Identity: "fakehost/org/repo", BaseBranch: "base"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ran() {
+		t.Error("the pinned URL's ssh transport never ran")
+	}
+	if got := git(t, repoDir, "rev-parse", "refs/heads/feat"); got != want {
+		t.Errorf("feat = %s, want the pinned base %s (injected origin is %s)", got, want, evilSHA)
+	}
+	if got := git(t, repoDir, "rev-parse", "refs/remotes/origin/base"); got != want {
+		t.Errorf("origin/base = %s, want %s", got, want)
+	}
+	if got := git(t, repoDir, "symbolic-ref", "--short", "HEAD"); got != "feat" {
+		t.Errorf("HEAD = %s, want feat", got)
+	}
+}
+
+func TestApplyBaseBranchesNeedsIdentity(t *testing.T) {
+	err := applyBaseBranches(context.Background(), t.TempDir(), "feat", []Repo{{Shortname: "repo", BaseBranch: "base"}})
+	if err == nil || !strings.Contains(err.Error(), "no identity") {
+		t.Fatalf("err = %v, want a missing-identity error", err)
 	}
 }

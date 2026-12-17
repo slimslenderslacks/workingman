@@ -208,10 +208,11 @@ func serveDaemon(o *daemonFlags) {
 			"path", os.Getenv("SSH_AUTH_SOCK"),
 			"detail", "SSH_AUTH_SOCK is unset or the macOS launchd agent; commit signing will fail — start orch via workingman-start-okta/-personal so it runs with the private ssh-agent")
 	} else {
-		// Host-side git (wsp clones/fetches, applyBaseBranches' `git fetch`)
-		// must use the private agent too, never 1Password's: see
-		// pinHostGitToPrivateAgent.
-		for _, kv := range pinHostGitToPrivateAgent(os.Getenv, os.Setenv) {
+		// A host-side signature must use the private agent too, never
+		// 1Password's: see pinHostGitSigningProgram. The ssh transport of
+		// host git (hostgit, and wsp's clones/fetches) is pinned per repo by
+		// installHostGitSSHPolicy, not process-wide.
+		for _, kv := range pinHostGitSigningProgram(os.Getenv, os.Setenv) {
 			a.Log("host_git_env", "set", kv)
 		}
 	}
@@ -508,37 +509,26 @@ func sshAgentUnusable(current string) bool {
 	return current == "" || strings.Contains(current, "com.apple.launchd")
 }
 
-// pinHostGitToPrivateAgent makes every host-side git/ssh the daemon spawns
-// (wsp, git, and their children inherit orch's environment) use the private
-// ssh-agent start.sh loaded once from 1Password, so nothing after startup ever
-// reaches 1Password and prompts for a fingerprint:
+// pinHostGitSigningProgram forces gpg.ssh.program to ssh-keygen (appended
+// via GIT_CONFIG_COUNT/KEY_n/VALUE_n) for every host-side git the daemon
+// spawns, so a host-side signed commit or tag never runs 1Password's
+// op-ssh-sign; ssh-keygen signs through SSH_AUTH_SOCK, i.e. the private agent.
+// Only gpg.ssh.program is set — not user.signingkey/gpg.format/commit.gpgsign,
+// which gitsign.Resolve reads to decide whether sandboxes sign.
 //
-//   - GIT_SSH_COMMAND gets `-o IdentityAgent=SSH_AUTH_SOCK`. A typical
-//     1Password setup puts `IdentityAgent ~/Library/Group Containers/...1password.../agent.sock`
-//     in ~/.ssh/config, which overrides SSH_AUTH_SOCK, so every ssh fetch/clone
-//     would otherwise go through 1Password's agent. Command-line -o options win
-//     over ssh_config. An existing GIT_SSH_COMMAND is extended, not replaced.
-//   - gpg.ssh.program is forced to ssh-keygen (appended via GIT_CONFIG_COUNT/
-//     KEY_n/VALUE_n) so a host-side signed commit or tag never runs 1Password's
-//     op-ssh-sign; ssh-keygen signs through SSH_AUTH_SOCK, i.e. the private agent.
-//     Only gpg.ssh.program is set — not user.signingkey/gpg.format/commit.gpgsign,
-//     which gitsign.Resolve reads to decide whether sandboxes sign.
+// It deliberately leaves GIT_SSH_COMMAND alone: a process-wide one would beat
+// gitconfig-okta's `core.sshCommand = ocm handler ssh`, sending wsp's atko
+// clones around ocm. Each wsp invocation carries its repos' transport
+// instead (workspace.WspManager), and hostgit pins its own.
 //
 // Callers only invoke it when SSH_AUTH_SOCK is the private agent. It returns
 // the KEY=VALUE pairs it set, for the audit log.
-func pinHostGitToPrivateAgent(getenv func(string) string, setenv func(string, string) error) []string {
+func pinHostGitSigningProgram(getenv func(string) string, setenv func(string, string) error) []string {
 	var set []string
 	put := func(k, v string) {
 		if setenv(k, v) == nil {
 			set = append(set, k+"="+v)
 		}
-	}
-	const agentOpt = "-o IdentityAgent=SSH_AUTH_SOCK"
-	switch cur := strings.TrimSpace(getenv("GIT_SSH_COMMAND")); {
-	case cur == "":
-		put("GIT_SSH_COMMAND", "ssh "+agentOpt)
-	case !strings.Contains(cur, "IdentityAgent"):
-		put("GIT_SSH_COMMAND", cur+" "+agentOpt)
 	}
 	n := 0
 	if c := strings.TrimSpace(getenv("GIT_CONFIG_COUNT")); c != "" {

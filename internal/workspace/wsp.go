@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -23,12 +24,23 @@ import (
 //     a soft signal and resolves the path via Path() instead.
 //   - `wsp rm` exits 1 if the workspace is missing. Remove swallows that
 //     case so it is idempotent.
+//
+// wsp runs git itself, so every wsp invocation gets an environment carrying
+// the hostgit ssh transport for the repos it touches (see [WspManager.env]):
+// ocm for atko* repos, the daemon agent's default key for the rest. One wsp
+// command can only carry one transport, so a workspace whose repos need
+// different ones is built in steps: `wsp new` with the first group, then one
+// `wsp repo add` per remaining group, each with its own env.
 type WspManager struct {
 	// Binary is the wsp executable. Defaults to "wsp" on PATH.
 	Binary string
 	// GH is the GitHub CLI executable used to create `new_repos` before they
 	// are cloned. Defaults to "gh" on PATH.
 	GH string
+	// Transport picks the ssh transport for a repo's pinned URL ("" when
+	// only a shortname is known). Defaults to [hostgit.Transport], the
+	// policy cmd/orch installs at startup.
+	Transport func(url string) hostgit.SSH
 }
 
 // NewWsp returns a WspManager that uses wsp and gh from PATH.
@@ -51,6 +63,85 @@ func (m *WspManager) gh() string {
 	return "gh"
 }
 
+func (m *WspManager) transport(url string) hostgit.SSH {
+	if m.Transport != nil {
+		return m.Transport(url)
+	}
+	return hostgit.Transport(url)
+}
+
+// command is `wsp args...` run with the environment for ssh.
+func (m *WspManager) command(ctx context.Context, ssh hostgit.SSH, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, m.binary(), args...)
+	cmd.Env = wspEnv(ssh)
+	return cmd
+}
+
+// localCommand is `wsp args...` for a command that clones and fetches
+// nothing (ls, registry ls, rm --force): it carries the no-URL transport, so
+// git it might run still never falls back to whatever ~/.ssh/config picks.
+func (m *WspManager) localCommand(ctx context.Context, args ...string) *exec.Cmd {
+	return m.command(ctx, m.transport(""), args...)
+}
+
+// wspEnv is the inherited environment with the ssh program git would run
+// replaced by ssh's: GIT_SSH_COMMAND and GIT_SSH_VARIANT pinned (they beat
+// core.sshCommand in any git config, e.g. gitconfig-okta's `ocm handler
+// ssh` or a global `ssh -i …`), and GIT_SSH dropped. An unavailable
+// transport renders as an ssh program that fails with its error.
+func wspEnv(ssh hostgit.SSH) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		switch name, _, _ := strings.Cut(kv, "="); name {
+		case "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "GIT_SSH":
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, ssh.Env()...)
+}
+
+// repoURL is the pinned URL a repo is cloned from, "" when only a
+// shortname is known (wsp resolves it from its registry).
+func repoURL(r Repo) string {
+	if r.Identity == "" {
+		return ""
+	}
+	return hostgit.IdentityURL(r.Identity)
+}
+
+// transportGroup is repos that share one ssh transport, in their original
+// order.
+type transportGroup struct {
+	ssh   hostgit.SSH
+	repos []Repo
+}
+
+// groupByTransport splits repos by the transport of their pinned URL,
+// groups ordered by first appearance. It fails if any repo's transport is
+// unavailable (e.g. ocm missing for an atko repo): there is no fallback to
+// another credential, and wsp would only warn about a failed prefetch and
+// clone from a stale mirror.
+func (m *WspManager) groupByTransport(repos []Repo) ([]transportGroup, error) {
+	var groups []transportGroup
+	index := map[string]int{}
+	for _, r := range repos {
+		ssh := m.transport(repoURL(r))
+		if ssh.Err != nil {
+			return nil, fmt.Errorf("wsp: %s: ssh transport %q: %w", r.Ref(), ssh.Name, ssh.Err)
+		}
+		key := ssh.Name + "\x00" + strings.Join(ssh.Env(), "\x00")
+		i, ok := index[key]
+		if !ok {
+			i = len(groups)
+			index[key] = i
+			groups = append(groups, transportGroup{ssh: ssh})
+		}
+		groups[i].repos = append(groups[i].repos, r)
+	}
+	return groups, nil
+}
+
 func (m *WspManager) Create(ctx context.Context, branch string, repos []Repo) (string, error) {
 	if branch == "" {
 		return "", fmt.Errorf("workspace: branch is required")
@@ -65,22 +156,32 @@ func (m *WspManager) Create(ctx context.Context, branch string, repos []Repo) (s
 	// Bootstrap: a task or commit agent's workspace cannot be created
 	// until its repos are present in wsp's global registry. Auto-register
 	// any that aren't already there before calling `wsp new`.
+	groups, err := m.groupByTransport(repos)
+	if err != nil {
+		return "", err
+	}
 	if err := m.ensureRegistered(ctx, repos); err != nil {
 		return "", err
 	}
+	// `wsp new` clones the first transport group (or nothing, --empty); the
+	// others are added below, each with its own transport.
+	ssh := m.transport("")
 	args := []string{"new", "--json"}
-	if len(repos) == 0 {
+	if len(groups) == 0 {
 		args = append(args, "--empty")
 	}
 	args = append(args, branch)
-	for _, r := range repos {
-		args = append(args, r.Ref())
+	if len(groups) > 0 {
+		ssh = groups[0].ssh
+		for _, r := range groups[0].repos {
+			args = append(args, r.Ref())
+		}
 	}
 
 	// `wsp new` exits non-zero on errors like "already exists" but still
 	// emits the structured error to stdout. Parse the JSON first; only treat
 	// a non-zero exit as fatal if we have no usable JSON to act on.
-	out, runErr := exec.CommandContext(ctx, m.binary(), args...).Output()
+	out, runErr := m.command(ctx, ssh, args...).Output()
 	path, errMsg, parseErr := parseNewResult(out)
 	if parseErr != nil {
 		if runErr != nil {
@@ -97,6 +198,13 @@ func (m *WspManager) Create(ctx context.Context, branch string, repos []Repo) (s
 		}
 		return "", fmt.Errorf("wsp new %s: %s", branch, errMsg)
 	}
+	if len(groups) > 1 {
+		for _, g := range groups[1:] {
+			if err := m.repoAdd(ctx, branch, path, g); err != nil {
+				return "", fmt.Errorf("wsp new %s: %w", branch, err)
+			}
+		}
+	}
 	if err := applyBaseBranches(ctx, path, branch, repos); err != nil {
 		return "", fmt.Errorf("wsp new %s: base branch setup: %w", branch, err)
 	}
@@ -110,25 +218,34 @@ func (m *WspManager) Create(ctx context.Context, branch string, repos []Repo) (s
 // For each repo with BaseBranch set:
 //
 //	cd <workspace>/<repo-dir>
-//	git fetch origin <base_branch>
-//	git checkout -B <branch> origin/<base_branch>
+//	git fetch <pinned url> +refs/heads/<base_branch>:refs/remotes/origin/<base_branch>
+//	git checkout -B <branch> refs/remotes/origin/<base_branch>
 //
-// Repos with BaseBranch empty are left as wsp configured them (default
-// branch or remote-tracking the feature branch if it already exists).
+// The fetch goes to the URL pinned from the repo's identity, never to
+// `origin` (the repo's config is agent-writable), through [hostgit.Fetch],
+// so it uses the transport the policy picks for that URL. Repos with
+// BaseBranch empty are left as wsp configured them (default branch or
+// remote-tracking the feature branch if it already exists).
 func applyBaseBranches(ctx context.Context, workspaceDir, branch string, repos []Repo) error {
 	for _, r := range repos {
 		if r.BaseBranch == "" {
 			continue
 		}
+		url := repoURL(r)
+		if url == "" {
+			return fmt.Errorf("%s: base branch %s: no identity to pin a fetch URL from", r.DirName(), r.BaseBranch)
+		}
 		repoDir := filepath.Join(workspaceDir, r.DirName())
-		if out, err := hostgit.Combined(ctx, repoDir, "fetch", "origin", r.BaseBranch); err != nil {
-			return fmt.Errorf("%s: git fetch origin %s: %w: %s",
-				r.DirName(), r.BaseBranch, err, strings.TrimSpace(string(out)))
+		tracking := "refs/remotes/origin/" + r.BaseBranch
+		if _, err := hostgit.Fetch(ctx, hostgit.FetchOptions{
+			Dir: repoDir, URL: url, Branch: r.BaseBranch, Ref: tracking,
+		}); err != nil {
+			return fmt.Errorf("%s: fetch %s %s: %w", r.DirName(), url, r.BaseBranch, err)
 		}
 		if out, err := hostgit.Combined(ctx, repoDir,
-			"checkout", "-B", branch, "origin/"+r.BaseBranch); err != nil {
-			return fmt.Errorf("%s: git checkout -B %s origin/%s: %w: %s",
-				r.DirName(), branch, r.BaseBranch, err, strings.TrimSpace(string(out)))
+			"checkout", "-B", branch, tracking); err != nil {
+			return fmt.Errorf("%s: git checkout -B %s %s: %w: %s",
+				r.DirName(), branch, tracking, err, strings.TrimSpace(string(out)))
 		}
 	}
 	return nil
@@ -142,7 +259,8 @@ func applyBaseBranches(ctx context.Context, workspaceDir, branch string, repos [
 // Mirrors Create's bootstrapping: repos flagged Create are created empty on
 // the remote first (ensureCreated), and every repo is registered in wsp's
 // global registry if it isn't already (ensureRegistered) — both are already
-// idempotent, so calling this repeatedly with the same repos is safe.
+// idempotent, so calling this repeatedly with the same repos is safe. Repos
+// are added one `wsp repo add` per transport group, each with its own env.
 func (m *WspManager) AddRepos(ctx context.Context, branch string, repos []Repo) error {
 	if len(repos) == 0 {
 		return nil
@@ -157,14 +275,29 @@ func (m *WspManager) AddRepos(ctx context.Context, branch string, repos []Repo) 
 	if err := m.ensureCreated(ctx, repos); err != nil {
 		return err
 	}
+	groups, err := m.groupByTransport(repos)
+	if err != nil {
+		return err
+	}
 	if err := m.ensureRegistered(ctx, repos); err != nil {
 		return err
 	}
+	for _, g := range groups {
+		if err := m.repoAdd(ctx, branch, path, g); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// repoAdd runs `wsp repo add` for one transport group in the workspace at
+// path (wsp repo add works on its cwd).
+func (m *WspManager) repoAdd(ctx context.Context, branch, path string, g transportGroup) error {
 	args := []string{"repo", "add", "--json"}
-	for _, r := range repos {
+	for _, r := range g.repos {
 		args = append(args, r.Ref())
 	}
-	cmd := exec.CommandContext(ctx, m.binary(), args...)
+	cmd := m.command(ctx, g.ssh, args...)
 	cmd.Dir = path
 	out, runErr := cmd.CombinedOutput()
 	if runErr != nil {
@@ -177,7 +310,7 @@ func (m *WspManager) Path(branch string) (string, error) {
 	if branch == "" {
 		return "", fmt.Errorf("workspace: branch is required")
 	}
-	out, err := exec.Command(m.binary(), "ls", "--json").Output()
+	out, err := m.localCommand(context.Background(), "ls", "--json").Output()
 	if err != nil {
 		return "", wspExecError("wsp ls", err)
 	}
@@ -205,7 +338,10 @@ func (m *WspManager) Remove(ctx context.Context, branch string, force bool) erro
 		args = append(args, "--force")
 	}
 	args = append(args, branch)
-	cmd := exec.CommandContext(ctx, m.binary(), args...)
+	// Remove only ever runs with force from the archive path; without
+	// --force wsp rm fetches every repo's mirror under this one env, which
+	// is wrong for a mixed-org workspace's atko repos.
+	cmd := m.localCommand(ctx, args...)
 	out, runErr := cmd.Output()
 	// wsp rm of a missing workspace exits 1 but still writes JSON. Parse first.
 	ok, errMsg, parseErr := parseRmResult(out)
@@ -289,8 +425,9 @@ func ghCreateArgs(ownerName, visibility string) []string {
 
 // ensureRegistered makes sure every repo in repos is present in wsp's
 // global registry. Missing repos are added via `wsp registry add` with an
-// SSH URL derived from their identity. Repos given by shortname only are
-// trusted to be resolvable by wsp itself.
+// SSH URL derived from their identity, run with that URL's transport (it
+// clones the mirror). Repos given by shortname only are trusted to be
+// resolvable by wsp itself.
 func (m *WspManager) ensureRegistered(ctx context.Context, repos []Repo) error {
 	if len(repos) == 0 {
 		return nil
@@ -328,7 +465,7 @@ func (m *WspManager) ensureRegistered(ctx context.Context, repos []Repo) error {
 }
 
 func (m *WspManager) registeredIdentities(ctx context.Context) (map[string]struct{}, error) {
-	out, runErr := exec.CommandContext(ctx, m.binary(), "registry", "ls", "--json").Output()
+	out, runErr := m.localCommand(ctx, "registry", "ls", "--json").Output()
 	entries, parseErr := parseRegistryListResult(out)
 	if parseErr != nil {
 		if runErr != nil {
@@ -344,7 +481,11 @@ func (m *WspManager) registeredIdentities(ctx context.Context) (map[string]struc
 }
 
 func (m *WspManager) registryAdd(ctx context.Context, url string) error {
-	out, runErr := exec.CommandContext(ctx, m.binary(), "registry", "add", "--json", url).Output()
+	ssh := m.transport(url)
+	if ssh.Err != nil {
+		return fmt.Errorf("wsp registry add %s: ssh transport %q: %w", url, ssh.Name, ssh.Err)
+	}
+	out, runErr := m.command(ctx, ssh, "registry", "add", "--json", url).Output()
 	ok, errMsg, parseErr := parseRegistryAddResult(out)
 	if parseErr != nil {
 		if runErr != nil {
