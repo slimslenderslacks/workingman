@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/api"
+	"github.com/slimslenderslacks/work/internal/launchconfig"
 	"github.com/slimslenderslacks/work/internal/onepassword"
 	"github.com/slimslenderslacks/work/internal/postoffice/mcpserver"
 	"github.com/slimslenderslacks/work/internal/postoffice/tokensync"
@@ -382,4 +383,157 @@ func TestSetupFlagErrors(t *testing.T) {
 	if code, _ := e.run("extra"); code != 2 {
 		t.Errorf("positional arg exit %d, want 2", code)
 	}
+}
+
+func (e *setupEnv) launchConfig() launchconfig.Config {
+	e.t.Helper()
+	c, exists, err := launchconfig.Load(launchconfig.Path(e.dir))
+	if err != nil || !exists {
+		e.t.Fatalf("daemon.yaml: exists %v, %v", exists, err)
+	}
+	return c
+}
+
+const (
+	testKeyRef  = "op://workingman/SSH github/private key?ssh-format=openssh"
+	testAtkoRef = "op://workingman/SSH github okta/private key?ssh-format=openssh"
+)
+
+func TestSetupRecordsKeyRefs(t *testing.T) {
+	e := newSetupEnv(t)
+
+	// No flags: the file is created empty and the summary says what is unset.
+	code, out := e.run("--no-ca", "--no-vault")
+	if code != 0 || !strings.Contains(out, "daemon.yaml        created "+launchconfig.Path(e.dir)) ||
+		!strings.Contains(out, "(unset; give --ssh-key-ref)") {
+		t.Fatalf("first run %d:\n%s", code, out)
+	}
+	if c := e.launchConfig(); c != (launchconfig.Config{}) {
+		t.Errorf("no flags recorded %+v", c)
+	}
+	if fi, err := os.Stat(launchconfig.Path(e.dir)); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("daemon.yaml mode: %v, %v", fi, err)
+	}
+
+	// The flags replace the values.
+	code, out = e.run("--no-ca", "--no-vault", "--ssh-key-ref", testKeyRef, "--ssh-atko-key-ref", testAtkoRef)
+	if code != 0 || !strings.Contains(out, "daemon.yaml        updated") || !strings.Contains(out, testKeyRef) {
+		t.Fatalf("with flags %d:\n%s", code, out)
+	}
+	if c := e.launchConfig(); c.SSHKeyRef != testKeyRef || c.SSHAtkoKeyRef != testAtkoRef {
+		t.Errorf("recorded %+v", c)
+	}
+
+	// Re-running without the flags keeps them.
+	code, out = e.run("--no-ca", "--no-vault")
+	if code != 0 || !strings.Contains(out, "daemon.yaml        exists ") {
+		t.Fatalf("re-run %d:\n%s", code, out)
+	}
+	if c := e.launchConfig(); c.SSHKeyRef != testKeyRef || c.SSHAtkoKeyRef != testAtkoRef {
+		t.Errorf("re-run lost the refs: %+v", c)
+	}
+
+	// One flag replaces only its own value; none skips the atko key.
+	if code, out := e.run("--no-ca", "--no-vault", "--ssh-atko-key-ref", "none"); code != 0 {
+		t.Fatalf("atko none %d:\n%s", code, out)
+	}
+	if c := e.launchConfig(); c.SSHKeyRef != testKeyRef || c.SSHAtkoKeyRef != "none" {
+		t.Errorf("after --ssh-atko-key-ref none: %+v", c)
+	}
+}
+
+func TestSetupKeyRefFlagErrors(t *testing.T) {
+	e := newSetupEnv(t)
+	for _, args := range [][]string{
+		{"--ssh-key-ref", "/Users/me/.ssh/id_ed25519"},
+		{"--ssh-key-ref", "none"},
+		{"--ssh-key-ref", ""},
+		{"--ssh-key-ref", "op://workingman/SSH github"},
+		{"--ssh-atko-key-ref", "skip"},
+	} {
+		if code, out := e.run(append([]string{"--no-ca", "--no-vault"}, args...)...); code != 2 || !strings.Contains(out, args[0]) {
+			t.Errorf("%q: %d\n%s", args, code, out)
+		}
+	}
+	if _, err := os.Stat(e.dir); !os.IsNotExist(err) {
+		t.Errorf("a flag error still ran the steps: %v", err)
+	}
+	if code, out := e.run("--print-env", "--no-ca"); code != 2 || !strings.Contains(out, "--print-env") {
+		t.Errorf("--print-env --no-ca: %d\n%s", code, out)
+	}
+}
+
+func TestSetupRecordsExtraCA(t *testing.T) {
+	e := newSetupEnv(t)
+	e.keychain = pemOf(testCA(t, defaultCAName, time.Now().AddDate(3, 0, 0)))
+	if code, out := e.run("--no-vault"); code != 0 || !strings.Contains(out, "extra_ca_certs   "+e.caPath()) {
+		t.Fatalf("setup %d:\n%s", code, out)
+	}
+	if c := e.launchConfig(); c.ExtraCACerts != e.caPath() {
+		t.Errorf("extra_ca_certs = %q, want %q", c.ExtraCACerts, e.caPath())
+	}
+
+	// A failed CA step keeps what was recorded.
+	if code, _ := e.run("--no-vault", "--ca-file", filepath.Join(t.TempDir(), "missing.pem")); code != 1 {
+		t.Errorf("--ca-file missing: exit %d", code)
+	}
+	if c := e.launchConfig(); c.ExtraCACerts != e.caPath() {
+		t.Errorf("failed CA step changed extra_ca_certs to %q", c.ExtraCACerts)
+	}
+
+	// --no-ca clears it.
+	if code, out := e.run("--no-vault", "--no-ca"); code != 0 || !strings.Contains(out, "extra_ca_certs   (none)") {
+		t.Fatalf("--no-ca %d:\n%s", code, out)
+	}
+	if c := e.launchConfig(); c.ExtraCACerts != "" {
+		t.Errorf("--no-ca kept extra_ca_certs %q", c.ExtraCACerts)
+	}
+}
+
+func TestSetupPrintEnv(t *testing.T) {
+	e := newSetupEnv(t)
+
+	// Before setup: nothing on stdout, a note on stderr, success.
+	var out, errs bytes.Buffer
+	if code := setupMain([]string{"--print-env", "--sessions-root", e.sessions}, &out, &errs, setupDeps{}, time.Now()); code != 0 || out.Len() != 0 || !strings.Contains(errs.String(), "no "+launchconfig.Path(e.dir)) {
+		t.Errorf("before setup: %d, stdout %q, stderr %q", code, out.String(), errs.String())
+	}
+
+	if code, out := e.run("--ca-file", writeTestCA(t), "--no-vault", "--ssh-key-ref", testKeyRef, "--ssh-atko-key-ref", "none"); code != 0 {
+		t.Fatalf("setup %d:\n%s", code, out)
+	}
+	out.Reset()
+	errs.Reset()
+	if code := setupMain([]string{"--print-env", "--sessions-root", e.sessions}, &out, &errs, setupDeps{}, time.Now()); code != 0 {
+		t.Fatalf("--print-env %d: %s", code, errs.String())
+	}
+	want := "export ORCH_SSH_KEY_REF='" + testKeyRef + "'\n" +
+		"export ORCH_SSH_ATKO_KEY_REF='none'\n" +
+		"export WORKINGMAN_EXTRA_CA_CERTS='" + e.caPath() + "'\n"
+	if out.String() != want || errs.Len() != 0 {
+		t.Errorf("--print-env stdout:\n%s\nwant:\n%s\nstderr: %s", out.String(), want, errs.String())
+	}
+
+	// An invalid file is an error, not partial output.
+	if err := os.WriteFile(launchconfig.Path(e.dir), []byte("ssh_key_ref: $(id)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errs.Reset()
+	if code := setupMain([]string{"--print-env", "--sessions-root", e.sessions}, &out, &errs, setupDeps{}, time.Now()); code != 1 || out.Len() != 0 {
+		t.Errorf("invalid file: %d, stdout %q", code, out.String())
+	}
+	// And setup leaves it for the user to fix.
+	if code, out := e.run("--no-ca", "--no-vault", "--ssh-key-ref", testKeyRef); code != 1 || !strings.Contains(out, "daemon.yaml        FAILED") || !strings.Contains(out, "fix or remove it") {
+		t.Errorf("setup over an invalid file: %d\n%s", code, out)
+	}
+}
+
+func writeTestCA(t *testing.T) string {
+	t.Helper()
+	src := filepath.Join(t.TempDir(), "corp.pem")
+	if err := os.WriteFile(src, pemOf(testCA(t, "Corp Root", time.Now().AddDate(1, 0, 0))), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return src
 }

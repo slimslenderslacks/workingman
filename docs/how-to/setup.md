@@ -27,6 +27,49 @@ It is idempotent and keeps whatever already exists, so re-running it is how the
 vault copy is refreshed; everything else in `~/.workingman` is runtime state the
 daemon recreates.
 
+### daemon.yaml
+
+The daemon runs under launchd (`brew services start workingman`), which has no
+login shell and no inline environment, so the per-laptop settings that used to
+differ between `workingman-start-okta` and `workingman-start-personal` live in
+`~/.workingman/daemon.yaml` (beside `extra-ca.pem`; the directory is the parent of
+`--sessions-root`). `orch setup` writes it, mode 0600:
+
+```yaml
+ssh_key_ref: op://workingman/SSH github/private key?ssh-format=openssh
+ssh_atko_key_ref: op://workingman/SSH github okta/private key?ssh-format=openssh   # or: none
+extra_ca_certs: /Users/me/.workingman/extra-ca.pem
+```
+
+* `--ssh-key-ref op://vault/item/[section/]field` sets `ssh_key_ref`, the default signing key
+  (`ORCH_SSH_KEY_REF`). On a personal laptop that is
+  `op://workingman-personal/SSH github/private key?ssh-format=openssh`.
+* `--ssh-atko-key-ref op://...|none` sets `ssh_atko_key_ref`, the key for the atko\* orgs
+  (`ORCH_SSH_ATKO_KEY_REF`); `none` skips it.
+* `extra_ca_certs` is not a flag: it is the `extra-ca.pem` path when that step wrote or
+  kept a usable bundle, and is cleared by `--no-ca` or when there is no bundle. A failed
+  CA step leaves it as it was.
+
+The references are only copied: setup checks their `op://` shape, not that 1Password
+has the item. They are references, never key material, so nothing in the file is
+secret. Re-running setup without the flags keeps the recorded references; with them,
+replaces them. The `daemon.yaml` line in the summary prints the resulting values. A file
+setup cannot read (bad YAML, unknown key, malformed value) fails that step and is left
+for you to fix or remove.
+
+Scripts must not parse the YAML. `orch setup --print-env` prints the file as shell
+exports and does nothing else; the launch script runs
+
+```sh
+eval "$(orch setup --print-env)"
+```
+
+Output is one `export NAME='value'` line per set field, single-quoted for POSIX sh:
+`ORCH_SSH_KEY_REF`, `ORCH_SSH_ATKO_KEY_REF`, `WORKINGMAN_EXTRA_CA_CERTS`. Unset fields
+print nothing, so the script's own defaults or errors apply. With no `daemon.yaml` it
+prints nothing (a note on stderr) and exits 0; an invalid file exits 1 with nothing on
+stdout. `--print-env` accepts only `--sessions-root` beside it.
+
 On a laptop whose VPN inspects TLS, also see [Use a custom CA (VPN / TLS inspection)](custom-ca.md) and `workingman-check-ca`.
 
 ## start.sh

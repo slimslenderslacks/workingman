@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/api"
+	"github.com/slimslenderslacks/work/internal/launchconfig"
 	"github.com/slimslenderslacks/work/internal/onepassword"
 	"github.com/slimslenderslacks/work/internal/postoffice"
 	"github.com/slimslenderslacks/work/internal/postoffice/mcpserver"
@@ -26,7 +27,8 @@ import (
 )
 
 // extraCAFile is the per-laptop extra-CA bundle's file name in ~/.workingman,
-// the path start-okta.sh exports as $WORKINGMAN_EXTRA_CA_CERTS.
+// recorded in daemon.yaml as extra_ca_certs, the path the launch script
+// exports as $WORKINGMAN_EXTRA_CA_CERTS.
 const extraCAFile = "extra-ca.pem"
 
 // defaultCAName is the keychain certificate the Okta VPN chains to today
@@ -36,6 +38,8 @@ const defaultCAName = "Okta Inc Decryption Root CA"
 
 const setupUsage = `usage: orch setup [--ca-name name | --ca-file path | --no-ca] [--force] [--sessions-root dir]
                   [--vault name | --no-vault]
+                  [--ssh-key-ref op://...] [--ssh-atko-key-ref op://...|none]
+       orch setup --print-env [--sessions-root dir]
 
 Prepares ~/.workingman on this laptop. Every step is idempotent: what already
 exists is kept and reported. The steps:
@@ -50,6 +54,16 @@ exists is kept and reported. The steps:
                     (default %q) as %s,
                     where the MCP gateway reads it; when the vault held a
                     different token, update it and restart post-office
+  daemon.yaml       the daemon's launch settings (mode 0600): the 1Password
+                    references of the default and atko signing keys
+                    (--ssh-key-ref, --ssh-atko-key-ref; kept when the flags
+                    are not given) and the extra-ca.pem path (recorded when
+                    that step left a usable bundle, cleared by --no-ca or
+                    when there is none)
+
+--print-env prints daemon.yaml as shell export lines, for
+eval "$(orch setup --print-env)", and does nothing else: %s,
+%s and %s, single-quoted; unset fields are omitted.
 
 To replace a token, use "orch api token --rotate" or "post-office setup --rotate"
 (which also updates the vault and restarts post-office).
@@ -105,7 +119,8 @@ func setupMain(args []string, stdout, stderr io.Writer, deps setupDeps, now time
 	fs := flag.NewFlagSet("orch setup", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, setupUsage, defaultCAName, onepassword.DefaultVault, tokensync.Key)
+		fmt.Fprintf(stderr, setupUsage, defaultCAName, onepassword.DefaultVault, tokensync.Key,
+			launchconfig.EnvSSHKeyRef, launchconfig.EnvSSHAtkoKeyRef, launchconfig.EnvExtraCACerts)
 		fs.PrintDefaults()
 	}
 	caName := fs.String("ca-name", "", "keychain certificate (exact subject CN) to export as extra-ca.pem (default "+fmt.Sprintf("%q", defaultCAName)+")")
@@ -115,6 +130,9 @@ func setupMain(args []string, stdout, stderr io.Writer, deps setupDeps, now time
 	sessionsRoot := fs.String("sessions-root", "", "sessions root ~/.workingman is derived from (default ~/.workingman/sessions)")
 	vaultName := fs.String("vault", onepassword.VaultName(deps.getenv), "1Password vault to copy the post-office token into (default $"+onepassword.EnvVault+", else "+fmt.Sprintf("%q", onepassword.DefaultVault)+")")
 	noVault := fs.Bool("no-vault", false, "skip copying the post-office token into the vault")
+	sshKeyRef := fs.String("ssh-key-ref", "", "1Password reference (op://vault/item/field) of the default signing key, recorded in daemon.yaml")
+	sshAtkoKeyRef := fs.String("ssh-atko-key-ref", "", "1Password reference of the atko* orgs' signing key, or \"none\" to skip it, recorded in daemon.yaml")
+	printEnv := fs.Bool("print-env", false, "print daemon.yaml as shell export lines and exit")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -132,8 +150,9 @@ func setupMain(args []string, stdout, stderr io.Writer, deps setupDeps, now time
 		fmt.Fprintln(stderr, "orch setup: --ca-name, --ca-file and --no-ca are mutually exclusive")
 		return 2
 	}
-	vaultSet := false
-	fs.Visit(func(f *flag.Flag) { vaultSet = vaultSet || f.Name == "vault" })
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	vaultSet := given["vault"]
 	if *noVault && vaultSet {
 		fmt.Fprintln(stderr, "orch setup: --vault and --no-vault are mutually exclusive")
 		return 2
@@ -141,6 +160,27 @@ func setupMain(args []string, stdout, stderr io.Writer, deps setupDeps, now time
 	if strings.TrimSpace(*vaultName) == "" {
 		fmt.Fprintln(stderr, "orch setup: --vault is empty")
 		return 2
+	}
+	if given["ssh-key-ref"] {
+		if err := launchconfig.ValidateRef(*sshKeyRef, false); err != nil {
+			fmt.Fprintf(stderr, "orch setup: --ssh-key-ref: %v\n", err)
+			return 2
+		}
+	}
+	if given["ssh-atko-key-ref"] {
+		if err := launchconfig.ValidateRef(*sshAtkoKeyRef, true); err != nil {
+			fmt.Fprintf(stderr, "orch setup: --ssh-atko-key-ref: %v\n", err)
+			return 2
+		}
+	}
+	if *printEnv {
+		for name := range given {
+			if name != "print-env" && name != "sessions-root" {
+				fmt.Fprintf(stderr, "orch setup: --print-env takes no other flag but --sessions-root (got --%s)\n", name)
+				return 2
+			}
+		}
+		return setupPrintEnv(*sessionsRoot, stdout, stderr)
 	}
 
 	dir, err := workingmanDirFor(*sessionsRoot)
@@ -164,14 +204,14 @@ func setupMain(args []string, stdout, stderr io.Writer, deps setupDeps, now time
 
 	// 1. extra-ca.pem
 	caPath := filepath.Join(dir, extraCAFile)
-	var caReady bool
+	var caReady, caErr bool
 	switch {
 	case *noCA:
 		fmt.Fprintf(stdout, "  %-18s skipped (--no-ca)\n", extraCAFile)
 	default:
 		ok, err := setupExtraCA(stdout, caPath, *caName, *caFile, *force, deps.keychain, now)
 		step(extraCAFile, err)
-		caReady = ok
+		caReady, caErr = ok, err != nil
 	}
 
 	// 2. api/token
@@ -214,15 +254,109 @@ func setupMain(args []string, stdout, stderr io.Writer, deps setupDeps, now time
 		step("vault", syncVault(stdout, *vaultName, poToken, deps))
 	}
 
+	// 5. daemon.yaml: the launch script's settings
+	{
+		var upd launchUpdate
+		if given["ssh-key-ref"] {
+			upd.sshKeyRef = sshKeyRef
+		}
+		if given["ssh-atko-key-ref"] {
+			upd.sshAtkoKeyRef = sshAtkoKeyRef
+		}
+		switch {
+		case caReady:
+			upd.extraCA = &caPath
+		case *noCA || !caErr:
+			// --no-ca, or the step found no usable bundle: nothing to trust.
+			// A failed step keeps what was recorded.
+			none := ""
+			upd.extraCA = &none
+		}
+		step(launchconfig.FileName, setupLaunchConfig(stdout, launchconfig.Path(dir), upd))
+	}
+
 	fmt.Fprintln(stdout)
 	if caReady {
-		fmt.Fprintf(stdout, `Sandboxes trust the extra CA when orch runs with it:
-  export %s=%s     (workingman-start-okta does this)
+		fmt.Fprintf(stdout, `Sandboxes trust the extra CA when orch runs with it. %s records it as
+extra_ca_certs, which the daemon's launch script exports (orch setup --print-env);
+to run orch by hand instead:
+  export %s=%s
   orch service install ... -- --extra-ca-certs %s
 Check it from a throwaway sandbox with: workingman-check-ca %s
-`, sbx.ExtraCAEnv, caPath, caPath, caPath)
+`, launchconfig.FileName, sbx.ExtraCAEnv, caPath, caPath, caPath)
 	}
 	if failed {
+		return 1
+	}
+	return 0
+}
+
+// launchUpdate is what setup changes in daemon.yaml; nil fields are kept.
+type launchUpdate struct {
+	sshKeyRef, sshAtkoKeyRef, extraCA *string
+}
+
+// setupLaunchConfig applies upd to the daemon.yaml at path and prints the
+// outcome and the resulting values. An unreadable or invalid file is an error
+// and is left alone.
+func setupLaunchConfig(w io.Writer, path string, upd launchUpdate) error {
+	cur, exists, err := launchconfig.Load(path)
+	if err != nil {
+		return fmt.Errorf("%w (fix or remove it)", err)
+	}
+	next := cur
+	for _, u := range []struct {
+		v   *string
+		dst *string
+	}{{upd.sshKeyRef, &next.SSHKeyRef}, {upd.sshAtkoKeyRef, &next.SSHAtkoKeyRef}, {upd.extraCA, &next.ExtraCACerts}} {
+		if u.v != nil {
+			*u.dst = *u.v
+		}
+	}
+	what := "exists "
+	switch {
+	case !exists:
+		what = "created"
+	case next != cur:
+		what = "updated"
+	}
+	if !exists || next != cur {
+		if err := launchconfig.Save(path, next); err != nil {
+			return err
+		}
+	}
+	const label = launchconfig.FileName
+	fmt.Fprintf(w, "  %-18s %s %s\n", label, what, path)
+	show := func(key, v, unset string) {
+		if v == "" {
+			v = unset
+		}
+		fmt.Fprintf(w, "  %-18s   %-16s %s\n", "", key, v)
+	}
+	show("ssh_key_ref", next.SSHKeyRef, "(unset; give --ssh-key-ref)")
+	show("ssh_atko_key_ref", next.SSHAtkoKeyRef, "(unset; give --ssh-atko-key-ref, or none)")
+	show("extra_ca_certs", next.ExtraCACerts, "(none)")
+	return nil
+}
+
+// setupPrintEnv implements `orch setup --print-env`.
+func setupPrintEnv(sessionsRoot string, stdout, stderr io.Writer) int {
+	dir, err := workingmanDirFor(sessionsRoot)
+	if err != nil {
+		fmt.Fprintf(stderr, "orch setup: %v\n", err)
+		return 1
+	}
+	path := launchconfig.Path(dir)
+	c, exists, err := launchconfig.Load(path)
+	if err != nil {
+		fmt.Fprintf(stderr, "orch setup: %v\n", err)
+		return 1
+	}
+	if !exists {
+		fmt.Fprintf(stderr, "orch setup: no %s; run orch setup\n", path)
+	}
+	if err := c.WriteEnv(stdout); err != nil {
+		fmt.Fprintf(stderr, "orch setup: %v\n", err)
 		return 1
 	}
 	return 0
