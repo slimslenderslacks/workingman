@@ -48,7 +48,7 @@ Its environment variables and the orch flags it passes are in
 ### checks
 
 * orch and acp-wrapper are found (on PATH when installed with Homebrew; rebuilt first when run from a source checkout with go)
-* make sure we have an ssh agent.sock on the host for commit signing
+* make sure we have an ssh agent.sock on the host for commit signing and the daemon's non-atko pushes and clones
 * make sure we have an sbx binary on the path and a running daemon
 * `workingman-check-signing` (check-signing.sh) probes that we can sign something from within a sandbox (and that github will accept it), and also that we can reach and auth github.com
 
@@ -56,9 +56,11 @@ Its environment variables and the orch flags it passes are in
 
 The full signing-key setup is in [ssh-signing.md](ssh-signing.md).
 
-* what signing key should be added to an ssh agent?
+* what keys should be added to an ssh agent?
     * we use /tmp/orch-ssh.XXXXXX/agent.sock
-    * the private key is loaded by `op-read "$ORCH_SSH_KEY_REF" | ssh-add -`: op-read resolves the op:// reference with the 1Password Go SDK as a service account (no `op` CLI, no signin)
+    * two identities: the default key (`ORCH_SSH_KEY_REF`, required) and the atko key for the atko\* orgs (`ORCH_SSH_ATKO_KEY_REF`, optional; without it atko\* repos cannot be signed). Each is loaded by `op-read "<ref>" | ssh-add -`: op-read resolves the op:// reference with the 1Password Go SDK as a service account (no `op` CLI, no signin). Their public halves go to `default.pub` / `atko.pub` beside the socket ([setup-scripts.md](../reference/setup-scripts.md#agent-identities-and-public-key-files))
+    * sandboxes sign with the identity for the repo's org. The daemon pushes and clones non-atko repos through this agent, pinned to `default.pub`, so the default key must be authorised on GitHub for those repos
+    * atko\* repos are pushed and cloned with `/usr/local/bin/ocm handler ssh` (`--ssh-ocm-bin`), never the agent, so ocm must be installed and logged in on the host. There is no fallback either way; see [ssh-agent.md](../explanation/ssh-agent.md#which-credential-a-host-push--clone-uses)
     * the service account token is `OP_SERVICE_ACCOUNT_TOKEN`, else the macOS keychain; `standalone-codemode-setup` stores it, or seed it with `printf 'add-generic-password -U -a jim.clark -s workingman:service_account -w %s\n' "$(pbpaste)" | security -i` (token on the clipboard)
     * the key item must be in a shared vault granted to the service account (service accounts cannot read Personal)
 

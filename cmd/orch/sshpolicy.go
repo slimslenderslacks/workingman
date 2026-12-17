@@ -149,7 +149,8 @@ func daemonAgentSSH(sock, pub string) (hostgit.SSH, string) {
 		"-o", "IdentityFile=" + pub,
 		"-o", "BatchMode=yes",
 	}
-	return s, ssh.FingerprintSHA256(key)
+	s.Key = ssh.FingerprintSHA256(key)
+	return s, s.Key
 }
 
 // readPublicKey parses the single `ssh-add -L` line of a .pub file.

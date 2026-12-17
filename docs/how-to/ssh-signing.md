@@ -89,17 +89,17 @@ workingman-check-signing --yes            # ...and restart sandboxd with the pri
   `workingman-check-signing`'s sandboxd restart all reuse that agent and never reach
   1Password. To fix an empty *private* agent, restart `workingman-start-personal` (or `-okta`), which does one
   new `op-read`.
-- orch makes its own host-side git and ssh (wsp clones) use the
-  private agent. It sets
-  `GIT_SSH_COMMAND="ssh -o IdentityAgent=SSH_AUTH_SOCK"`, which overrides a
-  1Password `IdentityAgent` in `~/.ssh/config`. It also appends
-  `gpg.ssh.program=ssh-keygen` through `GIT_CONFIG_*`, so 1Password's
-  `op-ssh-sign` never runs. Both are logged as `host_git_env` audit events.
-  Without this, every wsp clone could trigger a 1Password
-  fingerprint prompt. The daemon's hardened git (`internal/hostgit`, which
-  runs its pushes, fetches and ls-remotes) drops every inherited `GIT_*`
-  variable and pins `GIT_SSH_COMMAND=ssh`, so it relies on `SSH_AUTH_SOCK`
-  alone: an `IdentityAgent` for github.com in `~/.ssh/config` would win there.
+- orch appends `gpg.ssh.program=ssh-keygen` through `GIT_CONFIG_*`, so
+  1Password's `op-ssh-sign` never runs on the host. This is logged as a
+  `host_git_env` audit event.
+- The daemon's host-side clones, fetches and pushes (wsp and
+  `internal/hostgit`) pin an ssh transport per repo org. Non-atko repos use
+  `ssh -o IdentityAgent=<private agent> -o IdentitiesOnly=yes
+  -o IdentityFile=<default.pub> -o BatchMode=yes`, which overrides a 1Password
+  `IdentityAgent` in `~/.ssh/config`. atko\* repos use
+  `/usr/local/bin/ocm handler ssh`. There is no fallback between them, and
+  none to 1Password. See
+  [explanation/ssh-agent.md](../explanation/ssh-agent.md#which-credential-a-host-push--clone-uses).
 
 ## Inside the sandbox
 

@@ -128,8 +128,8 @@ func TestSSHPolicyDaemonAgent(t *testing.T) {
 		if s.Err != nil || s.Name != "daemon-agent" || s.Variant != "ssh" || !reflect.DeepEqual(s.Argv, want) {
 			t.Errorf("%s: daemon-agent = %+v, want argv %q", name, s, want)
 		}
-		if p.Key != fp {
-			t.Errorf("%s: key %q, want %q", name, p.Key, fp)
+		if p.Key != fp || s.Key != fp {
+			t.Errorf("%s: key %q, transport key %q, want %q", name, p.Key, s.Key, fp)
 		}
 		o := p.Policy()("git@github.com:atko-x/r.git")
 		if o.Err != nil || o.Name != "ocm" || o.Variant != "simple" || !reflect.DeepEqual(o.Argv, []string{ocm, "handler", "ssh"}) {

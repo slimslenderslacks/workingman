@@ -100,8 +100,9 @@ You also need:
   a key from disk; it only needs a running agent's socket.
 
   The easiest way is `workingman-start-okta` or `workingman-start-personal`.
-  Each starts a private ssh-agent, loads the signing key into it from
-  1Password (via `op-read` and the service account that
+  Each starts a private ssh-agent, loads the signing keys into it from
+  1Password (the default key and, optionally, the key for the atko\* orgs,
+  via `op-read` and the service account that
   `standalone-codemode-setup` set up), exports `SSH_AUTH_SOCK`, and runs
   `workingman-start`. They differ only in which vault holds the key
   (`workingman` or `workingman-personal`); see
@@ -115,8 +116,15 @@ You also need:
   eval "$(ssh-agent -s)"                # sets SSH_AUTH_SOCK
   ssh-add /path/to/signing-key          # openssh-format private key
   ssh-add -l                            # confirm the key is loaded
+  export ORCH_SSH_DEFAULT_PUB=/path/to/signing-key.pub   # its public half
   workingman-start
   ```
+
+  The daemon pushes and clones with that agent, pinned to
+  `ORCH_SSH_DEFAULT_PUB` (without it, those fail with `no daemon ssh-agent`),
+  except for repos in the atko\* orgs, which it pushes and clones with
+  `/usr/local/bin/ocm handler ssh`. See
+  [docs/explanation/ssh-agent.md](docs/explanation/ssh-agent.md#which-credential-a-host-push--clone-uses).
 
   `workingman-start` takes the agent from `SSH_AUTH_SOCK` and refuses to
   start if it is unset or holds no key. It then restarts the `sbx` daemon so that it is
@@ -232,7 +240,7 @@ It prints its pid, the socket and its log file on startup. Log output goes to
 (SIGTERM or SIGINT both shut it down cleanly). A second daemon on the same
 socket is refused. Started by hand, `orch daemon` does not go through
 `workingman-start`. Give it an `SSH_AUTH_SOCK` that holds
-the signing key, and pass the flags you need yourself. `workingman-start` does
+the signing key and `ORCH_SSH_DEFAULT_PUB` naming its public half, and pass the flags you need yourself. `workingman-start` does
 all of that for you and is the usual way to get a background daemon.
 
 Attach a TUI to it from any terminal:

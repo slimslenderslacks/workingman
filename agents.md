@@ -389,7 +389,12 @@ project with the reason (git's output for a rejection) in `blocked_reason`
 (→ wolf). Every push is audit-logged (`publish_check`, `push`,
 `push_task_started`, `push_task_committed`, `push_task_failed`), and a push
 task a crashed daemon left `running` is released at startup
-(`push_interrupted`) and re-run — the push is idempotent. See
+(`push_interrupted`) and re-run — the push is idempotent. The ssh transport is
+picked per repo from its project.yaml org: `/usr/local/bin/ocm handler ssh`
+for `--ssh-ocm-orgs` (default `atko*`), otherwise the daemon's agent pinned to
+its default key, with no fallback between them (an unavailable one blocks
+with `no daemon ssh-agent` / `ocm not found: atko repos require it`), and the
+`push` events record `transport` and `key`. See
 [ssh-agent.md](docs/explanation/ssh-agent.md) for why the push runs on the
 host and how it is hardened against the repo config agents can write.
 
@@ -779,7 +784,10 @@ output) through `pushProjectBranch` — `publishAhead`'s lenient rule, and the
 same hardened, fast-forward-only, verified and audit-logged push the
 pre-review publish (§7) and push tasks get. For a project that is not watching
 a PR (no `review: true`, no open PR) this is the only time its branch is ever
-published. It stops at the first repo
+published. Each repo's push uses the transport for its org, as for push tasks
+(§4): `ocm` for atko\*, the daemon agent's default key otherwise, never a
+fallback, recorded as `transport`/`key` on `push` and `archive_push_failed`.
+It stops at the first repo
 that fails (`archive_push_failed`). It then clears the `cleanup` request flag
 and `cleaned` (written as `daemon`), setting `archive: true` in the same write
 only on success, and archives the project. Anything short of success logs
