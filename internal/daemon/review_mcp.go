@@ -25,9 +25,12 @@ import (
 // Session lifecycle (owned by mcpgateway.DaemonSession):
 //   - Opened lazily on the first fingerprint call and reused for every call
 //     after it.
-//   - A call failing with mcpgateway.ErrSessionLost drops the session; the
-//     next call recreates it (first attempt immediately, then with
-//     exponential backoff while attempts keep failing). If the gateway itself
+//   - A call failing with mcpgateway.ErrSessionLost (e.g. 404 "session not
+//     found") drops the session and is retried once on a newly initialized
+//     one (first attempt immediately, then with exponential backoff while
+//     attempts keep failing). If the fresh session is lost too, the gateway
+//     is invalidated and the error returned; the next call opens on a newly
+//     minted gateway. If the gateway itself
 //     is gone — opening a session on its URL is answered ErrSessionLost — the
 //     gateway is invalidated so a fresh one is minted, and the open is retried
 //     on the new URL.
@@ -131,9 +134,10 @@ func (d *Daemon) closeReviewMCP() {
 	}
 }
 
-// callTool calls tool with args on the session (retrying once on a fresh
-// session when it was lost). Every failure is logged with the tool, method,
-// repo and PR number.
+// callTool calls tool with args on the session (retrying once on a freshly
+// initialized session when it was lost). A call that still fails is logged
+// with the tool, method, repo and PR number; a loss the retry recovered from
+// is only audited as review_mcp_session_lost.
 func (m *reviewMCP) callTool(ctx context.Context, projectPath, repo string, number int, tool string, args map[string]any) (mcpgateway.ToolResult, error) {
 	method, _ := args["method"].(string)
 	return m.sess.CallToolReporting(ctx, tool, args, func(err error) {

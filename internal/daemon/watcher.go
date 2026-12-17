@@ -79,6 +79,13 @@ func (d *Daemon) startupScan() {
 				}
 				return nil
 			}
+			if isIntakeFile(p) {
+				// Pending intake is the project's own pass to act on
+				// (dispatchProject's hasPendingIntake), not an event the poll
+				// owes it (pollIntakeFile).
+				d.noteProjectQueued(p)
+				return nil
+			}
 			if filepath.Base(p) == projectSeedName {
 				// A project.md with no project.yaml beside it was dropped
 				// while no daemon was watching (or its event was lost):
@@ -141,6 +148,9 @@ func (d *Daemon) maybeWatchNewDir(path string) bool {
 			return nil
 		}
 		if h := d.handlerFor(p); h != nil {
+			if isIntakeFile(p) {
+				d.noteProjectQueued(p)
+			}
 			h(p)
 		}
 		return nil
@@ -168,10 +178,22 @@ func (d *Daemon) handlerFor(path string) eventHandler {
 	// intake/*.md is how a new task gets queued for planning — see
 	// handleIntakeFile. Match the structural pattern "*/intake/<name>.md" the
 	// same way tasks/*.yaml is matched above.
-	if strings.HasSuffix(base, ".md") && filepath.Base(filepath.Dir(path)) == "intake" {
+	if isIntakeFile(path) {
 		return d.handleIntakeFile
 	}
 	return nil
+}
+
+// isIntakeFile reports whether path is an intake file: "*/intake/<name>.md".
+func isIntakeFile(path string) bool {
+	return strings.HasSuffix(path, ".md") && filepath.Base(filepath.Dir(path)) == "intake"
+}
+
+// pendingIntake reports whether the intake file at path is one
+// pendingIntakeFiles lists: readable and not blank.
+func pendingIntake(path string) bool {
+	data, err := os.ReadFile(path)
+	return err == nil && strings.TrimSpace(string(data)) != ""
 }
 
 type eventHandler func(path string)

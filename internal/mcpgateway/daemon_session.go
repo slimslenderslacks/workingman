@@ -29,9 +29,11 @@ type SessionConn interface {
 //
 // Session lifecycle:
 //   - Opened lazily on the first call and reused for every call after it.
-//   - A call failing with ErrSessionLost drops the session; the next call
-//     recreates it (first attempt immediately, then with exponential backoff
-//     while attempts keep failing). If the gateway itself is gone — opening a
+//   - A call failing with ErrSessionLost drops the session and is retried
+//     once on a newly initialized one (first attempt immediately, then with
+//     exponential backoff while attempts keep failing). If that fresh session
+//     is lost too, the gateway is invalidated and the error returned; the
+//     next call opens on a freshly minted gateway. If the gateway itself is gone — opening a
 //     session on its URL is answered ErrSessionLost — the gateway is
 //     invalidated so a fresh one is minted, and the open is retried on the
 //     new URL.
@@ -237,18 +239,63 @@ func (m *DaemonSession) fail(ctx context.Context, url string, err error) {
 	m.logf("cannot open session on %q (attempt %d, retrying in %s): %v", url, n, delay, err)
 }
 
-// dropSession forgets s after it was lost so the next call recreates it.
-func (m *DaemonSession) dropSession(s SessionConn, err error) {
+// dropSession forgets s after it was lost so the next call recreates it, and
+// best-effort closes it. It returns the gateway URL s was opened on ("" when s
+// was no longer current).
+func (m *DaemonSession) dropSession(ctx context.Context, s SessionConn, err error) string {
 	m.mu.Lock()
 	if m.sess != s {
 		m.mu.Unlock()
-		return
+		return ""
 	}
 	url := m.url
 	m.sess, m.url, m.lost = nil, "", true
 	m.mu.Unlock()
 	m.audit("session_lost", "url", url, "session", connID(s), "err", err.Error())
 	m.logf("session %s on %s lost: %v", connID(s), url, err)
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), orDefault(m.CloseTimeout, daemonSessionCloseTimeout))
+	defer cancel()
+	_ = s.Close(closeCtx)
+	return url
+}
+
+// withSession runs do on the session. A lost session is dropped and do
+// retried once on a freshly initialized one. When that fresh session is lost
+// too, the gateway keeps forgetting sessions it just accepted (its state is
+// broken, or it was recreated behind the same URL): it is invalidated so the
+// next call mints a new gateway, and the error is returned rather than
+// retried again. lost, when non-nil, is called with a loss that is retried.
+func (m *DaemonSession) withSession(ctx context.Context, do func(ctx context.Context, s SessionConn) error, lost func(error)) error {
+	var err error
+	for try := 0; try < 2; try++ {
+		var s SessionConn
+		s, err = m.session(ctx)
+		if err != nil {
+			return fmt.Errorf("mcp session: %w", err)
+		}
+		cctx, cancel := context.WithTimeout(ctx, orDefault(m.CallTimeout, daemonSessionCallTimeout))
+		err = do(cctx, s)
+		cancel()
+		if err == nil || !errors.Is(err, ErrSessionLost) {
+			return err
+		}
+		url := m.dropSession(ctx, s, err)
+		if try == 0 {
+			if lost != nil {
+				lost(err)
+			}
+			continue
+		}
+		err = fmt.Errorf("retry on new session %s: %w", connID(s), err)
+		if url != "" {
+			m.audit("gateway_gone", "url", url, "err", err.Error())
+			m.logf("gateway %s lost a freshly initialized session (%v); invalidating it", url, err)
+			ictx, icancel := context.WithTimeout(context.WithoutCancel(ctx), orDefault(m.OpenTimeout, daemonSessionOpenTimeout))
+			m.Gateway.Invalidate(ictx, url)
+			icancel()
+		}
+	}
+	return err
 }
 
 // CallTool implements ToolCaller: CallToolReporting with no report.
@@ -257,37 +304,20 @@ func (m *DaemonSession) CallTool(ctx context.Context, name string, args map[stri
 }
 
 // CallToolReporting calls tool with args on the session. A lost session is
-// dropped and — when a new one can be had right away — the call retried once
-// on it. report, when non-nil, is called with every failed tool call, and with
-// the final error when no session could be had (a failed open itself is
-// already audited as <Name>_mcp_session_error), so the caller can log it with
-// its own context.
+// dropped, a new one initialized and the call retried once on it (see
+// withSession). report, when non-nil, is called with the final error of a
+// failed call — including one where no session could be had (a failed open
+// itself is already audited as <Name>_mcp_session_error) — so the caller can
+// log it with its own context. A loss the retry recovers from is audited as
+// <Name>_mcp_session_lost only.
 func (m *DaemonSession) CallToolReporting(ctx context.Context, tool string, args map[string]any, report func(error)) (ToolResult, error) {
-	if report == nil {
-		report = func(error) {}
-	}
 	var res ToolResult
-	var err error
-	for try := 0; try < 2; try++ {
-		var s SessionConn
-		s, err = m.session(ctx)
-		if err != nil {
-			err = fmt.Errorf("mcp session: %w", err)
-			break
-		}
-		cctx, cancel := context.WithTimeout(ctx, orDefault(m.CallTimeout, daemonSessionCallTimeout))
-		res, err = s.CallTool(cctx, tool, args)
-		cancel()
-		if err == nil {
-			return res, nil
-		}
-		report(err)
-		if !errors.Is(err, ErrSessionLost) {
-			return res, err
-		}
-		m.dropSession(s, err)
-	}
-	if err != nil && !errors.Is(err, ErrSessionLost) {
+	err := m.withSession(ctx, func(ctx context.Context, s SessionConn) error {
+		var err error
+		res, err = s.CallTool(ctx, tool, args)
+		return err
+	}, nil)
+	if err != nil && report != nil {
 		report(err)
 	}
 	return res, err
@@ -334,28 +364,18 @@ type ToolLister interface {
 // The session's connection must implement ToolLister (the default Open's
 // *Session does).
 func (m *DaemonSession) ListTools(ctx context.Context) ([]Tool, error) {
-	var err error
-	for try := 0; try < 2; try++ {
-		var s SessionConn
-		s, err = m.session(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("mcp session: %w", err)
-		}
+	var tools []Tool
+	err := m.withSession(ctx, func(ctx context.Context, s SessionConn) error {
 		l, ok := s.(ToolLister)
 		if !ok {
-			return nil, fmt.Errorf("%s MCP session: tools/list not supported", m.Name)
+			return fmt.Errorf("%s MCP session: tools/list not supported", m.Name)
 		}
-		cctx, cancel := context.WithTimeout(ctx, orDefault(m.CallTimeout, daemonSessionCallTimeout))
-		var tools []Tool
-		tools, err = l.ListTools(cctx)
-		cancel()
-		if err == nil {
-			return tools, nil
-		}
-		if !errors.Is(err, ErrSessionLost) {
-			return nil, err
-		}
-		m.dropSession(s, err)
+		var err error
+		tools, err = l.ListTools(ctx)
+		return err
+	}, nil)
+	if err != nil {
+		return nil, err
 	}
-	return nil, err
+	return tools, nil
 }
