@@ -81,9 +81,9 @@ func (d *Daemon) publishRepo(ctx context.Context, projectPath, shared string, p 
 	checkout := filepath.Join(shared, dir)
 	ahead, err := checkAhead(ctx, checkout, url, p.Branch)
 	if err != nil {
-		d.audit.Log("publish_check_failed", "path", projectPath, "task", o.task, "why", o.why, "repo", dir,
-			"branch", p.Branch, "url", url, "err", err.Error())
-		pe := &pushError{repo: dir, err: err}
+		d.audit.Log("publish_check_failed", append([]string{"path", projectPath, "task", o.task, "why", o.why, "repo", dir,
+			"branch", p.Branch, "url", url, "err", err.Error()}, transportAttrs(url)...)...)
+		pe := &pushError{repo: dir, url: url, err: err}
 		var ge *hostgit.Error
 		if errors.As(err, &ge) {
 			pe.output = ge.Output
@@ -130,10 +130,10 @@ func (d *Daemon) publishRepo(ctx context.Context, projectPath, shared string, p 
 // the push log shows every publish that did not land.
 func (d *Daemon) refusePush(projectPath, branch, url, repo string, ahead hostgit.AheadResult, o publishOpts, reason string) error {
 	err := errors.New("refusing a non-fast-forward push: " + reason)
-	d.audit.Log("push", "path", projectPath, "task", o.task, "why", o.why, "repo", repo, "branch", branch,
+	d.audit.Log("push", append([]string{"path", projectPath, "task", o.task, "why", o.why, "repo", repo, "branch", branch,
 		"url", url, "local", ahead.Local, "remote", ahead.Remote, "state", string(ahead.State),
-		"outcome", "rejected", "err", err.Error())
-	return &pushError{repo: repo, err: err}
+		"outcome", "rejected", "err", err.Error()}, transportAttrs(url)...)...)
+	return &pushError{repo: repo, url: url, err: err}
 }
 
 // warnIfDirty audit-logs a warning when the shared checkout has uncommitted

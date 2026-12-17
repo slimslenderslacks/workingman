@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/slimslenderslacks/work/internal/agent"
+	"github.com/slimslenderslacks/work/internal/hostgit"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/task"
 	"github.com/slimslenderslacks/work/internal/workspace"
@@ -318,5 +319,106 @@ func TestPushTaskProjectWithoutRepoBlocks(t *testing.T) {
 	}
 	if p, _ := project.Load(projectPath); p == nil || p.Status != project.StatusBlocked {
 		t.Errorf("project not blocked")
+	}
+}
+
+// stubKey is the daemon-agent key fingerprint the stub policy reports.
+const stubKey = "SHA256:stub-daemon-key"
+
+// useOrg moves gateway's pinned remote to a bare repo under a directory named
+// org, and stands in a transport policy keyed on that directory as the real
+// one is keyed on the URL's org: atko* gets ocm (unavailable when !ocm),
+// anything else the daemon agent with stubKey. The push itself still runs
+// over the local path; the policy only decides what is checked and recorded.
+// Call it before publish, which adds the remote as origin.
+func (e *pushEnv) useOrg(org string, ocm bool) {
+	e.t.Helper()
+	e.remote = filepath.Join(e.t.TempDir(), org, "gateway.git")
+	e.git("", "init", "-q", "--bare", e.remote)
+	atko, err := hostgit.ParseOrgGlobs("atko*")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	old := pushTransport
+	pushTransport = func(url string) hostgit.SSH {
+		if atko.MatchOrg(filepath.Base(filepath.Dir(url))) {
+			s := hostgit.SSH{Name: "ocm", Argv: []string{"/usr/local/bin/ocm", "handler", "ssh"}, Variant: "ssh"}
+			if !ocm {
+				s.Err = hostgit.ErrOCMNotFound
+			}
+			return s
+		}
+		return hostgit.SSH{Name: "daemon-agent", Argv: []string{"ssh", "-o", "IdentitiesOnly=yes"}, Variant: "ssh", Key: stubKey}
+	}
+	e.t.Cleanup(func() { pushTransport = old })
+}
+
+// TestPushTaskRecordsTransport: the push audit entry names the transport the
+// policy picked for the repo's pinned URL — ocm for an atko* org, the daemon
+// agent with its key fingerprint for any other.
+func TestPushTaskRecordsTransport(t *testing.T) {
+	for _, tc := range []struct {
+		org     string
+		want    string
+		wantKey bool
+	}{
+		{org: "atko-sandbox", want: "transport=ocm"},
+		{org: "slimslenderslacks", want: "transport=daemon-agent", wantKey: true},
+	} {
+		t.Run(tc.org, func(t *testing.T) {
+			e := newPushEnv(t)
+			e.useOrg(tc.org, true)
+			e.publish()
+			tip := e.commit("fix.txt")
+			e.seedPushTask(task.StatusReady)
+			e.saveProject()
+			e.start()
+
+			line := pushLine(t, e.expectCommitted(tip))
+			if !strings.Contains(line, tc.want) || !strings.Contains(line, "outcome=fast-forwarded") {
+				t.Errorf("push audit entry = %s, want %s outcome=fast-forwarded", line, tc.want)
+			}
+			if got := strings.Contains(line, "key="+stubKey); got != tc.wantKey {
+				t.Errorf("push audit entry = %s: key recorded = %t, want %t", line, got, tc.wantKey)
+			}
+		})
+	}
+}
+
+// TestPushTaskAtkoWithoutOCMBlocks: an atko* repo pushes only with ocm. With
+// ocm missing the push task and the project block with that reason, nothing
+// reaches the remote, and the daemon key is never tried in its place.
+func TestPushTaskAtkoWithoutOCMBlocks(t *testing.T) {
+	e := newPushEnv(t)
+	e.useOrg("atko-sandbox", false)
+	e.publish()
+	before := e.remoteTip()
+	e.commit("fix.txt")
+	e.seedPushTask(task.StatusReady)
+	projectPath := e.saveProject()
+	e.start()
+
+	snap := e.wait("project_blocked")
+	reason := e.blockedReason(projectPath)
+	if !strings.Contains(reason, "publish") || !strings.Contains(reason, "ocm not found: atko repos require it") {
+		t.Errorf("blocked_reason lacks the task or the ocm reason: %q", reason)
+	}
+	if tk := e.loadTask("publish"); tk.Status != task.StatusBlocked || !strings.Contains(tk.BlockedReason, "ocm not found") {
+		t.Errorf("push task = %s (%q), want blocked with the ocm reason", tk.Status, tk.BlockedReason)
+	}
+	if got := e.remoteTip(); got != before {
+		t.Errorf("remote tip = %s, want %s untouched", got, before)
+	}
+	var failed string
+	for _, line := range strings.Split(snap, "\n") {
+		if strings.Contains(line, "push_task_failed") {
+			failed = line
+		}
+	}
+	if !strings.Contains(failed, "transport=ocm") || strings.Contains(failed, "key=") {
+		t.Errorf("push_task_failed entry = %q, want transport=ocm and no key", failed)
+	}
+	if strings.Contains(snap, "transport=daemon-agent") {
+		t.Errorf("an atko push fell back to the daemon agent:\n%s", snap)
 	}
 }

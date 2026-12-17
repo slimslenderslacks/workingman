@@ -41,8 +41,13 @@ func (d *Daemon) publishArchive(projectPath string, p *project.Project) error {
 	return err
 }
 
-// checkAhead bounds hostgit.CheckAhead's ls-remote as a push is bounded.
+// checkAhead bounds hostgit.CheckAhead's ls-remote as a push is bounded. A
+// URL whose transport is unavailable fails before git runs, with the
+// transport's reason (see usableTransport).
 func checkAhead(ctx context.Context, dir, url, branch string) (hostgit.AheadResult, error) {
+	if _, err := usableTransport(url); err != nil {
+		return hostgit.AheadResult{}, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
 	return hostgit.CheckAhead(ctx, dir, url, branch)

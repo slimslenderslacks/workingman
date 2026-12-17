@@ -33,6 +33,47 @@ const pushTimeout = 5 * time.Minute
 // org/name. Tests point it at a local bare repo.
 var pushURL = func(r workspace.Repo) string { return hostgit.IdentityURL(r.Identity) }
 
+// pushTransport is the ssh transport hostgit picks for a pinned URL: the
+// daemon's agent pinned to its default key, or ocm for atko* repos. A var
+// so tests can stand in a policy (hostgit's is installed once per process).
+var pushTransport = hostgit.Transport
+
+// usableTransport is the transport a push to url uses, or, when the policy
+// has none available for it (ocm missing for an atko repo, no daemon agent
+// for any other), the error the push fails with up front. There is no
+// fallback to the other transport.
+func usableTransport(url string) (hostgit.SSH, error) {
+	s := pushTransport(url)
+	if s.Err != nil {
+		return s, fmt.Errorf("%w (ssh transport %q for %s; no fallback)", s.Err, s.Name, url)
+	}
+	return s, nil
+}
+
+// transportAttrs is the audit fields naming the transport a push to url
+// uses: transport, and key (the pinned key's fingerprint) when it has one,
+// as the daemon-agent transport does. None when url is "".
+func transportAttrs(url string) []string {
+	if url == "" {
+		return nil
+	}
+	s := pushTransport(url)
+	kv := []string{"transport", s.Name}
+	if s.Key != "" {
+		kv = append(kv, "key", s.Key)
+	}
+	return kv
+}
+
+// pushErrorAttrs is transportAttrs for the URL of the *pushError in err.
+func pushErrorAttrs(err error) []string {
+	var pe *pushError
+	if errors.As(err, &pe) {
+		return transportAttrs(pe.url)
+	}
+	return nil
+}
+
 // pushOpts narrows pushProjectBranch.
 type pushOpts struct {
 	// task names the push task the push is for, for the audit log ("" for
@@ -69,6 +110,7 @@ func (r repoPush) pushed() bool { return !r.skipped && r.result.Status != hostgi
 // blocked_reason.
 type pushError struct {
 	repo   string
+	url    string // the pinned URL, "" when the repo has none
 	err    error
 	output string
 }
@@ -143,18 +185,21 @@ func (d *Daemon) pushRepo(ctx context.Context, projectPath, shared, branch strin
 	rp := repoPush{repo: r.DirName(), url: pushURL(r)}
 	dir := filepath.Join(shared, rp.repo)
 	fail := func(err error) (repoPush, error) {
-		pe := &pushError{repo: rp.repo, err: err}
+		pe := &pushError{repo: rp.repo, url: rp.url, err: err}
 		var ge *hostgit.Error
 		if errors.As(err, &ge) {
 			pe.output = ge.Output
 		}
-		d.audit.Log("push", "path", projectPath, "task", o.task, "why", o.why, "repo", rp.repo, "branch", branch,
+		d.audit.Log("push", append([]string{"path", projectPath, "task", o.task, "why", o.why, "repo", rp.repo, "branch", branch,
 			"url", rp.url, "local", rp.result.Local, "remote", rp.result.Before,
-			"outcome", "rejected", "err", err.Error())
+			"outcome", "rejected", "err", err.Error()}, transportAttrs(rp.url)...)...)
 		return rp, pe
 	}
 	if rp.url == "" {
 		return fail(fmt.Errorf("no remote URL for repo identity %q", r.Identity))
+	}
+	if _, err := usableTransport(rp.url); err != nil {
+		return fail(err)
 	}
 	first, err := firstPublish(ctx, dir, branch, rp.url)
 	if err != nil {
@@ -165,9 +210,9 @@ func (d *Daemon) pushRepo(ctx context.Context, projectPath, shared, branch strin
 	if err != nil {
 		return fail(err)
 	}
-	d.audit.Log("push", "path", projectPath, "task", o.task, "why", o.why, "repo", rp.repo, "branch", branch,
+	d.audit.Log("push", append([]string{"path", projectPath, "task", o.task, "why", o.why, "repo", rp.repo, "branch", branch,
 		"url", rp.url, "local", res.Local, "remote_before", res.Before, "remote", res.Local,
-		"outcome", string(res.Status), "upstream_set", fmt.Sprint(res.UpstreamSet))
+		"outcome", string(res.Status), "upstream_set", fmt.Sprint(res.UpstreamSet)}, transportAttrs(rp.url)...)...)
 	return rp, nil
 }
 
@@ -252,7 +297,8 @@ func (d *Daemon) finishPushTask(projectPath string, p *project.Project, t *task.
 		}); err != nil {
 			d.audit.Log("task_save_error", "task", t.Path, "err", err.Error())
 		}
-		d.audit.Log("push_task_failed", "path", projectPath, "task", t.Name, "err", pushErr.Error())
+		d.audit.Log("push_task_failed", append([]string{"path", projectPath, "task", t.Name, "err", pushErr.Error()},
+			pushErrorAttrs(pushErr)...)...)
 		d.transitionProjectBlocked(projectPath, p, reason)
 		return
 	}

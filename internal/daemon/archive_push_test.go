@@ -189,3 +189,51 @@ func TestCleanupRejectedPushDoesNotArchive(t *testing.T) {
 		t.Errorf("archive launches = %d after the revisit, want exactly 1", got)
 	}
 }
+
+// TestCleanupPushRecordsTransport: the archive's push is audit-logged with the
+// transport for the repo's org, as a push task's is.
+func TestCleanupPushRecordsTransport(t *testing.T) {
+	e := newArchivePushEnv(t)
+	e.useOrg("slimslenderslacks", true)
+	tip := e.commit("final.txt")
+	projectPath := e.runCleanup()
+
+	line := pushLine(t, e.expectArchived(projectPath))
+	if !strings.Contains(line, "local="+tip) || !strings.Contains(line, "transport=daemon-agent") || !strings.Contains(line, "key="+stubKey) {
+		t.Errorf("push audit entry = %s, want local=%s transport=daemon-agent key=%s", line, tip, stubKey)
+	}
+}
+
+// TestCleanupAtkoWithoutOCMDoesNotArchive: an atko* repo with ocm missing is
+// not pushed (no fallback to the daemon key), so the project is not archived,
+// and archive_push_failed and the operator's notification give the reason.
+func TestCleanupAtkoWithoutOCMDoesNotArchive(t *testing.T) {
+	e := newArchivePushEnv(t)
+	e.useOrg("atko-sandbox", false)
+	e.commit("final.txt")
+	projectPath := e.runCleanup()
+
+	snap := e.wait("cleanup_flag_cleared")
+	var failed string
+	for _, line := range strings.Split(snap, "\n") {
+		if strings.Contains(line, "archive_push_failed") {
+			failed = line
+		}
+	}
+	if !strings.Contains(failed, "ocm not found: atko repos require it") || !strings.Contains(failed, "transport=ocm") {
+		t.Errorf("archive_push_failed entry = %q, want the ocm reason and transport=ocm", failed)
+	}
+	if strings.Contains(snap, "archived ") || strings.Contains(snap, "transport=daemon-agent") {
+		t.Errorf("archived, or fell back to the daemon agent:\n%s", snap)
+	}
+	if p, err := project.Load(projectPath); err != nil || p.Archive {
+		t.Errorf("project archived (or gone: %v) despite the missing ocm", err)
+	}
+	if got := e.remoteTip(); got != "" {
+		t.Errorf("remote got %s, want nothing pushed", got)
+	}
+	if msgs := e.sink.all(); len(msgs) != 1 || !strings.Contains(msgs[0].Body, "ocm not found") {
+		t.Errorf("problem notifications = %+v, want one with the ocm reason", msgs)
+	}
+	e.wait("session_started kind=task")
+}

@@ -22,6 +22,10 @@ type SSH struct {
 	// Variant is GIT_SSH_VARIANT / ssh.variant: "ssh" (OpenSSH options) or
 	// "simple" (host and command only). Empty means "ssh".
 	Variant string
+	// Key is the fingerprint of the key the transport pins (the
+	// daemon-agent's IdentityFile, e.g. "SHA256:…"), for audit; "" when it
+	// pins none.
+	Key string
 	// Err, when set, marks the transport unavailable (e.g. "no daemon
 	// ssh-agent", "ocm not found"). Network commands for a URL that selects
 	// it fail with Err up front; there is never a fallback to another
@@ -29,6 +33,17 @@ type SSH struct {
 	// fails with Err, so local commands still run.
 	Err error
 }
+
+// The unavailable-transport errors a policy sets as SSH.Err (possibly
+// wrapped), worded for the blocked_reason of a push that needs the transport.
+var (
+	// ErrNoDaemonAgent: a repo that pushes with the daemon's ssh-agent, and
+	// the daemon has no usable agent.
+	ErrNoDaemonAgent = errors.New("no daemon ssh-agent")
+	// ErrOCMNotFound: an atko* repo, which pushes with ocm, and ocm is not
+	// installed (or not executable).
+	ErrOCMNotFound = errors.New("ocm not found: atko repos require it")
+)
 
 // Plain is the default transport: plain `ssh`, variant ssh.
 var Plain = SSH{Name: "plain", Argv: []string{"ssh"}, Variant: "ssh"}

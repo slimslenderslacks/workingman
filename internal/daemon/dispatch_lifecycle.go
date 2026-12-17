@@ -885,7 +885,7 @@ func (d *Daemon) afterArchiveSession(projectPath string, waitErr error) {
 		reason = "session ended without the agent setting cleaned: true"
 	default:
 		if err := archivePublish(d, projectPath, p); err != nil {
-			d.audit.Log("archive_push_failed", "path", projectPath, "err", err.Error())
+			d.audit.Log("archive_push_failed", append([]string{"path", projectPath, "err", err.Error()}, pushErrorAttrs(err)...)...)
 			reason = fmt.Sprintf("the daemon's push failed, so the project was not archived: %v", err)
 		}
 	}
