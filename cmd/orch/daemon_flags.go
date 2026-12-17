@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/slimslenderslacks/work/internal/hostgit"
 	"github.com/slimslenderslacks/work/internal/postoffice"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/sbx"
@@ -40,11 +41,15 @@ type daemonFlags struct {
 	mcpGatewayStatic     bool
 	workingmanMCPDynamic bool
 	mcpGatewayServers    string
+	reviewGitHubMCP      string
 	stateFile            string
 	maxParallelTasks     int
 	apiMode              string
 	apiListen            string
 	requireAC            bool
+	sshOCMOrgs           string
+	sshOCMBin            string
+	sshOCMVariant        string
 
 	// apiExplicit reports whether --api was given on the command line, as
 	// opposed to left at its default.
@@ -79,11 +84,15 @@ func defineDaemonFlags(fs *flag.FlagSet) *daemonFlags {
 	fs.BoolVar(&o.mcpGatewayStatic, "mcp-gateway-static", os.Getenv("WORKINGMAN_MCP_GATEWAY_STATIC") == "1", "give no sandbox a dynamic gateway (default false, or true when $WORKINGMAN_MCP_GATEWAY_STATIC=1). By default the wolf and task agents' gateways are dynamic: they also serve mcp-find and mcp-add over the whole catalog")
 	fs.BoolVar(&o.workingmanMCPDynamic, "workingman-agent-mcp-dynamic", os.Getenv("WORKINGMAN_AGENT_MCP_DYNAMIC") != "0", "give the workingman agent a dynamic gateway: --mcp-gateway-servers plus mcp-find and mcp-add over the whole catalog, so it can attach servers such as Slack mid-session (default true; false when $WORKINGMAN_AGENT_MCP_DYNAMIC=0). --mcp-gateway-static overrides it")
 	fs.StringVar(&o.mcpGatewayServers, "mcp-gateway-servers", os.Getenv("WORKINGMAN_MCP_GATEWAY_SERVERS"), "comma-separated catalog server names requested for a sandbox's gateway when its task has no static_mcps (default $WORKINGMAN_MCP_GATEWAY_SERVERS). Empty means such sandboxes get no gateway")
+	fs.StringVar(&o.reviewGitHubMCP, "review-github-mcp", os.Getenv("WORKINGMAN_REVIEW_GITHUB_MCP"), `catalog server the review agent's gateway is minted over instead of "github" (default $WORKINGMAN_REVIEW_GITHUB_MCP), e.g. a restricted github entry that serves only the pull-request and actions tools it needs. See docs/explanation/mcp-gateway.md, "Review agent GitHub access"`)
 	fs.StringVar(&o.stateFile, "state-file", "", `where the daemon publishes its runtime-state snapshot (JSON, atomic writes) for external readers such as the workingman agent. Must be outside every --root. Default: <sessions-root>/../state/snapshot.json; "off" disables`)
 	fs.IntVar(&o.maxParallelTasks, "max-parallel-tasks", 0, "cap on task agents running at once across all projects (each is a sandbox plus a model session); a project still runs at most its own max_parallel_tasks. Commit, planning, review and wolf agents do not count. 0 means no cap")
 	fs.StringVar(&o.apiMode, "api", "unix", `serve the HTTP API from the daemon process: "unix" (a socket, ~/.workingman/api.sock, mode 0600; what orch tui attaches to), "loopback" (TCP, 127.0.0.1:7078, which also serves the web GUI; see orch gui) or "off" (nothing can attach). Requests need the bearer token from ~/.workingman/api/token (see orch api token). A failure to listen is logged as api_listen_error and the daemon runs on without the API. See docs/proposals/workingman-gui.md §A.6`)
 	fs.StringVar(&o.apiListen, "api-listen", "", `where the API listens: a socket path with --api=unix, or a loopback host:port with --api=loopback (non-loopback addresses are refused; port 0 picks one and records it in ~/.workingman/api.json)`)
-	fs.BoolVar(&o.requireAC, "require-ac", false, "pause dispatching new work and cron firings while the laptop is on battery (macOS, via pmset), resuming on AC; skipped cron ticks are recorded as missed. No-op off macOS. `orch service install` turns it on")
+	fs.BoolVar(&o.requireAC, "require-ac", false, "pause dispatching new work and cron firings while the laptop is on battery (macOS, via pmset), resuming on AC; skipped cron ticks are recorded as missed. No-op off macOS")
+	fs.StringVar(&o.sshOCMOrgs, "ssh-ocm-orgs", hostgit.DefaultOCMOrgs, "comma-separated GitHub org globs (path.Match, case-insensitive) whose repos the daemon's host-side git reaches through --ssh-ocm-bin, and whose commits sandboxes sign with the agent's atko identity; every other repo goes through the daemon's private ssh-agent, pinned to its default identity, and signs with that. There is no fallback between the two")
+	fs.StringVar(&o.sshOCMBin, "ssh-ocm-bin", "/usr/local/bin/ocm", "the ocm binary run as `<bin> handler ssh` for --ssh-ocm-orgs repos (a bare name is looked up on PATH). Resolved at startup; if it is missing, host_git_ssh_ocm_missing is logged and only those repos' pushes fail")
+	fs.StringVar(&o.sshOCMVariant, "ssh-ocm-variant", "ssh", `GIT_SSH_VARIANT for the ocm transport: "ssh" (git passes OpenSSH options) or "simple" (host and command only)`)
 	return o
 }
 

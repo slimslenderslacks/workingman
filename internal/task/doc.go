@@ -41,8 +41,11 @@
 //     → committed. The loader rejects any other value.
 //   - [Source] — the PR comment, failed check or push batch that a
 //     review-agent task was created for. [Task.IsPushTask] identifies push
-//     tasks ([SourceKindPush]); [Source.IsPR] tells those apart from an intake
-//     back-reference ([SourceKindIntake], read with [Task.IntakeRef]).
+//     tasks ([SourceKindPush]) — legacy/manual: still executed by the daemon
+//     (internal/daemon/push.go), but the daemon publishes automatically
+//     before review agents run, so nothing writes new ones; [Source.IsPR]
+//     tells those apart from an intake back-reference ([SourceKindIntake],
+//     read with [Task.IntakeRef]).
 //   - [Commit] — one repo/SHA pair the commit agent produced.
 //
 // # Collaborators

@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
+	"github.com/slimslenderslacks/work/internal/project"
 )
 
 // The gateway's own unit tests (mint, backoff, stale delete, invalidate,
@@ -171,5 +174,33 @@ func TestWithReviewGatewayEmptyURLDisabled(t *testing.T) {
 	}
 	if d.reviewGateway() != nil {
 		t.Fatal("gateway configured without a base URL")
+	}
+}
+
+func TestReviewAgentGitHubMCP(t *testing.T) {
+	p := &project.Project{Branch: "feat"}
+	for _, tc := range []struct {
+		name string
+		cfg  ReviewGatewayConfig
+		want string
+	}{
+		{"default", ReviewGatewayConfig{}, "github"},
+		{"restricted entry", ReviewGatewayConfig{BaseURL: "http://localhost:3333", StateDir: t.TempDir(), AgentServer: " github-review "}, "github-review"},
+		{"without daemon gateway", ReviewGatewayConfig{AgentServer: "github-review"}, "github-review"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, err := newDaemon(t, []string{t.TempDir()}, audit.New(&safeBuf{}), WithReviewGateway(tc.cfg))
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan := d.reviewAgentPlan(filepath.Join(t.TempDir(), "project.yaml"), p)
+			if !slices.Equal(plan.StaticMCPs, []string{tc.want}) {
+				t.Fatalf("review agent StaticMCPs = %q, want [%s]", plan.StaticMCPs, tc.want)
+			}
+			// The daemon's own fingerprint gateway stays on the stock entry.
+			if d.reviewGW != nil && !slices.Equal(d.reviewGW.Servers, []string{reviewGatewayServer}) {
+				t.Fatalf("daemon gateway servers = %q", d.reviewGW.Servers)
+			}
+		})
 	}
 }

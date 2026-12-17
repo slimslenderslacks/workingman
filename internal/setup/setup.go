@@ -65,10 +65,6 @@ type Context struct {
 	Verify   string `yaml:"verify,omitempty"`
 	DocsOnly bool   `yaml:"docs_only,omitempty"`
 
-	// PushBranch tells the commit agent to push after committing (review-fix
-	// tasks) rather than leaving the commit local. See prompts.Data.PushBranch.
-	PushBranch bool `yaml:"push_branch,omitempty"`
-
 	// Sandboxed is true when a wolf or sleepy-head agent runs inside an sbx
 	// sandbox rather than on the host. See prompts.Data.Sandboxed.
 	Sandboxed bool `yaml:"sandboxed,omitempty"`

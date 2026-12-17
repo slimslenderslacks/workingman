@@ -62,6 +62,10 @@ type InteractiveSession struct {
 	// (null: the default).
 	MCPs        []string `json:"mcps"`
 	DynamicMCPs *bool    `json:"dynamic_mcps,omitempty"`
+	// SigningRepos are the repos (from project.yaml, `<org>/<name>=<git
+	// dir>`) whose orgs chose the session's signing keys, so a restart
+	// chooses the same way. Empty: the default identity.
+	SigningRepos []string `json:"signing_repos,omitempty"`
 	// StartedAt is when the tab was last opened.
 	StartedAt time.Time `json:"started_at"`
 	// Status is SessionStatusRunning or SessionStatusExited, derived from
@@ -162,6 +166,10 @@ func (d *Daemon) trackInteractive(spec runner.InteractiveSpec, kind, workStream,
 	rec.Cwd = spec.Cwd
 	rec.Mounts = slices.Clone(spec.Workspaces)
 	rec.MCPs = slices.Clone(spec.StaticMCPs)
+	rec.SigningRepos = nil
+	for _, r := range spec.SigningRepos {
+		rec.SigningRepos = append(rec.SigningRepos, r.String())
+	}
 	if spec.DynamicMCPs != nil {
 		v := *spec.DynamicMCPs
 		rec.DynamicMCPs = &v

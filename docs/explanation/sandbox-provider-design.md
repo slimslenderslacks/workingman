@@ -37,19 +37,19 @@ argv.
 | `sbx ls --json` | — | `internal/sbx.Alive`, `runner.readSandboxWorkspaces`, `runner.ensureSessionSandbox`, `acpwrapper.listSandboxes` (all via `sbx.Client.List`) | stdout only (stderr is quoted in errors); `WARN:` lines and JSON log objects before or after the list are skipped, and only the first bare array or `{"sandboxes": ...}` object starting its own line is decoded, trailing data ignored (`sbx.DecodeList`): either `[{name, workspaces[]}]` (v0.50+) or `{"sandboxes":[...]}` (older) | Retried and host-locked exactly like `sbx secret ls` below (same `sbx.Client`, same lock file). `Alive` returns a **tri-state**: `(false, nil)` means definitely gone, and `err != nil` means inconclusive and must never be read as gone. Ensure paths abort the launch on exhaustion with `sbx ls --json failed after 5 attempts: ...`. `Alive` and `readSandboxWorkspaces` have no sessions root and use `sbx.DefaultLockPath` (`~/.workingman/locks/sbx.lock`, the same file as the default sessions root's). |
 | `sbx create claude` | `--name <n>`, `--kit <kit>` (ACP only), `-t <image> --pull missing` (when `--acp-image` is set), then positional workspaces (no `--static-mcp` any more: MCP servers go through the per-sandbox gateway, see `internal/mcpgateway`), where the first is primary and a `<path>:ro` suffix means read-only | `acpwrapper.createSandbox`, `runner.DefaultSandboxCreator` (no kit/template), `check-signing.sh` (probe sandbox), `check-ca.sh` (probe sandbox, kit/template as sbx-create.sh) | none (CombinedOutput is captured for error text) | The error is wrapped with the trimmed output and the launch fails. The wrapper logs the create duration to stderr. |
 | `sbx rm --force <n>` | — | `acpwrapper.ensureSandbox` (mount drift), `acpwrapper.removeSandboxOnExit`, `runner.DefaultSandboxCreator` (drift), `check-signing.sh` and `check-ca.sh` cleanup | none | Drift path: a fatal error. Exit path: best-effort, logged and never returned. Script: `|| true`. |
-| `sbx policy <allow\|deny> <network\|filesystem> --sandbox <n> <resource>` | one invocation per rule, in declaration order, after create and before any exec | `policy.Rule.CLIArgs` (used by `acpwrapper.createSandbox` and `runner.DefaultSandboxCreator`), `check-signing.sh probe_push` | none | Validated first (`Rule.Validate`), then a failure is fatal to create. Rules are **not** re-applied to a reused sandbox. |
+| `sbx policy <allow\|deny> <network\|filesystem> --sandbox <n> <resource>` | one invocation per rule, in declaration order, after create and before any exec | `policy.Rule.CLIArgs` (used by `acpwrapper.createSandbox` and `runner.DefaultSandboxCreator`), `check-signing.sh probe_push` (its probe sandbox's `github.com` rule) | none | Validated first (`Rule.Validate`), then a failure is fatal to create. Rules are **not** re-applied to a reused sandbox. |
 | `sbx exec` (ACP) | `-e K=V`… `-w <primary-ws> <n> -- claude-acp-client`, **no `-it`** (raw stdio JSON-RPC) | `acpwrapper.Run` / `Config.execArgs` | stdout and stdin are the ACP stream, stderr goes to the wrapper log | A start failure is fatal. An exit makes the wrapper tear down. |
 | `sbx exec -it` (tab) | `-it -w <cwd> <n> <claude …>` | `runner.Start` legacy path (no `--acp-image`/`--acp-kit`) | n/a (runs in a terminal tab) | n/a |
 | `sbx create` + `sbx run` (`:session`) | create: `claude --name <n> -e MCP_URL=… -e <claude env> --kit <kit> -t <image> --pull missing <ws…>`; run: `--name <n> -e …  -e GIT_*… -- --session-id\|--resume <uuid>` | `runner.LaunchInteractive` / `ensureSessionSandbox` (mirrors `sbx-create.sh`) | n/a (runs in a terminal tab) | A create failure is fatal and DELETEs the gateway. Relies on **run starting a stopped sandbox**. |
 | `sbx exec <n> -- sh -c <sbx.ExtraCAScript> sh <base64 PEM>` | only when `--extra-ca-certs` / `WORKINGMAN_EXTRA_CA_CERTS` is set; after create's policies (before the gateway is recorded) and on every reuse | `sbx.EnsureExtraCA` via `acpwrapper.createSandbox`, `acpwrapper.ensureSandbox` (reuse), `runner.DefaultSandboxCreator` (create and reuse, through the `sandboxRun` seam), `runner.ensureSessionSandbox` (create and reuse); `sbx-create.sh --extra-ca-certs` (same script, kept byte-identical by a test); `check-ca.sh` (the script extracted from sbx-create.sh, run twice) | stderr diagnostic (`installed …` / `already installed`) is logged | Idempotent. A non-zero exit is fatal: `install extra CA (<path>) into sandbox "<n>": …`; on create it also DELETEs the just-minted gateway. See `docs/explanation/sandbox-custom-ca.md`. |
 | `sbx exec <n> -- sh -c <probe> sh <url>` (TLS preflights) | LLM: `curl -sS -o /dev/null --max-time 20 "$1"; echo curl=$?`; git: `GIT_TERMINAL_PROMPT=0 timeout 20 git ls-remote "$1" HEAD; echo git=$?` against `https://github.com/slimslenderslacks/workingman`; after the LLM gateway check, before signing | `acpwrapper.llmTLSPreflight`, `acpwrapper.gitTLSPreflight`; `check-ca.sh` (same probes, without and with the extra CA) | the trailing `curl=<n>` / `git=<n>` line (`probeStatus`) | Only a rejected certificate is fatal (curl exit 60; git non-zero with `certificate` in its output), with a hint naming `--extra-ca-certs` / `WORKINGMAN_EXTRA_CA_CERTS`, or the configured CA as wrong/expired. A missing binary, policy, DNS or timeout only warns. |
-| `sbx exec <n> -- ssh-add -l` | — | `gitsign.Preflight`, `gitsign.PushPreflight`, `check-signing.sh` | looks for `SHA256:` in stdout | A missing key degrades signing to unsigned (`SigningBroken` in session.json). For push it is fatal (`PushBroken`). |
-| `sbx exec <n> -- sh -c 'ssh -T … git@github.com 2>&1'` | — | `gitsign.PushPreflight`, `check-signing.sh` | text classification: "successfully authenticated", "permission denied", "host key verification failed", or unreachable | Fatal for pushing sessions, with an actionable reason that names `sbx policy log` / `sbx policy allow network`. |
+| `sbx exec <n> -- ssh-add -L` | — | `acpwrapper.sandboxChecks` (one step of the batched `sandbox_checks` exec), `gitsign.Preflight` (its one-by-one fallback); `check-signing.sh` runs `ssh-add -l` | matches each chosen key against the listed public keys (`gitsign.MissingKeys`) | A missing key degrades the repos that needed it to unsigned (`SigningBroken` in session.json). Never fatal. |
+| `sbx exec <n> -- sh -c 'ssh -T … git@github.com 2>&1'` | — | `check-signing.sh` only (a host-side diagnostic; no agent pushes, the daemon pushes from the host) | text classification: "successfully authenticated", "permission denied", or unreachable | The script reports and exits. |
 | `sbx secret ls --json` | — | `acpwrapper.gatewaySecretConfigured`, `runner.ensureSessionSandbox` (both via `sbx.Client.GatewayConfigured`), `acpwrapper.warnScopedLLMSecret` (`sbx.GatewaySecretScopes`, one attempt) | stdout only (stderr is quoted in errors); non-JSON lines and JSON log lines are skipped up to the first object with `custom_secrets`/`secrets`, and anything after it ignored (`sbx.DecodeSecretList`). `custom_secrets[].{scope, targets[]}` matches when scope is `global` or the sandbox name and `targets` contains `llm.es.atko.services` | A non-zero exit or undecodable output is retried up to 5 times (jittered backoff from 200ms, doubling). Each invocation holds an advisory `flock` on `<state>/locks/sbx.lock` (beside the sessions root; shared with `sbx ls`) while sbx runs, never across the sleeps, so parallel starts don't trip sbx's docker hub refresh lock; a lock that can't be had within 30s is logged and skipped. Exhaustion fails the acp-wrapper launch (session.json `failed`, error names `sbx secret ls --json`); `:session` audits `session_llm_gateway_unknown` and goes on without the gateway. When a `:session` sandbox is recreated, only a global secret still counts (sbx deletes sandbox-scoped ones with the sandbox). A decoded list with no gateway secret just leaves `ANTHROPIC_BASE_URL` unset. |
 | `sbx daemon stop` / `sbx daemon start -d` | env `SSH_AUTH_SOCK=<private agent>` | `start.sh`, `check-signing.sh restart_sandboxd` | none | `start.sh`: a failed start is fatal. Stop is `|| true`. |
 | `sbx template load` / `sbx template ls` | — | **manual**, documented in `start.sh` comments and `docs/explanation/mcp-gateway.md` (`ACP_IMAGE` default `slimslenderslacks/claude-code-acp:0.90.0`) | — | — |
 | `sbx mcp ls` / `sbx mcp auth` | — | **text only**: `daemon/review.go` block reason, `wolf.tmpl` | — | — |
-| `sbx policy log` / `sbx policy allow network` | — | **text only**: `gitsign.classifyPushProbe` reason, `check-signing.sh` messages | — | — |
+| `sbx policy log` / `sbx policy allow network` | — | **text only**: `check-signing.sh` messages | — | — |
 
 ### 2.2 Per-package touchpoints
 
@@ -97,7 +97,7 @@ argv.
   - `execArgs`: env (`MCP_URL`, claude model aliases, gateway, model, git identity,
     `.gomodcache` → `GOMODCACHE`/`GOPROXY=off`, signing), `-w`, the sandbox
     name, and `-- claude-acp-client`.
-  - `signingPreflight` / `pushPreflightError` (via `gitsign`).
+  - `signingPreflight` (via `gitsign`).
   - `removeSandboxOnExit`: keeps the sandbox on a signal shutdown, on
     `SaveSandbox`, or when the task status is failed/blocked/running.
     Otherwise it runs `rm --force`.
@@ -114,16 +114,16 @@ argv.
   the optional `--acp-kit`, and `--wolf-host`. With neither image nor kit it wires
   `r.Sandbox = runner.DefaultSandboxCreator`.
 - **`internal/gitsign/gitsign.go`**: `IdentityEnvArgs` and `SigningEnvArgs`
-  return **`sbx exec -e` argv fragments**. `Preflight` and `PushPreflight`
-  build `sbx exec <n> -- …` themselves from `sbxPath`. The probe-failure
-  reason text names sbx. `PushHost = "github.com"`.
+  return **`sbx exec -e` argv fragments**. `Preflight` builds
+  `sbx exec <n> -- ssh-add -l` itself from `sbxPath`.
 - **`internal/policy/policy.go`**: `Rule{Action, Kind, Resource}` is a
   backend-neutral data model, which is good. `CLIArgs(sandbox)` is
   sbx-specific. `Encode`/`Decode` is the acp-wrapper flag wire format.
 - **`internal/daemon`**:
-  - `dispatch_lifecycle.go`: `archivePolicies()` (allow network
-    `github.com`). The commit agent gets its task's MCPs and policies, in a
-    sandbox of its own (`<work-stream>-<task>-commit`).
+  - `dispatch_lifecycle.go`: the commit agent gets its task's MCPs and
+    policies, in a sandbox of its own (`<work-stream>-<task>-commit`). No
+    agent sandbox gets `github.com`: the daemon pushes from the host
+    (`push.go`, `archive_push.go` via `internal/hostgit`), not through sbx.
   - `review.go`: `StaticMCPs: ["github"]`, `reviewNetworkPolicies()`
     (`api.github.com`, `api.githubcopilot.com`), and the block reason text
     that mentions `sbx mcp ls/auth`.
@@ -137,7 +137,7 @@ argv.
   - `interactive.go`: `:session` uses the sandbox `session-<work-stream>` and
     mounts the worktree and the orch dir. `:orch`/`:workspace` run on the host.
 - **`internal/session/session.go`**: `SandboxName`, `SandboxID`
-  ("sbx's own identifier", currently unused), `SigningBroken`, `PushBroken`.
+  ("sbx's own identifier", currently unused), `SigningBroken`.
 - **`internal/task/task.go`**: `StaticMCPs`, `Policies`, `SaveSandbox`
   fields, plus the naming constants derived from `sbx`.
 - **`internal/tui/acpwatch.go`**: `sandboxProbe` defaults to `sbx.Alive`. It
@@ -473,7 +473,7 @@ Rules:
 | `runner.Start` legacy `sbx exec -it -w` | `p.ExecCommand(name, ExecSpec{Argv: claudeCmd, Cwd: workingDir, TTY: true})` → `agent.Spec.Command` |
 | `runner.LaunchInteractive` | `p.Ensure` then `p.ExecCommand(…TTY: true, Env: gitsign env)` |
 | `gitsign.IdentityEnvArgs` / `SigningEnvArgs` | return `map[string]string` (`IdentityEnv`, `SigningEnv`). The `-e` spelling disappears from gitsign. |
-| `gitsign.Preflight` / `PushPreflight(run, sbxPath, sandbox)` | `Preflight(ctx, p, sandbox, key)` using `sandbox.Run`. The `SSHAgent` capability decides whether to probe at all. |
+| `gitsign.Preflight(ctx, run, sbxPath, sandbox, signingKey)` | `Preflight(ctx, p, sandbox, key)` using `sandbox.Run`. The `SSHAgent` capability decides whether to probe at all. |
 | `acpwrapper.gatewaySecretConfigured` | `p.(sandbox.Credentials).HasCredentialFor(ctx, name, gatewayHost)`. Absent interface ⇒ false. |
 | `sbx.SanitizeName`, `NameBudget`, `MaxNameLen`, `CheckName` | `p.Names().Sanitize/MaxLen/Check`, `sandbox.Budget` |
 | `Runner.SbxPath`, `acp-wrapper --sbx` | provider config (§4). `--sbx` is kept as a deprecated alias for `--sandbox-opt sbx.path=…`. |

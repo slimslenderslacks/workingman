@@ -80,7 +80,7 @@ the command SIGHUP, so tracking follows the tab. The daemon stopping a session
 
 The tab's process is a child of the terminal, not of orch, so it wouldn't
 inherit orch's environment. `PATH` (augmented at startup) and `SSH_AUTH_SOCK`
-(the private signing agent from `start.sh`) are passed through explicitly
+(the private signing agent from `service.sh`) are passed through explicitly
 (`terminal.ForwardedEnv`).
 
 ## Which terminal
@@ -88,7 +88,7 @@ inherit orch's environment. `PATH` (augmented at startup) and `SSH_AUTH_SOCK`
 The terminal is resolved when a tab is first needed, not at startup.
 
 1. **Detected.** The daemon detects the terminal it was started from, from
-   its environment (start.sh passes that environment on to `orch daemon`). Rex is checked before anything else: `REX_BLOCK` (which Rex
+   its environment (`./service.sh` passes that environment on to `orch daemon`; under `brew services` launchd sets none of these variables, so the settings file below decides). Rex is checked before anything else: `REX_BLOCK` (which Rex
    sets in every terminal it opens), `TERM_PROGRAM=rex` or `TERM=xterm-rex`
    selects Rex. Rex is built on libghostty and is often started from another
    terminal, so its terminals can also carry Ghostty's (or that terminal's)
@@ -271,7 +271,7 @@ the id with an error wrapping `ErrNotFocused` when only that switch fails.
 ## Manual test plan
 
 Build with `go build -o orch ./cmd/orch`, start the daemon from Ghostty
-(`./start.sh`, or `./orch daemon --root … --acp-image … &`) and attach with
+(`./service.sh`, or `./orch daemon --root … --acp-image … &`) and attach with
 `./orch tui` in a Ghostty tab.
 
 1. **New tab.** Select a work stream whose workspace exists and run

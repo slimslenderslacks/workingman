@@ -44,7 +44,7 @@ tasks:
       - acp-wrapper
 
   op-read:
-    desc: Build op-read, which start.sh uses to load the signing key from 1Password (Go SDK, service account)
+    desc: Build op-read, which service.sh uses to load the signing key from 1Password (Go SDK, service account)
     cmds:
       - go build -ldflags "{{.LDFLAGS}}" -o op-read ./cmd/op-read
     sources:
@@ -67,15 +67,41 @@ tasks:
     generates:
       - post-office
 
-  post-office:install:
-    desc: Install post-office to ~/.local/bin and its launchd agent (macOS); run `post-office setup` first
-    deps: [post-office]
+  # The brew service (`brew services start workingman`, run-as-service.md)
+  # runs the formula's workingman-service, i.e. libexec/service.sh, and
+  # service.sh takes each binary from its own directory before PATH
+  # (find_bin; op-read likewise in ssh-agent-helper.sh). So copying this
+  # checkout's build into the installed keg's libexec makes the real service
+  # run it, without touching the brew-installed bin/ or the formula's
+  # service.sh. Only the binaries are swapped: the scripts stay the
+  # installed ones, and `orch` on PATH (orch tui) stays brew's.
+  # `task daemon-restart:brew` deletes the copies again; `brew upgrade` or
+  # `brew reinstall workingman` also drops them (a fresh keg has none).
+  daemon-restart:
+    desc: "Development only: build this checkout and restart the brew service on it (copies orch, acp-wrapper, op-read, post-office into the installed workingman's libexec, then brew services restart workingman; undo with task daemon-restart:brew)"
+    deps: [build]
+    vars:
+      LIBEXEC:
+        sh: echo "$(brew --prefix workingman 2>/dev/null)/libexec"
+    preconditions:
+      - sh: test -f "{{.LIBEXEC}}/service.sh"
+        msg: "no Homebrew workingman install ({{.LIBEXEC}}/service.sh missing): brew install slimslenderslacks/tap/workingman first, or run ./service.sh from the checkout instead"
     cmds:
-      - mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/workingman"
-      - install -m 0755 post-office "$HOME/.local/bin/post-office"
-      - sed "s|__HOME__|$HOME|g" launchd/com.workingman.post-office.plist > "$HOME/Library/LaunchAgents/com.workingman.post-office.plist"
-      - launchctl bootout "gui/$(id -u)/com.workingman.post-office" 2>/dev/null || true
-      - launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.workingman.post-office.plist"
+      - for b in orch acp-wrapper op-read post-office; do install -m 0755 "$b" "{{.LIBEXEC}}/$b"; done
+      - brew services restart workingman
+      - 'echo "workingman service restarted on the local build in {{.LIBEXEC}}; logs: $(brew --prefix)/var/log/workingman/workingman.log; back to the brew build: task daemon-restart:brew"'
+
+  daemon-restart:brew:
+    desc: "Development only: undo task daemon-restart (delete the local binaries from the installed workingman's libexec) and restart the brew service on the Homebrew build"
+    vars:
+      LIBEXEC:
+        sh: echo "$(brew --prefix workingman 2>/dev/null)/libexec"
+    preconditions:
+      - sh: test -f "{{.LIBEXEC}}/service.sh"
+        msg: "no Homebrew workingman install ({{.LIBEXEC}}/service.sh missing)"
+    cmds:
+      - rm -f "{{.LIBEXEC}}/orch" "{{.LIBEXEC}}/acp-wrapper" "{{.LIBEXEC}}/op-read" "{{.LIBEXEC}}/post-office"
+      - brew services restart workingman
 
   test:
     desc: Run go vet and the Go test suite (mirrors ci.yml)

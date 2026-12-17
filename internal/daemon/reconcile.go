@@ -247,7 +247,9 @@ func (d *Daemon) afterAdoptedCommitSession(projectPath, taskPath string) {
 		d.revisitProject(projectPath)
 		return
 	}
-	// A push task the daemon marked running is put back, as before.
+	// A push task the daemon marked running is put back, as before: an
+	// adopted commit session that was pushing (an older daemon's in-sandbox
+	// push) and did not get it committed is re-run, by the daemon itself now.
 	d.releaseRunningTask(taskPath, "adopted_session_ended")
 	p, err := project.Load(projectPath)
 	if err != nil {
@@ -293,7 +295,7 @@ func taskNameFor(taskPath string) string {
 // what is still on disk: the template and mounts its session.json recorded,
 // and — for task and commit agents — the model and static_mcps of its task
 // file. The MCP servers are re-derived the way the daemon picks them at
-// launch (the review agent's github-only set, else the task's static_mcps,
+// launch (the review agent's reviewAgentMCPs, else the task's static_mcps,
 // else the runner's defaults), since session.json does not record them.
 func (d *Daemon) reconciledConfig(rec session.Session, kind agent.Kind) runner.SessionConfig {
 	h, ok := d.runner.DefaultHarness()
@@ -302,7 +304,7 @@ func (d *Daemon) reconciledConfig(rec session.Session, kind agent.Kind) runner.S
 	}
 	plan := runner.Plan{Kind: kind}
 	if kind == agent.ReviewAgent {
-		plan.StaticMCPs = reviewStaticMCPs
+		plan.StaticMCPs = d.reviewAgentMCPs()
 	}
 	if rec.TaskPath != "" {
 		if t, err := task.Load(rec.TaskPath); err == nil {

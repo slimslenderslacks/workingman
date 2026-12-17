@@ -141,97 +141,28 @@ func ExecRun(ctx context.Context, name string, args ...string) ([]byte, error) {
 }
 
 // Preflight verifies, once the sandbox exists, that the SSH agent sbx forwards
-// into it actually holds a key — the runtime precondition ssh-keygen needs to
-// sign. Config resolution proves signing is *configured*; this proves the key is
-// *reachable*, a separate, runtime-varying fact: the private ssh-agent can be empty, or
-// sandboxd can have been restarted since orch launched and lost the private
-// workingman ssh-agent. Without this the gap only surfaces at commit time as a signing failure
-// — and worse, with commit.gpgsign forced on, `git commit` hard-fails rather
-// than landing an unsigned commit.
+// into it holds the keys s signs with — the runtime precondition ssh-keygen
+// needs to sign. Config resolution proves signing is *configured*; this proves
+// each chosen key is *reachable*, a separate, runtime-varying fact: the private
+// ssh-agent can be empty or lack the atko identity, or sandboxd can have been
+// restarted since orch launched and lost the private workingman ssh-agent.
+// Without this the gap only surfaces at commit time — and with commit.gpgsign
+// forced on, `git commit` hard-fails rather than landing an unsigned commit.
 //
-// Returns checked=false when signing isn't configured (nothing to verify), and
-// otherwise ok=true iff the forwarded agent lists at least one identity.
-// `ssh-add -l` exits non-zero (so run returns an error) when the agent has no
-// identities or is unreachable, so a good result is a nil error whose output
-// carries a key fingerprint.
-func Preflight(ctx context.Context, run RunFunc, sbxPath, sandbox, signingKey string) (checked, ok bool) {
-	if signingKey == "" {
-		return false, false
+// Returns checked=false when nothing signs (nothing to verify), and otherwise
+// the keys of s the agent does not hold (all of them when `ssh-add -L` fails,
+// as it does for an empty or unreachable agent). Callers sign with
+// s.Without(missing).
+func Preflight(ctx context.Context, run RunFunc, sbxPath, sandbox string, s Signing) (checked bool, missing []string) {
+	if !s.Enabled() {
+		return false, nil
 	}
 	if sbxPath == "" {
 		sbxPath = "sbx"
 	}
-	out, err := run(ctx, sbxPath, "exec", sandbox, "--", "ssh-add", "-l")
-	return true, err == nil && strings.Contains(string(out), "SHA256:")
-}
-
-// PushHost is the git host the push preflight authenticates against.
-const PushHost = "github.com"
-
-// PushResult is the outcome of PushPreflight. Reason is a short, actionable
-// explanation, empty when OK.
-type PushResult struct {
-	OK     bool
-	Reason string
-}
-
-// PushPreflight verifies that `git push` over ssh can work from the sandbox:
-// the forwarded agent (/run/ssh-agent.sock, proxied by sandboxd) must hold a
-// key AND the git host must accept it. Preflight alone only proves the former
-// and only when signing is configured; a key that signs but is not authorised
-// for the host, a blocked port 22, or an unknown host key all look fine there
-// and surface later as a bare `git push` failure.
-//
-// The ssh probe runs through `sh -c ... 2>&1` because ssh writes its verdict to
-// stderr and ExecRun only captures stdout. github.com answers `ssh -T` with exit
-// status 1 even on success, so the verdict is read from the text, not the exit
-// code. StrictHostKeyChecking=accept-new matches what an unattended push needs.
-func PushPreflight(ctx context.Context, run RunFunc, sbxPath, sandbox string) PushResult {
-	if sbxPath == "" {
-		sbxPath = "sbx"
+	out, err := run(ctx, sbxPath, "exec", sandbox, "--", "ssh-add", "-L")
+	if err != nil {
+		return true, s.Keys()
 	}
-	out, err := run(ctx, sbxPath, "exec", sandbox, "--", "ssh-add", "-l")
-	if err != nil || !strings.Contains(string(out), "SHA256:") {
-		return PushResult{Reason: pushNoKeyReason}
-	}
-	out, _ = run(ctx, sbxPath, "exec", sandbox, "--", "sh", "-c", pushSSHProbe)
-	return classifyPushProbe(string(out))
-}
-
-// pushSSHProbe is PushPreflight's `ssh -T` against the git host.
-const pushSSHProbe = "ssh -T -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 git@" + PushHost + " 2>&1"
-
-// pushNoKey is what PushProbeScript prints when the agent holds no key.
-const pushNoKey = "workingman-push: no key in the forwarded agent"
-
-// PushProbeScript is PushPreflight as one in-sandbox script, for running in
-// a batch (sbx.RunSteps): `ssh-add -l`, and only when that lists a key, the
-// `ssh -T` probe. Judge its output with PushProbeResult.
-const PushProbeScript = `case "$(ssh-add -l 2>&1)" in *SHA256:*) ;; *) echo "` + pushNoKey + `"; exit 0;; esac; ` + pushSSHProbe
-
-// PushProbeResult is PushPreflight's verdict on PushProbeScript's output.
-func PushProbeResult(out string) PushResult {
-	if strings.Contains(out, pushNoKey) {
-		return PushResult{Reason: pushNoKeyReason}
-	}
-	return classifyPushProbe(out)
-}
-
-const pushNoKeyReason = "the SSH agent forwarded into the sandbox has no key (or is unreachable). " +
-	"sandboxd was probably restarted without the private ssh-agent from workingman-start; run workingman-check-signing --yes on the host."
-
-func classifyPushProbe(out string) PushResult {
-	lower := strings.ToLower(out)
-	switch {
-	case strings.Contains(lower, "successfully authenticated"):
-		return PushResult{OK: true}
-	case strings.Contains(lower, "permission denied"):
-		return PushResult{Reason: "the forwarded SSH key is not authorised by " + PushHost + " (Permission denied (publickey)). " +
-			"Load a key with push access via ORCH_SSH_KEY_REF for workingman-start-okta/-personal (check SSO authorisation)."}
-	case strings.Contains(lower, "host key verification failed"):
-		return PushResult{Reason: "host key verification failed for " + PushHost + " inside the sandbox; seed known_hosts or allow StrictHostKeyChecking=accept-new."}
-	default:
-		return PushResult{Reason: "could not reach " + PushHost + ":22 from the sandbox (blocked by the sbx firewall or offline?). " +
-			"Check `sbx policy log` and allow it with `sbx policy allow network " + PushHost + "`. ssh output: " + strings.TrimSpace(out)}
-	}
+	return true, MissingKeys(string(out), s.Keys())
 }

@@ -43,37 +43,85 @@ import (
 
 	"github.com/slimslenderslacks/work/internal/acpwrapper"
 	"github.com/slimslenderslacks/work/internal/gitsign"
+	"github.com/slimslenderslacks/work/internal/hostgit"
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
 	"github.com/slimslenderslacks/work/internal/policy"
 )
 
 // logSigningStatus records, in this session's acp-wrapper log, whether the
-// sandboxed agent will SSH-sign commits. It exists because a signing drop is
-// otherwise silent — `git commit` still succeeds, just unsigned — so the
-// symptom (unsigned commits) shows up long after the cause. The line is prefixed
-// with the session id so it's greppable per session. The DISABLED case names
-// which of the three settings is missing, and flags the specific asymmetry we
-// hit in the field: a resolvable identity but unresolved signing.
-func logSigningStatus(sessionID string, haveIdentity bool, c gitsign.Config) {
-	if c.Enabled() {
-		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: commit signing ENABLED (ssh)\n", sessionID)
+// sandboxed agent will SSH-sign commits, and with which key per repo. It
+// exists because a signing drop is otherwise silent — `git commit` still
+// succeeds, just unsigned — so the symptom (unsigned commits) shows up long
+// after the cause. The line is prefixed with the session id so it's greppable
+// per session. The DISABLED case names what is missing, and flags the
+// specific asymmetry we hit in the field: a resolvable identity but
+// unresolved signing.
+func logSigningStatus(sessionID string, haveIdentity bool, c gitsign.Config, k gitsign.Keys, repos []gitsign.Repo, s gitsign.Signing) {
+	source := "host git config"
+	if k.Contract {
+		source = "agent identities"
+	}
+	if s.Enabled() {
+		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: commit signing ENABLED (ssh, keys from %s): %s\n",
+			sessionID, source, signingSummary(k, repos))
 		return
 	}
-	msg := fmt.Sprintf(
-		"acp-wrapper: session %s: commit signing DISABLED — commits will be UNSIGNED "+
-			"(user.signingkey=%s gpg.format=%q commit.gpgsign=%q, read from global git config)",
-		sessionID, presence(c.SigningKey), c.Format, c.GpgSign)
+	var msg string
+	if !k.On {
+		msg = fmt.Sprintf(
+			"acp-wrapper: session %s: commit signing DISABLED — commits will be UNSIGNED "+
+				"(gpg.format=%q commit.gpgsign=%q, read from global git config)",
+			sessionID, c.Format, c.GpgSign)
+	} else {
+		msg = fmt.Sprintf(
+			"acp-wrapper: session %s: commit signing DISABLED — commits will be UNSIGNED "+
+				"(no signing key from %s for: %s)",
+			sessionID, source, signingSummary(k, repos))
+	}
 	if haveIdentity {
 		msg += " — note: git identity DID resolve but signing did not"
 	}
 	fmt.Fprintln(os.Stderr, msg)
 }
 
-func presence(s string) string {
-	if s == "" {
-		return "unset"
+// signingSummary is "<org>/<name>=<fingerprint>" per repo (or the session's
+// one key when there are none), "unsigned" for a repo with no key.
+func signingSummary(k gitsign.Keys, repos []gitsign.Repo) string {
+	fp := func(key string) string {
+		if key == "" {
+			return "unsigned"
+		}
+		return gitsign.Fingerprint(key)
 	}
-	return "set"
+	if len(repos) == 0 {
+		return "default=" + fp(k.KeyFor("", ""))
+	}
+	parts := make([]string, len(repos))
+	for i, r := range repos {
+		parts[i] = r.Org + "/" + r.Name + "=" + fp(k.KeyFor(r.Org, r.URL()))
+	}
+	return strings.Join(parts, " ")
+}
+
+// signingReposFlag collects repeatable --signing-repo values
+// (<org>/<name>=<git dir>).
+type signingReposFlag []gitsign.Repo
+
+func (f *signingReposFlag) String() string {
+	parts := make([]string, len(*f))
+	for i, r := range *f {
+		parts[i] = r.String()
+	}
+	return strings.Join(parts, ",")
+}
+
+func (f *signingReposFlag) Set(s string) error {
+	r, err := gitsign.ParseRepo(s)
+	if err != nil {
+		return err
+	}
+	*f = append(*f, r)
+	return nil
 }
 
 // workspacesFlag collects repeatable --workspace values, resolving each to an
@@ -144,7 +192,6 @@ func main() {
 	taskPath := fs.String("task-path", "", "path to the task's YAML file; when set, its final status is re-read on exit to decide whether to keep the sandbox for debugging")
 	projectPath := fs.String("project-path", "", "path to the project.yaml driving this session; recorded into session.json so a restarting daemon can reconcile session tracking")
 	kind := fs.String("kind", "", "agent.Kind string (project, planning, task, commit, archive, ...) this session is running; recorded into session.json alongside --project-path")
-	push := fs.Bool("push", false, "this session will `git push` (a commit agent on a push task, or the archive agent): verify the forwarded ssh agent can reach and authenticate to the git host before starting, and abort with an actionable error if not")
 	saveSandbox := fs.Bool("save-sandbox", false, "keep the sandbox when the agent exits instead of removing it with `sbx rm --force` (the task's save_sandbox override)")
 	model := fs.String("model", "", "model for the agent: for claude an alias like opus/sonnet/haiku or a full model id, set as ANTHROPIC_MODEL inside the sandbox (default: claude's own default); for codex a model id the LLM gateway serves, set as CODEX_MODEL (default: codex-acp-client's)")
 	var workspaces workspacesFlag
@@ -158,6 +205,9 @@ func main() {
 	requireOkta := fs.Bool("require-okta-gateway", false, "refuse to run without the okta-gateway MCP server (the persistent workingman agent): recreate an existing sandbox not built from the current --kit/--template, fail when no gateway is configured, and after setup verify inside the sandbox that okta-gateway is registered at MCP_URL and the stock mcp-gateway server is gone — removing the sandbox and failing the launch if not")
 	var staticMCPs namesFlag
 	fs.Var(&staticMCPs, "static-mcp", "deprecated and ignored: MCP servers now reach the sandbox through the --mcp-gateway-url gateway, not `sbx create --static-mcp`")
+	signingOrgs := fs.String("signing-orgs", hostgit.DefaultOCMOrgs, "comma-separated GitHub org globs (path.Match, case-insensitive) whose repos sign with the agent's atko identity; the rest sign with its default identity. orch passes its --ssh-ocm-orgs")
+	var signingRepos signingReposFlag
+	fs.Var(&signingRepos, "signing-repo", "<org>/<name>=<git dir> of a repo the agent commits in, from project.yaml (repeatable); its org picks its signing key. With repos of both kinds each repo signs with its own key. None: the default identity")
 	var policies policiesFlag
 	fs.Var(&policies, "policy", "sbx policy rule applied after `sbx create`, encoded as \"<allow|deny>:<network|filesystem>:<resource>\" (repeatable)")
 	lifecycleID := fs.String("lifecycle-id", "", "correlation id of the daemon's `sandbox lifecycle:` trace of this launch; the wrapper logs its own phases under it (default: a new trace)")
@@ -187,9 +237,15 @@ func main() {
 		lcStart = t
 	}
 
+	orgs, err := hostgit.ParseOrgGlobs(*signingOrgs)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "acp-wrapper: --signing-orgs:", err)
+		os.Exit(2)
+	}
 	gitName, gitEmail := gitsign.Identity()
-	signing := gitsign.Resolve()
-	logSigningStatus(*sessionID, gitName != "" && gitEmail != "", signing)
+	keys := gitsign.LoadKeys(orgs)
+	signing := keys.For(signingRepos)
+	logSigningStatus(*sessionID, gitName != "" && gitEmail != "", gitsign.Resolve(), keys, signingRepos, signing)
 	cfg := acpwrapper.Config{
 		SessionID:     *sessionID,
 		SessionsRoot:  *sessionsRoot,
@@ -207,7 +263,6 @@ func main() {
 		TaskPath:      *taskPath,
 		ProjectPath:   *projectPath,
 		Kind:          *kind,
-		Push:          *push,
 		SaveSandbox:   *saveSandbox,
 		Model:         *model,
 		MCPGateway: mcpgateway.Manager{
@@ -222,7 +277,7 @@ func main() {
 		Policies:               policies,
 		GitName:                gitName,
 		GitEmail:               gitEmail,
-		SigningKey:             signing.Key(),
+		Signing:                signing,
 		LifecycleID:            *lifecycleID,
 		LifecycleStart:         lcStart,
 		LifecycleLog:           *lifecycleLog,

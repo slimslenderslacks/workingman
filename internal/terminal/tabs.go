@@ -21,7 +21,7 @@ import (
 // the command it runs in a tab. A tab's process is a child of the terminal, not
 // of orch, so it would otherwise see the terminal's environment: without these
 // the wolf and `:session` windows lose the PATH orch augmented at startup and
-// the private ssh-agent start.sh exports for commit signing.
+// the private ssh-agent service.sh exports for commit signing.
 var ForwardedEnv = []string{"PATH", "SSH_AUTH_SOCK"}
 
 // AlreadyOpenError is returned by TabLauncher.Open when the session already has

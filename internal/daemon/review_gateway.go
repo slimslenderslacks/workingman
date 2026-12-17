@@ -45,6 +45,12 @@ type ReviewGatewayConfig struct {
 	// gateways directory: acp-wrapper's Sweep releases every record there whose
 	// name is not a live sandbox.
 	StateDir string
+	// AgentServer is the catalog server the review AGENT's sandbox gateway is
+	// minted over (not this gateway's, which is always github). Empty means
+	// "github". Set it to a restricted github entry — e.g. one sending
+	// X-MCP-Tools — so the agent cannot write git content through the API;
+	// see docs/explanation/mcp-gateway.md, "Review agent GitHub access".
+	AgentServer string
 }
 
 // ReviewGatewayStateDir is the default ReviewGatewayConfig.StateDir for a
@@ -57,9 +63,10 @@ func ReviewGatewayStateDir(gatewaysDir string) string {
 
 // WithReviewGateway gives the daemon its own github-only MCP gateway for the
 // PR fingerprint check (see review_gateway.go). An empty BaseURL leaves it
-// disabled.
+// disabled. AgentServer applies either way.
 func WithReviewGateway(cfg ReviewGatewayConfig) Option {
 	return func(d *Daemon) {
+		d.reviewAgentMCP = strings.TrimSpace(cfg.AgentServer)
 		base := strings.TrimSuffix(strings.TrimSpace(cfg.BaseURL), "/")
 		if base == "" {
 			return

@@ -56,8 +56,7 @@ reissued, re-export it and re-run `workingman-check-ca`.
 
 ## Enable it on this laptop
 
-* `workingman-start`: `export WORKINGMAN_EXTRA_CA_CERTS=~/.workingman/extra-ca.pem` before `workingman-start` (orch reads it; the script echoes it).
-* launchd: `orch service install --root ~/orch -- --extra-ca-certs ~/.workingman/extra-ca.pem`.
+* `workingman-service` (`brew services start workingman`): `orch setup` records the bundle as `extra_ca_certs` in `~/.workingman/daemon.yaml` ([setup.md § daemon.yaml](setup.md#daemonyaml)), and service.sh exports it as `WORKINGMAN_EXTRA_CA_CERTS` (orch reads it; the script echoes it). In a checkout, `WORKINGMAN_EXTRA_CA_CERTS=… ./service.sh` overrides the file.
 * `workingman-sbx-create`: reads the same variable, or `--extra-ca-certs PEM`.
 
 orch exits at startup if the file is unreadable or holds no PEM certificate,
@@ -71,9 +70,8 @@ sandbox (`/usr/local/share/ca-certificates/workingman-extra-ca.crt` +
 
 The flag wins over the environment variable. orch writes the effective value
 to the audit log as `extra_ca_config` and to the state snapshot as
-`extra_ca_certs`. `workingman-start` passes no flag (orch reads the variable itself);
-`workingman-start-okta` exports `WORKINGMAN_EXTRA_CA_CERTS=~/.workingman/extra-ca.pem`
-and then runs `workingman-start`.
+`extra_ca_certs`. `workingman-service` passes no flag (orch reads the variable itself,
+which service.sh sets from daemon.yaml's `extra_ca_certs`).
 
 The LLM and git TLS preflights that catch a missing CA are described in
 [llm-gateway.md](llm-gateway.md#what-every-launch-checks).

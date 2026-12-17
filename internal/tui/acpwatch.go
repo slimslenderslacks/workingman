@@ -41,7 +41,7 @@ const (
 	// acpTabRemoved drops a tab — the session's directory is gone (cleaned up).
 	acpTabRemoved
 	// acpTabFailed marks a session's tab as failed before its agent ever ran
-	// (session.StatusFailed — sandbox create or push preflight failed); text is
+	// (session.StatusFailed — sandbox create or a preflight failed); text is
 	// the wrapper's recorded error. Creates the tab if it doesn't exist yet.
 	acpTabFailed
 )

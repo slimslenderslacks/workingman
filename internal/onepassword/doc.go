@@ -6,7 +6,7 @@
 //
 // Role: daemon
 //
-// Its one caller is cmd/op-read, which start.sh runs once per start to pipe
+// Its one caller is cmd/op-read, which service.sh (via ssh-agent-helper.sh) runs once per start to pipe
 // the commit-signing SSH key into the daemon's private ssh-agent
 // (ORCH_SSH_KEY_REF, see docs/explanation/ssh-agent.md).
 //

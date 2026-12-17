@@ -30,8 +30,9 @@
 // (on macOS, for good, once the file is replaced by a rename at the wrong
 // moment).
 //
-// Run as a launchd service (see `orch service install`) the daemon lives in the
-// background and gates itself on AC power; see docs/how-to/run-as-service.md.
+// Run as a launchd service (`brew services start workingman`, which runs
+// workingman-service) the daemon lives in the background; with --require-ac
+// it gates itself on AC power. See docs/how-to/run-as-service.md.
 //
 // Without [WithRunner] the daemon only observes: it audit-logs what it would
 // dispatch but launches nothing.
@@ -61,6 +62,26 @@
 //     next pass or project completion. Also the commit agent, the idle and
 //     blocked transitions, the wolf agent and the archive (cleanup) agent, plus
 //     the archive of the project once that cleanup succeeds.
+//   - publish.go: publishAhead, the daemon's one rule for publishing a
+//     project branch, shared by the review loop, push tasks and the archive:
+//     per repo, hostgit.CheckAhead against the pinned URL, then push what is
+//     ahead (or missing on the remote) through pushProjectBranch and skip
+//     what is in sync. A remote behind or diverged from the local branch is
+//     refused with a precise reason (the archive's lenient rule skips behind
+//     and pushes diverged instead). A dirty shared checkout is audit-warned
+//     (publish_dirty) and pushed anyway; every repo's state is audit-logged
+//     (publish_check).
+//   - push.go: pushProjectBranch, which fast-forwards the project branch at
+//     each repo's pinned URL through internal/hostgit and verifies it, and
+//     push tasks (source.kind pr-push), now manual/legacy since nothing
+//     writes them: the daemon runs one itself at the commit queue's head,
+//     with no agent or sandbox, through publishAhead, and commits the task
+//     or blocks it and the project with the reason or git's output.
+//   - archive_push.go: publishArchive, the daemon's push after a cleanup that
+//     ended `cleaned: true`: every repo whose branch is ahead of, diverged
+//     from or missing on its remote goes through pushProjectBranch, and only
+//     once all succeed is `archive: true` written. A project that watches no
+//     PR is published only here.
 //   - cron_missed.go: sleep-aware cron. Persists when each schedule last
 //     fired ([WithCronState]), counts ticks lost to daemon downtime or host
 //     sleep into one [MissedSchedule] per project, and never fires them itself.
@@ -79,7 +100,13 @@
 //   - review.go: the PR-resolution loop. A finished project that has a PR
 //     becomes idle and watched; an adaptive #review poll compares PR
 //     fingerprints and runs the review agent on change, with fix-cycle and
-//     crash limits; merged PRs move the project to merged.
+//     crash limits; merged PRs move the project to merged. Its invariant: a
+//     watched project's review agent never runs with committed-but-
+//     unpublished work. dispatchReviewAgent, the one choke point for every
+//     launch, takes the commit reservation as #publish and publishThenReview
+//     publishes (publishAhead) first; a refused or rejected push blocks the
+//     project instead of launching, and what was published is kept for the
+//     snapshot's review_poll.last_publish.
 //   - review_gateway.go: the daemon's own github-only MCP gateway
 //     ([WithReviewGateway]) for the PR fingerprint check, an
 //     mcpgateway.DaemonGateway: minted at Run (a stale one a crashed run
@@ -279,7 +306,8 @@
 // through [github.com/slimslenderslacks/work/internal/workspace]. It also
 // uses internal/audit (event log), internal/notify and internal/channels
 // (wolf alerts), internal/policy (sandbox rules), internal/sbx (sandbox
-// liveness), internal/gitsign (push identity), internal/terminal (host
+// liveness), internal/gitsign (git identity and signing key),
+// internal/hostgit (hardened host git, pushes), internal/terminal (host
 // tabs), and internal/postoffice and internal/acpchat (the Step-Up driver
 // reads the message store and prompts the agent's session; session prompt
 // delivery reads session: requests, claims their outcome and prompts the

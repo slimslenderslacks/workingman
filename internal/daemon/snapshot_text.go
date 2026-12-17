@@ -199,6 +199,9 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 			}
 			if rp := l.ReviewPoll; rp != nil {
 				parts = append(parts, fmt.Sprintf("review-poll=%s(backoff %d)", rp.Schedule, rp.BackoffIndex))
+				for _, pub := range rp.LastPublish {
+					parts = append(parts, fmt.Sprintf("published=%s@%s(%s %s)", pub.Repo, shortSHA(pub.SHA), pub.State, pub.At.Format(time.RFC3339)))
+				}
 			}
 			if len(parts) > 0 {
 				p("    live: %s\n", strings.Join(parts, " "))

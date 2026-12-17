@@ -34,7 +34,7 @@
 //     [NewStore], which falls back to [DefaultRoot].
 //   - [Session] — the session.json schema: sandbox name, status, socket and
 //     log paths, owning project/task/kind, and failure flags (SigningBroken,
-//     PushBroken, Error).
+//     Error).
 //   - [Status] — starting, running, exited or failed.
 //
 // # Collaborators

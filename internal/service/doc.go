@@ -1,20 +1,18 @@
-// Package service builds the macOS launchd LaunchAgent that keeps the orch
-// daemon running in the background.
+// Package service names the launchd jobs workingman runs under on macOS.
 //
 // Role: daemon
 //
-// Everything here is pure: [Config.Plist] renders the property list and
-// [Config.Args] the daemon command line, with no filesystem or launchctl
-// access, so they are unit-testable anywhere. Writing the file and calling
-// launchctl lives in cmd/orch (`orch service install|uninstall|status`).
+// There is one way to run the daemon under launchd: the Homebrew formula's
+// service (`brew services start workingman`, a job in [BrewLabels]), which runs
+// workingman-service (service.sh). That one foreground process owns the
+// private ssh-agent, post-office and `orch daemon`; see
+// docs/how-to/run-as-service.md.
 //
-// The agent runs `orch daemon --require-ac ...` with RunAtLoad and
-// KeepAlive. The daemon itself pauses while on battery (see
-// internal/daemon/power_gate.go), so launchd never has to be power-aware.
-//
-// # Key types
-//
-//   - [Config] — binary, roots and passthrough flags, log dir.
+// `orch service install` used to write a second LaunchAgent, [Label]
+// (com.workingman.orch), running `orch daemon` directly with no private
+// ssh-agent. It is retired; [PlistPath] is where such a leftover plist
+// lives, so `orch service status` can report it and `orch service
+// uninstall` remove it.
 //
 // # Collaborators
 //

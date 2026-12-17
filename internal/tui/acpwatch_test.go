@@ -1109,7 +1109,7 @@ func TestWatchPersistentStopsWhenConnectionCloses(t *testing.T) {
 }
 
 // TestWatchFailedSessionShowsError: a session the wrapper marked failed before
-// its agent ran (push preflight, sandbox create) gets an acpTabFailed carrying
+// its agent ran (a preflight, sandbox create) gets an acpTabFailed carrying
 // the recorded error — not a placeholder that reads as still starting — and
 // is never dialed.
 func TestWatchFailedSessionShowsError(t *testing.T) {
@@ -1121,7 +1121,7 @@ func TestWatchFailedSessionShowsError(t *testing.T) {
 		Status:      session.StatusFailed,
 		CreatedAt:   time.Now(),
 		SocketPath:  store.SocketPath("commit-first"),
-		Error:       "push preflight FAILED: could not reach github.com:22",
+		Error:       "git TLS preflight FAILED: SSL certificate problem",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1134,7 +1134,7 @@ func TestWatchFailedSessionShowsError(t *testing.T) {
 	defer stopWatch(cancel, ch)
 
 	ev := waitForKind(t, ch, acpTabFailed, 2*time.Second)
-	if ev.id != "commit-first" || !strings.Contains(ev.text, "github.com:22") {
+	if ev.id != "commit-first" || !strings.Contains(ev.text, "SSL certificate problem") {
 		t.Errorf("acpTabFailed = %+v, want id commit-first with the recorded error", ev)
 	}
 
@@ -1144,7 +1144,7 @@ func TestWatchFailedSessionShowsError(t *testing.T) {
 	if tab.status != acpclient.StateErrored || tab.placeholder {
 		t.Errorf("tab status = %v placeholder = %v, want errored, not a placeholder", tab.status, tab.placeholder)
 	}
-	if body := renderACPTabBody(tab, 80, 20, false); !strings.Contains(body, "failed to start") || !strings.Contains(body, "github.com:22") {
+	if body := renderACPTabBody(tab, 80, 20, false); !strings.Contains(body, "failed to start") || !strings.Contains(body, "SSL certificate problem") {
 		t.Errorf("tab body missing failure: %q", body)
 	}
 }

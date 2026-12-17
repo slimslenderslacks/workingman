@@ -14,8 +14,6 @@ import (
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/control"
-	"github.com/slimslenderslacks/work/internal/gitsign"
-	"github.com/slimslenderslacks/work/internal/policy"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/setup"
@@ -94,9 +92,12 @@ func archiveTestDaemon(t *testing.T) (*Daemon, *recordingLauncher, *safeBuf, str
 }
 
 // archiveTestDaemonWith is archiveTestDaemon with a caller-supplied workspace
-// manager, for tests that need its Remove to fail.
+// manager, for tests that need its Remove to fail. Its stub workspaces are not
+// git repos, so the daemon's publish step is stood in (stubArchivePublish);
+// archive_push_test.go runs the real one.
 func archiveTestDaemonWith(t *testing.T, wm workspace.Manager, stubRoot string) (*Daemon, *recordingLauncher, *safeBuf, string) {
 	t.Helper()
+	stubArchivePublish(t, nil)
 	buf := &safeBuf{}
 	a := audit.New(buf)
 	lch := &recordingLauncher{}
@@ -117,6 +118,23 @@ func archiveTestDaemonWith(t *testing.T, wm workspace.Manager, stubRoot string) 
 		_ = d.watcher.Close()
 	})
 	return d, lch, buf, stubRoot
+}
+
+// stubArchivePublish replaces the daemon's archive push for the test with one
+// that pushes nothing and returns err, counting its calls.
+func stubArchivePublish(t *testing.T, err error) *int {
+	t.Helper()
+	calls := new(int)
+	var mu sync.Mutex
+	old := archivePublish
+	archivePublish = func(*Daemon, string, *project.Project) error {
+		mu.Lock()
+		defer mu.Unlock()
+		*calls++
+		return err
+	}
+	t.Cleanup(func() { archivePublish = old })
+	return calls
 }
 
 // seedCleanupProject writes a project that has a cleanup requested and is
@@ -243,8 +261,9 @@ func TestCleanupFlagDispatchesArchiveAgent(t *testing.T) {
 }
 
 // TestArchiveSessionEndClearsFlagAndResumesRouting covers the session-end side:
-// the request flag is cleared exactly once, as the daemon, the agent's
-// `archive: true` is left alone, and normal status routing picks up again.
+// the request flag and the agent's `cleaned: true` are cleared exactly once, as
+// the daemon, which sets `archive: true` in the same write after its push, and
+// normal status routing picks up again.
 func TestArchiveSessionEndClearsFlagAndResumesRouting(t *testing.T) {
 	// The archive itself fails here, so the project stays and routing resumes.
 	stubRoot := t.TempDir()
@@ -258,10 +277,10 @@ func TestArchiveSessionEndClearsFlagAndResumesRouting(t *testing.T) {
 		t.Fatalf("archive launches = %d, want 1.\naudit:\n%s", got, buf.String())
 	}
 
-	// The agent's own writeback: success (archive: true), leaving the request
+	// The agent's own writeback: success (cleaned: true), leaving the request
 	// flag for the daemon to clear.
 	done := *p
-	done.Archive = true
+	done.Cleaned = true
 	if err := project.SaveAs(projectPath, &done, project.WriterAgent); err != nil {
 		t.Fatalf("agent SaveAs: %v", err)
 	}
@@ -279,7 +298,10 @@ func TestArchiveSessionEndClearsFlagAndResumesRouting(t *testing.T) {
 		t.Errorf("cleanup flag still set after the archive session ended")
 	}
 	if !reloaded.Archive {
-		t.Errorf("daemon clobbered the agent's archive: true")
+		t.Errorf("daemon did not set archive: true after a successful cleanup")
+	}
+	if reloaded.Cleaned {
+		t.Errorf("agent's cleaned: true outlived the run")
 	}
 	if reloaded.UpdatedBy != project.WriterDaemon {
 		t.Errorf("clear written by %q, want daemon (so it can't retrigger dispatch)", reloaded.UpdatedBy)
@@ -314,6 +336,7 @@ func TestArchiveSessionEndClearsFlagAndResumesRouting(t *testing.T) {
 // alone.
 func TestArchiveSessionEndWithoutArchiveFlagDoesNotBlock(t *testing.T) {
 	d, lch, buf, _ := archiveTestDaemon(t)
+	publishes := stubArchivePublish(t, nil)
 	dir := t.TempDir()
 	p := cleanupTestProject()
 	// status:blocked also proves the request is honoured from any status.
@@ -331,7 +354,7 @@ func TestArchiveSessionEndWithoutArchiveFlagDoesNotBlock(t *testing.T) {
 		t.Fatalf("wolf launched %d times while a cleanup was requested, want 0", got)
 	}
 
-	// Session ends with archive still unset — the agent could not finish.
+	// Session ends with cleaned still unset — the agent could not finish.
 	lch.closeKind(t, agent.ArchiveAgent)
 
 	if ok, snap := waitFor(t, buf, "archive_incomplete"); !ok {
@@ -350,6 +373,9 @@ func TestArchiveSessionEndWithoutArchiveFlagDoesNotBlock(t *testing.T) {
 	if reloaded.Archive {
 		t.Errorf("daemon set archive: true for a run that never reported success")
 	}
+	if *publishes != 0 {
+		t.Errorf("daemon pushed %d times for a run that never reported success", *publishes)
+	}
 	// Not finishing is not a reason to block: the project keeps the status and
 	// reason it already had.
 	if reloaded.Status != project.StatusBlocked || reloaded.BlockedReason != "waiting on a human" {
@@ -363,9 +389,10 @@ func TestArchiveSessionEndWithoutArchiveFlagDoesNotBlock(t *testing.T) {
 // TestSingleCleanupProducesOneArchiveSession is the end-to-end loop guard, run
 // against a live daemon with fsnotify wired up. Between the request landing and
 // the daemon clearing it, several project.yaml writes fly past — the agent's
-// own `archive: true` writeback and the daemon's clear — and none of them may
+// own `cleaned: true` writeback and the daemon's clear — and none of them may
 // produce a second archive session.
 func TestSingleCleanupProducesOneArchiveSession(t *testing.T) {
+	stubArchivePublish(t, nil)
 	root := t.TempDir()
 	stubRoot := t.TempDir()
 	buf := &safeBuf{}
@@ -403,7 +430,7 @@ func TestSingleCleanupProducesOneArchiveSession(t *testing.T) {
 	// The agent reports success by rewriting the file — an agent-written event
 	// the daemon does NOT filter, still carrying the request flag.
 	succeeded := *p
-	succeeded.Archive = true
+	succeeded.Cleaned = true
 	if err := project.SaveAs(projectPath, &succeeded, project.WriterAgent); err != nil {
 		t.Fatalf("agent SaveAs: %v", err)
 	}
@@ -446,10 +473,8 @@ func TestSingleCleanupProducesOneArchiveSession(t *testing.T) {
 
 // TestCleanupDispatchesArchiveAgentUnderACP pins the sandboxed launch shape.
 // With an AcpLauncher wired up the archive agent goes through acp-wrapper like
-// the other autonomous kinds, and the daemon has to supply on its behalf the
-// one thing a task would have declared for itself: egress to the git host. sbx
-// denies network by default, so without that rule the push the agent exists to
-// make cannot leave the sandbox.
+// the other autonomous kinds. It never pushes — the daemon does, on the host —
+// so its sandbox gets no egress to the git host.
 func TestCleanupDispatchesArchiveAgentUnderACP(t *testing.T) {
 	buf := &safeBuf{}
 	a := audit.New(buf)
@@ -492,12 +517,11 @@ func TestCleanupDispatchesArchiveAgentUnderACP(t *testing.T) {
 	if !slices.Contains(cmd, backup) {
 		t.Errorf("archive argv missing the backup mount %q: %v", backup, cmd)
 	}
-	want := policy.Rule{Action: policy.ActionAllow, Kind: policy.KindNetwork, Resource: gitsign.PushHost}.Encode()
-	if !argvHas(cmd, "--policy", want) {
-		t.Errorf("archive argv missing --policy %q: %v", want, cmd)
+	if slices.Contains(cmd, "--policy") {
+		t.Errorf("archive argv grants sandbox policies (git host egress?): %v", cmd)
 	}
 	if !argvHas(cmd, "--kind", "archive") {
-		t.Errorf("archive argv missing --kind archive (the wrapper's push preflight keys off it): %v", cmd)
+		t.Errorf("archive argv missing --kind archive: %v", cmd)
 	}
 	// The daemon surfaces the sandbox to the TUI only for ACP sessions, so this
 	// doubles as the check that the archive key resolves to the right name.
@@ -522,12 +546,12 @@ func argvHas(argv []string, flag, value string) bool {
 	return false
 }
 
-// TestStrandedArchiveSessionReapedOnceArchiveSet covers the reaper's new
-// archive case: an archive agent that wrote `archive: true` has finished, so a
+// TestStrandedArchiveSessionReapedOnceCleanedSet covers the reaper's archive
+// case: an archive agent that wrote `cleaned: true` has finished, so a
 // wrapper still running past the done-grace is stranded and gets closed. Its
 // session key carries the "#archive" marker, which the verdict has to strip to
 // find the project file at all.
-func TestStrandedArchiveSessionReapedOnceArchiveSet(t *testing.T) {
+func TestStrandedArchiveSessionReapedOnceCleanedSet(t *testing.T) {
 	d, _ := newTestDaemon(t)
 	dir := t.TempDir()
 	p := cleanupTestProject()
@@ -541,20 +565,20 @@ func TestStrandedArchiveSessionReapedOnceArchiveSet(t *testing.T) {
 	}
 	entry := sessionEntry{sess: sess, kind: agent.ArchiveAgent, startedAt: time.Now().Add(-2 * sessionDoneGrace)}
 
-	// Still working: archive unset, so no stage-complete signal and (within the
+	// Still working: cleaned unset, so no stage-complete signal and (within the
 	// idle bound) no reap.
 	if v := d.strandedVerdict(key, entry); v.reap {
-		t.Errorf("archive agent without archive:true was reaped: %+v", v)
+		t.Errorf("archive agent without cleaned:true was reaped: %+v", v)
 	}
 
 	done := *p
-	done.Archive = true
+	done.Cleaned = true
 	if err := project.SaveAs(projectPath, &done, project.WriterAgent); err != nil {
 		t.Fatalf("SaveAs: %v", err)
 	}
 	v := d.strandedVerdict(key, entry)
 	if !v.reap || v.cause != reapCauseStageComplete {
-		t.Errorf("verdict after archive:true = %+v, want a stage_complete reap", v)
+		t.Errorf("verdict after cleaned:true = %+v, want a stage_complete reap", v)
 	}
 }
 
@@ -629,7 +653,7 @@ func projectDirIn(t *testing.T, d *Daemon, name string) string {
 }
 
 // runCleanup dispatches a cleanup request for a project in the daemon's root,
-// has the agent optionally report archive: true, and ends its session with
+// has the agent optionally report cleaned: true, and ends its session with
 // waitErr-free exit.
 func runCleanup(t *testing.T, d *Daemon, lch *recordingLauncher, buf *safeBuf, agentSucceeds bool) (dir, projectPath string) {
 	t.Helper()
@@ -642,7 +666,7 @@ func runCleanup(t *testing.T, d *Daemon, lch *recordingLauncher, buf *safeBuf, a
 	}
 	if agentSucceeds {
 		done := *p
-		done.Archive = true
+		done.Cleaned = true
 		if err := project.SaveAs(projectPath, &done, project.WriterAgent); err != nil {
 			t.Fatalf("agent SaveAs: %v", err)
 		}

@@ -253,9 +253,10 @@ func (d *Daemon) stageComplete(key string, e sessionEntry) bool {
 			return false
 		}
 		// The archive agent's whole job is to turn a dirty workspace into
-		// `archive: true`. An agent that gave up never sets it and so has no
+		// `cleaned: true` (the daemon pushes and sets `archive: true` after
+		// the session ends). An agent that gave up never sets it and so has no
 		// stage-complete signal — the idle timeout is what covers that case.
-		return p.Archive
+		return p.Cleaned || p.Archive
 	default:
 		return false
 	}

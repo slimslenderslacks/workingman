@@ -2,27 +2,38 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strconv"
 
 	"github.com/slimslenderslacks/work/internal/service"
 )
 
-const serviceUsage = `usage: orch service install --root <dir> [--root <dir>...] [--log-dir <dir>] [--no-require-ac] [-- <daemon flags>]
+const serviceUsage = `usage: orch service status
        orch service uninstall
-       orch service status
 
-Runs ` + "`orch daemon`" + ` in the background as a launchd LaunchAgent (macOS); attach
-to it with ` + "`orch tui`" + `.
-The agent starts with --require-ac: while on battery the daemon pauses new
-work and cron firings (recorded as missed) and resumes on AC. Flags after "--"
-are passed to the daemon verbatim.
+The daemon runs under launchd as the Homebrew service:
+
+  brew services start workingman
+
+which runs workingman-service: one foreground process that owns the private
+ssh-agent, post-office and ` + "`orch daemon`" + ` (in a checkout, run ./service.sh).
+Attach with ` + "`orch tui`" + `. See docs/how-to/run-as-service.md.
+
+"orch service install" is retired. status reports whether the brew service
+and a com.workingman.orch LaunchAgent left by an older install are loaded;
+uninstall removes that leftover agent, which would run a second daemon
+without the private ssh-agent.
+`
+
+const serviceInstallRetired = `orch service install: retired. Run the daemon with
+  brew services start workingman
+(workingman-service: the private ssh-agent, post-office and orch daemon in
+one launchd job), or ./service.sh in a checkout. Daemon flags it does not
+set go after ./service.sh. See docs/how-to/run-as-service.md.
 `
 
 // launchctlFn runs launchctl; tests replace it.
@@ -33,13 +44,17 @@ func realLaunchctl(args ...string) ([]byte, error) {
 }
 
 func runService(args []string, stdout, stderr io.Writer) int {
-	return serviceMain(args, stdout, stderr, runtime.GOOS, os.UserHomeDir, os.Executable, os.Getuid(), realLaunchctl)
+	return serviceMain(args, stdout, stderr, runtime.GOOS, os.UserHomeDir, os.Getuid(), realLaunchctl)
 }
 
 func serviceMain(args []string, stdout, stderr io.Writer, goos string, homeFn func() (string, error),
-	exeFn func() (string, error), uid int, lctl launchctlFn) int {
+	uid int, lctl launchctlFn) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, serviceUsage)
+		return 2
+	}
+	if args[0] == "install" {
+		fmt.Fprint(stderr, serviceInstallRetired)
 		return 2
 	}
 	if goos != "darwin" {
@@ -54,8 +69,6 @@ func serviceMain(args []string, stdout, stderr io.Writer, goos string, homeFn fu
 	domain := "gui/" + strconv.Itoa(uid)
 	plist := service.PlistPath(home)
 	switch args[0] {
-	case "install":
-		return serviceInstall(args[1:], stdout, stderr, home, plist, domain, exeFn, lctl)
 	case "uninstall":
 		_, _ = lctl("bootout", domain+"/"+service.Label) // not loaded is fine
 		if err := os.Remove(plist); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -65,68 +78,31 @@ func serviceMain(args []string, stdout, stderr io.Writer, goos string, homeFn fu
 		fmt.Fprintln(stdout, "uninstalled", plist)
 		return 0
 	case "status":
-		_, statErr := os.Stat(plist)
-		installed := statErr == nil
-		out, lerr := lctl("print", domain+"/"+service.Label)
-		loaded := lerr == nil
-		fmt.Fprintf(stdout, "plist:   %s (installed: %t)\nloaded:  %t\n", plist, installed, loaded)
-		if loaded {
-			fmt.Fprintf(stdout, "%s", out)
+		brewLabel := ""
+		for _, l := range service.BrewLabels {
+			if _, err := lctl("print", domain+"/"+l); err == nil {
+				brewLabel = l
+				break
+			}
 		}
-		if !installed || !loaded {
+		if brewLabel != "" {
+			fmt.Fprintf(stdout, "brew service:  %s (loaded; brew services info workingman)\n", brewLabel)
+		} else {
+			fmt.Fprintln(stdout, "brew service:  not loaded (brew services start workingman)")
+		}
+		_, statErr := os.Stat(plist)
+		_, legacyErr := lctl("print", domain+"/"+service.Label)
+		legacy := statErr == nil || legacyErr == nil
+		fmt.Fprintf(stdout, "legacy agent:  %s (installed: %t, loaded: %t)\n", plist, statErr == nil, legacyErr == nil)
+		if legacy {
+			fmt.Fprintln(stdout, "The legacy agent runs a second daemon without the private ssh-agent; remove it with `orch service uninstall`.")
+			return 3
+		}
+		if brewLabel == "" {
 			return 3
 		}
 		return 0
 	}
 	fmt.Fprint(stderr, serviceUsage)
 	return 2
-}
-
-func serviceInstall(args []string, stdout, stderr io.Writer, home, plist, domain string,
-	exeFn func() (string, error), lctl launchctlFn) int {
-	fs := flag.NewFlagSet("orch service install", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	var roots rootsFlag
-	fs.Var(&roots, "root", "directory to watch (repeatable)")
-	logDir := fs.String("log-dir", filepath.Join(home, ".workingman", "logs"), "directory for the daemon and service logs")
-	noAC := fs.Bool("no-require-ac", false, "run on battery too (omit --require-ac)")
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	if len(roots) == 0 {
-		fmt.Fprintln(stderr, "orch service install: at least one --root is required")
-		return 2
-	}
-	exe, err := exeFn()
-	if err != nil {
-		fmt.Fprintf(stderr, "orch service: %v\n", err)
-		return 1
-	}
-	if abs, err := filepath.Abs(*logDir); err == nil {
-		*logDir = abs
-	}
-	cfg := service.Config{
-		Binary: exe, Roots: roots, LogDir: *logDir, RequireAC: !*noAC,
-		Path:      os.Getenv("PATH"),
-		ExtraArgs: append([]string{"--audit-log", filepath.Join(*logDir, "audit.log")}, fs.Args()...),
-	}
-	if err := os.MkdirAll(*logDir, 0o755); err != nil {
-		fmt.Fprintf(stderr, "orch service: %v\n", err)
-		return 1
-	}
-	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
-		fmt.Fprintf(stderr, "orch service: %v\n", err)
-		return 1
-	}
-	if err := os.WriteFile(plist, cfg.Plist(), 0o644); err != nil {
-		fmt.Fprintf(stderr, "orch service: %v\n", err)
-		return 1
-	}
-	_, _ = lctl("bootout", domain+"/"+service.Label) // replace a running copy
-	if out, err := lctl("bootstrap", domain, plist); err != nil {
-		fmt.Fprintf(stderr, "orch service: launchctl bootstrap: %v\n%s", err, out)
-		return 1
-	}
-	fmt.Fprintf(stdout, "installed %s\nlogs: %s\n", plist, *logDir)
-	return 0
 }

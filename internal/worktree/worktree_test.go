@@ -316,6 +316,62 @@ func TestIsAncestorAndGitCommonDir(t *testing.T) {
 	}
 }
 
+// TestExecGitIgnoresPlantedConfig: an agent can write the shared .git/config
+// and hooks; the daemon's worktree operations (here Ensure, Dirty, IsAncestor
+// and RebaseInProgress) must not run what it plants there.
+func TestExecGitIgnoresPlantedConfig(t *testing.T) {
+	shared := newShared(t, "feat/x", "a")
+	ctx := context.Background()
+	repo := filepath.Join(shared, "a")
+	markers := t.TempDir()
+	mark := filepath.Join(t.TempDir(), "mark.sh")
+	writeT(t, mark, "#!/bin/sh\ntouch \""+markers+"/$1\"\ncat\n")
+	if err := os.Chmod(mark, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hooks := t.TempDir()
+	for _, h := range []string{"post-checkout", "reference-transaction"} {
+		writeT(t, filepath.Join(hooks, h), "#!/bin/sh\ntouch \""+markers+"/hook-"+h+"\"\ncat >/dev/null\n")
+		if err := os.Chmod(filepath.Join(hooks, h), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeT(t, filepath.Join(repo, ".git", "info", "attributes"), "* filter=evil\n")
+	for _, kv := range [][2]string{
+		{"core.hooksPath", hooks},
+		{"core.fsmonitor", mark + " fsmonitor"},
+		{"filter.evil.smudge", mark + " smudge"},
+		{"filter.evil.clean", mark + " clean"},
+		{"filter.evil.required", "true"},
+	} {
+		gitT(t, repo, "config", kv[0], kv[1])
+	}
+
+	m := Manager{}
+	s := spec(shared, "api", "a")
+	if _, err := m.Ensure(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	wt := Path(shared, "api", "a")
+	writeT(t, filepath.Join(wt, "README"), "changed\n")
+	if dirty, err := m.Dirty(ctx, wt); err != nil || !dirty {
+		t.Fatalf("Dirty = %v, %v; want true", dirty, err)
+	}
+	if _, err := m.IsAncestor(ctx, repo, s.Branch, "feat/x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.RebaseInProgress(ctx, wt); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(markers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		t.Errorf("planted program ran: %s", e.Name())
+	}
+}
+
 func TestEnsureUsesInjectedRunner(t *testing.T) {
 	shared := t.TempDir()
 	var calls []string

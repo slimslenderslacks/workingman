@@ -109,11 +109,17 @@ type Daemon struct {
 	reviewErrors    map[string]int            // consecutive review-agent crashes, keyed by project file path
 	reviewFinger    map[string]reviewBaseline // last PR fingerprint reconciled (and its source), keyed by project file path
 	reviewBackoff   map[string]int            // adaptive poll-interval index (into reviewPollSpecs), keyed by project file path
+	reviewPublish   map[string][]PublishInfo  // what the last pre-review publish did per repo, keyed by project file path
 	// reviewFingerprintFn, when set, overrides the GitHub MCP PR fingerprint
 	// used by the change-detection gate. Nil in production (uses the real MCP
 	// probe, review_mcp.go); tests set it to exercise the gate without a
 	// network/gateway dependency.
 	reviewFingerprintFn func(projectPath string, p *project.Project) (string, bool)
+	// publishFn, when set, overrides the publish publishThenReview runs
+	// before every review-agent launch of a watched project (publishAhead
+	// against the shared workspace). Nil in production; tests set it so the
+	// review loop runs without git or a remote.
+	publishFn func(projectPath string, p *project.Project) ([]repoPush, error)
 	// reposWithCommitsFn, when set, overrides the git probe that lists repos
 	// whose branch has commits ahead of base (see reposWithCommits). Nil in
 	// production; tests set it to avoid needing a real workspace.
@@ -290,6 +296,10 @@ type Daemon struct {
 	// (test seam).
 	reviewGW         *mcpgateway.DaemonGateway
 	reviewGatewaySrc mcpgateway.GatewaySource
+	// reviewAgentMCP is the catalog server the review agent's sandbox gateway
+	// is minted over; empty means defaultReviewAgentMCP. Set by
+	// WithReviewGateway (ReviewGatewayConfig.AgentServer).
+	reviewAgentMCP string
 	// reviewMCPc is the daemon's one MCP session (over reviewGateway()) used
 	// by the PR fingerprint probe, created on first use; guarded by
 	// reviewMCPMu. See review_mcp.go.
@@ -431,6 +441,7 @@ func New(roots []string, a *audit.Logger, opts ...Option) (*Daemon, error) {
 		reviewErrors:       map[string]int{},
 		reviewFinger:       map[string]reviewBaseline{},
 		reviewBackoff:      map[string]int{},
+		reviewPublish:      map[string][]PublishInfo{},
 		dispatchChains:     map[string]chan struct{}{},
 		projectRead:        map[string]os.FileInfo{},
 		projectQueued:      map[string]queuedVersion{},

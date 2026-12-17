@@ -6,11 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/audit"
+	"github.com/slimslenderslacks/work/internal/hostgit"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/scheduler"
@@ -55,6 +57,9 @@ func reviewDispatchDaemon(t *testing.T) (*Daemon, *recordingLauncher, string) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	// The stub workspaces are not git repos: stand in a publish that finds
+	// every repo already on its remote.
+	d.publishFn = func(string, *project.Project) ([]repoPush, error) { return nil, nil }
 	ctx, cancel := context.WithCancel(context.Background())
 	d.ctx = ctx
 	t.Cleanup(func() {
@@ -86,9 +91,9 @@ func TestReviewCommandDispatchesReviewAgentImmediately(t *testing.T) {
 
 		d.dispatchProject(projectPath, p)
 
-		if n := lch.countKind(agent.ReviewAgent); n != 1 {
-			t.Fatalf("review agent launches = %d, want 1 (dispatched immediately, not on the next poll)", n)
-		}
+		// Launched as soon as the (stubbed) pre-review publish is done, not on
+		// the next poll.
+		eventually(t, "the review agent launch", func() bool { return lch.countKind(agent.ReviewAgent) == 1 })
 	})
 
 	t.Run("kicking an already-watching project", func(t *testing.T) {
@@ -106,9 +111,8 @@ func TestReviewCommandDispatchesReviewAgentImmediately(t *testing.T) {
 
 		d.dispatchProject(projectPath, p)
 
-		if n := lch.countKind(agent.ReviewAgent); n != 1 {
-			t.Fatalf("review agent launches = %d, want 1 (bypassing the poll's backoff)", n)
-		}
+		// Bypassing the poll's backoff.
+		eventually(t, "the review agent launch", func() bool { return lch.countKind(agent.ReviewAgent) == 1 })
 		updated, err := project.Load(projectPath)
 		if err != nil {
 			t.Fatalf("Load: %v", err)
@@ -714,5 +718,388 @@ func TestReviewBackoffGrowCapReset(t *testing.T) {
 	d.resetReviewBackoff(path)
 	if got := d.growReviewBackoff(path); got != reviewPollSpecs[1] {
 		t.Errorf("grow after reset = %q, want %q", got, reviewPollSpecs[1])
+	}
+}
+
+// reviewPublishEnv is a publishEnv — a real git shared workspace whose repos
+// push to local bare remotes — with a second daemon that has a scheduler and
+// a recording launcher, so a review dispatch can be followed from the
+// daemon's pre-review publish to the review agent's launch.
+type reviewPublishEnv struct {
+	*publishEnv
+	rd    *Daemon
+	lch   *recordingLauncher
+	sched *scheduler.Scheduler
+	path  string
+}
+
+// newReviewPublishEnv saves an idle, review: true project whose one task is
+// committed: the state a daemon restart (or the completion transition) finds
+// a watched project in.
+func newReviewPublishEnv(t *testing.T) *reviewPublishEnv {
+	t.Helper()
+	e := &reviewPublishEnv{publishEnv: newPublishEnv(t), lch: &recordingLauncher{}, sched: scheduler.New()}
+	a := audit.New(e.buf)
+	d, err := newDaemon(t, []string{e.root}, a, WithScheduler(e.sched), WithRunner(&runner.Runner{
+		Workspaces: e.stub,
+		Launcher:   e.lch,
+		Audit:      a,
+		Command:    func(agent.Kind, string) []string { return []string{"true"} },
+	}))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	d.ctx = ctx
+	t.Cleanup(func() {
+		cancel()
+		e.lch.closeAll()
+	})
+	e.rd = d
+	e.path = filepath.Join(e.root, "project.yaml")
+	mustSaveTask(t, filepath.Join(e.tasksDir, "landed.yaml"), &task.Task{Name: "landed", Status: task.StatusCommitted})
+	e.p.Description = "x"
+	if err := project.SaveAs(e.path, e.p, project.WriterAgent); err != nil {
+		t.Fatalf("SaveAs: %v", err)
+	}
+	return e
+}
+
+// load re-reads the project file.
+func (e *reviewPublishEnv) load() *project.Project {
+	e.t.Helper()
+	p, err := project.Load(e.path)
+	if err != nil {
+		e.t.Fatalf("Load: %v", err)
+	}
+	return p
+}
+
+// waitReviewLaunched waits for the one review agent launch, then for the
+// publish's reservation to be released.
+func (e *reviewPublishEnv) waitReviewLaunched() {
+	e.t.Helper()
+	eventually(e.t, "the review agent launch", func() bool { return e.lch.countKind(agent.ReviewAgent) == 1 })
+	eventually(e.t, "the publish reservation's release", func() bool { return !e.rd.commitReserved(e.path) })
+}
+
+// lastPublish is the snapshot's review_poll.last_publish for the project.
+func (e *reviewPublishEnv) lastPublish() []PublishInfo {
+	e.t.Helper()
+	live := findProject(e.t, e.rd.Snapshot(), filepath.Base(e.root)).Live
+	if live == nil || live.ReviewPoll == nil {
+		e.t.Fatalf("snapshot has no review_poll: %+v", live)
+	}
+	return live.ReviewPoll.LastPublish
+}
+
+// TestReviewRestartPublishesThenReviews: a daemon restarting onto an
+// idle-and-watching project whose committed work was never published (the
+// branch is not on the remote at all) publishes it — the review agent's
+// launch comes after the push, and finds the branch on the remote — and the
+// snapshot shows what was published.
+func TestReviewRestartPublishesThenReviews(t *testing.T) {
+	e := newReviewPublishEnv(t)
+	tip := e.commit("gateway", "landed.txt")
+
+	// What the startup scan does with an idle, watched project.
+	e.rd.revisitProject(e.path)
+	e.waitReviewLaunched()
+
+	if got := e.remoteTip("gateway"); got != tip {
+		t.Fatalf("remote tip = %q, want the committed tip %q published before the review", got, tip)
+	}
+	log := e.buf.String()
+	push, dispatch := strings.Index(log, " push path="), strings.Index(log, " review_dispatch path=")
+	if push < 0 || dispatch < 0 || push > dispatch {
+		t.Fatalf("want the push audited before review_dispatch (push at %d, dispatch at %d):\n%s", push, dispatch, log)
+	}
+	wantAll(t, e.auditLines("push")[0], "why=review", "outcome=created", "local="+tip)
+	if p := e.load(); p.Status != project.StatusIdle {
+		t.Errorf("status = %q, want idle", p.Status)
+	}
+	pub := e.lastPublish()
+	if len(pub) != 1 || pub[0].Repo != "gateway" || pub[0].SHA != tip || pub[0].State != string(hostgit.Created) || pub[0].At.IsZero() {
+		t.Errorf("last_publish = %+v, want gateway created at %s", pub, tip)
+	}
+	var text strings.Builder
+	if err := e.rd.Snapshot().WriteText(&text); err != nil {
+		t.Fatal(err)
+	}
+	if want := "published=gateway@" + tip[:12] + "(created "; !strings.Contains(text.String(), want) {
+		t.Errorf("text snapshot lacks %q:\n%s", want, text.String())
+	}
+}
+
+// TestReviewKickPublishesFixFirst: a `:review` kick on a project already
+// watching its PR, with a fix committed since the last publish, fast-forwards
+// the remote before the review agent runs.
+func TestReviewKickPublishesFixFirst(t *testing.T) {
+	e := newReviewPublishEnv(t)
+	e.commit("gateway", "first.txt")
+	e.publishRaw("gateway")
+	fix := e.commit("gateway", "fix.txt")
+	p := e.load()
+	p.PullRequests = []project.PullRequest{{Repo: "docker/gateway", Number: 7, State: "open"}}
+	p.ReviewNow = true
+	if err := project.SaveAs(e.path, p, project.WriterAgent); err != nil {
+		t.Fatal(err)
+	}
+
+	e.rd.revisitProject(e.path)
+	e.waitReviewLaunched()
+
+	if got := e.remoteTip("gateway"); got != fix {
+		t.Fatalf("remote tip = %q, want the fix %q published before the review", got, fix)
+	}
+	if push := e.auditLines("push"); len(push) != 1 {
+		t.Fatalf("push entries = %d, want 1:\n%s", len(push), e.buf.String())
+	} else {
+		wantAll(t, push[0], "why=review", "outcome=fast-forwarded", "local="+fix)
+	}
+	if pub := e.lastPublish(); len(pub) != 1 || pub[0].State != string(hostgit.FastForwarded) {
+		t.Errorf("last_publish = %+v, want gateway fast-forwarded", pub)
+	}
+}
+
+// TestReviewInSyncDoesNotPush: with every commit already on the remote the
+// review agent is launched without a push.
+func TestReviewInSyncDoesNotPush(t *testing.T) {
+	e := newReviewPublishEnv(t)
+	tip := e.commit("gateway", "done.txt")
+	e.publishRaw("gateway")
+
+	e.rd.revisitProject(e.path)
+	e.waitReviewLaunched()
+
+	if n := len(e.auditLines("push")); n != 0 {
+		t.Errorf("push entries = %d for an in-sync branch, want 0:\n%s", n, e.buf.String())
+	}
+	if c := e.auditLines("publish_check"); len(c) != 1 || !strings.Contains(c[0], "state=in-sync") || !strings.Contains(c[0], "why=review") {
+		t.Errorf("publish_check = %v, want one why=review state=in-sync", c)
+	}
+	if pub := e.lastPublish(); len(pub) != 1 || pub[0].SHA != tip || pub[0].State != string(hostgit.InSync) {
+		t.Errorf("last_publish = %+v, want gateway in-sync at %s", pub, tip)
+	}
+}
+
+// TestReviewPublishFailureBlocks: a publish that cannot land — here the remote
+// has a commit the local branch lacks (a reviewer's "Commit suggestion") —
+// blocks the project with the precise reason, launches no review agent,
+// unregisters the #review poll and clears the review state.
+func TestReviewPublishFailureBlocks(t *testing.T) {
+	e := newReviewPublishEnv(t)
+	e.commit("gateway", "base.txt")
+	e.publishRaw("gateway")
+	theirs := e.pushTheirs("gateway")
+	e.gitID(e.checkout("gateway"), "fetch", "-q", "origin")
+	e.rd.reviewMu.Lock()
+	e.rd.reviewFixCycles[e.path] = 3
+	e.rd.reviewMu.Unlock()
+
+	e.rd.revisitProject(e.path)
+
+	p := waitForProject(t, e.path, 5*time.Second, func(p *project.Project) bool { return p.Status == project.StatusBlocked })
+	if !strings.Contains(p.BlockedReason, "is ahead of local") || !strings.Contains(p.BlockedReason, "publishing "+wtBranch+" before the PR review") {
+		t.Errorf("blocked_reason = %q, want the precise behind reason", p.BlockedReason)
+	}
+	eventually(t, "the publish reservation's release", func() bool { return !e.rd.commitReserved(e.path) })
+	if n := e.lch.countKind(agent.ReviewAgent); n != 0 {
+		t.Errorf("review agent launches = %d, want 0 after a failed publish", n)
+	}
+	if spec := e.sched.Spec(reviewPollKey(e.path)); spec != "" {
+		t.Errorf("review poll still armed (%q) after a failed publish", spec)
+	}
+	e.rd.reviewMu.Lock()
+	cycles := e.rd.reviewFixCycles[e.path]
+	e.rd.reviewMu.Unlock()
+	if cycles != 0 {
+		t.Errorf("review fix cycles = %d, want the review state cleared", cycles)
+	}
+	if got := e.remoteTip("gateway"); got != theirs {
+		t.Errorf("remote tip = %s, want their %s kept", got, theirs)
+	}
+}
+
+// TestReviewBusyNeitherPublishesNorLaunches: while task or commit work is in
+// flight (here, a commit reservation) or a planner runs, a review dispatch
+// does nothing at all — no publish, no launch — and a second dispatch while a
+// publish is under way is deduplicated the same way.
+func TestReviewBusyNeitherPublishesNorLaunches(t *testing.T) {
+	cases := []struct {
+		name string
+		busy func(d *Daemon, path string)
+	}{
+		{"commit reserved", func(d *Daemon, path string) { d.beginCommit(path, "some-task") }},
+		{"planner in flight", func(d *Daemon, path string) { d.beginPlanning(path, nil) }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d, lch, root := reviewDispatchDaemon(t)
+			projectPath := filepath.Join(root, "project.yaml")
+			p := &project.Project{
+				Description: "x", Branch: "feat/x", Status: project.StatusIdle,
+				Repos: []project.Repo{{Org: "docker", Name: "gateway"}}, Review: true,
+			}
+			if err := project.SaveAs(projectPath, p, project.WriterAgent); err != nil {
+				t.Fatal(err)
+			}
+			var published atomic.Int32
+			d.publishFn = func(string, *project.Project) ([]repoPush, error) {
+				published.Add(1)
+				return nil, nil
+			}
+			c.busy(d, projectPath)
+
+			d.dispatchReviewAgent(projectPath, p)
+
+			if n := published.Load(); n != 0 {
+				t.Errorf("publishes = %d, want 0 on a busy project", n)
+			}
+			if n := lch.countKind(agent.ReviewAgent); n != 0 {
+				t.Errorf("review agent launches = %d, want 0 on a busy project", n)
+			}
+		})
+	}
+
+	t.Run("publish under way", func(t *testing.T) {
+		d, lch, root := reviewDispatchDaemon(t)
+		projectPath := filepath.Join(root, "project.yaml")
+		p := &project.Project{
+			Description: "x", Branch: "feat/x", Status: project.StatusIdle,
+			Repos: []project.Repo{{Org: "docker", Name: "gateway"}}, Review: true,
+		}
+		if err := project.SaveAs(projectPath, p, project.WriterAgent); err != nil {
+			t.Fatal(err)
+		}
+		var published atomic.Int32
+		hold := make(chan struct{})
+		d.publishFn = func(string, *project.Project) ([]repoPush, error) {
+			published.Add(1)
+			<-hold
+			return nil, nil
+		}
+
+		d.dispatchReviewAgent(projectPath, p)
+		eventually(t, "the first publish", func() bool { return published.Load() == 1 })
+		if !d.projectBusy(projectPath) {
+			t.Error("project not busy while its pre-review publish runs")
+		}
+		d.dispatchReviewAgent(projectPath, p)
+		close(hold)
+
+		eventually(t, "the review agent launch", func() bool { return lch.countKind(agent.ReviewAgent) == 1 })
+		eventually(t, "the publish reservation's release", func() bool { return !d.commitReserved(projectPath) })
+		if n := published.Load(); n != 1 {
+			t.Errorf("publishes = %d, want 1 (the second dispatch deduplicated)", n)
+		}
+		if n := lch.countKind(agent.ReviewAgent); n != 1 {
+			t.Errorf("review agent launches = %d, want 1", n)
+		}
+	})
+}
+
+// TestReviewFirstPublishOpensPROneCycle: a watched project whose committed
+// work has never reached the remote goes from idle-and-watching to its PR
+// opening in a single review cycle. The daemon publishes the branch before
+// the review agent runs, so the agent finds it on the remote and opens the PR
+// at once — no push task, no extra fix cycle, and the poll keeps watching.
+func TestReviewFirstPublishOpensPROneCycle(t *testing.T) {
+	e := newReviewPublishEnv(t)
+	tip := e.commit("gateway", "landed.txt")
+	if got := e.remoteTip("gateway"); got != "" {
+		t.Fatalf("precondition: branch already on the remote at %q", got)
+	}
+
+	e.rd.revisitProject(e.path)
+	e.waitReviewLaunched()
+
+	// What the review agent sees: the branch on the remote, at the tip.
+	if got := e.remoteTip("gateway"); got != tip {
+		t.Fatalf("remote tip = %q at review launch, want %q", got, tip)
+	}
+	// The agent opens the PR and records it, staying idle and watching.
+	p := e.load()
+	p.Status = project.StatusIdle
+	p.PullRequests = []project.PullRequest{{Repo: "docker/gateway", Number: 1, HeadSHA: tip, State: "open"}}
+	if err := project.SaveAs(e.path, p, project.WriterAgent); err != nil {
+		t.Fatal(err)
+	}
+	e.lch.closeKind(t, agent.ReviewAgent)
+
+	eventually(t, "the clean review cycle", func() bool { return strings.Contains(e.buf.String(), "review_clean") })
+	if strings.Contains(e.buf.String(), "review_fix_cycle") || strings.Contains(e.buf.String(), "review_push_cycle") {
+		t.Errorf("first publish took more than one cycle:\n%s", e.buf.String())
+	}
+	for _, tk := range loadTasksLenient(e.tasksDir) {
+		if tk.IsPushTask() {
+			t.Errorf("push task %q written for a first publish", tk.Name)
+		}
+	}
+	if got := e.load(); got.Status != project.StatusIdle || !got.WatchingPR() || len(got.PullRequests) != 1 {
+		t.Errorf("project = %s watching=%v prs=%+v, want idle, watching the opened PR", got.Status, got.WatchingPR(), got.PullRequests)
+	}
+	if spec := e.sched.Spec(reviewPollKey(e.path)); spec == "" {
+		t.Error("review poll unregistered after the PR opened")
+	}
+}
+
+// TestReviewPushOnlyCycleNotCounted: a review session that leaves the project
+// working with only push tasks ready (an older prompt, or a hand-written push
+// task) is not a fix cycle — it must not walk the project toward the
+// maxReviewFixCycles block — while one that also created a fix task is.
+func TestReviewPushOnlyCycleNotCounted(t *testing.T) {
+	push := func(name string) *task.Task {
+		return &task.Task{Name: name, Status: task.StatusReady, DependsOn: []string{"landed"},
+			Source: &task.Source{Kind: task.SourceKindPush, Repo: "docker/gateway"}}
+	}
+	cases := []struct {
+		name      string
+		ready     []*task.Task
+		wantCycle bool
+	}{
+		{"push only", []*task.Task{push("publish-gateway")}, false},
+		{"push and fix", []*task.Task{push("publish-gateway"), {Name: "fix", Status: task.StatusReady,
+			Source: &task.Source{Kind: "pr-comment", Ref: "PRRT_1", Repo: "docker/gateway", PR: 1}}}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			d, buf, _ := newReviewDaemon(t, root)
+			projectPath := filepath.Join(root, "project.yaml")
+			tasksDir := filepath.Join(root, "tasks")
+			if err := os.MkdirAll(tasksDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			mustSaveTask(t, filepath.Join(tasksDir, "landed.yaml"), &task.Task{Name: "landed", Status: task.StatusCommitted})
+			for _, tk := range tc.ready {
+				mustSaveTask(t, filepath.Join(tasksDir, tk.Name+".yaml"), tk)
+			}
+			if err := project.SaveAs(projectPath, &project.Project{
+				Description: "x", Branch: "b", Status: project.StatusWorking,
+				Repos:        []project.Repo{{Org: "docker", Name: "gateway"}},
+				PullRequests: []project.PullRequest{{Repo: "docker/gateway", Number: 1, State: "open"}},
+			}, project.WriterAgent); err != nil {
+				t.Fatal(err)
+			}
+			d.bumpReviewFixCycles(projectPath) // an earlier fix cycle
+
+			d.afterReviewSession(projectPath, nil)
+
+			want := 2 // the earlier cycle is kept either way
+			if tc.wantCycle {
+				want = 3
+			}
+			if n := d.bumpReviewFixCycles(projectPath); n != want {
+				t.Errorf("fix-cycle counter bumped to %d, want %d", n, want)
+			}
+			log := buf.String()
+			if got := strings.Contains(log, "review_fix_cycle"); got != tc.wantCycle {
+				t.Errorf("review_fix_cycle logged = %v, want %v:\n%s", got, tc.wantCycle, log)
+			}
+			if got := strings.Contains(log, "review_push_cycle"); got == tc.wantCycle {
+				t.Errorf("review_push_cycle logged = %v, want %v:\n%s", got, !tc.wantCycle, log)
+			}
+		})
 	}
 }

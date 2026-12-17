@@ -1,41 +1,121 @@
-# Run orch in the background (macOS launchd)
+# Run workingman as a service (macOS launchd)
 
 ```sh
-orch service install --root ~/orch [-- <daemon flags>]
-orch service status
-orch service uninstall
+orch setup --ssh-key-ref 'op://<vault>/SSH github/private key?ssh-format=openssh' \
+           --ssh-atko-key-ref 'op://<vault>/SSH github okta/private key?ssh-format=openssh'   # once; or none
+post-office setup                  # once (orch setup runs it too)
+brew services start workingman     # start now and at every login
+brew services info workingman      # is it running?
+brew services restart workingman
+brew services stop workingman
 ```
 
-`orch service install` writes a launchd LaunchAgent
-(`~/Library/LaunchAgents/com.workingman.orch.plist`). It runs
-`orch daemon --require-ac` at login and restarts it if it dies. Logs go to
-`~/.workingman/logs` (`--log-dir`). Everything after `--` is passed to the
-daemon, for example
-`orch service install --root ~/orch -- --extra-ca-certs ~/.workingman/extra-ca.pem`.
-`orch service status` checks the agent and `orch service uninstall` removes it.
+`brew services start workingman` runs `workingman-service` (service.sh)
+under launchd with KeepAlive. That one foreground process owns everything the
+daemon needs, for as long as it runs:
 
-The launchd agent does not go through `workingman-start` (start.sh), so it has no private
-ssh-agent: commit signing and ssh push fail, and the daemon logs
-`ssh_auth_sock_unusable` ([ssh-signing.md](ssh-signing.md)). It also gets none
-of `workingman-start`'s MCP gateway defaults. Pass `--mcp-gateway-url` and the other
-flags after `--`.
+1. **post-office** (`post-office serve --listen 127.0.0.1:7077`), started first
+   because the MCP gateway attaches post-office while it starts up;
+2. the **launch config** `orch setup` wrote, `~/.workingman/daemon.yaml`: the
+   1Password references of the signing keys and the extra CA bundle
+   ([setup.md § daemon.yaml](setup.md#daemonyaml));
+3. a **private ssh-agent** holding the signing keys, loaded straight from
+   1Password with op-read ([ssh-signing.md](ssh-signing.md));
+4. the one-time **setup**: sandboxd restarted bound to that agent,
+   `workingman-check-signing --yes`, a wait for the MCP gateway;
+5. **`orch daemon`**, with the API on loopback, so `orch tui` and `orch gui`
+   attach with no flags ([background-daemon.md](background-daemon.md#attach-with-orch-tui)).
 
-The service serves the API on `orch daemon`'s default unix socket
-(`~/.workingman/api.sock`), so plain `orch tui` attaches to it
-([background-daemon.md](background-daemon.md#attach-with-orch-tui)). Pass
-`--api=loopback` after `--` for the web GUI (`orch gui`). A plist written by an
-older `orch service install` runs `orch --headless …`, which still works but
-warns that it is deprecated; re-run `orch service install` to update it. To run the daemon in the background without
-launchd, use `orch daemon` ([background-daemon.md](background-daemon.md)).
+Everything it prints, and what post-office and the daemon print, goes to
+`$(brew --prefix)/var/log/workingman/workingman.log`; the daemon's own log is
+`~/orch/daemon.log`. The flags, variables and files are in
+[reference/setup-scripts.md § service.sh](../reference/setup-scripts.md#servicesh).
 
-post-office runs as its own service (`brew services start workingman`, see
-[messaging.md § Set up post-office](messaging.md#set-up-post-office)). It
-keeps serving while orch restarts.
+launchd gives the job no login shell: PATH is the formula's (service.sh adds
+the usual tool directories), nothing from your shell profile is set, and
+there is no `OP_SERVICE_ACCOUNT_TOKEN`, so op-read takes the 1Password token
+from the keychain item `workingman:service_account`
+([ssh-signing.md § 2](ssh-signing.md#2-store-the-service-account-token)).
+Anything per-laptop therefore belongs in daemon.yaml, never in the
+environment.
+
+## When something exits
+
+A Homebrew formula has one service, so post-office and the daemon share one
+launchd job, and launchd restarts the whole job when service.sh exits:
+
+- **The daemon exits** (a crash, or any exit service.sh did not ask for):
+  service.sh stops post-office and the agent and exits with the daemon's
+  status. launchd starts the job again after its throttle interval (10s), so
+  the new daemon gets a fresh agent, a sandboxd bound to it and a checked
+  gateway, exactly as at login.
+- **post-office exits**: service.sh restarts just post-office, after 5s,
+  doubling up to 5 minutes while it keeps failing (no token from
+  `post-office setup`, say). It holds no agent state, so the daemon keeps
+  running, and sandboxd, whose restart stops every sandbox, is left alone.
+- **`brew services stop`** (SIGTERM): service.sh stops the daemon, then
+  post-office (which lets blocked tool calls finish; the formula gives the job
+  60s), then kills the agent. ACP sessions keep running, as on any daemon
+  shutdown, and the next daemon reconnects to them, though their sandboxes
+  can't sign until it is back.
+
+Rotating the post-office token (`post-office setup --rotate`, or `orch setup`
+fixing a drifted vault copy) restarts the job with `launchctl kickstart -k`,
+so it restarts the daemon too.
+
+## What the formula declares
+
+The formula lives in slimslenderslacks/homebrew-tap (`Formula/workingman.rb`).
+Its install step links the scripts into `bin` as `workingman-<name>` and its
+service runs `workingman-service`:
+
+```ruby
+scripts = %w[service check-signing check-ca sbx-create sbx-rm]
+libexec.install scripts.map { |s| "#{s}.sh" }, "ssh-agent-helper.sh"
+scripts.each { |s| bin.install_symlink libexec/"#{s}.sh" => "workingman-#{s}" }
+pkgshare.install "examples"
+
+service do
+  run [opt_bin/"workingman-service"]
+  keep_alive true
+  throttle_interval 10
+  stop_timeout 60
+  working_dir Dir.home
+  environment_variables PATH: std_service_path_env
+  log_path var/"log/workingman/workingman.log"
+  error_log_path var/"log/workingman/workingman.log"
+end
+```
+
+## Run it from a checkout
+
+`./service.sh` in a terminal does the same in the foreground, after
+rebuilding the binaries; Ctrl-C stops it. Arguments go to `orch daemon` after
+its defaults, so `./service.sh --require-ac` pauses on battery. Variables set
+inline override daemon.yaml, for example
+`ORCH_SSH_KEY_REF='op://…' ./service.sh`. It replaces a workingman that is
+already running: it stops the brew service (`brew services stop workingman`;
+start it again afterwards with `brew services start workingman`), another
+service.sh, and a leftover orch daemon or post-office.
+
+## `orch service` is retired
+
+`orch service install` used to write a second LaunchAgent,
+`com.workingman.orch`, that ran `orch daemon --require-ac` directly: no
+private ssh-agent, so commit signing failed, and none of the gateway setup.
+There is now one way to run the daemon under launchd, the brew service.
+`orch service install` prints how to use it and exits 2. `orch service
+status` says whether the brew service and a leftover `com.workingman.orch`
+are loaded (exit 3 if the brew service is not, or a leftover exists), and
+`orch service uninstall` boots out and removes the leftover. A leftover plist
+runs `orch --headless …`, which still works but warns; remove it rather than
+run two daemons.
 
 ## Pause on battery: `--require-ac`
 
-`--require-ac` is on for the service and off for a plain `orch daemon`, and does
-nothing off macOS. It polls `pmset -g batt` every 30s. **On battery the
+`--require-ac` is off by default, for the brew service and for a plain
+`orch daemon`, and does nothing off macOS. To turn it on, pass it after
+`./service.sh` (the brew service's command line is the formula's). It polls `pmset -g batt` every 30s. **On battery the
 daemon pauses instead of exiting**:
 
 - No new agents are dispatched. Running sessions are left alone.

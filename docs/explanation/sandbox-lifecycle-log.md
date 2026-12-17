@@ -54,7 +54,7 @@ called. Phases, in order:
 | `gateway_prepare`, `sandbox_create`, `policy_apply`, `gateway_save` | a new sandbox: mint the gateway, `sbx create`, the gateway's two `sbx policy` rules in one call, record the gateway. The minted gateway is then used as is, without `gateway_ensure` |
 | `policy_reapply` | a reused sandbox instead |
 | `gateway_ensure` | a reused sandbox (or a failed mint): reuse or replace the gateway |
-| `sandbox_prepare` | one `sbx exec` for all the in-sandbox work: the extra CA install, writing `MCP_URL` into the sandbox's env file, `ssh-add -l` for signing, and the transcript probe that picks `--resume` (a reused sandbox only; a new one always gets `--session-id`). `outcome=error` is a failed CA install (the launch fails) or `signing off` (the agent holds no key; the session runs unsigned) |
+| `sandbox_prepare` | one `sbx exec` for all the in-sandbox work: the extra CA install, writing `MCP_URL` into the sandbox's env file, `ssh-add -L` for signing (each chosen key must be listed), and the transcript probe that picks `--resume` (a reused sandbox only; a new one always gets `--session-id`). `outcome=error` is a failed CA install (the launch fails) or `signing off for it` (the agent lacks a chosen key; the repos that needed it run unsigned) |
 | `handoff`, `attach_handed` (mark) | the tab is handed its `sbx run` command |
 | `tab_attached` (mark) | the tab has read that command and is starting `sbx run` (it polls every 0.2 s) |
 | `end` | `LaunchInteractive` returns |
@@ -89,13 +89,14 @@ from the daemon's pickup:
 | `sandbox_ensure` | `ensureSandbox`: `sandbox_list`, then either `policy_reapply` and `extra_ca_install` (reuse), or `sandbox_remove`, then `gateway_prepare`, `sandbox_create`, `policy_apply`, `extra_ca_install`, `gateway_save` |
 | `gateway_ensure`, `okta_preflight` | the MCP gateway; `okta_preflight` only with `--require-okta-gateway` |
 | `gateway_sweep` | release the gateways of sandboxes that are gone |
-| `llm_secret_check`, `sandbox_checks` | `sbx secret ls`, then one `sbx exec` running the LLM and git TLS probes, `ssh-add -l` for signing and, for a pushing agent, the `ssh -T` push probe |
-| `llm_tls_preflight`, `git_tls_preflight`, `signing_preflight`, `push_preflight` | only when the `sandbox_checks` exec itself failed: the same checks, one exec each |
+| `llm_secret_check`, `sandbox_checks` | `sbx secret ls`, then one `sbx exec` running the LLM and git TLS probes and, when signing is configured, `ssh-add -L`. A mixed-org session then runs `signing_install`, one `sbx exec` that writes its per-repo signing includes |
+| `llm_tls_preflight`, `git_tls_preflight`, `signing_preflight` | only when the `sandbox_checks` exec itself failed: the same checks, one exec each |
 
 The three chains — `gateway_ensure`→`okta_preflight`, `gateway_sweep`, and
 `llm_secret_check`→`sandbox_checks` — run at the same time, so their lines
 interleave and their offsets overlap. The launch then fails on the first
-failed check in the old order: okta, LLM secret, LLM TLS, git TLS, push.
+failed check in the old order: okta, LLM secret, LLM TLS, git TLS. A failed
+signing check never fails it: signing is turned off for the session.
 | `acp_client_start` | start `sbx exec … claude-acp-client` (also logged as a `cmd` line) |
 | `socket_listen` | bind `agent.sock` |
 | `agent_ready` (mark), `end` | `session.json` says running and the socket accepts connections |

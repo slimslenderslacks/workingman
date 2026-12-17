@@ -147,7 +147,9 @@ no notion of file or area hints.
 
 `internal/daemon/dispatch_lifecycle.go:dispatchReadyTask` sends a push task
 (`t.IsPushTask()`) straight to `launchCommitAgent`. It has no code work of its
-own. Every other task goes to `launchTaskAgent`.
+own. Every other task goes to `launchTaskAgent`. (Since then a push task gets
+no agent at all: the daemon pushes it itself on the host,
+`push.go:startPushTask`.)
 
 **Strict serialization comes from the session map, not from the scheduler.**
 
@@ -201,8 +203,8 @@ launch the next agent under the same key.
     `releaseRunningTask`.
 - `internal/daemon/dispatch_lifecycle.go:launchCommitAgent` builds the same
   workspace-shaped plan (`Kind: CommitAgent`, same `Branch`/`Repos`, same
-  `TaskName`, so the **same sandbox name**). It sets `PushBranch:
-  t.IsPushTask()` and takes the main slot.
+  `TaskName`, so the **same sandbox name**). It set `PushBranch:
+  t.IsPushTask()` (since removed: the daemon pushes) and takes the main slot.
 - `internal/daemon/dispatch_lifecycle.go:afterCommitSession`:
   1. Requires `status: committed`, otherwise it blocks, using
      `runner.StartFailure` for the reason.
@@ -247,13 +249,16 @@ called by `internal/daemon/dispatch.go:startSessionTracked`.
   writes `status: success|failed` to its task file.
 - **Commit prompt** (`internal/prompts/templates/commit.tmpl`): for every repo
   with modifications, stage everything, make one commit, and capture
-  `git rev-parse HEAD`. It does not push, except for a push task. It writes
+  `git rev-parse HEAD`. It did not push, except for a push task. It writes
   `status: committed`, `summary`, `commits: [{repo, hash}]` and
   `created_files`. In other words, the commit agent commits **whatever is in
   the shared working tree** directly onto the project branch. No integration
   step exists, because the task worked on that branch in the first place. Push
-  tasks run `git -C <repo> push` for `source.repo`, with no force. A rejection
-  sets the task `blocked`.
+  tasks ran `git -C <repo> push` for `source.repo`, with no force, and a
+  rejection set the task `blocked`. That push mode has since been removed:
+  the commit agent never pushes and the daemon publishes push tasks itself
+  (`internal/daemon/push.go`), still never forced, still blocking on a
+  rejection.
 - **Sandbox and mounts.**
   - `runner.go:sandboxWorkspaces` mounts `[workspace, control-dir]` for
     task/commit/archive. The control-dir mount is how the agent's write to
@@ -309,7 +314,7 @@ called by `internal/daemon/dispatch.go:startSessionTracked`.
 - **Removal.** The daemon removes a workspace only when archiving a successfully cleaned-up project. The only caller of
   `Remove` is the daemon's post-cleanup archive (`control.Archive`, via `archiveProject`). It first
   deletes `<workspace>/.orch` (`removeWorkspaceOrch`), then calls `wsp rm
-  --force <branch>`, after the archive agent has set `archive: true`.
+  --force <branch>`, after a successful cleanup has set `archive: true`.
 - The daemon never runs `git worktree` itself, and there is no per-task
   branch anywhere.
 
@@ -391,7 +396,8 @@ checkout shared.
   project repo. Each is checked out on that task's **task branch**.
 - **Shared tip.** `git -C <shared>/<repo> rev-parse refs/heads/<project-branch>`
   for a repo. It is the local ref, not `origin/…`, because integrated commits
-  stay local until a push task or the archive agent publishes them.
+  stay local until the daemon publishes them, for a push task or after a
+  cleanup.
 
 ### W2. Path layout
 
@@ -475,9 +481,10 @@ wm/<project-branch>/<task-name>
   share a repo, which is unlikely. The daemon checks for it when it creates a
   worktree: if `git worktree add -b` fails on a ref-lock error, the task is
   blocked with a clear reason, rather than escaping branch names up front.
-- Task branches are **never pushed**. Push tasks and the archive agent push
-  only the shared branch (`commit.tmpl`: "push ONLY that repo … do NOT push a
-  different branch"). That property is what makes rebasing them safe (I2).
+- Task branches are **never pushed**. The daemon's push (for push tasks and
+  after a cleanup) publishes only the shared branch, `refs/heads/<pb>`
+  (`push.go:pushProjectBranch`). That property is what makes rebasing them
+  safe (I2).
 - A retry or re-run keeps **the same branch and the same worktree** (W6). The
   branch is not recreated between attempts, so it always holds whatever the
   latest attempt left: its commits, plus any uncommitted edits in the
@@ -514,9 +521,9 @@ git -C <shared>/<repo> worktree add -b wm/<pb>/<task> \
   `success`, as `git merge-base wm/<pb>/<task> refs/heads/<pb>` per repo.
   Integration retries never re-stamp it (X7 relies on that).
 - **Push tasks get no worktree.** A push task (`t.IsPushTask()`) has no code
-  work of its own (`dispatchReadyTask` sends it straight to
-  `launchCommitAgent`). It publishes the shared branch, so it runs in the
-  shared workspace, through the commit queue (I1), exactly as it does today.
+  work of its own. It publishes the shared branch, so the daemon pushes it
+  from the shared workspace, through the commit queue (I1)
+  (`push.go:startPushTask`).
 - **Failure creating the worktree** (a git error, disk full, a ref-lock
   collision, W3) is handled like a failed launch:
   `releaseRunningTask` and then `transitionProjectBlocked`. The wsp workspace
@@ -566,7 +573,7 @@ objects in the **common** git dir. A task sandbox therefore needs:
 |  | `<shared>/.gomodcache`, when staged | rw (offline module cache; `goModCacheDir` learns to accept a mount whose base name is `.gomodcache`) |
 | commit (non-push) | `<shared>` (cwd, as today) | rw |
 |  | control dir | rw |
-| commit (push task) | unchanged: `<shared>`, control dir | rw |
+| push task | none: no agent or sandbox; the daemon pushes from `<shared>` on the host | — |
 | planning, wolf | unchanged: control dir, `<shared>` | rw by convention, see below |
 
 - **The task agent never mounts the shared working trees.** Only the repos'
@@ -626,7 +633,7 @@ fatal to the pipeline.
 | **Re-run after an integration conflict** (I4) | Same as a retry: keep the worktree and branch. The commit agent's `rebase --abort` left the branch at its pre-rebase tip, with every change committed (I3 step 0). The re-run's prompt tells the agent to rebase its branch onto the current shared tip itself and resolve the conflicts it names (I4). | conflict path in `afterCommitSession` |
 | **Terminal failure / blocked** (retries exhausted, agent wrote `blocked`, integration blocked) | **Keep** the worktree and branch, mirroring `retainSandbox`, so the wolf (and a human) can inspect them. The task file records `worktree: <path>`. When the wolf (or `:start` after a manual fix) resets the task to `ready`, the next dispatch reuses the same worktree, with whatever the wolf did to it (W4, X4). A wolf that wants a clean start resets the worktree before handing back. | `retainSandbox` call sites |
 | **Stop** (`enforceStopped`) | Keep everything. A stopped task is released back to `ready` (`releaseRunningTask`), and `:start` re-dispatches it into the same worktree, so it picks up where it was interrupted. A task stopped at `success` keeps its worktree, because that branch is exactly what the commit queue will integrate on `:start`. | — |
-| **Archive** (`cleanup: true` → archive agent → `archive: true` → daemon archive) | Before the archive agent launches, the daemon removes worktrees whose tasks are `committed` and runs `git worktree prune`. Any task worktree still holding **unintegrated** commits (a task at `success`/`failed`/`blocked`) is listed in the archive agent's context, so its report names the work that would be lost. `wsp rm --force` then deletes whatever is left with the workspace. | `launchArchiveAgent`; `archiveProject` (`internal/control/archive.go`) deletes the project's `wm/` refs before `wsp rm` (X6) |
+| **Archive** (`cleanup: true` → archive agent → `cleaned: true` → daemon push → `archive: true` → daemon archive) | Before the archive agent launches, the daemon removes worktrees whose tasks are `committed` and runs `git worktree prune`. Any task worktree still holding **unintegrated** commits (a task at `success`/`failed`/`blocked`) is listed in the archive agent's context, so its report names the work that would be lost. `wsp rm --force` then deletes whatever is left with the workspace. | `launchArchiveAgent`; `archiveProject` (`internal/control/archive.go`) deletes the project's `wm/` refs before `wsp rm` (X6) |
 | **Project file deleted / project gone** | Nothing new. The daemon removes a workspace only through the post-cleanup archive, never because a project file vanished. | — |
 
 Because a worktree lives from a task's first dispatch until it is
@@ -740,7 +747,7 @@ between them. The reasons:
 ### I3. The commit agent's integration procedure
 
 `commit.tmpl` gains a worktree branch, chosen when `Plan.TaskWorktree` is set.
-Push tasks keep today's template unchanged. For a project with repos `R`, the
+Push tasks don't use it: the daemon runs them itself (`push.go`). For a project with repos `R`, the
 steps run in order:
 
 0. **Commit leftovers.** In each `.worktrees/<task>/<repo>` with
@@ -806,7 +813,7 @@ whose commits appear in `base..onto`, derived by the daemon from the
 | **Dirty shared tree**, daemon verification failed (`commits:` not ancestors of the tip), or the agent wrote `committed` with nothing on the shared branch | anything | **Block** immediately. These mean an invariant broke. Re-running would just repeat it, and continuing would integrate on top of something unknown. | — |
 | **Partial publish** (repo A fast-forwarded, then repo B conflicted on a re-snapshot) | `status: failed`, `integration: {result: partial, published: [A], repo: B, …}` | **Block.** A has landed, so re-running the whole task would double-apply A. The wolf finishes B by hand, from B's worktree, which is kept. This is only reachable when something outside the queue moved the tip mid-integration. | — |
 | **Re-runs exhausted** (`attempts == maxTaskAttempts` when a conflict or build-check failure arrives) | as for conflict | **Block** with `task "<t>" conflicted with <landed tasks> in <files> after <n> attempts`. Keep the worktree and branch (`retainSandbox`-style). | — |
-| **Push task** rejected | `status: blocked` (unchanged) | **Block** (unchanged). | — |
+| **Push task** rejected | — (no agent; the daemon writes `status: blocked` with git's output) | **Block**, never forced. | — |
 
 Why re-run is the default for conflicts, and not commit-agent resolution:
 
@@ -964,7 +971,7 @@ still returns the control dir. The reaper's `stageComplete` and
 |---|---|---|
 | `<path>` (bare) | project agent, review agent | 1 (unchanged) |
 | `<path>#task:<task-name>` | task agent for that task | one per in-flight task |
-| `<path>#commit` | commit agent (including push tasks) | 1: **the commit queue's head** |
+| `<path>#commit` | commit agent (a push task holds the same commit reservation, but the daemon pushes it with no session) | 1: **the commit queue's head** |
 | `#planning`, `#wolf`, `#archive` | unchanged | unchanged |
 
 Call sites that asked "is the main slot busy?" now ask one of two narrower
@@ -1013,8 +1020,7 @@ questions:
   a rebase that has not happened yet. Letting a slow commit queue pile up
   queued tasks raises the conflict rate (I4) for no throughput gain.
 - A ready push task counts as one in-flight entry from dispatch to
-  `committed`, as it does today (it is marked `running` when its commit agent
-  launches).
+  `committed` (it is marked `running` when the daemon starts pushing it).
 
 `failed` and `blocked` tasks don't count. A retry moves the task back to
 `ready` and it competes for a slot again. In practice `handleTaskFailure`
@@ -1242,13 +1248,13 @@ stateDiagram-v2
     [*] --> ready: planning agent creates task
 
     ready --> running: schedule() dispatches task agent\n(deps all committed ∧ project slot free\n∧ global token ∧ no hint overlap\nwith in-flight tasks)\n— worktree cut from shared tip
-    ready --> running: push task: deps committed ∧ queue head\n→ commit agent (push mode)
+    ready --> running: push task: deps committed ∧ queue head\n→ daemon pushes (no agent)
 
     running --> success: task agent reports success\n(daemon stamps succeeded_at;\njoins commit queue)
     running --> failed: task agent reports failure,\ncrashes, or is reaped
     running --> blocked: task agent reports blocked
     running --> ready: launch failed, project stopped,\nor agent lost across a daemon restart
-    running --> committed: push task's commit agent\npublishes the shared branch
+    running --> committed: daemon publishes the\nshared branch (push task)
 
     failed --> ready: attempts < 3, retried\n(same worktree, possibly dirty)
     failed --> [*]: attempts >= 3,\nproject → blocked (wolf)
@@ -1951,8 +1957,9 @@ two fixes:
   exist on the PR once pushed. A pre-rebase task-branch hash would not be, so
   the D1 rule on `commits:` is load-bearing for thread replies.
 - **Push tasks** (`source.kind: pr-push`) have no worktree (W4). They join the
-  commit queue directly (S5) and run on `#commit` in the shared workspace,
-  pushing `refs/heads/<pb>` for `source.repo` only, as today. A push task
+  commit queue directly (S5) and, under the commit reservation, the daemon
+  pushes `refs/heads/<pb>` from the shared workspace for `source.repo` only
+  (`push.go`). A push task
   `depends_on` the fixes it publishes, so `Ready()` only offers it once every
   one of them is integrated. The commits it pushes are therefore exactly the
   integrated ones.
@@ -2189,8 +2196,8 @@ The rule becomes **drain, then archive**:
    through `schedule` (S4).
 2. **The queue keeps integrating.** `schedule` still starts the commit agent
    for the queue head, so finished work (`success`) lands on the shared
-   branch before the archive agent pushes it. Throwing it away would be
-   worse.
+   branch before the daemon publishes it after the cleanup. Throwing it away
+   would be worse.
 3. **The archive agent waits.** `launchArchiveAgent` (after `beginCleanup`)
    defers while `projectBusy(path) || commitBusy[path]`, logging
    `archive_waiting_in_flight` with the counts. Every `afterTaskSession` /
@@ -2205,7 +2212,7 @@ The rule becomes **drain, then archive**:
    a line: report those as work not carried into the branch. Its existing
    "final commit if needed" step should now find the shared tree clean. A
    dirty shared tree means a rule was broken, and the report should say so.
-5. **The daemon's archive** (`control.Archive`, run by `archiveProject` after a successful cleanup, i.e. `archive: true`):
+5. **The daemon's archive** (`control.Archive`, run by `archiveProject` after a successful cleanup: the agent set `cleaned: true`, then the daemon pushed every repo that was ahead, `archive_push.go:publishArchive`, and wrote `archive: true`):
    - The daemon runs the same worktree removal, then deletes the project's
      **refs**: `refs/heads/wm/<pb>/*` and `refs/wm/<pb>/*` in each repo. Only
      then do `removeWorkspaceOrch` and `wsp rm --force` run.
@@ -2619,17 +2626,17 @@ with it the task's `static_mcps`, `policies` and `harness`
 (`launchCommitAgent` copies them from the task).
 
 - **One `<work-stream>-commit` sandbox per project** is simplest, and the
-  queue means one is enough. But it must pick one set of policies. A push
-  task needs network access to the git remote, while most integrations need
-  none.
+  queue means one is enough. But it must pick one set of policies. (Push
+  tasks no longer run in a sandbox — the daemon pushes them — so no commit
+  sandbox needs network access to the git remote.)
 - **One `<work-stream>-<task>-commit` sandbox per task** keeps per-task
   policies and costs a sandbox create per integration. The task-name budget
   (`sbx.NameBudget`) does not account for the extra `-commit`, so long task
   names get the deterministic hash shortening of `sbx.FitName`. That is
   harmless, but the name is less readable in `sbx ls`.
 - **Open:** whether integrations need any of the task's MCPs or policies at
-  all. If not, the per-project sandbox with fixed integration policies, plus
-  per-push-task sandboxes, is the answer. Phase 1 starts with per-task commit
+  all. If not, the per-project sandbox with fixed integration policies is
+  the answer. Phase 1 starts with per-task commit
   sandboxes (the closest to today), and the question can be revisited once
   integrations are observable.
 
@@ -2751,7 +2758,7 @@ dispatch and integration, so every integration takes the I2 fast path.
     (commit leftovers) and step 3 (ff-only publish), but no rebase yet. If
     the ff-only fails (the tip was moved outside the queue, by a human or
     the wolf), the commit agent writes `blocked`, and the project blocks as a
-    push rejection does today. Phase 2 replaces that block with the rebase
+    rejected push does. Phase 2 replaces that block with the rebase
     and the I4 routing.
   - `internal/daemon/watcher.go`: skip `.worktrees` in `addTree` and
     `maybeWatchNewDir`.
@@ -3515,7 +3522,8 @@ forced or suggested these differences:
   lists the unintegrated work under "WORK NOT CARRIED INTO THE BRANCH" with
   an instruction to report it, not rescue it, and says a dirty shared repo
   means a rule was broken and must be reported. The list does not by itself
-  stop the agent setting `archive: true`. The daemon archives right after a
+  stop the agent setting `archive: true` (now `cleaned: true`; the daemon
+  writes `archive: true` after its own push). The daemon archives right after a
   successful cleanup, so the report is the human's record of what was deleted.
 - **The archive uses `worktree.Manager.RemoveProject`.** `control.Archive` calls
   `removeTaskWorktrees` before `removeWorkspaceOrch` and `wsp rm`. Per repo,

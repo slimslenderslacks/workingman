@@ -290,7 +290,7 @@ func TestTaskAgentSandboxMountsOrchDir(t *testing.T) {
 }
 
 // The archive agent supplies no WorkingDir: it works in the project's wsp
-// workspace (git status / commit / push across every repo) and must have that
+// workspace (git status / commit across every repo) and must have that
 // workspace provisioned for it. It also writes `archive: true` back to
 // `project.yaml`, which lives outside the workspace — so like task/commit it
 // needs the orch dir as a second mount.

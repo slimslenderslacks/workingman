@@ -33,7 +33,6 @@ type SessionSandbox struct {
 	Image         string     `json:"image,omitempty"`
 	Workspaces    []string   `json:"workspaces"`
 	SigningBroken bool       `json:"signing_broken"`
-	PushBroken    bool       `json:"push_broken"`
 	CreatedAt     *time.Time `json:"created_at,omitempty"`
 }
 
@@ -281,7 +280,7 @@ func (d *Daemon) sessionResources(m *apiModel, live map[string]sbx.Sandbox) []Se
 						if len(rec.Workspaces) > 0 && len(r.Sandbox.Workspaces) == 0 {
 							r.Sandbox.Workspaces = cloneOrEmpty(rec.Workspaces)
 						}
-						r.Sandbox.SigningBroken, r.Sandbox.PushBroken = rec.SigningBroken, rec.PushBroken
+						r.Sandbox.SigningBroken = rec.SigningBroken
 						if r.Sandbox.Kit == "" {
 							r.Sandbox.Kit = rec.Kit
 						}

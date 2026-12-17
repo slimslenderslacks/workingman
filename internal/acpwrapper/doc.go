@@ -54,8 +54,7 @@
 // checks from inside the sandbox that the API endpoint's TLS chain is trusted
 // (failing the launch rather than starting an agent that can only answer
 // "Self-signed certificate detected"),
-// checks that the SSH signing key is usable, and checks ssh push access for
-// sessions that will push.
+// and checks that the SSH signing key is usable.
 //
 // # Key types
 //
@@ -76,7 +75,7 @@
 // Uses [github.com/slimslenderslacks/work/internal/session] for the session
 // directory layout and session.json, internal/sbx to parse `sbx ls`,
 // internal/policy for the sbx policy rules applied to the sandbox,
-// internal/gitsign for the signing and push preflights, and internal/task and
+// internal/gitsign for the signing preflight, and internal/task and
 // internal/project to read the task status (sandbox retention) and project
 // status (unblock grace), and internal/acpclient for the stream.log prompt
 // record. Used only by cmd/acp-wrapper. The clients on the

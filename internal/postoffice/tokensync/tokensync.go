@@ -15,8 +15,8 @@ import (
 // Key is the standalone-codemode secret the token is kept at.
 const Key = onepassword.PostOfficeTokenKey
 
-// Labels are the launchd agents that may run post-office: the checkout's
-// launchd agent, then the Homebrew service under its current label
+// Labels are the launchd agents that may run post-office: a leftover of the
+// retired checkout launchd agent, then the Homebrew service under its current label
 // (sh.brew.workingman) and the one older Homebrew releases use
 // (homebrew.mxcl.workingman).
 var Labels = []string{"com.workingman.post-office", "sh.brew.workingman", "homebrew.mxcl.workingman"}

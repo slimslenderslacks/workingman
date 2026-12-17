@@ -30,7 +30,7 @@ your user; op-read uses the same item for commit signing), sets `OP_VAULT` in
 `$(brew --prefix)/etc/standalone-codemode/gateway.env`, and starts the service.
 It is safe to run again. Without `--vault` it uses a vault named `workingman`,
 creating it if needed. The tap's README covers setting this up by hand.
-`gateway.env` also sets `PORT`, which defaults to 3333, the port `workingman-start`
+`gateway.env` also sets `PORT`, which defaults to 3333, the port `workingman-service`
 expects.
 
 The catalog, `$(brew --prefix)/etc/standalone-codemode/catalog.yaml`, decides
@@ -56,18 +56,18 @@ curl -fsS http://localhost:3333/healthz
 ```
 
 standalone-codemode listens only after it has attached its whole catalog, so
-right after a restart it refuses connections for a while. `workingman-start` waits for
+right after a restart it refuses connections for a while. `workingman-service` waits for
 `/healthz` for up to `WORKINGMAN_MCP_GATEWAY_WAIT` seconds (default 120), and
 acp-wrapper waits up to `--mcp-gateway-wait` (default 2m) on each launch.
 
 ## 2. Point orch at it
 
-`workingman-start` (and `workingman-start-okta`/`-personal`, which run it) does this for you. It defaults `WORKINGMAN_MCP_GATEWAY_URL` to
+`workingman-service` (the `brew services` job, or `./service.sh`) does this for you. It defaults `WORKINGMAN_MCP_GATEWAY_URL` to
 `http://localhost:3333` and `WORKINGMAN_MCP_GATEWAY_SERVERS` to `github`, and
 warns if nothing answers at `<url>/healthz`. Set `WORKINGMAN_MCP_GATEWAY_URL=""`
 to run without the gateway.
 
-These defaults exist only in `workingman-start`. If you run `orch daemon` directly, you get
+These defaults exist only in `workingman-service`. If you run `orch daemon` directly, you get
 no gateway unless you pass the flags or export the variables:
 
 ```sh

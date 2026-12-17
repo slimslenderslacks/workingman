@@ -174,13 +174,6 @@ type Config struct {
 	ProjectPath string
 	Kind        string
 
-	// Push is true when this session will `git push` — a commit agent on a
-	// push task, or the archive agent — and so needs the ssh push preflight
-	// (see pushPreflightError). An ordinary commit agent commits locally and
-	// never pushes; its sandbox has no route to the git host's ssh port, so
-	// probing it there would abort every ordinary commit.
-	Push bool
-
 	// SaveSandbox, when true, makes the wrapper leave the sandbox in place when
 	// the agent exits instead of removing it with `sbx rm --force`. It is the
 	// task's explicit "keep it" override (task.Task.SaveSandbox), forwarded by
@@ -240,14 +233,15 @@ type Config struct {
 	GitName  string
 	GitEmail string
 
-	// SigningKey, when set, is the user's SSH signing public key (the
-	// `user.signingkey` from their host git config, present only when they sign
-	// commits with an SSH key). execArgs then injects the git config needed to
-	// SSH-sign commits inside the sandbox — user.signingkey, gpg.format=ssh,
-	// commit.gpgsign=true — and crucially forces gpg.ssh.program=ssh-keygen. The
+	// Signing, when enabled, is how commits inside the sandbox SSH-sign: the
+	// key each of the session's repos signs with, chosen on the host by org
+	// (gitsign.Keys: the atko identity for --signing-orgs repos, the default
+	// one for the rest). execArgs injects the git config — user.signingkey (or,
+	// for a mixed-org session, per-repo includes), gpg.format=ssh,
+	// commit.gpgsign — and crucially forces gpg.ssh.program=ssh-keygen. The
 	// host's configured signer is often a macOS/1Password binary (op-ssh-sign)
 	// that does not exist in the Linux sandbox; ssh-keygen instead signs through
-	// the SSH agent. Empty leaves commits unsigned.
+	// the SSH agent. The zero value leaves commits unsigned.
 	//
 	// We do NOT forward the SSH agent ourselves. sbx already exposes a working
 	// agent inside every sandbox at /run/ssh-agent.sock (its own forwarder,
@@ -257,15 +251,15 @@ type Config struct {
 	// VM boundary (connect: connection refused) — and overriding SSH_AUTH_SOCK
 	// to that path would only clobber sbx's working socket. So signing relies on
 	// sandboxd being started with the private workingman ssh-agent (started by
-	// start.sh, key loaded from 1Password) as its SSH_AUTH_SOCK, and the wrapper leaves SSH_AUTH_SOCK alone.
+	// service.sh, key loaded from 1Password) as its SSH_AUTH_SOCK, and the wrapper leaves SSH_AUTH_SOCK alone.
 	//
-	// IMPORTANT: SigningKey being non-empty means signing is *configured*, not
+	// IMPORTANT: Signing being enabled means signing is *configured*, not
 	// that it will *work* — signingPreflight verifies the forwarded agent
-	// actually holds a key once the sandbox exists, and Run() clears this field
-	// (via withSigningPreflightResult) when it doesn't, so execArgs never sees a
-	// SigningKey it can't honor. Read SigningKey after that point (e.g. in
-	// execArgs) as "signing is configured AND was proven reachable this run".
-	SigningKey string
+	// actually holds each chosen key once the sandbox exists, and Run() drops
+	// the missing ones (via withSigningPreflightResult), so execArgs never sees
+	// a key it can't honor. Read Signing after that point (e.g. in execArgs) as
+	// "configured AND proven reachable this run".
+	Signing gitsign.Signing
 
 	// signingPreflightFailed is set internally by Run() when signingPreflight
 	// determines the forwarded SSH agent has no key (see
@@ -282,10 +276,6 @@ type Config struct {
 	// requests to that host, so pointing ANTHROPIC_BASE_URL at the gateway
 	// without the secret would just fail auth; execArgs adds it only when set.
 	useGateway bool
-
-	// pushPreflightFailed is set internally when the commit agent's ssh push
-	// preflight fails (see pushPreflightError); recorded in session.json.
-	pushPreflightFailed bool
 
 	// mcpURL is set internally by Run() to the sandbox-reachable URL of this
 	// sandbox's MCP gateway (see ensureMCPGateway); execArgs injects it as
@@ -377,7 +367,6 @@ func (c Config) sessionRecord(status session.Status, createdAt, updatedAt time.T
 		Kind:          c.Kind,
 		Persistent:    c.Persistent,
 		SigningBroken: c.signingPreflightFailed,
-		PushBroken:    c.pushPreflightFailed,
 	}
 }
 
@@ -527,12 +516,12 @@ func (c Config) execArgs() []string {
 		)
 	}
 	// Inject SSH commit-signing config when the host is set up for it (and the
-	// preflight has proven the key reachable — see the SigningKey field doc,
-	// which is cleared to "" otherwise). gitsign.SigningEnvArgs delivers it via
+	// preflight has proven the keys reachable — see the Signing field doc;
+	// missing keys are dropped). gitsign.Signing.EnvArgs delivers it via
 	// GIT_CONFIG_COUNT/KEY_n/VALUE_n and forces gpg.ssh.program=ssh-keygen so
 	// signing runs against the SSH agent sbx exposes inside the sandbox
 	// (SSH_AUTH_SOCK=/run/ssh-agent.sock, which we deliberately leave untouched).
-	args = append(args, gitsign.SigningEnvArgs(c.SigningKey)...)
+	args = append(args, c.Signing.EnvArgs()...)
 	if cwd := c.primaryWorkspace(); cwd != "" {
 		args = append(args, "-w", cwd)
 	}
@@ -1067,42 +1056,23 @@ func removeSandboxOnExit(ctx context.Context, run commandFunc, c Config, shuttin
 }
 
 // signingPreflight verifies, once the sandbox exists, that the SSH agent sbx
-// forwards into it actually holds a key — the runtime precondition ssh-keygen
-// needs to sign. Config resolution (main's readGitSigningConfig) proves signing
-// is *configured*; this proves the key is *reachable*, which is a separate,
-// runtime-varying fact: the private ssh-agent can be empty, or sandboxd can have been
-// restarted since orch launched and lost the private workingman ssh-agent. Without this the
-// gap only surfaces at commit time as a signing failure.
+// forwards into it holds each key the session signs with — the runtime
+// precondition ssh-keygen needs to sign. Config resolution proves signing is
+// *configured*; this proves the keys are *reachable*, which is a separate,
+// runtime-varying fact: the private ssh-agent can be empty or lack the atko
+// identity, or sandboxd can have been restarted since orch launched and lost
+// the private workingman ssh-agent. Without this the gap only surfaces at
+// commit time as a signing failure.
 //
-// Returns checked=false when signing isn't configured (nothing to verify), and
-// otherwise ok=true iff the forwarded agent lists at least one identity.
-// `ssh-add -l` exits non-zero (so run returns an error) when the agent has no
-// identities or is unreachable, so a good result is a nil error whose output
-// carries a key fingerprint.
-func signingPreflight(ctx context.Context, run commandFunc, c Config) (checked, ok bool) {
-	return gitsign.Preflight(ctx, gitsign.RunFunc(run), c.SbxPath, c.SandboxName, c.SigningKey)
-}
-
-// pushPreflightError verifies the forwarded agent can authenticate a git push.
-// It only applies to sessions that push (c.Push — the commit agent on a push
-// task, and the archive agent publishing a finished work stream at cleanup);
-// every other session returns nil without running anything. A non-nil error
-// carries an actionable message and makes Run abort instead of failing
-// silently at `git push`.
-func pushPreflightError(ctx context.Context, run commandFunc, c Config) error {
-	if !c.Push {
-		return nil
-	}
-	res := gitsign.PushPreflight(ctx, gitsign.RunFunc(run), c.SbxPath, c.SandboxName)
-	if res.OK {
-		return nil
-	}
-	return fmt.Errorf("acpwrapper: push preflight FAILED for sandbox %q: %s", c.SandboxName, res.Reason)
+// Returns checked=false when nothing signs (nothing to verify), and otherwise
+// the keys the forwarded agent does not hold (`ssh-add -L`).
+func signingPreflight(ctx context.Context, run commandFunc, c Config) (checked bool, missing []string) {
+	return gitsign.Preflight(ctx, gitsign.RunFunc(run), c.SbxPath, c.SandboxName, c.Signing)
 }
 
 // withSigningPreflightResult is the actual fix for the root cause this task
-// tracks down: execArgs previously forced commit.gpgsign=true whenever
-// c.SigningKey was set, with no guard on signingPreflight's result. When the
+// tracks down: execArgs previously forced commit.gpgsign=true whenever a
+// signing key was set, with no guard on signingPreflight's result. When the
 // forwarded agent turned out to have no key (private agent empty, or sandboxd
 // restarted since orch launched and lost the private agent — see
 // signingPreflight), every `git commit` inside the sandbox hard-failed trying
@@ -1111,17 +1081,16 @@ func pushPreflightError(ctx context.Context, run commandFunc, c Config) error {
 // commit agent cannot commit at all", since Run() previously only logged a
 // WARNING and launched the ACP client anyway with signing still forced on.
 //
-// Clearing SigningKey here — the single field execArgs gates the whole signing
-// block on — makes a failed preflight degrade to unsigned commits (still
-// useful; the commit lands) instead of a hard failure, while leaving the
-// checked=true, ok=false case loud: Run() logs it prominently and records it
-// in session.json (see sessionRecord's SigningBroken) before this call clears
-// the field, so both the stderr log and the durable session state say signing
-// was disabled and why. checked=false (signing not configured) or ok=true
+// Dropping the missing keys from Signing — the field execArgs renders the
+// whole signing block from — makes a failed preflight degrade to unsigned
+// commits in the repos that needed them (still useful; the commit lands)
+// instead of a hard failure, while leaving the failure loud: Run() logs it
+// prominently and records it in session.json (see sessionRecord's
+// SigningBroken). checked=false (signing not configured) or no missing key
 // (preflight passed) leave c unchanged.
-func withSigningPreflightResult(c Config, checked, ok bool) Config {
-	if checked && !ok {
-		c.SigningKey = ""
+func withSigningPreflightResult(c Config, checked bool, missing []string) Config {
+	if checked && len(missing) > 0 {
+		c.Signing = c.Signing.Without(missing)
 		c.signingPreflightFailed = true
 	}
 	return c

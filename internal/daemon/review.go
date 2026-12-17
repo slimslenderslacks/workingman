@@ -5,16 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/agent"
+	"github.com/slimslenderslacks/work/internal/hostgit"
 	"github.com/slimslenderslacks/work/internal/policy"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/runner"
+	"github.com/slimslenderslacks/work/internal/task"
 )
 
 // reviewPollSpecs is the adaptive backoff ladder for the #review poll: a project
@@ -238,19 +239,162 @@ func (d *Daemon) forceReviewNow(projectPath string, p *project.Project) {
 // commit work is in flight (projectBusy, docs/explanation/parallel-task-worktrees.md X1):
 // the review agent never overlaps task or commit agents, it also stands aside
 // for a planner, and a poll landing mid-run is a no-op.
+//
+// It is the one choke point every review launch goes through — the
+// completion transition and a restart re-arm (ensureReviewPoll), poll ticks
+// (onReviewPoll) and `:review` kicks (forceReviewNow) — and so where the
+// daemon keeps its invariant: no review agent is launched while a watched
+// project has committed work that is not on the remote. See
+// publishThenReview.
 func (d *Daemon) dispatchReviewAgent(projectPath string, p *project.Project) {
+	if d.runner == nil {
+		// A runner-less daemon (dev/tests) launches nothing, so it has
+		// nothing to publish ahead of a launch either.
+		return
+	}
+	// The busy check and the reservation are taken together under the
+	// scheduling lock, so a scheduling pass cannot admit a task or start an
+	// integration between them, and two dispatches cannot both publish.
+	mu := d.schedLock(projectPath)
+	mu.Lock()
 	// A planner has a slot of its own but writes the same control dir (task
 	// files, project.yaml status) the review agent does, so the two never
 	// overlap; afterPlanningSession re-dispatches the project when it is done.
 	if d.projectBusy(projectPath) || d.planningInFlight(projectPath) {
+		mu.Unlock()
 		d.audit.Log("session_skip_duplicate", "path", projectPath, "kind", agent.ReviewAgent.String())
+		return
+	}
+	if !p.WatchingPR() {
+		mu.Unlock()
+		d.launchReviewAgent(projectPath, p)
+		return
+	}
+	d.beginCommit(projectPath, publishReservation)
+	mu.Unlock()
+	d.publishThenReview(projectPath, p)
+}
+
+// publishReservation is the name the commit reservation is taken under while
+// publishThenReview publishes; no task can be called that (task names are
+// kebab-case).
+const publishReservation = "#publish"
+
+// publishThenReview publishes a watched project's branch, then launches the
+// review agent, so the agent always sees every committed task on the remote.
+// The caller has taken the commit reservation (publishReservation): with it
+// held projectBusy stays true, so no task admission, integration or second
+// review dispatch can start and the shared branch stays still. The publish
+// (publishAhead: CheckAhead per repo, push what is ahead) runs off the
+// calling goroutine under the project's worktree lock, as startPushTask's
+// does.
+//
+// On success the review agent is launched before the reservation is
+// released, so its session takes over keeping the project busy with no gap —
+// unless the project changed while the push ran (no longer idle and
+// watching, or a planner started), in which case it is left for the next
+// dispatch. On failure (a rejected push, or a remote ahead of or diverged
+// from the local branch) the project is blocked with the reason, the #review
+// poll unregistered and the review state cleared: no review agent runs.
+func (d *Daemon) publishThenReview(projectPath string, p *project.Project) {
+	if !d.beginHandler() {
+		d.endCommit(projectPath) // shutting down: the next daemon's re-arm publishes
+		return
+	}
+	go func() {
+		defer d.handlers.Done()
+		wtMu := d.worktreeLock(projectPath)
+		wtMu.Lock()
+		pushes, err := d.publishForReview(projectPath, p)
+		wtMu.Unlock()
+		if err == nil {
+			d.recordReviewPublish(projectPath, pushes)
+			d.launchAfterPublish(projectPath)
+		}
+		d.endCommit(projectPath)
+		if err != nil {
+			d.audit.Log("review_publish_failed", "path", projectPath, "err", err.Error())
+			if d.scheduler != nil {
+				d.scheduler.Unregister(reviewPollKey(projectPath))
+			}
+			d.clearReviewState(projectPath)
+			d.transitionProjectBlocked(projectPath, p, fmt.Sprintf("publishing %s before the PR review failed: %v", p.Branch, err))
+		}
+		d.resumeDrainedCleanup(projectPath)
+		d.revisitIfUnread(projectPath)
+	}()
+}
+
+// publishForReview is publishThenReview's publish, routed through the
+// publishFn test seam when one is installed. The caller holds the worktree
+// lock.
+func (d *Daemon) publishForReview(projectPath string, p *project.Project) ([]repoPush, error) {
+	if d.publishFn != nil {
+		return d.publishFn(projectPath, p)
+	}
+	// Provisioned under the lock as for a push task; normally a no-op.
+	if d.runner.Workspaces != nil {
+		_, _ = d.runner.Workspaces.Create(d.ctx, p.Branch, workspaceReposFor(p))
+	}
+	return d.publishAhead(projectPath, p, publishOpts{pushOpts: pushOpts{why: "review"}})
+}
+
+// launchAfterPublish launches the review agent once publishThenReview's push
+// has succeeded, from the project as it is on disk now: the push can take a
+// while, and a project that left the idle-and-watching state meanwhile (a
+// human's edit, `:stop`) or got a planner is not reviewed now — the next
+// dispatch re-publishes (a no-op when nothing moved) and launches.
+func (d *Daemon) launchAfterPublish(projectPath string) {
+	p, err := project.Load(projectPath)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			d.audit.Log("project_load_error", "path", projectPath, "err", err.Error())
+		}
+		return
+	}
+	if p.Status != project.StatusIdle || !p.WatchingPR() || d.planningInFlight(projectPath) {
+		d.audit.Log("review_publish_skip_launch", "path", projectPath, "status", string(p.Status),
+			"watching", fmt.Sprint(p.WatchingPR()), "planning", fmt.Sprint(d.planningInFlight(projectPath)))
 		return
 	}
 	d.launchReviewAgent(projectPath, p)
 }
 
-// reviewStaticMCPs is the review agent's MCP gateway server set: GitHub only.
-var reviewStaticMCPs = []string{"github"}
+// recordReviewPublish keeps what publishThenReview's publish did to each repo
+// (pushed, or found level with its remote) for the snapshot's
+// review_poll.last_publish.
+func (d *Daemon) recordReviewPublish(projectPath string, pushes []repoPush) {
+	now := d.clock().UTC()
+	out := make([]PublishInfo, 0, len(pushes))
+	for _, rp := range pushes {
+		state := string(rp.result.Status)
+		if rp.skipped {
+			state = string(rp.ahead.State)
+		}
+		out = append(out, PublishInfo{Repo: rp.repo, SHA: rp.result.Local, State: state, At: now})
+	}
+	d.reviewMu.Lock()
+	d.reviewPublish[projectPath] = out
+	d.reviewMu.Unlock()
+	d.markSnapshotDirty()
+}
+
+// defaultReviewAgentMCP is the catalog server the review agent's sandbox
+// gateway is minted over when ReviewGatewayConfig.AgentServer names none. The
+// stock "github" entry serves GitHub's default toolsets, which include
+// file-write, branch and merge tools; point AgentServer at a restricted entry
+// (docs/explanation/mcp-gateway.md, "Review agent GitHub access") to take
+// those away from the agent.
+const defaultReviewAgentMCP = "github"
+
+// reviewAgentMCPs is the review agent's MCP gateway server set: one GitHub
+// server (post-office is appended by the runner).
+func (d *Daemon) reviewAgentMCPs() []string {
+	if d.reviewAgentMCP != "" {
+		return []string{d.reviewAgentMCP}
+	}
+	return []string{defaultReviewAgentMCP}
+}
 
 // launchReviewAgent starts the review agent in the project's control directory
 // with the github MCP attached. Like the planning agent it runs autonomously
@@ -262,17 +406,7 @@ func (d *Daemon) launchReviewAgent(projectPath string, p *project.Project) {
 	if d.runner == nil {
 		return
 	}
-	root := filepath.Dir(projectPath)
-	plan := runner.Plan{
-		Kind:        agent.ReviewAgent,
-		WorkingDir:  root,
-		ProjectPath: projectPath,
-		TasksDir:    filepath.Join(root, "tasks"),
-		Branch:      p.Branch,
-		Repos:       workspaceReposFor(p),
-		StaticMCPs:  reviewStaticMCPs,
-		Policies:    reviewNetworkPolicies(),
-	}
+	plan := d.reviewAgentPlan(projectPath, p)
 	d.audit.Log("review_dispatch", "path", projectPath, "branch", p.Branch)
 	// A failed launch is not fatal: the #review poll stays registered, so the
 	// next firing retries. Leaving the project in reviewing is correct — there is
@@ -280,6 +414,22 @@ func (d *Daemon) launchReviewAgent(projectPath string, p *project.Project) {
 	_ = d.startSession(projectPath, plan, func(waitErr error) {
 		d.afterReviewSession(projectPath, waitErr)
 	})
+}
+
+// reviewAgentPlan is the runner plan launchReviewAgent starts the review agent
+// with.
+func (d *Daemon) reviewAgentPlan(projectPath string, p *project.Project) runner.Plan {
+	root := filepath.Dir(projectPath)
+	return runner.Plan{
+		Kind:        agent.ReviewAgent,
+		WorkingDir:  root,
+		ProjectPath: projectPath,
+		TasksDir:    filepath.Join(root, "tasks"),
+		Branch:      p.Branch,
+		Repos:       workspaceReposFor(p),
+		StaticMCPs:  d.reviewAgentMCPs(),
+		Policies:    reviewNetworkPolicies(),
+	}
 }
 
 // afterReviewSession is the review agent's session-end callback. The reconciler
@@ -290,10 +440,11 @@ func (d *Daemon) launchReviewAgent(projectPath string, p *project.Project) {
 //   - idle, still watching → nothing to do this cycle (PR clean, or no PR yet
 //     with review:true). The PR is converging, so reset the fix-churn counter
 //     and keep polling.
-//   - working → it created fix tasks. Count a fix cycle, stop polling while the
-//     tasks run, and route to them — unless the PR has churned through too many
-//     consecutive fix cycles without ever coming back clean, in which case block
-//     for the wolf.
+//   - working → it created fix tasks. Count a fix cycle (unless every new
+//     task is a push task: publishing is not a fix, see pushOnlyCycle), stop
+//     polling while the tasks run, and route to them — unless the PR has
+//     churned through too many consecutive fix cycles without ever coming back
+//     clean, in which case block for the wolf.
 //   - idle, not watching / blocked → the loop is over (PR merged/closed, or a
 //     contested comment the reconciler escalated). Stop polling and route the
 //     new status.
@@ -356,6 +507,16 @@ func (d *Daemon) afterReviewSession(projectPath string, waitErr error) {
 		if hasPendingIntake(projectPath) || d.hasPendingSeed(projectPath) {
 			d.revisitProject(projectPath)
 		}
+	case p.Status == project.StatusWorking && pushOnlyCycle(projectPath):
+		// Only push tasks were created (an older prompt, or a hand-written
+		// one): publishing is not a fix, so it does not count toward
+		// maxReviewFixCycles — the daemon runs them and comes straight back.
+		if d.scheduler != nil {
+			d.scheduler.Unregister(reviewPollKey(projectPath))
+		}
+		d.clearReviewPolling(projectPath)
+		d.audit.Log("review_push_cycle", "path", projectPath)
+		d.revisitProject(projectPath)
 	case p.Status == project.StatusWorking:
 		n := d.bumpReviewFixCycles(projectPath)
 		if d.scheduler != nil {
@@ -383,6 +544,24 @@ func (d *Daemon) afterReviewSession(projectPath string, waitErr error) {
 		d.clearReviewState(projectPath)
 		d.revisitProject(projectPath)
 	}
+}
+
+// pushOnlyCycle reports whether every ready task in projectPath's tasks dir is
+// a push task, and there is at least one. A review agent only runs once a
+// watched project's tasks are all committed (pending ones are routed first),
+// so the ready tasks after its session are the ones it just created.
+func pushOnlyCycle(projectPath string) bool {
+	pushes := 0
+	for _, t := range loadTasksLenient(filepath.Join(filepath.Dir(projectPath), "tasks")) {
+		if t.Status != task.StatusReady {
+			continue
+		}
+		if !t.IsPushTask() {
+			return false
+		}
+		pushes++
+	}
+	return pushes > 0
 }
 
 // bumpReviewFixCycles increments and returns the consecutive-fix-cycle count for
@@ -590,6 +769,7 @@ func (d *Daemon) clearReviewState(projectPath string) {
 	delete(d.reviewBackoff, projectPath)
 	delete(d.reviewFixCycles, projectPath)
 	delete(d.reviewErrors, projectPath)
+	delete(d.reviewPublish, projectPath)
 }
 
 // reviewPollKey is the scheduler key for a project's PR poll. The "#review"
@@ -671,8 +851,8 @@ func (d *Daemon) reposWithCommits(projectPath string, p *project.Project) ([]str
 			ctx = context.Background()
 		}
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		cmd, err := exec.CommandContext(ctx, "git", "-C", filepath.Join(dir, r.Name),
-			"rev-list", "--count", base+"..HEAD").Output()
+		cmd, err := hostgit.Output(ctx, filepath.Join(dir, r.Name),
+			"rev-list", "--count", base+"..HEAD")
 		cancel()
 		if err != nil {
 			return nil, false

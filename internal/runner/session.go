@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/slimslenderslacks/work/internal/gitsign"
 	"github.com/slimslenderslacks/work/internal/lifecycle"
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
 	"github.com/slimslenderslacks/work/internal/policy"
@@ -397,9 +398,9 @@ const codexTranscriptProbe = `find ~/.codex/sessions -name 'rollout-*.jsonl' 2>/
 
 // preparedSandbox is what sandbox_prepare found.
 type preparedSandbox struct {
-	// signingOK is false when the forwarded SSH agent holds no key (only
-	// meaningful when signing was checked).
-	signingOK bool
+	// signingMissing are the signing keys the forwarded SSH agent does not
+	// hold (only meaningful when signing was checked).
+	signingMissing []string
 	// resume is true when the conversation already has a transcript.
 	resume bool
 	// agent is the reused sandbox's agent (AgentClaude or AgentCodex), ""
@@ -409,12 +410,12 @@ type preparedSandbox struct {
 
 // prepareSandbox does a launch's in-sandbox work in one `sbx exec`
 // (sbx.RunSteps) instead of one each: install the extra CA, write MCP_URL
-// into the sandbox's env file, check the forwarded SSH agent holds a key
-// (signing set) and probe for the conversation's transcript (a reused
+// into the sandbox's env file, check the forwarded SSH agent holds the keys
+// signing uses (signing enabled) and probe for the conversation's transcript (a reused
 // sandbox and a conversation id). A failed CA install fails the launch; a
 // failed env file write is audited; the other two only decide signing and
 // --resume. When the exec itself fails, every check counts as failed.
-func (r *Runner) prepareSandbox(ctx context.Context, name string, sb sessionSandbox, signing bool, convo string) (preparedSandbox, error) {
+func (r *Runner) prepareSandbox(ctx context.Context, name string, sb sessionSandbox, signing gitsign.Signing, convo string) (preparedSandbox, error) {
 	var steps []sbx.Step
 	if len(sb.ca.PEM) > 0 {
 		a := sbx.ExtraCAInstallArgs(name, sb.ca.PEM)
@@ -424,8 +425,8 @@ func (r *Runner) prepareSandbox(ctx context.Context, name string, sb sessionSand
 		a := mcpgateway.PersistEnvArgs(name, sb.mcpURL)
 		steps = append(steps, sbx.Step{Name: stepPersistEnv, Script: a[len(a)-3], Arg: sb.mcpURL})
 	}
-	if signing {
-		steps = append(steps, sbx.Step{Name: stepSSHAgent, Script: "ssh-add -l"})
+	if signing.Enabled() {
+		steps = append(steps, sbx.Step{Name: stepSSHAgent, Script: "ssh-add -L"})
 	}
 	if !sb.created {
 		steps = append(steps, sbx.Step{Name: stepAgent, Script: agentProbe})
@@ -463,9 +464,11 @@ func (r *Runner) prepareSandbox(ctx context.Context, name string, sb sessionSand
 			r.audit("mcp_gateway_persist_failed", "sandbox", name, "error", strings.TrimSpace(fmt.Sprintf("exit status %d: %s", s.Exit, msg)))
 		}
 	}
-	if signing {
-		s := res[stepSSHAgent]
-		p.signingOK = s.OK() && strings.Contains(s.Output, "SHA256:")
+	if signing.Enabled() {
+		p.signingMissing = signing.Keys()
+		if s := res[stepSSHAgent]; s.OK() {
+			p.signingMissing = gitsign.MissingKeys(s.Output, p.signingMissing)
+		}
 	}
 	p.resume = res[stepTranscript].OK()
 	if s := res[stepAgent]; s.OK() && (s.Output == AgentClaude || s.Output == AgentCodex) {
@@ -474,8 +477,8 @@ func (r *Runner) prepareSandbox(ctx context.Context, name string, sb sessionSand
 	switch {
 	case err != nil:
 		span.End(err)
-	case signing && !p.signingOK:
-		span.End(errors.New("forwarded SSH agent holds no key; signing off"))
+	case len(p.signingMissing) > 0:
+		span.End(errors.New("forwarded SSH agent lacks a signing key; signing off for it"))
 	default:
 		span.End(execErr)
 	}

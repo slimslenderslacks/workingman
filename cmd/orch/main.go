@@ -15,6 +15,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/daemon"
+	"github.com/slimslenderslacks/work/internal/hostgit"
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
 	"github.com/slimslenderslacks/work/internal/power"
 	"github.com/slimslenderslacks/work/internal/runner"
@@ -51,7 +52,7 @@ const usageHeader = `usage: orch daemon --root <dir> [flags] run the daemon, API
        orch whatsapp <subcommand>       set up and check the WhatsApp channel (see docs/how-to/channels.md)
        orch signal <subcommand>         set up and check the Signal channel (see docs/how-to/channels.md)
        orch slack <subcommand>          set up and check the Slack channel (see docs/how-to/channels.md)
-       orch service install|uninstall|status   run the daemon in the background via launchd (macOS)
+       orch service status|uninstall    check the brew service (brew services start workingman); remove a retired launchd agent
        orch version                     print the version, commit and build date (also --version)
 
 whatsapp subcommands:
@@ -133,7 +134,7 @@ func main() {
 
 // bareCommand handles `orch` with no subcommand. With no arguments it prints
 // the usage. The daemon+TUI mode that used to live here is gone: a bare
-// invocation with --headless (as in launchd plists installed by an older
+// invocation with --headless (as in launchd plists installed by the retired
 // `orch service install`) warns and returns the arguments to run as
 // `orch daemon`, --headless stripped; anything else is an error. A nil
 // result means exit with the returned code.
@@ -143,7 +144,7 @@ func bareCommand(args []string, stdout, stderr io.Writer) ([]string, int) {
 		return nil, 0
 	}
 	if rest, headless := stripHeadless(args); headless {
-		fmt.Fprintln(stderr, "orch: warning: `orch --headless` is deprecated, running as `orch daemon` (re-run `orch service install` to update a launchd agent)")
+		fmt.Fprintln(stderr, "orch: warning: `orch --headless` is deprecated, running as `orch daemon` (a launchd agent from the retired `orch service install`? remove it with `orch service uninstall` and use `brew services start workingman`)")
 		return rest, 0
 	}
 	fmt.Fprintln(stderr, "orch: the integrated daemon+TUI mode was removed; run `orch daemon --root <dir> ...` and attach with `orch tui` or `orch gui` (see `orch help`)")
@@ -199,21 +200,23 @@ func serveDaemon(o *daemonFlags) {
 		a.Seed(lines)
 	}
 
-	// Commit signing relies on the private ssh-agent that start.sh starts
-	// and exports as SSH_AUTH_SOCK. We never redirect it: if it is unset or is
+	// Commit signing relies on the private ssh-agent that service.sh
+	// (workingman-service) starts and exports as SSH_AUTH_SOCK. We never redirect it: if it is unset or is
 	// the macOS launchd agent (no signing key), warn loudly instead.
 	if sshAgentUnusable(os.Getenv("SSH_AUTH_SOCK")) {
 		a.Log("ssh_auth_sock_unusable",
 			"path", os.Getenv("SSH_AUTH_SOCK"),
-			"detail", "SSH_AUTH_SOCK is unset or the macOS launchd agent; commit signing will fail — start orch via workingman-start-okta/-personal so it runs with the private ssh-agent")
+			"detail", "SSH_AUTH_SOCK is unset or the macOS launchd agent; commit signing will fail — run orch through workingman-service (brew services start workingman) so it runs with the private ssh-agent")
 	} else {
-		// Host-side git (wsp clones/fetches, applyBaseBranches' `git fetch`)
-		// must use the private agent too, never 1Password's: see
-		// pinHostGitToPrivateAgent.
-		for _, kv := range pinHostGitToPrivateAgent(os.Getenv, os.Setenv) {
+		// A host-side signature must use the private agent too, never
+		// 1Password's: see pinHostGitSigningProgram. The ssh transport of
+		// host git (hostgit, and wsp's clones/fetches) is pinned per repo by
+		// installHostGitSSHPolicy, not process-wide.
+		for _, kv := range pinHostGitSigningProgram(os.Getenv, os.Setenv) {
 			a.Log("host_git_env", "set", kv)
 		}
 	}
+	installHostGitSSHPolicy(o, a)
 
 	// Resolve an optional local --acp-kit to an absolute path up front: every
 	// acp-wrapper (and session.json) gets this value, and a relative one would
@@ -265,6 +268,9 @@ func serveDaemon(o *daemonFlags) {
 		MCPGatewayServers: splitList(o.mcpGatewayServers),
 		MCPGatewayStatic:  o.mcpGatewayStatic,
 		ExtraCACerts:      extraCA,
+		// Sandboxes sign atko* repos with the atko identity: the same org
+		// rule as the host-git push transport (installHostGitSSHPolicy).
+		SigningOrgs: o.sshOCMOrgs,
 
 		WorkingmanAgentMCPStatic: !o.workingmanMCPDynamic,
 	}
@@ -334,8 +340,9 @@ func serveDaemon(o *daemonFlags) {
 			log.Fatal(err)
 		}
 		dopts = append(dopts, daemon.WithReviewGateway(daemon.ReviewGatewayConfig{
-			BaseURL:  r.MCPGatewayURL,
-			StateDir: daemon.ReviewGatewayStateDir(mcpgateway.StateDir(gwRoot)),
+			BaseURL:     r.MCPGatewayURL,
+			StateDir:    daemon.ReviewGatewayStateDir(mcpgateway.StateDir(gwRoot)),
+			AgentServer: o.reviewGitHubMCP,
 		}))
 	}
 	dopts = append(dopts, ch.options(a)...)
@@ -470,6 +477,34 @@ func redirectStdlibLog(w io.Writer) func() {
 	}
 }
 
+// installHostGitSSHPolicy pins the ssh transport of the daemon's own git
+// (hostgit: pushes, ls-remote) per repo org: ocm for --ssh-ocm-orgs, the
+// private agent's default identity for the rest. It is installed whether or
+// not the agent is usable, so that with no agent non-ocm pushes fail with
+// "no daemon ssh-agent" instead of reaching 1Password through plain ssh.
+func installHostGitSSHPolicy(o *daemonFlags, a *audit.Logger) {
+	cfg := sshPolicyConfig{
+		OCMOrgs:    o.sshOCMOrgs,
+		OCMBin:     o.sshOCMBin,
+		OCMVariant: o.sshOCMVariant,
+		DefaultPub: os.Getenv("ORCH_SSH_DEFAULT_PUB"),
+	}
+	if sock := os.Getenv("SSH_AUTH_SOCK"); !sshAgentUnusable(sock) {
+		cfg.AgentSock = sock
+	}
+	p, err := buildSSHPolicy(cfg)
+	if err != nil {
+		log.Fatalf("orch: %v", err)
+	}
+	if p.OCM.Err != nil {
+		a.Log("host_git_ssh_ocm_missing", "bin", o.sshOCMBin, "orgs", o.sshOCMOrgs, "detail", p.OCM.Err.Error())
+	}
+	if err := hostgit.SetPolicy(p.Policy()); err != nil {
+		log.Fatalf("orch: %v", err)
+	}
+	a.Log("host_git_ssh", p.auditFields()...)
+}
+
 // sshAgentUnusable reports whether current is an SSH_AUTH_SOCK that cannot
 // hold the signing key: unset, or the macOS system (launchd) agent a GUI/login
 // shell inherits. Any other value is assumed to be the private agent.
@@ -477,37 +512,26 @@ func sshAgentUnusable(current string) bool {
 	return current == "" || strings.Contains(current, "com.apple.launchd")
 }
 
-// pinHostGitToPrivateAgent makes every host-side git/ssh the daemon spawns
-// (wsp, git, and their children inherit orch's environment) use the private
-// ssh-agent start.sh loaded once from 1Password, so nothing after startup ever
-// reaches 1Password and prompts for a fingerprint:
+// pinHostGitSigningProgram forces gpg.ssh.program to ssh-keygen (appended
+// via GIT_CONFIG_COUNT/KEY_n/VALUE_n) for every host-side git the daemon
+// spawns, so a host-side signed commit or tag never runs 1Password's
+// op-ssh-sign; ssh-keygen signs through SSH_AUTH_SOCK, i.e. the private agent.
+// Only gpg.ssh.program is set — not user.signingkey/gpg.format/commit.gpgsign,
+// which gitsign.Resolve reads to decide whether sandboxes sign.
 //
-//   - GIT_SSH_COMMAND gets `-o IdentityAgent=SSH_AUTH_SOCK`. A typical
-//     1Password setup puts `IdentityAgent ~/Library/Group Containers/...1password.../agent.sock`
-//     in ~/.ssh/config, which overrides SSH_AUTH_SOCK, so every ssh fetch/clone
-//     would otherwise go through 1Password's agent. Command-line -o options win
-//     over ssh_config. An existing GIT_SSH_COMMAND is extended, not replaced.
-//   - gpg.ssh.program is forced to ssh-keygen (appended via GIT_CONFIG_COUNT/
-//     KEY_n/VALUE_n) so a host-side signed commit or tag never runs 1Password's
-//     op-ssh-sign; ssh-keygen signs through SSH_AUTH_SOCK, i.e. the private agent.
-//     Only gpg.ssh.program is set — not user.signingkey/gpg.format/commit.gpgsign,
-//     which gitsign.Resolve reads to decide whether sandboxes sign.
+// It deliberately leaves GIT_SSH_COMMAND alone: a process-wide one would beat
+// gitconfig-okta's `core.sshCommand = ocm handler ssh`, sending wsp's atko
+// clones around ocm. Each wsp invocation carries its repos' transport
+// instead (workspace.WspManager), and hostgit pins its own.
 //
 // Callers only invoke it when SSH_AUTH_SOCK is the private agent. It returns
 // the KEY=VALUE pairs it set, for the audit log.
-func pinHostGitToPrivateAgent(getenv func(string) string, setenv func(string, string) error) []string {
+func pinHostGitSigningProgram(getenv func(string) string, setenv func(string, string) error) []string {
 	var set []string
 	put := func(k, v string) {
 		if setenv(k, v) == nil {
 			set = append(set, k+"="+v)
 		}
-	}
-	const agentOpt = "-o IdentityAgent=SSH_AUTH_SOCK"
-	switch cur := strings.TrimSpace(getenv("GIT_SSH_COMMAND")); {
-	case cur == "":
-		put("GIT_SSH_COMMAND", "ssh "+agentOpt)
-	case !strings.Contains(cur, "IdentityAgent"):
-		put("GIT_SSH_COMMAND", cur+" "+agentOpt)
 	}
 	n := 0
 	if c := strings.TrimSpace(getenv("GIT_CONFIG_COUNT")); c != "" {

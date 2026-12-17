@@ -100,8 +100,8 @@ func (m model) dispatchProjectCommand(cmd string) (tea.Model, tea.Cmd) {
 	switch cmd {
 	case "cleanup":
 		// `cleanup` sets the work stream's cleanup request flag; the daemon
-		// launches the archive agent in response, which commits and pushes
-		// whatever still needs it and then marks the work stream
+		// launches the archive agent in response, which commits whatever
+		// still needs it; the daemon then pushes and marks the work stream
 		// `archive: true`. Immediate — no modal.
 		if m.projSel == "" {
 			m.statusMsg = "no work stream selected"

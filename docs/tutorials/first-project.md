@@ -14,21 +14,23 @@ What the daemon does at each step is in
 Pick a directory tree for your project files. `orch` watches this tree
 recursively, and any subdirectory with a `project.yaml` becomes a project.
 
-For day-to-day use, run `workingman-start-personal` (or
-`workingman-start-okta`), installed by the Homebrew formula:
+For day-to-day use, run the Homebrew formula's service, once `orch setup`
+has recorded your signing-key references in `~/.workingman/daemon.yaml`
+([how-to/setup.md § daemon.yaml](../how-to/setup.md#daemonyaml)):
 
 ```sh
-workingman-start-personal
+brew services start workingman
 ```
 
-It does the following, then starts `orch daemon` in the background and
-returns once it is up:
+It runs `workingman-service` under launchd (now and at every login), which
+does the following and then runs `orch daemon`
+([how-to/run-as-service.md](../how-to/run-as-service.md)):
 
-1. Starts the private ssh-agent and loads the signing key
-   ([how-to/ssh-signing.md](../how-to/ssh-signing.md)). With an agent of your
-   own in `SSH_AUTH_SOCK`, run `workingman-start` instead, which skips this.
-2. Restarts sandboxd bound to that agent.
-3. Waits for the MCP gateway.
+1. Starts post-office.
+2. Starts the private ssh-agent and loads the signing keys
+   ([how-to/ssh-signing.md](../how-to/ssh-signing.md)).
+3. Restarts sandboxd bound to that agent.
+4. Waits for the MCP gateway.
 
 ACP sandboxes are created from `ACP_IMAGE` (default
 `slimslenderslacks/claude-code-acp:0.90.0`, acp-kit's prebuilt image), which
@@ -166,8 +168,9 @@ step by step.
 
 ## 6. Stop
 
-Run `workingman-start --stop`. It stops the daemon cleanly and then the
-private ssh-agent. A bare `orch daemon` stops on `Ctrl-C` in its terminal (or
+Run `brew services stop workingman`. It stops the daemon cleanly and then
+post-office and the private ssh-agent (for `./service.sh` in a terminal,
+press `Ctrl-C`). A bare `orch daemon` stops on `Ctrl-C` in its terminal (or
 `kill <pid>`). Quitting `orch tui` does not stop the daemon. ACP sessions keep
 running for the next daemon to reconnect to.
 Sessions in terminal tabs (the `--wolf-host` wolf) are closed, which closes

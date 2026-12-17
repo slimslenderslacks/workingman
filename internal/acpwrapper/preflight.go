@@ -16,17 +16,16 @@ import (
 // Steps of sandbox_checks, the one `sbx exec` that runs the in-sandbox
 // preflights (see preflight).
 const (
-	checkLLMTLS  = "llm_tls"
-	checkGitTLS  = "git_tls"
-	checkSSHKey  = "ssh_agent"
-	checkPushSSH = "push"
+	checkLLMTLS = "llm_tls"
+	checkGitTLS = "git_tls"
+	checkSSHKey = "ssh_agent"
 )
 
 // preflight readies an existing sandbox for its agent: its MCP gateway
 // (gateway_ensure, then okta_preflight when required), the sweep of gone
 // sandboxes' gateways, whether to use the LLM gateway (`sbx secret ls`), and
 // the in-sandbox checks — LLM and git TLS, the forwarded SSH agent for
-// signing, the push probe — which run as one `sbx exec` (sandbox_checks)
+// signing — which run as one `sbx exec` (sandbox_checks)
 // instead of one exec each.
 //
 // The three chains are independent and run at the same time; their outcomes
@@ -38,7 +37,7 @@ const (
 // run and out are the untraced command seams (execCommand and
 // sbx.ExecOutput in production); each concurrent phase traces its own
 // commands. The returned Config carries mcpURL, useGateway and the signing
-// and push outcomes.
+// outcome.
 func preflight(ctx context.Context, run commandFunc, out sbx.OutputFunc, c Config) (Config, error) {
 	tr := lifecycle.From(ctx)
 	var wg sync.WaitGroup
@@ -71,8 +70,9 @@ func preflight(ctx context.Context, run commandFunc, out sbx.OutputFunc, c Confi
 	}()
 
 	var useGateway bool
-	var secretErr, llmErr, gitErr, pushErr error
-	var signChecked, signOK bool
+	var secretErr, llmErr, gitErr error
+	var signChecked bool
+	var signMissing []string
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -84,7 +84,7 @@ func preflight(ctx context.Context, run commandFunc, out sbx.OutputFunc, c Confi
 		}
 		cc := c
 		cc.useGateway = useGateway
-		llmErr, gitErr, signChecked, signOK, pushErr = sandboxChecks(ctx, run, cc)
+		llmErr, gitErr, signChecked, signMissing = sandboxChecks(ctx, run, cc)
 	}()
 	wg.Wait()
 
@@ -111,52 +111,54 @@ func preflight(ctx context.Context, run commandFunc, out sbx.OutputFunc, c Confi
 	}
 
 	// Signing: when signing is configured, the forwarded agent must actually
-	// reach a key. This runs fresh on every Run() — every retry of a task is
-	// a new acp-wrapper — whether the sandbox was just created or reused: the
-	// forwarded agent at /run/ssh-agent.sock is a host-level property proxied
-	// live by sandboxd, so a retry after the sandboxd/ssh-agent issue was
-	// fixed signs again. A failed check clears c.SigningKey
-	// (withSigningPreflightResult) so `git commit` succeeds unsigned instead
-	// of hard-failing, and is recorded in session.json (SigningBroken).
-	if signChecked && !signOK {
+	// hold each chosen key. This runs fresh on every Run() — every retry of a
+	// task is a new acp-wrapper — whether the sandbox was just created or
+	// reused: the forwarded agent at /run/ssh-agent.sock is a host-level
+	// property proxied live by sandboxd, so a retry after the sandboxd/ssh-agent
+	// issue was fixed signs again. A missing key is dropped from c.Signing
+	// (withSigningPreflightResult) so `git commit` in its repos succeeds
+	// unsigned instead of hard-failing, and is recorded in session.json
+	// (SigningBroken).
+	if signChecked && len(signMissing) > 0 {
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING signing preflight FAILED — the SSH "+
-			"agent forwarded into sandbox %q has no key. Commit signing is DISABLED for this session "+
+			"agent forwarded into sandbox %q lacks %s. Commit signing with it is DISABLED for this session "+
 			"so `git commit` still succeeds (UNSIGNED) instead of hard-failing. Likely sandboxd was restarted without "+
-			"the private ssh-agent started by workingman-start; run workingman-check-signing to fix.\n",
-			c.SessionID, c.SandboxName)
+			"the private ssh-agent started by workingman-service, or the agent has no atko identity; run workingman-check-signing to fix.\n",
+			c.SessionID, c.SandboxName, strings.Join(signMissing, ", "))
 	} else if signChecked {
-		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: signing preflight OK — forwarded agent holds a key\n", c.SessionID)
+		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: signing preflight OK — forwarded agent holds the signing key(s)\n", c.SessionID)
 	}
-	c = withSigningPreflightResult(c, signChecked, signOK)
-
-	// Push: the commit agent's last step is `git push` over ssh, which depends
-	// on the same forwarded agent but is NOT covered by the signing check.
-	// Fail loudly and early rather than at push time.
-	if pushErr != nil {
-		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: ERROR %v\n", c.SessionID, pushErr)
-		c.pushPreflightFailed = true
-		return c, pushErr
+	c = withSigningPreflightResult(c, signChecked, signMissing)
+	// A mixed-org session's per-repo keys live in include files inside the
+	// sandbox; write them now that the keys are final. If that fails nothing
+	// signs: the env alone would leave every repo unsigned anyway.
+	if c.Signing.Mixed() && c.Signing.Enabled() {
+		span := tr.Begin("signing_install")
+		err := gitsign.Install(ctx, gitsign.RunFunc(span.Run(run)), c.SbxPath, c.SandboxName, c.Signing)
+		span.End(err)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING %v; commit signing is DISABLED for this session\n", c.SessionID, err)
+			c.Signing = gitsign.Signing{}
+			c.signingPreflightFailed = true
+		}
 	}
 	return c, nil
 }
 
 // sandboxChecks runs the in-sandbox preflights as one exec (sandbox_checks)
-// and judges each: the LLM and git TLS errors, whether signing was checked
-// and the agent holds a key, and the push error. When the exec itself fails
-// it runs them one by one (llm_tls_preflight, git_tls_preflight,
-// signing_preflight, push_preflight), as Run used to.
-func sandboxChecks(ctx context.Context, run commandFunc, c Config) (llmErr, gitErr error, signChecked, signOK bool, pushErr error) {
+// and judges each: the LLM and git TLS errors, and whether signing was
+// checked and the agent holds a key. When the exec itself fails it runs them
+// one by one (llm_tls_preflight, git_tls_preflight, signing_preflight), as
+// Run used to.
+func sandboxChecks(ctx context.Context, run commandFunc, c Config) (llmErr, gitErr error, signChecked bool, signMissing []string) {
 	tr := lifecycle.From(ctx)
 	steps := []sbx.Step{
 		{Name: checkLLMTLS, Script: llmTLSProbe, Arg: c.llmURL()},
 		{Name: checkGitTLS, Script: gitTLSProbe, Arg: gitProbeURL},
 	}
-	signChecked = c.SigningKey != ""
+	signChecked = c.Signing.Enabled()
 	if signChecked {
-		steps = append(steps, sbx.Step{Name: checkSSHKey, Script: "ssh-add -l"})
-	}
-	if c.Push {
-		steps = append(steps, sbx.Step{Name: checkPushSSH, Script: gitsign.PushProbeScript})
+		steps = append(steps, sbx.Step{Name: checkSSHKey, Script: "ssh-add -L"})
 	}
 	span := tr.BeginConcurrent("sandbox_checks")
 	res, err := sbx.RunSteps(ctx, sbx.RunFunc(span.Run(run)), c.SbxPath, c.SandboxName, steps)
@@ -172,13 +174,12 @@ func sandboxChecks(ctx context.Context, run commandFunc, c Config) (llmErr, gitE
 		llmErr = phase("llm_tls_preflight", func(run commandFunc) error { return llmTLSPreflight(ctx, run, c) })
 		gitErr = phase("git_tls_preflight", func(run commandFunc) error { return gitTLSPreflight(ctx, run, c) })
 		_ = phase("signing_preflight", func(run commandFunc) error {
-			signChecked, signOK = signingPreflight(ctx, run, c)
-			if signChecked && !signOK {
+			signChecked, signMissing = signingPreflight(ctx, run, c)
+			if signChecked && len(signMissing) > 0 {
 				return errNoSigningKey
 			}
 			return nil
 		})
-		pushErr = phase("push_preflight", func(run commandFunc) error { return pushPreflightError(ctx, run, c) })
 		return
 	}
 	notRun := errors.New("the check did not run")
@@ -193,12 +194,9 @@ func sandboxChecks(ctx context.Context, run commandFunc, c Config) (llmErr, gitE
 	out, rerr = result(checkGitTLS)
 	gitErr = gitTLSResult(c, out, rerr)
 	if signChecked {
-		s := res[checkSSHKey]
-		signOK = s.OK() && strings.Contains(s.Output, "SHA256:")
-	}
-	if c.Push {
-		if r := gitsign.PushProbeResult(res[checkPushSSH].Output); !r.OK {
-			pushErr = fmt.Errorf("acpwrapper: push preflight FAILED for sandbox %q: %s", c.SandboxName, r.Reason)
+		signMissing = c.Signing.Keys()
+		if s := res[checkSSHKey]; s.OK() {
+			signMissing = gitsign.MissingKeys(s.Output, signMissing)
 		}
 	}
 	switch {
@@ -206,9 +204,7 @@ func sandboxChecks(ctx context.Context, run commandFunc, c Config) (llmErr, gitE
 		span.End(llmErr)
 	case gitErr != nil:
 		span.End(gitErr)
-	case pushErr != nil:
-		span.End(pushErr)
-	case signChecked && !signOK:
+	case signChecked && len(signMissing) > 0:
 		span.End(errNoSigningKey)
 	default:
 		span.End(nil)
@@ -217,4 +213,4 @@ func sandboxChecks(ctx context.Context, run commandFunc, c Config) (llmErr, gitE
 }
 
 // errNoSigningKey is the lifecycle outcome of a failed signing check.
-var errNoSigningKey = errors.New("forwarded SSH agent holds no key; signing off")
+var errNoSigningKey = errors.New("forwarded SSH agent lacks a signing key; signing off for it")

@@ -16,27 +16,31 @@ func TestSSHAgentUnusable(t *testing.T) {
 	}
 }
 
-func TestPinHostGitToPrivateAgent(t *testing.T) {
+func TestPinHostGitSigningProgram(t *testing.T) {
 	run := func(env map[string]string) map[string]string {
-		pinHostGitToPrivateAgent(func(k string) string { return env[k] },
+		pinHostGitSigningProgram(func(k string) string { return env[k] },
 			func(k, v string) error { env[k] = v; return nil })
 		return env
 	}
 
 	env := run(map[string]string{})
-	if got := env["GIT_SSH_COMMAND"]; got != "ssh -o IdentityAgent=SSH_AUTH_SOCK" {
-		t.Errorf("GIT_SSH_COMMAND = %q", got)
-	}
 	if env["GIT_CONFIG_COUNT"] != "1" || env["GIT_CONFIG_KEY_0"] != "gpg.ssh.program" || env["GIT_CONFIG_VALUE_0"] != "ssh-keygen" {
 		t.Errorf("git config env = %v", env)
 	}
+	// The ssh transport is pinned per wsp invocation and per hostgit
+	// command, never process-wide: a GIT_SSH_COMMAND here would beat
+	// gitconfig-okta's `ocm handler ssh` for every child.
+	if _, ok := env["GIT_SSH_COMMAND"]; ok {
+		t.Errorf("GIT_SSH_COMMAND set process-wide: %q", env["GIT_SSH_COMMAND"])
+	}
 
-	// Existing settings are extended, not clobbered.
+	// Existing settings are extended, not clobbered; GIT_SSH_COMMAND is left
+	// as it was.
 	env = run(map[string]string{
 		"GIT_SSH_COMMAND":  "ssh -v",
 		"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.pager", "GIT_CONFIG_VALUE_0": "cat",
 	})
-	if got := env["GIT_SSH_COMMAND"]; got != "ssh -v -o IdentityAgent=SSH_AUTH_SOCK" {
+	if got := env["GIT_SSH_COMMAND"]; got != "ssh -v" {
 		t.Errorf("GIT_SSH_COMMAND = %q", got)
 	}
 	if env["GIT_CONFIG_COUNT"] != "2" || env["GIT_CONFIG_KEY_0"] != "core.pager" ||
@@ -46,10 +50,9 @@ func TestPinHostGitToPrivateAgent(t *testing.T) {
 
 	// Already pinned: nothing changes.
 	env = run(map[string]string{
-		"GIT_SSH_COMMAND":  "ssh -o IdentityAgent=/tmp/a.sock",
 		"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "gpg.ssh.program", "GIT_CONFIG_VALUE_0": "/x/sign",
 	})
-	if env["GIT_SSH_COMMAND"] != "ssh -o IdentityAgent=/tmp/a.sock" || env["GIT_CONFIG_COUNT"] != "1" || env["GIT_CONFIG_VALUE_0"] != "/x/sign" {
+	if env["GIT_CONFIG_COUNT"] != "1" || env["GIT_CONFIG_VALUE_0"] != "/x/sign" {
 		t.Errorf("pinned env changed: %v", env)
 	}
 }

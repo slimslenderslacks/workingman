@@ -67,7 +67,9 @@ A sandbox's gateway is minted with `POST <gateway>/gateways` and the body
    `WORKINGMAN_MCP_GATEWAY_SERVERS` (comma-separated). This covers tasks with
    no `static_mcps` and the agents that have no task (project, planning,
    wolf, archive, workingman).
-3. The review agent always asks for `[github]`.
+3. The review agent always asks for one GitHub server: `[github]`, or the
+   entry named by `--review-github-mcp` (see
+   [Review agent GitHub access](#review-agent-github-access)).
 3a. Whatever the list above, the review, archive, project, planning, task,
    commit, wolf and concierge agents also get `post-office` appended (when a gateway URL
    is configured), so they can escalate trouble to the human; the workingman agent also gets it (it is a post-office recipient), while the
@@ -110,6 +112,90 @@ static_mcps: [github, logseq, gmail]
 
 Inside that task's sandbox, Claude Code has one MCP server, `okta-gateway`,
 with the github, logseq and gmail tools behind it.
+
+## Review agent GitHub access
+
+The review agent must not be able to change git content through the GitHub
+API: publishing is the daemon's job, via push tasks. Its prompt
+(`review.tmpl`) forbids `create_or_update_file`, `delete_file`, `push_files`,
+`create_branch`, `merge_pull_request`, `update_pull_request_branch`,
+`fork_repository`, `create_repository` and every other git-writing tool. The
+prompt is not an access check, so the tools should not be served to it at
+all.
+
+workingman cannot restrict them by itself. `POST /gateways` takes only
+`{"servers": [...], "dynamic": bool}`: there is no per-gateway toolset,
+tool list or header. The tool surface is fixed by the catalog entry, which
+lives in standalone-codemode. The stock `github` entry serves GitHub's
+default toolsets (`context`, `issues`, `pull_requests`, `repos`, `users`),
+which include `create_or_update_file`, `push_files`, `create_branch`,
+`merge_pull_request` and the rest. What workingman provides is the choice
+of entry: `orch --review-github-mcp <name>` (or
+`WORKINGMAN_REVIEW_GITHUB_MCP`, `daemon.ReviewGatewayConfig.AgentServer`)
+mints the review agent's gateway over `<name>` instead of `github`. The
+daemon's own fingerprint gateway stays on `github`; it only calls
+`pull_request_read` from the host.
+
+The review agent's sandbox gateway is static (no `mcp-find`/`mcp-add`), so
+it cannot attach the unrestricted `github` entry once it is pointed at a
+restricted one. `dynamic_addable: false` on `github` is therefore not needed
+for this. It would also stop task and wolf agents from `mcp-add`ing github.
+
+### Proposed catalog change (standalone-codemode, not made here)
+
+Add this entry to both `mcp-servers.json` and `mcp-servers-personal.json`,
+after `github`. It is the same OAuth client as `github` and sends the
+remote GitHub MCP server's
+[configuration headers](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md#optional-headers):
+
+```json
+  {
+    "name": "github-review",
+    "url": "https://api.githubcopilot.com/mcp",
+    "client-id": "Iv23lipOrHgdLbPlvbob",
+    "resource": "https://api.githubcopilot.com/mcp/",
+    "scope": ["repo", "gist", "notifications", "workflow", "read:org", "read:user", "user:email", "read"],
+    "header": {
+      "X-MCP-Toolsets": "pull_requests,actions",
+      "X-MCP-Tools": "get_me,list_branches,list_commits,get_commit,search_repositories",
+      "X-MCP-Exclude-Tools": "merge_pull_request,update_pull_request_branch,actions_run_trigger,create_pull_request_with_copilot"
+    },
+    "oauth-authorization-server": {
+      "issuer": "https://github.com/login/oauth",
+      "authorization_endpoint": "https://github.com/login/oauth/authorize",
+      "token_endpoint": "https://github.com/login/oauth/access_token",
+      "code_challenge_methods_supported": ["S256"]
+    }
+  }
+```
+
+- `X-MCP-Toolsets: pull_requests,actions` covers what the agent does:
+  `list_pull_requests`/`search_pull_requests`, `pull_request_read` (every
+  method, including review threads, status and check runs),
+  `create_pull_request`, `add_reply_to_pull_request_comment`,
+  `pull_request_review_write` (`resolve_thread`), and `actions_list`,
+  `actions_get`, `get_job_logs`.
+- `X-MCP-Tools` adds the read tools it needs from other toolsets: whether
+  the branch exists and is ahead of the default branch (`list_branches`,
+  `list_commits`, `get_commit`), and the default branch (`search_repositories`).
+  An unknown name here makes the server refuse to start, so keep this list
+  to tools that exist.
+- `X-MCP-Exclude-Tools` takes precedence over both, so the writes left in
+  those toolsets that touch branches or runs are never served:
+  `merge_pull_request`, `update_pull_request_branch`, `actions_run_trigger`
+  and `create_pull_request_with_copilot`.
+- The `repos` and `git` toolsets are not enabled, so `create_or_update_file`,
+  `delete_file`, `push_files`, `create_branch`, `fork_repository` and
+  `create_repository` are not served.
+
+Catalog credentials are keyed by entry name, so the new entry needs its own:
+copy the 1Password item `mcp/github/client_secret` to
+`mcp/github-review/client_secret`, restart (or reload) the gateway, and run
+`gateway authorize github-review`. Its token is stored at
+`mcp/github-review/global/oauth`. Then start orch with
+`--review-github-mcp github-review`. Until the entry exists, leave the flag
+unset: a name the catalog does not know is dropped at `POST /gateways`, and
+the review agent would get no GitHub server.
 
 ## Order of operations
 
@@ -213,7 +299,7 @@ by hand before the interactive `claude`:
 ### Image
 
 This behavior shipped in acp-kit's image **`slimslenderslacks/claude-code-acp:0.90.0`**,
-which is the `ACP_IMAGE` default in `start.sh` (orch `--acp-image`, acp-wrapper
+which is the `ACP_IMAGE` default in `service.sh` (orch `--acp-image`, acp-wrapper
 `--template`). The image tag is acp-kit's `IMAGE_VERSION`. It is versioned
 separately from the ACP bridge version (still 0.88.0) and bumped whenever
 anything in the image changes.
@@ -239,7 +325,7 @@ the fix has a new tag, the new image is used as soon as it is pulled or
 loaded. (If the same tag had been rebuilt, the cached old image would keep
 being used.) If a tag is neither loaded nor pushed to the registry,
 `sbx create` fails at PREPARE IMAGE. To use a different image, set
-`ACP_IMAGE` before running `start.sh`. `ACP_IMAGE=""` turns ACP off unless
+`ACP_IMAGE` before running `./service.sh`. `ACP_IMAGE=""` turns ACP off unless
 `ACP_KIT` is set, in which case the kit installs `claude-acp-client` onto the
 stock template on every create.
 
@@ -296,7 +382,7 @@ launched for it with `--require-okta-gateway`, which:
   that could not be minted) fails the launch instead of starting the agent
   with `mcp-gateway`; the daemon retries with backoff.
 - **gets a dynamic gateway.** The workingman agent's gateway is minted over
-  `--mcp-gateway-servers` (start.sh: `github`) with `"dynamic": true`, so it
+  `--mcp-gateway-servers` (service.sh: `github`) with `"dynamic": true`, so it
   also serves `mcp-find` / `mcp-add` and the agent can attach catalog
   servers itself (e.g. Slack) mid-session.
   `--workingman-agent-mcp-dynamic=false` (`WORKINGMAN_AGENT_MCP_DYNAMIC=0`)
@@ -323,20 +409,20 @@ The daemon audit-logs the kit, image, gateway URL, servers and
 
 ### The image, and an optional kit
 
-`--acp-image` (start.sh's `ACP_IMAGE`) decides which `claude-acp-client`
+`--acp-image` (service.sh's `ACP_IMAGE`) decides which `claude-acp-client`
 every new sandbox gets: the image bakes it, along with the ACP bridge and the
-`claude` shim. No kit is needed. `--acp-kit` (start.sh's `ACP_KIT`, empty by
+`claude` shim. No kit is needed. `--acp-kit` (service.sh's `ACP_KIT`, empty by
 default) optionally layers an sbx kit on top, for example an acp-kit checkout
 under development. Its install step rewrites `claude-acp-client`, so a stale
 kit brings `mcp-gateway` back. orch makes a local `--acp-kit` absolute at
 startup (so a relative path does not depend on orch's cwd), and warns
 (`acp_kit_warning`, and on stderr) when the kit is missing, has a
 `spec.yaml` that predates okta-gateway, or has an `IMAGE_VERSION` that does
-not match `--acp-image`'s tag. start.sh prints the image, kit and gateway it
+not match `--acp-image`'s tag. service.sh prints the image, kit and gateway it
 uses before starting orch.
 
 `WORKINGMAN_MCP_GATEWAY_URL` / `_SERVERS` get their defaults
-(`http://localhost:3333`, `github`) only in start.sh. Running `./orch`
+(`http://localhost:3333`, `github`) only in service.sh. Running `./orch`
 directly without them gives no sandbox an `MCP_URL`.
 
 ## Reuse, recreation, cleanup and restarts
@@ -578,6 +664,7 @@ reason=unverified` and read the `review_fingerprint_error` and
 |---|---|---|
 | `--mcp-gateway-url` | `WORKINGMAN_MCP_GATEWAY_URL` | Base URL of the host's standalone-codemode, e.g. `http://localhost:3333`. Empty turns the feature off: no gateways, no `MCP_URL`, no extra policy rules. Still no `--static-mcp`. |
 | `--mcp-gateway-servers` | `WORKINGMAN_MCP_GATEWAY_SERVERS` | Comma-separated default server set for sandboxes whose task names no `static_mcps` (and for agents with no task). Empty means those sandboxes get no gateway. |
+| `--review-github-mcp` | `WORKINGMAN_REVIEW_GITHUB_MCP` | Catalog server the review agent's gateway is minted over instead of `github`, e.g. the restricted `github-review` entry described in [Review agent GitHub access](#review-agent-github-access). Empty means `github`. |
 
 The flag wins over the environment variable. orch writes the effective
 values to the audit log as `mcp_gateway_config`.
@@ -610,7 +697,7 @@ Where to look: for ACP sessions, `acp-wrapper.log` next to orch's audit log
   `--mcp-gateway-wait` (2m), logging `gateway … not ready …; waiting` and
   `ready after …`. If it never answers, the launch **fails** with `MCP gateway
   (okta-gateway) unavailable` instead of starting the agent without
-  `MCP_URL`; the daemon retries it like any failed launch. `start.sh` waits
+  `MCP_URL`; the daemon retries it like any failed launch. `service.sh` waits
   the same way (`WORKINGMAN_MCP_GATEWAY_WAIT`, default 120s) before starting
   orch.
 - **Gateway up, but a server missing.** Each requested server the new
@@ -648,7 +735,7 @@ Where to look: for ACP sessions, `acp-wrapper.log` next to orch's audit log
   **deny** rule overrides any allow. See `sbx policy log`.
 - **The agent still sees `mcp-gateway`.** Check, in order: that orch has a
   gateway URL (`mcp_gateway_config` in the audit log; running `./orch`
-  without start.sh leaves it empty); which kit and image it used
+  without service.sh leaves it empty); which kit and image it used
   (`daemon_start` / `workingman_agent_started`, and any `acp_kit_warning` —
   see [The image, and an optional kit](#the-image-and-an-optional-kit)); and whether
   the sandbox predates the okta-gateway change (see

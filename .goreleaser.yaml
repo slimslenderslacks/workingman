@@ -42,11 +42,12 @@ builds:
 # One archive per OS/arch, flat (no top-level directory):
 #
 #   orch acp-wrapper post-office op-read      binaries
-#   start.sh start-okta.sh start-personal.sh  host scripts (the formula puts
-#   check-signing.sh check-ca.sh               them in libexec and links them
-#   sbx-create.sh sbx-rm.sh                    into bin as workingman-*; see
-#   ssh-agent-helper.sh                        the start.sh header)
-#   launchd/com.workingman.post-office.plist
+#   service.sh check-signing.sh check-ca.sh   host scripts (the formula puts
+#   sbx-create.sh sbx-rm.sh                    them in libexec and links them
+#   ssh-agent-helper.sh                        into bin as workingman-*; see
+#                                              the service.sh header).
+#                                              service.sh is the formula's
+#                                              `service do` entrypoint
 #   examples/...
 #   README.md
 #
@@ -58,15 +59,12 @@ archives:
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
-      - start.sh
-      - start-okta.sh
-      - start-personal.sh
+      - service.sh
       - ssh-agent-helper.sh
       - check-signing.sh
       - check-ca.sh
       - sbx-create.sh
       - sbx-rm.sh
-      - launchd/com.workingman.post-office.plist
       - examples/**
       - README.md
 

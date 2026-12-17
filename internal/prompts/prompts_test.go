@@ -290,22 +290,20 @@ func TestRenderArchive(t *testing.T) {
 		t.Fatalf("Render: %v", err)
 	}
 	for _, want := range []string{
-		"/orch/myproj/project.yaml",   // where archive: true is written
-		"/ws",                         // the wsp workspace it works in
-		"git status",                  // step 1: find uncommitted work
-		".gitignore",                  // step 2: the proposal
-		"on your own authority",       // ...which it must not apply itself
-		"rev-parse --abbrev-ref HEAD", // step 4: branch is read, not assumed
-		"@{upstream}..HEAD",           // ...and so is how far ahead it is
-		"archive: true",               // step 5: success marker
+		"/orch/myproj/project.yaml", // where cleaned: true is written
+		"/ws",                       // the wsp workspace it works in
+		"git status",                // step 1: find uncommitted work
+		".gitignore",                // step 2: the proposal
+		"on your own authority",     // ...which it must not apply itself
+		"cleaned: true",             // step 4: success marker
 		"updated_by: agent",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	// The branch is whatever is checked out per repo; the template must not
-	// hardcode one or interpolate Data.Branch as the push target.
+	// The template works on whatever is checked out per repo; it must not
+	// hardcode a branch or interpolate Data.Branch.
 	if strings.Contains(out, "feat/x") {
 		t.Errorf("archive template should not name a branch, got:\n%s", out)
 	}
@@ -313,14 +311,12 @@ func TestRenderArchive(t *testing.T) {
 	if !strings.Contains(out, "No tests, no lint") {
 		t.Errorf("expected the no-extra-work instruction in:\n%s", out)
 	}
-	// A repo that is already clean and already up to date must be left alone:
-	// no empty commit, no no-op push — and that is still a success.
+	// A repo that is already clean must be left alone: no empty commit — and
+	// that is still a success.
 	for _, want := range []string{
 		"Commit ONLY if there is something to commit",
 		"--allow-empty",
-		"Push ONLY if the repo has commits the upstream does not",
-		"run a no-op push",
-		"needed neither a commit nor a push is a success",
+		"nothing to commit is already done",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
@@ -347,41 +343,31 @@ func TestRenderArchive(t *testing.T) {
 			t.Errorf("archive template still waits on a human (%q) in:\n%s", unwanted, out)
 		}
 	}
-	// The push has to be gated from the framing down, not just in step 4: the
-	// agent reads the top of the prompt first, so nothing above may promise a
-	// push the conditional then withholds.
+	// The daemon pushes, after the session: the agent is told never to push,
+	// and that `archive: true` is the daemon's to write, not its own.
+	for _, want := range []string{
+		"You never push",
+		"Do not run `git push` in any form",
+		"the daemon\n       pushes and then sets `archive: true` itself",
+		"Never set `archive`",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing daemon-push instruction %q in:\n%s", want, out)
+		}
+	}
 	for _, unwanted := range []string{
+		"push origin",
+		"@{upstream}",
+		"--set-upstream",
 		"committed and pushed",
-		"commit-and-push are the whole job",
+		"\n         archive: true",
 	} {
 		if strings.Contains(out, unwanted) {
-			t.Errorf("push described as unconditional (%q) in:\n%s", unwanted, out)
+			t.Errorf("archive template still has the agent push or archive (%q) in:\n%s", unwanted, out)
 		}
 	}
 	if !strings.Contains(out, "ONLY what actually needs it") {
 		t.Errorf("expected the conditional framing of the job in:\n%s", out)
-	}
-	// Whether an upstream exists is settled by rev-parse, whose failure mode is
-	// "do not push" — not by an empty `ahead` from a rev-list that errored.
-	for _, want := range []string{
-		"rev-parse --abbrev-ref --symbolic-full-name @{upstream}",
-		"ONLY if $upstream is non-empty",
-		"never read it as \"no upstream, therefore push\"",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("missing upstream-detection guidance %q in:\n%s", want, out)
-		}
-	}
-	// The already-level repo is an explicit success with an explicit report,
-	// and no workaround may be used to manufacture a push.
-	for _, want := range []string{
-		`"already clean, nothing to push"`,
-		"--force",
-		"--set-upstream",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("missing already-clean success wording %q in:\n%s", want, out)
-		}
 	}
 }
 
@@ -437,31 +423,50 @@ func TestRenderReview(t *testing.T) {
 			t.Errorf("review prompt should forbid %q:\n%s", want, out)
 		}
 	}
+	// The daemon publishes every committed task before the review agent runs,
+	// so the agent opens the PR straight away and never writes push tasks: no
+	// push-task schema, no publish step, no github.com push policy. The fix
+	// task's api.github.com policy and the never-write-git-content-through-
+	// the-MCP rule stay.
+	for _, want := range []string{
+		"Do not create `pr-push` tasks; publishing is automatic.",
+		"publishes every\ncommitted task",
+		"create_pull_request",
+		"NEVER write git content through the github MCP",
+		`resource: "api.github.com"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in review prompt:\n%s", want, out)
+		}
+	}
+	for _, unwanted := range []string{
+		"kind: pr-push",
+		"push task",
+		"Step 4b",
+		`resource: "github.com"`,
+		"AND published",
+		"not yet published",
+	} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("review prompt still carries push-task text %q:\n%s", unwanted, out)
+		}
+	}
 }
 
-// TestRenderCommitPush pins the commit template's two modes. An ordinary task's
-// commit stays local ("Do not push"); a push task (PushBranch set by the daemon
-// for a pr-push task) publishes the accumulated commit-only fixes and must block
-// rather than falsely report committed if the push is rejected.
+// TestRenderCommitPush: the commit agent never pushes — the daemon publishes
+// push tasks and archives from the host — so its prompt says so and carries no
+// push-task mode.
 func TestRenderCommitPush(t *testing.T) {
-	local, err := Render(agent.CommitAgent, Data{Workspace: "/ws", Branch: "b", TaskPath: "/ws/tasks/t.yaml"})
+	out, err := Render(agent.CommitAgent, Data{Workspace: "/ws", Branch: "b", TaskPath: "/ws/tasks/t.yaml"})
 	if err != nil {
-		t.Fatalf("Render local: %v", err)
+		t.Fatalf("Render: %v", err)
 	}
-	if !strings.Contains(local, "Do not push") {
-		t.Errorf("ordinary commit should not push:\n%s", local)
+	if !strings.Contains(out, "Do not push") {
+		t.Errorf("commit agent should not push:\n%s", out)
 	}
-
-	push, err := Render(agent.CommitAgent, Data{Workspace: "/ws", Branch: "b", TaskPath: "/ws/tasks/t.yaml", PushBranch: true})
-	if err != nil {
-		t.Fatalf("Render push: %v", err)
-	}
-	if strings.Contains(push, "Do not push") {
-		t.Errorf("a push task must not carry the do-not-push instruction:\n%s", push)
-	}
-	for _, want := range []string{"PUSH task", "source.repo", "AHEAD", "blocked", "non-fast-forward"} {
-		if !strings.Contains(push, want) {
-			t.Errorf("push-task prompt missing %q:\n%s", want, push)
+	for _, unwanted := range []string{"PUSH task", "git -C <repo> push", "non-fast-forward"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("commit prompt still carries push-task text %q:\n%s", unwanted, out)
 		}
 	}
 }
