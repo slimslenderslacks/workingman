@@ -80,6 +80,15 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc(p+"/interactive-sessions/{name}/restart", s.methods(map[string]http.HandlerFunc{
 		http.MethodPost: s.write("restart_interactive", ScopeWrite, s.handleRestartInteractive),
 	}))
+	mux.HandleFunc(p+"/tui-clients", s.methods(map[string]http.HandlerFunc{
+		http.MethodPost: s.write("tui_register", ScopeWrite, s.handleRegisterTUI),
+	}))
+	mux.HandleFunc(p+"/tui-clients/{id}", s.methods(map[string]http.HandlerFunc{
+		http.MethodDelete: s.write("tui_unregister", ScopeWrite, s.handleUnregisterTUI),
+	}))
+	mux.HandleFunc(p+"/tui-clients/{id}/heartbeat", s.methods(map[string]http.HandlerFunc{
+		http.MethodPost: s.handleTUIHeartbeat,
+	}))
 	mux.HandleFunc(p+"/events", s.get(s.handleEvents))
 }
 

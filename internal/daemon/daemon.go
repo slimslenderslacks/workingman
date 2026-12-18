@@ -256,6 +256,9 @@ type Daemon struct {
 	events  *eventPublisher
 	sbxOnce sync.Once
 	sbxList *sbx.ListCache
+	// tuiClients are the TUIs attached over the API that reported their
+	// terminal (tui_registry.go).
+	tuiClients *tuiRegistry
 	// interactive tracks the sandboxed agents opened in terminal tabs
 	// (interactive_tracking.go), loaded on first use (interactiveOnce).
 	interactiveOnce sync.Once
@@ -464,6 +467,7 @@ func New(roots []string, a *audit.Logger, opts ...Option) (*Daemon, error) {
 	d.snapshot.pid = os.Getpid()
 	d.snapshot.collector = newSnapshotCollector()
 	d.apiFiles = newAPIFiles()
+	d.tuiClients = newTUIRegistry(func() time.Time { return d.clock() }, d.audit.Log)
 	d.snapshot.kick = make(chan struct{}, 1)
 	for _, opt := range opts {
 		opt(d)
