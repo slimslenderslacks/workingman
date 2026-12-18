@@ -8,10 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/runner"
+	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
 // Concierge launch surface (docs/explanation/concierge.md §5-§6). The concierge agent is
@@ -58,6 +60,12 @@ type conciergeAgent struct {
 	cfg  ConciergeConfig
 	dir  string
 	exec *conciergeExecutor
+
+	mu sync.Mutex
+	// placement is where a launch opens its terminal when the request names
+	// no placement; "" is the terminal's default. Set by
+	// SetConciergePlacement.
+	placement terminal.Placement
 }
 
 // resolveConcierge fixes the concierge directory and rejects an overlap with

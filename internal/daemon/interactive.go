@@ -416,6 +416,10 @@ type ConciergeSandboxRequest struct {
 	// Replace allows an existing sandbox of this name with different mounts to
 	// be removed and recreated. Without it that is a *runner.SandboxConflictError.
 	Replace bool
+	// Placement opens the terminal as a "tab" or a "panel" beside orch's
+	// pane. Empty is the daemon's default (SetConciergePlacement), itself
+	// empty for the terminal's own default.
+	Placement string
 }
 
 // OpenConciergeSandbox validates req and opens (or resumes) the interactive
@@ -454,6 +458,10 @@ func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxR
 	// repos, so there is no pinned org to choose by: the default identity.
 	signing := d.sessionSigning(nil)
 	span.End(nil)
+	placement := terminal.Placement(req.Placement)
+	if placement == terminal.PlacementDefault {
+		placement = d.ConciergePlacement()
+	}
 	spec := runner.InteractiveSpec{
 		SandboxName:     sanitizeSandboxName(name),
 		Workspaces:      req.Workspaces,
@@ -461,6 +469,7 @@ func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxR
 		ClaudeSessionID: sessionUUID("concierge/" + req.Name),
 		Name:            name,
 		Title:           name,
+		Placement:       placement,
 		GitName:         gitName,
 		GitEmail:        gitEmail,
 		Signing:         signing,
@@ -475,7 +484,8 @@ func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxR
 	kv := []string{"kind", "concierge", "sandbox", spec.SandboxName,
 		"harness", req.Harness, "model", req.Model,
 		"static_mcps", strings.Join(req.StaticMCPs, ","),
-		"workspaces", strings.Join(req.Workspaces, ",")}
+		"workspaces", strings.Join(req.Workspaces, ","),
+		"placement", placementName(placement)}
 	if req.DynamicMCPs != nil {
 		kv = append(kv, "dynamic_mcps", fmt.Sprint(*req.DynamicMCPs))
 	}
@@ -506,6 +516,12 @@ func (d *Daemon) validateConciergeRequest(req ConciergeSandboxRequest) (Concierg
 	if got := sanitizeSandboxName(conciergeSandboxPrefix + req.Name); got != conciergeSandboxPrefix+req.Name {
 		return req, fmt.Errorf("sandbox name %q is not accepted by sbx as is (would become %q)", conciergeSandboxPrefix+req.Name, got)
 	}
+
+	placement, err := terminal.ParsePlacement(req.Placement)
+	if err != nil {
+		return req, fmt.Errorf("invalid placement %q: want %q, %q, or empty for the default", req.Placement, terminal.PlacementTab, terminal.PlacementPanel)
+	}
+	req.Placement = string(placement)
 
 	req.Harness = strings.TrimSpace(req.Harness)
 	if err := d.runner.CheckHarness(req.Harness); err != nil {

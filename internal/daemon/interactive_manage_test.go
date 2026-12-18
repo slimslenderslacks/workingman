@@ -5,10 +5,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/slimslenderslacks/work/internal/api"
+	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
 // fakeSbxState is a fake sbx whose `ls --json` reports what its ls.json holds,
@@ -239,5 +241,39 @@ func TestInteractiveAPIActions(t *testing.T) {
 	}
 	if body, ok := res.Body.(InteractiveDeleted); !ok || !body.Deleted || body.Sandbox != "ix-demo" {
 		t.Errorf("body = %+v", res.Body)
+	}
+}
+
+// A restarted session opens the way it was first opened: the placement is
+// recorded with the session and handed back to the terminal.
+func TestRestartInteractiveSessionKeepsPlacement(t *testing.T) {
+	d, _, _, _ := newConciergeDaemon(t)
+	l := &placedLauncher{}
+	d.runner.Launcher = l
+	ws := t.TempDir()
+	fs := newFakeSbxState(t, `[{"name":"ix-demo","workspaces":["`+ws+`"]}]`)
+	d.runner.SbxPath = fs.bin
+	if _, err := d.OpenConciergeSandbox(context.Background(), ConciergeSandboxRequest{
+		Name: "demo", Workspaces: []string{ws}, Placement: "panel",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := d.interactiveRecord("ix-demo")
+	if err != nil || rec.Placement != terminal.PlacementPanel {
+		t.Fatalf("record placement = %q, %v; want panel", rec.Placement, err)
+	}
+	// The daemon's default changing later does not move a restarted session.
+	d.concierge = &conciergeAgent{}
+	if err := d.SetConciergePlacement(terminal.PlacementTab); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.RestartInteractiveSession(context.Background(), "ix-demo"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []terminal.Placement{terminal.PlacementPanel, terminal.PlacementPanel}; !reflect.DeepEqual(l.placements, want) {
+		t.Errorf("placements = %q, want %q", l.placements, want)
+	}
+	if spec := restartSpec(InteractiveSession{Name: "s", Kind: InteractiveKindSession, Harness: "default"}); spec.Placement != terminal.PlacementDefault {
+		t.Errorf("a record without a placement restarts with %q", spec.Placement)
 	}
 }

@@ -74,6 +74,7 @@ type conciergeRequest struct {
 		Workspaces  []string `yaml:"workspaces"`
 		Cwd         string   `yaml:"cwd"`
 		Replace     bool     `yaml:"replace"`
+		Placement   string   `yaml:"placement"`
 	} `yaml:"spec"`
 	Reason string `yaml:"reason"`
 }
@@ -292,6 +293,7 @@ func (e *conciergeExecutor) process(ctx context.Context, id, path, resultPath st
 		Name: req.Spec.Name, Harness: req.Spec.Harness, Model: req.Spec.Model,
 		StaticMCPs: req.Spec.StaticMCPs, DynamicMCPs: req.Spec.DynamicMCPs,
 		Workspaces: req.Spec.Workspaces, Cwd: req.Spec.Cwd, Replace: req.Spec.Replace,
+		Placement: req.Spec.Placement,
 	}
 	if e.d.runner == nil || e.d.runner.Launcher == nil {
 		return conciergeResult{ID: id, Status: conciergeFailed, Detail: "terminal tabs need a runner"}
@@ -351,6 +353,13 @@ func (e *conciergeExecutor) process(ctx context.Context, id, path, resultPath st
 		e.log.Log("concierge_failed", "id", id, "error", err.Error())
 	default:
 		res.Status, res.Detail = conciergeOpened, "opened tab "+name
+		p := terminal.Placement(norm.Placement)
+		if p == terminal.PlacementDefault {
+			p = e.d.ConciergePlacement()
+		}
+		if p != terminal.PlacementDefault {
+			res.Detail = "opened " + name + " in a " + string(p)
+		}
 		e.log.Log("concierge_opened", "id", id, "sandbox", name, "target", target)
 	}
 	return res
@@ -436,6 +445,51 @@ func (e *conciergeExecutor) takeRate() error {
 	return nil
 }
 
+// SetConciergePlacement sets where concierge launches open their terminal
+// when a request names no placement: terminal.PlacementTab, PlacementPanel,
+// or PlacementDefault for the terminal's own default (a panel in Rex, a tab
+// elsewhere). It fails when the concierge is not enabled or p is not a
+// placement. The new default reaches info/choices.json on the executor's next
+// pass.
+func (d *Daemon) SetConciergePlacement(p terminal.Placement) error {
+	c := d.concierge
+	if c == nil {
+		return ErrConciergeUnavailable
+	}
+	p, err := terminal.ParsePlacement(string(p))
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	prev := c.placement
+	c.placement = p
+	c.mu.Unlock()
+	if prev != p {
+		d.audit.Log("concierge_placement", "placement", placementName(p))
+	}
+	return nil
+}
+
+// ConciergePlacement is the default placement of concierge launches
+// (SetConciergePlacement); "" when unset or the concierge is not enabled.
+func (d *Daemon) ConciergePlacement() terminal.Placement {
+	c := d.concierge
+	if c == nil {
+		return terminal.PlacementDefault
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.placement
+}
+
+// placementName is p for audit and result details, "default" when empty.
+func placementName(p terminal.Placement) string {
+	if p == terminal.PlacementDefault {
+		return "default"
+	}
+	return string(p)
+}
+
 // --- choices.json (§5.1) ---
 
 type conciergeChoices struct {
@@ -459,11 +513,21 @@ type conciergeChoices struct {
 		Roots      []string           `json:"roots"`
 		Candidates []conciergeDirInfo `json:"candidates"`
 	} `json:"directories"`
+	Placement struct {
+		// Default is what a request without spec.placement gets: "tab",
+		// "panel", or "" for the terminal's own default.
+		Default     string   `json:"default"`
+		Options     []string `json:"options"`
+		Description string   `json:"description"`
+	} `json:"placement"`
 	Limits struct {
 		MaxWorkspaces int `json:"max_workspaces"`
 		NameMax       int `json:"name_max"`
 	} `json:"limits"`
 }
+
+// conciergePlacementNote is choices.json's placement.description.
+const conciergePlacementNote = `where the sandbox's terminal opens: "tab" for a new tab (a window in Rex), "panel" for a panel to the right of the user's orch pane (terminals that cannot split, such as Ghostty, open a tab). Omit spec.placement for placement.default; "" there is the terminal's own default: a panel in Rex, a tab elsewhere`
 
 // conciergeHarnessInfo is one harness a sandbox can be built from. Models,
 // when set, says what `model` means for it where models.options (claude's
@@ -531,6 +595,9 @@ func (d *Daemon) Choices() conciergeChoices {
 			c.Models.Options = append(c.Models.Options, conciergeModelInfo{Name: alias, ResolvesTo: v})
 		}
 	}
+	c.Placement.Default = string(d.ConciergePlacement())
+	c.Placement.Options = []string{string(terminal.PlacementTab), string(terminal.PlacementPanel)}
+	c.Placement.Description = conciergePlacementNote
 	c.Limits.MaxWorkspaces = conciergeMaxWorkspaces
 	c.Limits.NameMax = 41
 	c.Directories.Roots = []string{}

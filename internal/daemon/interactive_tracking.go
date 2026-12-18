@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/runner"
+	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
 // Interactive session statuses, alongside SessionStatusRunning.
@@ -66,6 +67,9 @@ type InteractiveSession struct {
 	// dir>`) whose orgs chose the session's signing keys, so a restart
 	// chooses the same way. Empty: the default identity.
 	SigningRepos []string `json:"signing_repos,omitempty"`
+	// Placement is what the tab was opened as ("tab" or "panel"; empty for
+	// the terminal's default), so a restart opens it the same way.
+	Placement terminal.Placement `json:"placement,omitempty"`
 	// StartedAt is when the tab was last opened.
 	StartedAt time.Time `json:"started_at"`
 	// Status is SessionStatusRunning or SessionStatusExited, derived from
@@ -159,6 +163,8 @@ func (d *Daemon) trackInteractive(spec runner.InteractiveSpec, kind, workStream,
 	rec, existed := reg.recs[spec.Name]
 	if !existed || !reopened {
 		rec.StartedAt = time.Now()
+		// A focused tab stays where it was opened.
+		rec.Placement = spec.Placement
 	}
 	rec.Name, rec.Kind, rec.Sandbox = spec.Name, kind, spec.SandboxName
 	rec.WorkStream, rec.Task = workStream, task

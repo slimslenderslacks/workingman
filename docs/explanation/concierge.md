@@ -306,6 +306,8 @@ compares a hash). The agent re-reads it per conversation turn that needs it.
   },
   "sandboxes": {"existing": [{"name": "ix-foo", "workspaces": ["…"], "tab_open": true}],
                 "reserved_prefixes": ["session-", "acp-", "workingman-", "sleepy-", "step-up"]},
+  "placement": {"default": "", "options": ["tab", "panel"],
+                "description": "where the sandbox's terminal opens: …"},
   "limits": {"max_workspaces": 8, "name_max": 59}
 }
 ```
@@ -341,6 +343,12 @@ Sources:
   the work streams' workspace paths; `recent` comes from the `sandboxes/`
   records. Scanning is shallow (depth 1, ≤ 200 entries per root) and runs in the
   daemon, never in the sandbox.
+- **placement**: `options` are `terminal.PlacementTab` and
+  `PlacementPanel`; `default` is the daemon's concierge default
+  (`Daemon.ConciergePlacement`, set with `Daemon.SetConciergePlacement`),
+  `""` for the terminal's own: a panel to the right in Rex, a tab elsewhere.
+  It changes when the default is set, and the hash check rewrites the file
+  on the next poll.
 - **sandboxes.existing**: `sbx ls` via `Runner.sbxClient().List` filtered to the
   `ix-` prefix, joined with the daemon's records, plus whether a tab is open.
 
@@ -358,7 +366,8 @@ Rendered with: scratch path, request/result/info paths, root list, the
 1. Introduce yourself in one line and ask what the user wants to build.
 2. Read `choices.json`; offer defaults and ask only for what is not obvious.
    Fields to settle: name, harness, model, static MCPs, dynamic MCPs on/off,
-   directories (primary first), optional note.
+   directories (primary first), placement ("panel or tab?", optional), optional
+   note.
 3. Before launching, print the **full spec** as a short table and ask for an
    explicit yes. Never launch without it.
 4. Write exactly one request file per approved spec; poll `results/<id>.yaml`
@@ -428,8 +437,20 @@ spec:
     - /Users/me/dev/other
   cwd: ""                        # optional, must be one of workspaces; default workspaces[0]
   replace: false                 # optional: allow removing a conflicting sandbox (§7)
+  placement: panel               # optional: "tab" | "panel"; default per choices.json
 reason: "user asked for a sonnet sandbox on workingman"
 ```
+
+`placement` says where the sandbox's terminal opens: `tab` for a new tab (a
+window in Rex), `panel` for a panel to the right of the pane orch runs in
+(terminals that cannot split from the outside, such as Ghostty, open a tab).
+It is parsed by `terminal.ParsePlacement` (case and surrounding space
+ignored; `default` means empty); anything else is `rejected` with the detail
+`invalid placement "<value>": want "tab", "panel", or empty for the default`.
+Empty gets the daemon's concierge default (`Daemon.SetConciergePlacement`,
+which the `orch concierge` TUI sets per summon), and when that is empty too,
+the terminal's own default. It applies only to a new terminal: an `ix-` tab
+that is already open is focused where it is.
 
 Ops (allowlist, like `stepUpOps`): `launch_interactive_sandbox`,
 `describe_sandbox` (returns the daemon's record and the `sbx ls` view of one
@@ -440,7 +461,7 @@ Ops (allowlist, like `stepUpOps`): `launch_interactive_sandbox`,
 ```yaml
 id: req_20261203_1
 status: opened          # pending | opened | already_open | rejected | failed
-detail: "opened tab ix-foo"
+detail: "opened tab ix-foo"   # "opened ix-foo in a panel" when a placement applied
 sandbox: ix-foo
 tab: ix-foo
 reused: false           # existing sandbox reused unchanged
@@ -509,6 +530,7 @@ New `runner.InteractiveSpec` fields (all optional; zero value = today's
 | `Model string` | claude model | appended to the post-`--` agent args: `--model <m>` unless `default`/empty |
 | `StaticMCPs []string` | gateway servers | gateway = `mcpGateway(nonBlank(StaticMCPs), dynamic)` instead of `sessionGateway()` |
 | `DynamicMCPs *bool` | nil = `!MCPGatewayStatic` | same call; `MCPGatewayStatic` still wins (forces false) |
+| `Placement terminal.Placement` | `tab`, `panel`, or empty for the terminal's default | `openInteractiveTab` → `terminal.TabLauncher.OpenPlaced` → `Tab.Placement`; recorded in the tab's state file and in the interactive-session record, so a restart (`RestartInteractiveSession`) opens the same way |
 | `NoRecreate bool` | do not `sbx rm` on a mount mismatch | `ensureSessionSandbox` returns `*SandboxConflictError{Name, Existing, Wanted}` instead of removing |
 | `Marker string` | opaque spec hash | see §7 |
 

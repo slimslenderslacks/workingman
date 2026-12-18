@@ -25,8 +25,19 @@ A terminal orch opens can be a new **tab** or a **panel**: a split to the
 right of the pane orch (the TUI, or the daemon) runs in. `terminal.Tab` has a
 `Placement` field: `tab`, `panel`, or empty for the terminal's default
 (`terminal.ParsePlacement` reads it from a flag or YAML value; `default` means
-the same as empty). The daemon, runner and concierge don't set it yet, so for
-now every launch gets the default.
+the same as empty).
+
+Callers choose it through `terminal.TabLauncher.OpenPlaced(ctx, spec,
+placement)`; `Open` and `Launch` ask for the default. The runner passes
+`runner.InteractiveSpec.Placement` to `OpenPlaced` whenever its launcher has
+it. Today only concierge `ix-` sandboxes set it: from the request's
+`spec.placement`, or else from the daemon's concierge default
+(`Daemon.SetConciergePlacement`, which the `orch concierge` TUI sets per
+summon) — see [concierge](concierge.md) §6.2. The placement is recorded with
+the interactive session, so restarting an exited `ix-` session from the TUI or
+the API opens it the same way. Every other launch (`:session`, `:orch`,
+`:workspace`, the host wolf) gets the default. The placement applies only to a
+new terminal: one that is already open is focused where it is.
 
 | terminal | default | `panel` | `tab` |
 |---|---|---|---|
@@ -84,8 +95,9 @@ duplicate.
 `terminal.TabLauncher` (`internal/terminal/tabs.go`) keeps its tracking files
 in `~/.workingman/tabs/`, so tracking survives an orch restart:
 
-- `<session>.json` holds the title, the terminal, the terminal's tab id, and
-  when the tab was opened. It's written as soon as the terminal accepts the
+- `<session>.json` holds the title, the terminal, the terminal's tab id, the
+  placement it was asked for (omitted for the default), and when the tab was
+  opened. It's written as soon as the terminal accepts the
   tab.
 - `<session>.pid` holds the pid of the command running in the tab. The command
   is wrapped in `sh -c 'echo $$ > <session>.pid; exec "$@"'`, so the recorded
@@ -489,6 +501,6 @@ also shows `terminal_env=rex` on its `daemon_start` line.)
    terminal to open as a panel beside the TUI, not in Ghostty.
 5. **Closed panel.** Close the workspace panel, then run `:workspace` again.
    Expect a fresh panel.
-6. **Tab placement.** Once the placement is configurable
-   (`placement-through-launch`), ask for `tab`: expect a new window in the
+6. **Tab placement.** Ask the concierge for a sandbox with placement `tab`:
+   expect a new window in the
    current Rex session, labelled and made active, as before panels.

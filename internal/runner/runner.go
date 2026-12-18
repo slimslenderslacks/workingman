@@ -1101,6 +1101,11 @@ type InteractiveSpec struct {
 	Name string
 	// Title is the tab title — the work stream's name. Empty means Name.
 	Title string
+	// Placement opens the session as a new tab or as a panel beside orch's
+	// pane; empty is the terminal's default (a panel in Rex, a tab
+	// elsewhere). It applies only to a tab that is not already open, and
+	// only with a launcher that can place tabs (terminal.TabLauncher).
+	Placement terminal.Placement
 	// GitName/GitEmail are the host user's git identity. When both are set and
 	// SandboxName is set, LaunchInteractive injects them as GIT_AUTHOR_*/
 	// GIT_COMMITTER_* into `sbx exec` so commits made in the tab are
@@ -1292,12 +1297,17 @@ func (r *Runner) openInteractiveTab(ctx context.Context, spec InteractiveSpec, c
 		Workspace: spec.Cwd,
 		Command:   command,
 	}
-	opener, ok := r.Launcher.(tabOpener)
-	if !ok {
+	var open func() (*terminal.TabSession, error)
+	switch l := r.Launcher.(type) {
+	case placedTabOpener:
+		open = func() (*terminal.TabSession, error) { return l.OpenPlaced(ctx, launch, spec.Placement) }
+	case tabOpener:
+		open = func() (*terminal.TabSession, error) { return l.Open(ctx, launch) }
+	default:
 		return r.Launcher.Launch(ctx, launch)
 	}
 	// Open (rather than Launch) surfaces the already-open case.
-	ts, err := opener.Open(ctx, launch)
+	ts, err := open()
 	var already *terminal.AlreadyOpenError
 	if errors.As(err, &already) {
 		r.audit("interactive_session_focused", "name", spec.Name, "title", already.Title)
@@ -2103,6 +2113,12 @@ func tabTitle(p Plan) string {
 // opening a new one.
 type tabOpener interface {
 	Open(ctx context.Context, spec agent.Spec) (*terminal.TabSession, error)
+}
+
+// placedTabOpener is implemented by terminal.TabLauncher: OpenPlaced is Open
+// with an InteractiveSpec.Placement.
+type placedTabOpener interface {
+	OpenPlaced(ctx context.Context, spec agent.Spec, placement terminal.Placement) (*terminal.TabSession, error)
 }
 
 // tabLiveness is implemented by terminal.TabLauncher: IsOpen reports whether a
