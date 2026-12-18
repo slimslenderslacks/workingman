@@ -33,6 +33,12 @@ type APIBackend struct {
 	// leave out (a project's repos, its tasks' ages and dependency reasons),
 	// when they are on this machine: a daemon on a unix socket is.
 	ReadFiles bool
+	// Getenv is the environment the TUI's terminal is detected in, to
+	// report to the daemon (backend_api_terminal.go); nil is os.Getenv.
+	Getenv func(string) string
+	// Warn, when set, is told why reporting the terminal failed. It is
+	// called from a background goroutine.
+	Warn func(string)
 
 	initial []api.Event
 	index   *remoteIndex
@@ -122,7 +128,17 @@ func (b *APIBackend) Open(ctx context.Context) Feeds {
 		}
 		return evs, err
 	}
-	stream := remoteStream(ctx, b.Client, b.initial, b.index.apply)
+	reattach := make(chan struct{}, 1)
+	go b.reportTerminal(ctx, reattach)
+	stream := remoteStream(ctx, b.Client, b.initial, func(e api.Event) {
+		b.index.apply(e)
+		if isReset(e) {
+			select {
+			case reattach <- struct{}{}:
+			default:
+			}
+		}
+	})
 	go runEventStore(ctx, st, stream, refetch, ef, time.Now)
 	return Feeds{
 		Projects: ef.projects,

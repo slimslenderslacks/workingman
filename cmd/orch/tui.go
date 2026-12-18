@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -206,6 +207,38 @@ func tuiAPIClient(o tuiOptions) (*api.Client, error) {
 	return &api.Client{Addr: o.api, Token: tok}, nil
 }
 
+// tuiWarnings collects the API backend's warnings while the TUI holds the
+// screen, to print once it exits: each distinct one once, up to
+// maxTUIWarnings.
+type tuiWarnings struct {
+	mu   sync.Mutex
+	seen map[string]bool
+	list []string
+}
+
+const maxTUIWarnings = 10
+
+func (w *tuiWarnings) add(msg string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.seen[msg] || len(w.list) >= maxTUIWarnings {
+		return
+	}
+	if w.seen == nil {
+		w.seen = map[string]bool{}
+	}
+	w.seen[msg] = true
+	w.list = append(w.list, msg)
+}
+
+func (w *tuiWarnings) print(out io.Writer) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, m := range w.list {
+		fmt.Fprintln(out, "orch tui: warning:", m)
+	}
+}
+
 // tuiAttachTimeout bounds attaching to a daemon: reading its state, which
 // fails fast when nothing listens.
 const tuiAttachTimeout = 15 * time.Second
@@ -243,7 +276,11 @@ func runTUI(args []string) {
 			fmt.Fprintln(os.Stderr, "orch tui:", err)
 			os.Exit(1)
 		}
-		if err := tui.Run(ctx, backend, nil); err != nil {
+		warns := &tuiWarnings{}
+		backend.Warn = warns.add
+		err = tui.Run(ctx, backend, nil)
+		warns.print(os.Stderr)
+		if err != nil {
 			log.Fatal(err)
 		}
 		return

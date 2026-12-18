@@ -107,3 +107,25 @@ func TestTUIAPIClientToken(t *testing.T) {
 		}
 	})
 }
+
+// TestTUIWarnings: the backend's warnings, held while the TUI has the
+// screen, print once each when it exits, and no more than maxTUIWarnings.
+func TestTUIWarnings(t *testing.T) {
+	var w tuiWarnings
+	w.add("a")
+	w.add("b")
+	w.add("a")
+	var out bytes.Buffer
+	w.print(&out)
+	if got, want := out.String(), "orch tui: warning: a\norch tui: warning: b\n"; got != want {
+		t.Fatalf("printed %q, want %q", got, want)
+	}
+	for i := range 2 * maxTUIWarnings {
+		w.add(strings.Repeat("x", i+1))
+	}
+	out.Reset()
+	w.print(&out)
+	if n := strings.Count(out.String(), "\n"); n != maxTUIWarnings {
+		t.Fatalf("printed %d warnings, want %d", n, maxTUIWarnings)
+	}
+}
