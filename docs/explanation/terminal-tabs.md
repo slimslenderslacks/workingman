@@ -3,8 +3,9 @@
 orch doesn't use tmux. Most agents run as ACP sessions (`--acp-image`). You
 watch those in the TUI's `a` tab view and never need a terminal of their own.
 The sessions that do need a human at a real TTY each open in a **new tab of
-the terminal the daemon (`orch daemon`) was started from**. The daemon always
-opens them: `:session`, `:orch` and `:workspace` in an attached `orch tui` are
+the terminal your `orch tui` runs in** (or, with no TUI attached, the
+terminal the daemon (`orch daemon`) was started from; see
+[Which terminal](#which-terminal)). The daemon always opens them: `:session`, `:orch` and `:workspace` in an attached `orch tui` are
 API calls that ask the daemon to open the tab:
 
 | session | opened by | session name | tab title |
@@ -85,41 +86,130 @@ inherit orch's environment. `PATH` (augmented at startup) and `SSH_AUTH_SOCK`
 
 ## Which terminal
 
-The terminal is resolved when a tab is first needed, not at startup.
+The daemon is often started without a terminal of its own: under
+`brew services` launchd sets none of the variables below, and a daemon
+restarted from a script or a different terminal sees the wrong ones. So the
+terminal is resolved **each time a tab is opened or focused**, not at
+startup, and the first choice is the terminal you are looking at: the one
+your `orch tui` runs in. `Daemon.ResolveTerminal` (`internal/daemon/tab_terminal.go`)
+tries, in order:
 
-1. **Detected.** The daemon detects the terminal it was started from, from
-   its environment (`./service.sh` passes that environment on to `orch daemon`; under `brew services` launchd sets none of these variables, so the settings file below decides). Rex is checked before anything else: `REX_BLOCK` (which Rex
-   sets in every terminal it opens), `TERM_PROGRAM=rex` or `TERM=xterm-rex`
-   selects Rex. Rex is built on libghostty and is often started from another
-   terminal, so its terminals can also carry Ghostty's (or that terminal's)
-   variables; Rex wins over them. After that, `TERM_PROGRAM` is checked
-   (`ghostty`, `WezTerm`, `kitty`), then terminal-specific variables:
-   `GHOSTTY_RESOURCES_DIR`/`GHOSTTY_BIN_DIR`,
+1. **The attached TUI** (source `tui`). The terminal reported by the most
+   recently attached `orch tui` that is still connected (see
+   [How the TUI reports its terminal](#how-the-tui-reports-its-terminal)).
+   Its tabs open in that terminal even when the daemon has no terminal
+   variables at all. A TUI running in a terminal orch can't open tabs in
+   (Terminal.app, iTerm2) still registers, with no name; the daemon then
+   falls through to the next step, and the error in step 4 says so.
+2. **The daemon's environment** (source `env`). The terminal the daemon was
+   started from, detected from its own environment (`./service.sh` passes that
+   environment on to `orch daemon`). Rex is checked before anything else:
+   `REX_BLOCK` (which Rex sets in every terminal it opens), `TERM_PROGRAM=rex`
+   or `TERM=xterm-rex` selects Rex. Rex is built on libghostty and is often
+   started from another terminal, so its terminals can also carry Ghostty's
+   (or that terminal's) variables; Rex wins over them. After that,
+   `TERM_PROGRAM` is checked (`ghostty`, `WezTerm`, `kitty`), then
+   terminal-specific variables: `GHOSTTY_RESOURCES_DIR`/`GHOSTTY_BIN_DIR`,
    `WEZTERM_PANE`/`WEZTERM_UNIX_SOCKET`, `KITTY_WINDOW_ID`/`KITTY_PID`, and
-   `TERM=xterm-ghostty` / `xterm-kitty`. If orch is running in one of the
-   supported terminals, that terminal is used, even if the settings file
-   names a different one.
-2. **Settings.** Otherwise orch reads `~/.config/workingman/settings.yaml`
-   (or `$XDG_CONFIG_HOME/workingman/settings.yaml` when that's set):
+   `TERM=xterm-ghostty` / `xterm-kitty`. The same detection
+   (`terminal.Detect`) is what the TUI runs on its own environment for step 1.
+3. **Settings** (source `settings`). Otherwise the daemon reads
+   `~/.config/workingman/settings.yaml` (or
+   `$XDG_CONFIG_HOME/workingman/settings.yaml` when that's set):
 
    ```yaml
-   # The terminal orch opens session tabs in when it can't tell which
-   # terminal it's running in: ghostty, wezterm, kitty or rex.
+   # The terminal orch opens session tabs in when no attached TUI reports
+   # one and the daemon can't tell which terminal it's running in:
+   # ghostty, wezterm, kitty or rex.
    terminal: ghostty
    ```
 
    A missing file is fine. An unsupported value or malformed YAML is an error.
-3. **Neither.** The launch that needed the tab fails with an error, shown in
-   the TUI footer for `:session`/`:orch`/`:workspace`, or as `session_start_error` in the
-   audit log for the wolf:
+   The setting is the fallback, so an attached TUI or a detected terminal wins
+   over it.
+4. **None.** The launch that needed the tab fails, and the sandbox or session
+   it was for is left as it is (a concierge `ix-` sandbox is still created).
+   The error is shown in the TUI footer for `:session`/`:orch`/`:workspace`,
+   reported back to the concierge for an `ix-` sandbox, or as
+   `session_start_error` in the audit log for the wolf. It says why each
+   source failed and how to fix it:
 
    ```
-   don't know how to open a terminal tab here (TERM_PROGRAM=Apple_Terminal):
-   run orch from ghostty/wezterm/kitty/rex, or set `terminal: ghostty` in
+   don't know how to open a terminal tab: no TUI is attached to report its
+   terminal, and none was detected here (TERM_PROGRAM=unknown): run the TUI
+   from ghostty/wezterm/kitty/rex, or set `terminal: ghostty` in
    ~/.config/workingman/settings.yaml
    ```
 
-The `daemon_start` audit line records the detected terminal as `terminal=…`.
+   With a TUI attached from an unsupported terminal the first clause reads
+   `the attached TUI runs in a terminal orch can't open tabs in (unknown)`.
+
+A `terminal.TabLauncher` without the daemon's resolver (`terminal.Resolve`)
+uses steps 2–4 only.
+
+### How the TUI reports its terminal
+
+When `orch tui` attaches to the daemon over the API, it runs
+`terminal.Report` on its own environment: `terminal.Detect`, plus the few
+variables that terminal's launcher needs to reach *this* instance of it. It
+sends them as `POST /api/v1/tui-clients`:
+
+```json
+{"id": "tui-3f9a0c1d2e4b5a69",
+ "terminal": {"name": "kitty",
+              "env": {"KITTY_LISTEN_ON": "unix:/tmp/kitty-1234", "KITTY_WINDOW_ID": "3"}}}
+```
+
+Only an allowlist per terminal is forwarded, never the TUI's whole
+environment:
+
+| terminal | variables forwarded | why |
+|---|---|---|
+| `rex` | `REX_SESSION`, `REX_BLOCK`, `REX_BIN_DIR` | the `rex` CLI targets the session in `REX_SESSION` (or, without one, the block in `REX_BLOCK`); `REX_BIN_DIR` picks the binary matching the running Rex server |
+| `wezterm` | `WEZTERM_UNIX_SOCKET`, `WEZTERM_PANE` | `wezterm cli` finds the GUI through its socket and spawns next to the pane |
+| `kitty` | `KITTY_LISTEN_ON`, `KITTY_WINDOW_ID`, `KITTY_PID` | `kitty @` reaches kitty through `KITTY_LISTEN_ON` when it is not run from inside one of its windows, as the daemon never is |
+| `ghostty` | `GHOSTTY_BIN_DIR`, `DBUS_SESSION_BUS_ADDRESS` | `ghostty +new-tab` (Linux) reaches the running instance over the D-Bus session bus; `GHOSTTY_BIN_DIR` picks the matching `ghostty` binary. On macOS the AppleScript path needs no environment |
+
+The daemon builds that terminal's launcher with `terminal.ForReported`: its
+commands (`rex`, `wezterm cli`, `kitty @`, `ghostty +new-tab`) run under
+`env`, with exactly the reported values of those variables and with the
+ones the report lacks removed, so the daemon's own (possibly stale) values
+can't redirect the tab to another terminal. Everything else in the tab's
+environment is as described in [How open tabs are tracked](#how-open-tabs-are-tracked).
+
+A registration is a lease, not a property of the TUI's event stream, which
+drops and resumes in normal operation. The TUI renews it with
+`POST /api/v1/tui-clients/{id}/heartbeat` every 15 s; one not renewed for
+45 s expires (audit line `tui_expired`), so a TUI that was killed or whose
+machine slept stops counting within a minute. A clean exit drops it at once
+with `DELETE /api/v1/tui-clients/{id}`. The registry is in memory, so after a
+daemon restart the next heartbeat gets a 404, or the event stream comes back
+with `replay: reset`, and the TUI registers again. With several TUIs
+attached, the most recently attached one wins; when it detaches or expires,
+the previous one takes over. The GUI and other API clients don't register.
+
+Reporting never stops the TUI from attaching. A failure (an older daemon that
+doesn't serve `/tui-clients`, a refusal) is printed as
+`orch tui: warning: reporting this terminal to the daemon: …` after the TUI
+exits, and tabs fall back to steps 2–4. The endpoints need the API's write
+scope; registering and unregistering are audited as `api_write` lines like
+other writes, heartbeats are not.
+
+### Seeing which terminal was chosen
+
+Every resolution is audited:
+
+- `terminal_resolved terminal=kitty source=tui` (`source` is `tui`, `env` or
+  `settings`), or
+- `terminal_resolve_failed err="don't know how to open a terminal tab: …"`.
+
+The last one is also the snapshot's `terminal` field
+([state-snapshot.md](../reference/state-snapshot.md#terminal)), shown by
+`orch status` as `terminal: kitty (source: tui)` or `terminal: none (<error>)`.
+It is absent until the daemon first opens or focuses a tab.
+
+The `daemon_start` audit line's `terminal_env=…` is only step 2 at startup
+(what the daemon's own environment says), not necessarily where tabs open.
 
 ## Per-terminal mechanics
 
@@ -256,6 +346,20 @@ the id with an error wrapping `ErrNotFocused` when only that switch fails.
   launchers.
 - `internal/terminal/detect.go`: `Detect`, `Settings`/`LoadSettings`, and
   `Resolve`.
+- `internal/terminal/report.go`: `Reported`, `Report` (the TUI's detection and
+  env allowlist), `ForReported`, `Source`, and `ResolveFrom` (the TUI → env →
+  settings order and the no-terminal error).
+- `internal/api/tui_clients.go`, `client_tui.go`: the `/tui-clients`
+  endpoints, their lease constants, and `Client.AttachTUI`, which keeps a
+  TUI registered.
+- `internal/daemon/tui_registry.go`, `api_tui_clients.go`: the daemon's
+  in-memory registry of attached TUIs (`Daemon.TUITerminal`) behind those
+  endpoints.
+- `internal/daemon/tab_terminal.go`: `Daemon.ResolveTerminal`, the `Resolve`
+  of the daemon's `TabLauncher`; it writes the `terminal_resolved` audit
+  lines and the snapshot's `terminal`.
+- `internal/tui/backend_api_terminal.go`: the API backend reports the TUI's
+  terminal while it is attached.
 - `internal/terminal/tabs.go`: `TabLauncher` (the `agent.Launcher` the
   runner uses), `TabSession` (with `FocusErr` for a new tab that couldn't take
   focus), and `AlreadyOpenError`.
@@ -270,7 +374,7 @@ the id with an error wrapping `ErrNotFocused` when only that switch fails.
 
 ## Manual test plan
 
-Build with `go build -o orch ./cmd/orch`, start the daemon from Ghostty
+Build with `go build -o orch ./cmd/orch`, start the daemon
 (`./service.sh`, or `./orch daemon --root … --acp-image … &`) and attach with
 `./orch tui` in a Ghostty tab.
 
@@ -299,16 +403,32 @@ Build with `go build -o orch ./cmd/orch`, start the daemon from Ghostty
    project (`status: blocked`). Expect a tab titled with the project name
    running claude. Enter on the wolf's row in the sessions pane switches to
    that tab. Close the tab, and the row disappears within a second.
-6. **No terminal.** From Terminal.app with no settings file, `:workspace` fails with
-   the `don't know how to open a terminal tab here …` error in the footer.
-   Add `terminal: ghostty` to `~/.config/workingman/settings.yaml` and retry:
-   the tab opens in Ghostty.
+6. **Headless daemon.** Run the daemon as the brew service (or start it with
+   `env -i HOME=$HOME PATH=$PATH ./orch daemon …` so it has no terminal
+   variables) and attach `./orch tui` from Ghostty. `orch status` shows no
+   `terminal:` line yet. Run `:workspace`: the tab opens in Ghostty, and
+   `orch status` shows `terminal: ghostty (source: tui)`; the audit log has
+   `terminal_resolved terminal=ghostty source=tui`.
+7. **Most recent TUI wins.** With the TUI from step 6 still running, attach a
+   second `./orch tui` from WezTerm or kitty and run `:workspace` on another
+   work stream there: the tab opens in that terminal. Quit the second TUI
+   and run `:workspace` from the first: the tab opens in Ghostty again.
+8. **No terminal.** Quit every TUI, keep the headless daemon from step 6 and
+   remove the settings file. A concierge `ix-` launch (or a TUI attached from
+   Terminal.app running `:workspace`) fails with
+   `don't know how to open a terminal tab: no TUI is attached …` (or
+   `the attached TUI runs in a terminal orch can't open tabs in …`); `orch
+   status` shows `terminal: none (…)`. Add `terminal: ghostty` to
+   `~/.config/workingman/settings.yaml` and retry: the tab opens in Ghostty
+   with `source: settings`.
 
 ### Rex
 
-Start the daemon from a terminal inside a Rex session (check `echo $REX_BLOCK` is
-set). The `daemon_start` audit line should show `terminal=rex`, even when Rex
-was started from Ghostty.
+Attach `./orch tui` from a terminal inside a Rex session (check
+`echo $REX_BLOCK` is set). Tabs should resolve as
+`terminal_resolved terminal=rex source=tui`, even when Rex was started from
+Ghostty and wherever the daemon was started. (A daemon started inside Rex
+also shows `terminal_env=rex` on its `daemon_start` line.)
 
 1. **`:workspace`.** Expect a new window in the *current* Rex session,
    labelled with the work stream's name and made active, running bash at the

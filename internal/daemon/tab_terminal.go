@@ -24,8 +24,7 @@ type tabTerminal struct {
 // ResolveTerminal picks the terminal for a tab the daemon is opening, in
 // order: the one reported by the most recently attached, still-connected TUI
 // (TUITerminal), the daemon's own environment, the `terminal:` setting in
-// settings.yaml (terminal.ResolveFrom). In integrated mode the TUI runs in
-// the daemon's process, so the env source is the TUI's terminal. Each call is
+// settings.yaml (terminal.ResolveFrom). Each call is
 // audited (terminal_resolved, or terminal_resolve_failed with the error) and
 // recorded as the snapshot's `terminal`. It is the Resolve of the daemon's
 // terminal.TabLauncher, so it runs each time a tab is opened or focused.

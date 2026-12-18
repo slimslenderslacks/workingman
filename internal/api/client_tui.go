@@ -76,7 +76,9 @@ func (c *Client) AttachTUI(ctx context.Context, id string, t TUITerminal, onErr 
 		}
 		if !registered {
 			l, err = c.RegisterTUI(ctx, id, t)
-			if err == nil {
+			// A registration cut short by ctx may still have reached the
+			// daemon, so it is unregistered like one that succeeded.
+			if err == nil || ctx.Err() != nil {
 				registered = true
 			}
 		}

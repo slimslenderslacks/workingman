@@ -203,9 +203,21 @@
 // is an API call — the project actions (If-Match "*"), message answer and
 // dismiss, unsummon, interactive-session restart and delete, and :session,
 // :orch and :workspace as the open-session/open-shell actions, which open
-// the tab in the daemon's terminal — and a refusal is shown in the API's
-// own words. What has no API equivalent (:concierge, the git section, a
-// dead tab's directory) says so or is left out.
+// the tab in the terminal the daemon resolves — and a refusal is shown in
+// the API's own words. What has no API equivalent (:concierge, the git
+// section, a dead tab's directory) says so or is left out.
+//
+// While attached, the API backend also reports the terminal the TUI runs in
+// (backend_api_terminal.go), so a daemon started headless opens its tabs
+// there: terminal.Report on the TUI's environment ([APIBackend.Getenv]) —
+// the detected terminal and the few variables its launcher needs, such as
+// KITTY_LISTEN_ON or WEZTERM_UNIX_SOCKET — registered with
+// api.Client.AttachTUI (POST /tui-clients, then a heartbeat lease) under one
+// id per TUI process, and registered again at once when the event stream
+// comes back reset (a restarted daemon has forgotten it). A terminal orch
+// can't open tabs in is reported with no name. A failed report never stops
+// the TUI: it goes to [APIBackend.Warn], which `orch tui` prints after the
+// TUI exits.
 //
 // The file backend ([FileBackend]), standalone `orch tui`'s, uses five
 // channels:
@@ -284,7 +296,7 @@
 // internal/control to write them, internal/policy for task policy rules, internal/session,
 // internal/acpclient and internal/sbx for ACP sessions, internal/postoffice
 // for the inbox, internal/terminal
-// for tab focus. Used only by
+// for tab focus and for detecting the terminal it reports to the daemon. Used only by
 // cmd/orch. See docs/explanation/terminal-tabs.md and docs/reference/state-snapshot.md;
 // docs/research/tui-survey.md is the original design survey and is now partly out of
 // date.

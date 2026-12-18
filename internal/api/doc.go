@@ -91,7 +91,8 @@
 // touches and areas only ([TaskPatch]; If-Match required, 422 when the edit
 // would break the task graph); the host tabs of §A.4.6, open-session and
 // open-shell ({"where": "orch"|"workspace"}) on a project and on a task,
-// which open a tab in the daemon's terminal and write nothing; and the
+// which open a tab in the terminal the daemon resolves (an attached TUI's,
+// see /tui-clients below) and write nothing; and the
 // inbox answers of §A.4.5, POST /messages/{id}/answer and /dismiss; and
 // the management of an exited interactive agent, POST
 // /interactive-sessions/{name}/restart (reopen its tab on the same sandbox)

@@ -309,8 +309,9 @@ The outcome of the last terminal resolution for a daemon tab (the
 sandboxes). The daemon resolves each time it opens or focuses a tab, in order:
 the terminal reported by the most recently attached, still-connected TUI
 (`POST /api/v1/tui-clients`), the daemon's own environment, then `terminal:`
-in `~/.config/workingman/settings.yaml`. In integrated mode (the TUI in the
-daemon's process) the environment is the TUI's. Each resolution is also an
+in `~/.config/workingman/settings.yaml` (see
+[terminal-tabs.md § Which terminal](../explanation/terminal-tabs.md#which-terminal)).
+Each resolution is also an
 audit event: `terminal_resolved` (`terminal`, `source`) or
 `terminal_resolve_failed` (`err`). The `daemon_start` line's `terminal_env` is
 only the environment detection at startup, not what tabs use.

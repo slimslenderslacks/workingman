@@ -39,6 +39,16 @@ from the keychain item `workingman:service_account`
 Anything per-laptop therefore belongs in daemon.yaml, never in the
 environment.
 
+The same goes for the terminal: the service's daemon has none of the
+variables that say which terminal you use, so it opens terminal tabs
+(`:session`, concierge `ix-` sandboxes, the host wolf) in the terminal of
+the most recently attached `orch tui`, which reports it when it attaches.
+With no TUI attached, set `terminal: ghostty` (or `wezterm`, `kitty`, `rex`)
+in `~/.config/workingman/settings.yaml`, or tab launches fail with
+`don't know how to open a terminal tab: no TUI is attached …`.
+`orch status` shows the terminal last chosen and where it came from
+([explanation/terminal-tabs.md § Which terminal](../explanation/terminal-tabs.md#which-terminal)).
+
 ## When something exits
 
 A Homebrew formula has one service, so post-office and the daemon share one
