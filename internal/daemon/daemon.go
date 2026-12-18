@@ -259,6 +259,9 @@ type Daemon struct {
 	// tuiClients are the TUIs attached over the API that reported their
 	// terminal (tui_registry.go).
 	tuiClients *tuiRegistry
+	// tabTerminal resolves the terminal the daemon's tabs open in and
+	// remembers the last choice (tab_terminal.go).
+	tabTerminal tabTerminal
 	// interactive tracks the sandboxed agents opened in terminal tabs
 	// (interactive_tracking.go), loaded on first use (interactiveOnce).
 	interactiveOnce sync.Once
