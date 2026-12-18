@@ -48,7 +48,7 @@ const usageHeader = `usage: orch daemon --root <dir> [flags] run the daemon, API
        orch gui [--project id]          open the web GUI, logged in (needs --api=loopback)
        orch catchup <project-path>      fire a behind project's schedule once, now (used by sleepy-head)
        orch session prompt <id> [text]  send a prompt into a live agent session (e.g. resume one stalled after an API error)
-       orch concierge                   summon the sandbox-concierge agent (an ACP tab that builds interactive sandboxes)
+       orch concierge [--api <addr>]    chat with the sandbox-concierge agent, which opens interactive sandboxes (see orch concierge -h)
        orch whatsapp <subcommand>       set up and check the WhatsApp channel (see docs/how-to/channels.md)
        orch signal <subcommand>         set up and check the Signal channel (see docs/how-to/channels.md)
        orch slack <subcommand>          set up and check the Slack channel (see docs/how-to/channels.md)
@@ -107,7 +107,7 @@ func main() {
 		os.Exit(runSession(args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "concierge" {
-		os.Exit(runConcierge(args[1:], os.Stdout, os.Stderr))
+		os.Exit(runConcierge(args[1:], os.Stderr))
 	}
 	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "-help" || args[0] == "--help") {
 		fmt.Fprint(os.Stdout, usageHeader)

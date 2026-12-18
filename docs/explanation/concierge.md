@@ -169,11 +169,33 @@ Mirror sleepy-head:
    (`internal/tui/interactive.go`; implemented in `cmd/orch/main.go` over the
    daemon like `OpenInteractiveSession`). The standalone TUI (no daemon) reports
    "concierge unavailable".
-2. **CLI**: `orch concierge` (new `cmd/orch/concierge.go`, like `catchup.go`)
-   creates `<concierge-dir>/summon` (create-only, like the catch-up marker); the
-   daemon's executor watcher (§6.5) sees it and calls `SummonConcierge`. The
-   command also works with the daemon down: it fails with the same "daemon not
-   running" message `orch catchup` gives.
+2. **CLI**: `orch concierge` (`cmd/orch/concierge.go`, the chat in
+   `internal/conciergetui`) is a small bubbletea chat with the concierge over
+   the daemon's API. It finds the daemon as `orch tui` does (the registry in
+   `~/.workingman/daemons`, or `--api`, with the same token rules) and exits
+   non-zero with a clear message when none answers or when the summon is
+   refused (`concierge unavailable`). Then:
+   - it summons with `POST /agents/concierge/summon`, showing "summoning…"
+     until the answer names the session (`sandbox-concierge`), and attaches
+     to that session's relay (`GET /sessions/{sid}/acp`, mode interactive),
+     retrying while the session is not listed yet. The replay shows the
+     conversation so far, the daemon's opening prompt included;
+   - the transcript holds what the user typed, the agent's streamed text and
+     one short line per tool call. Enter sends a line as a prompt (one turn
+     at a time), Esc or Ctrl-C during a turn cancels it, Ctrl-C at an idle
+     prompt or Ctrl-D quits;
+   - while it runs it reports its terminal to the daemon (`AttachTUI`, as
+     `orch tui` does), so the `ix-` tabs open in the terminal the user ran it
+     from, and it polls `GET /interactive-sessions` to say in the chat when a
+     concierge sandbox's tab opens or closes;
+   - on the way out (quit key, SIGINT/SIGTERM, a failed attach) it always
+     un-summons, unless the daemon refused the summon: `POST /agents/concierge/unsummon` with a
+     10 s timeout, reporting a failure on stderr. The sandboxes the concierge
+     launched are left alone.
+
+   The summon marker (`<concierge-dir>/summon`, consumed by the executor
+   watcher, §6.5) is no longer written by the CLI; the daemon still honours
+   one.
 
 `SummonConcierge` semantics:
 
@@ -190,7 +212,7 @@ prompt is the rendered `concierge.tmpl`, sent by the TUI (or the daemon if no TU
 attaches) via the existing claim.
 
 Implemented as `Daemon.SummonConcierge` (`internal/daemon/concierge.go`),
-`orch concierge` (`cmd/orch/concierge.go`) and the TUI's `:concierge`
+`orch concierge` (`cmd/orch/concierge.go`, `internal/conciergetui`) and the TUI's `:concierge`
 (`internal/tui/interactive.go`, the optional `ConciergeSummoner` interface). The
 summon marker is `<concierge-dir>/summon`, consumed by the executor loop. The TUI
 selects the concierge's ACP tab (`acpFocusID` covers the moment before ACP
@@ -638,8 +660,10 @@ Unit (no sbx, no terminal; use the existing seams `Runner.sbxRun`,
 - `internal/tui` and `cmd/orch`: `:concierge` appears in the picker on every
   pane, calls the summon seam, focuses the ACP tab, reports "unavailable"
   without a daemon (`interactive_test.go`, `command_picker_*_test.go` patterns);
-  `orch concierge` writes the marker and fails cleanly with no daemon
-  (`catchup_test.go` pattern).
+  `orch concierge` fails cleanly with no daemon (`concierge_test.go`), and
+  `internal/conciergetui` tests the chat model with a fake client and relay
+  (summon, attach, transcript, send, cancel, sandbox lines) and that every way
+  out un-summons (`run_test.go`).
 
 Integration (`-tags` or the existing e2e style in `internal/daemon` /
 `cmd/orch/channels_e2e_test.go`): start a daemon with a fake ACP launcher and a
