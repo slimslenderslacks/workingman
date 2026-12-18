@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -111,7 +112,7 @@ func TestLaunchInteractiveModelArgs(t *testing.T) {
 		}
 	}
 	// Model alone, no conversation id.
-	if got := sessionAgentArgs("", true, "haiku"); !reflect.DeepEqual(got, []string{"--model", "haiku"}) {
+	if got := sessionAgentArgs("", true, "haiku", ""); !reflect.DeepEqual(got, []string{"--model", "haiku"}) {
 		t.Errorf("model-only args = %v", got)
 	}
 }
@@ -253,5 +254,85 @@ func TestLaunchInteractiveNoRecreate(t *testing.T) {
 	}
 	if fs.find("rm") == nil || fs.find("create") == nil {
 		t.Errorf("default behaviour is remove and recreate: %v", fs.cmds)
+	}
+}
+
+// AppendSystemPrompt comes after the resume/session-id/model arguments as one
+// argv element, however it is punctuated; a codex harness ignores it.
+func TestLaunchInteractiveAppendSystemPrompt(t *testing.T) {
+	const prompt = "You are ix-a.\nCall `next_message` first; don't $(rm -rf /) or \"quote\" 'it'."
+	for _, c := range []struct {
+		model  string
+		resume bool
+		want   []string
+	}{
+		{"", false, []string{"--session-id", "abc", "--append-system-prompt", prompt}},
+		{"sonnet", false, []string{"--session-id", "abc", "--model", "sonnet", "--append-system-prompt", prompt}},
+		{"sonnet", true, []string{"--resume", "abc", "--model", "sonnet", "--append-system-prompt", prompt}},
+		{"default", true, []string{"--resume", "abc", "--append-system-prompt", prompt}},
+	} {
+		gwSrv, _ := newGatewayServer(t)
+		fs := &fakeSbx{resume: c.resume}
+		if c.resume {
+			fs.ls = `[{"name":"ix-a","workspaces":["/ws"]}]`
+		}
+		r, launcher := paramsRunner(t, fs, gwSrv.URL, nil)
+		if _, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
+			SandboxName: "ix-a", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-a",
+			ClaudeSessionID: "abc", Model: c.model, AppendSystemPrompt: prompt, Schedulable: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := agentArgsOf(launcher.last.Command); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("model %q resume %v: agent args = %q, want %q", c.model, c.resume, got, c.want)
+		}
+	}
+
+	if got := sessionAgentArgs("", false, "", prompt); !reflect.DeepEqual(got, []string{"--append-system-prompt", prompt}) {
+		t.Errorf("prompt-only args = %q", got)
+	}
+	if got := sessionAgentArgs("abc", false, "haiku", ""); !reflect.DeepEqual(got, []string{"--session-id", "abc", "--model", "haiku"}) {
+		t.Errorf("no prompt: args = %q", got)
+	}
+
+	gwSrv, _ := newGatewayServer(t)
+	fs := &fakeSbx{}
+	r, launcher := paramsRunner(t, fs, gwSrv.URL, nil)
+	if _, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
+		SandboxName: "ix-a", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-a",
+		Harness: task.HarnessCodex, Model: "gpt-6.1-sol", AppendSystemPrompt: prompt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := agentArgsOf(launcher.last.Command); !reflect.DeepEqual(got, []string{"--model", "gpt-6.1-sol"}) {
+		t.Errorf("codex agent args = %q, want the prompt ignored", got)
+	}
+}
+
+// A spec without AppendSystemPrompt attaches with exactly today's argv, and
+// Schedulable alone changes nothing.
+func TestLaunchInteractiveNoAppendPromptArgvUnchanged(t *testing.T) {
+	launch := func(spec InteractiveSpec) []string {
+		t.Helper()
+		gwSrv, _ := newGatewayServer(t)
+		r, launcher := paramsRunner(t, &fakeSbx{}, gwSrv.URL, nil)
+		if _, err := r.LaunchInteractive(context.Background(), spec); err != nil {
+			t.Fatal(err)
+		}
+		return innerCommand(launcher.last.Command)
+	}
+	base := InteractiveSpec{SandboxName: "ix-a", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-a", ClaudeSessionID: "abc", Model: "haiku"}
+	got := launch(base)
+	i := slices.Index(got, "--")
+	if i < 0 || !reflect.DeepEqual(got[i:], []string{"--", "--session-id", "abc", "--model", "haiku"}) {
+		t.Fatalf("argv = %q", got)
+	}
+	if !reflect.DeepEqual(got[:3], []string{"/bin/sbx", "run", "--name"}) || slices.Contains(got, "--append-system-prompt") {
+		t.Errorf("argv = %q", got)
+	}
+	marked := base
+	marked.Schedulable = true
+	if again := launch(marked); strings.Join(again, "\x00") != strings.Join(got, "\x00") {
+		t.Errorf("Schedulable changed the argv:\n%q\n%q", again, got)
 	}
 }

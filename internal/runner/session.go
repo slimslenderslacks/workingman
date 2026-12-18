@@ -488,8 +488,10 @@ func (r *Runner) prepareSandbox(ctx context.Context, name string, sb sessionSand
 // sessionAgentArgs are the claude arguments that open (resume, when the
 // transcript exists) the stable conversation id. The id is a v5 UUID (hex
 // and hyphens). A model other than ""/"default" is appended as `--model
-// <model>`; it is one argv element, never interpolated into a shell.
-func sessionAgentArgs(id string, resume bool, model string) []string {
+// <model>`; it is one argv element, never interpolated into a shell. A
+// non-empty appendPrompt comes last, as `--append-system-prompt <text>`, also
+// one element.
+func sessionAgentArgs(id string, resume bool, model, appendPrompt string) []string {
 	var args []string
 	switch {
 	case id != "" && resume:
@@ -499,6 +501,9 @@ func sessionAgentArgs(id string, resume bool, model string) []string {
 	}
 	if m := strings.TrimSpace(model); m != "" && m != "default" {
 		args = append(args, "--model", m)
+	}
+	if appendPrompt != "" {
+		args = append(args, "--append-system-prompt", appendPrompt)
 	}
 	return args
 }

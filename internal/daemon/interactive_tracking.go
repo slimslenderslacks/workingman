@@ -70,6 +70,11 @@ type InteractiveSession struct {
 	// Placement is what the tab was opened as ("tab" or "panel"; empty for
 	// the terminal's default), so a restart opens it the same way.
 	Placement terminal.Placement `json:"placement,omitempty"`
+	// Schedulable is set for a concierge sandbox launched schedulable
+	// (docs/explanation/schedulable-sandboxes.md §5): post-office identifies
+	// it as the recipient ix-<name> from this record, and a restart starts
+	// its agent with the schedulable system prompt again.
+	Schedulable bool `json:"schedulable,omitempty"`
 	// StartedAt is when the tab was last opened.
 	StartedAt time.Time `json:"started_at"`
 	// Status is SessionStatusRunning or SessionStatusExited, derived from
@@ -172,6 +177,7 @@ func (d *Daemon) trackInteractive(spec runner.InteractiveSpec, kind, workStream,
 	rec.Cwd = spec.Cwd
 	rec.Mounts = slices.Clone(spec.Workspaces)
 	rec.MCPs = slices.Clone(spec.StaticMCPs)
+	rec.Schedulable = spec.Schedulable
 	rec.SigningRepos = nil
 	for _, r := range spec.SigningRepos {
 		rec.SigningRepos = append(rec.SigningRepos, r.String())

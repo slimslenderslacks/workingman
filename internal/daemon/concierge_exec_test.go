@@ -5,9 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -809,5 +813,268 @@ func TestConciergeExecutorDeleteRateLimit(t *testing.T) {
 	}
 	if got := fs.calls(t, "rm"); len(got) != 1 {
 		t.Errorf("sbx rm calls = %v", got)
+	}
+}
+
+// fakeConciergeGateway is a /gateways API that records each POST body's
+// servers; with unknownPostOffice it refuses post-office as unknown to its
+// catalog, as a catalog without the entry does.
+func fakeConciergeGateway(t *testing.T, unknownPostOffice bool) (string, *[][]string) {
+	t.Helper()
+	var posts [][]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/gateways" {
+			var b struct {
+				Servers []string `json:"servers"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			posts = append(posts, b.Servers)
+			if unknownPostOffice && slices.Contains(b.Servers, runner.PostOfficeMCP) {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "unknown_servers", "unknown": []string{runner.PostOfficeMCP}})
+				return
+			}
+			id := fmt.Sprintf("gw%d", len(posts))
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]string{"id": id, "url": "http://localhost:3333/gateways/" + id})
+			return
+		}
+		if r.URL.Path == "/healthz" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusMethodNotAllowed) // GET /gateways/<id>: alive
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, &posts
+}
+
+// schedulableExec is an executor whose runner has the fake gateway, a tab
+// launcher that reports liveness, and a fake sbx that lists ix-demo over the
+// workspace it returns, so a second launch reuses the sandbox.
+func schedulableExec(t *testing.T, unknownPostOffice bool) (*conciergeExecutor, *livenessLauncher, string, *[][]string, *bytes.Buffer) {
+	t.Helper()
+	e, _, root, _ := newConciergeExec(t)
+	e.cfg.MaxPerHour = 10
+	buf := &bytes.Buffer{}
+	e.log, e.d.audit = audit.New(buf), audit.New(buf)
+	l := &livenessLauncher{open: map[string]bool{}}
+	e.d.runner.Launcher = l
+	url, posts := fakeConciergeGateway(t, unknownPostOffice)
+	e.d.runner.MCPGatewayURL = url
+	ws := filepath.Join(root, "proj")
+	if err := os.Mkdir(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	real, err := filepath.EvalSymlinks(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.d.runner.SbxPath, _ = scriptedSbx(t, `[ "$1" = ls ] && { echo '[{"name":"ix-demo","workspaces":["`+real+`"]}]'; exit 0; }`)
+	return e, l, ws, posts, buf
+}
+
+func schedulableYAML(id, name, ws, extra string) string {
+	return strings.Replace(reqYAML(id, name, ws), "  model: haiku", "  model: haiku\n  schedulable: true"+extra, 1)
+}
+
+// schedulable needs claude and the gateway; a refusal launches nothing.
+func TestConciergeExecutorSchedulableRejects(t *testing.T) {
+	e, l, ws, posts, _ := schedulableExec(t, false)
+	res := submit(t, e, "req_1", schedulableYAML("req_1", "demo", ws, "\n  harness: codex-acp"))
+	if res.Status != conciergeRejected || res.Detail != schedulableHarnessNote {
+		t.Errorf("codex: %+v", res)
+	}
+	e.d.runner.MCPGatewayURL = ""
+	res = submit(t, e, "req_2", schedulableYAML("req_2", "demo", ws, ""))
+	if res.Status != conciergeRejected || !strings.Contains(res.Detail, "--mcp-gateway-url") {
+		t.Errorf("no gateway: %+v", res)
+	}
+	if len(l.specs) != 0 || len(*posts) != 0 {
+		t.Errorf("a rejected request launched: specs %d, gateway posts %v", len(l.specs), *posts)
+	}
+	// Without the gateway choices.json says so.
+	e.refreshChoices(context.Background())
+	if c := readChoices(t, e).Schedulable; c.Available || c.Harness != task.HarnessDefault || c.Note != schedulableGatewayNote {
+		t.Errorf("schedulable choices without a gateway = %+v", c)
+	}
+}
+
+// The forced post-office counts toward the MCP cap.
+func TestValidateConciergeRequestSchedulableMCPs(t *testing.T) {
+	d, _, _, _ := newConciergeDaemon(t)
+	d.runner.MCPGatewayURL = "http://127.0.0.1:1"
+	ws := t.TempDir()
+	for _, c := range []struct {
+		in   []string
+		want []string
+	}{
+		{nil, []string{runner.PostOfficeMCP}},
+		{[]string{"github"}, []string{"github", runner.PostOfficeMCP}},
+		{[]string{runner.PostOfficeMCP, "github", runner.PostOfficeMCP}, []string{runner.PostOfficeMCP, "github"}},
+	} {
+		got, err := d.validateConciergeRequest(ConciergeSandboxRequest{Name: "demo", Schedulable: true, StaticMCPs: c.in, Workspaces: []string{ws}})
+		if err != nil || !reflect.DeepEqual(got.StaticMCPs, c.want) {
+			t.Errorf("%v: mcps = %v, err = %v, want %v", c.in, got.StaticMCPs, err, c.want)
+		}
+	}
+	full := make([]string, conciergeMaxMCPs)
+	for i := range full {
+		full[i] = fmt.Sprintf("srv%d", i)
+	}
+	if _, err := d.validateConciergeRequest(ConciergeSandboxRequest{Name: "demo", StaticMCPs: full, Workspaces: []string{ws}}); err != nil {
+		t.Errorf("16 MCPs without schedulable: %v", err)
+	}
+	if _, err := d.validateConciergeRequest(ConciergeSandboxRequest{Name: "demo", Schedulable: true, StaticMCPs: full, Workspaces: []string{ws}}); err == nil || !strings.Contains(err.Error(), "post-office included") {
+		t.Errorf("16 MCPs plus post-office: err = %v", err)
+	}
+	if _, err := d.validateConciergeRequest(ConciergeSandboxRequest{Name: "demo", Schedulable: true, Harness: task.HarnessDefault, Workspaces: []string{ws}}); err != nil {
+		t.Errorf("explicit claude-acp: %v", err)
+	}
+}
+
+// A schedulable launch mints the gateway with post-office (once), attaches
+// claude with the schedulable prompt after its other arguments, and is
+// recorded, audited and listed in choices.json as schedulable. A restart
+// keeps all of it.
+func TestConciergeExecutorSchedulableLaunch(t *testing.T) {
+	e, l, ws, posts, buf := schedulableExec(t, false)
+	body := strings.Replace(schedulableYAML("req_1", "demo", ws, ""), "static_mcps: [github]", "static_mcps: [github, post-office]", 1)
+	res := submit(t, e, "req_1", body)
+	if res.Status != conciergeOpened || len(res.Warnings) != 0 || len(l.specs) != 1 {
+		t.Fatalf("result = %+v, launches = %d", res, len(l.specs))
+	}
+	if !reflect.DeepEqual(*posts, [][]string{{"github", runner.PostOfficeMCP}}) {
+		t.Errorf("gateway posts = %v", *posts)
+	}
+	prompt, err := schedulableSystemPrompt("ix-demo")
+	if err != nil || !strings.Contains(prompt, "recipient `ix-demo`") || !strings.Contains(prompt, "recipient `concierge`") {
+		t.Fatalf("prompt = %q, err = %v", prompt, err)
+	}
+	attach := runner.TabAttachCommand(l.specs[0].Command)
+	i := slices.Index(attach, "--")
+	if i < 0 || !reflect.DeepEqual(attach[i+1:], []string{"--session-id", sessionUUID("concierge/demo"), "--model", "haiku", "--append-system-prompt", prompt}) {
+		t.Errorf("attach = %q", attach)
+	}
+	if cmd := tabCommand(l.specs[0]); !strings.Contains(cmd, "schedulable: yes (post-office recipient ix-demo; talks to the concierge)") {
+		t.Errorf("banner lacks the schedulable line:\n%s", cmd)
+	}
+	opened := false
+	for _, line := range strings.Split(buf.String(), "\n") {
+		opened = opened || strings.Contains(line, " interactive_open ") && strings.Contains(line, " schedulable=true")
+	}
+	if !opened {
+		t.Errorf("interactive_open audit lacks schedulable=true:\n%s", buf)
+	}
+
+	rec, err := e.d.interactiveRecord("ix-demo")
+	if err != nil || !rec.Schedulable || !reflect.DeepEqual(rec.MCPs, []string{"github", runner.PostOfficeMCP}) {
+		t.Fatalf("record = %+v, err = %v", rec, err)
+	}
+	raw, err := os.ReadFile(e.d.interactiveReg().path)
+	if err != nil || !strings.Contains(string(raw), `"schedulable": true`) {
+		t.Errorf("registry file = %s (%v)", raw, err)
+	}
+
+	e.refreshChoices(context.Background())
+	c := readChoices(t, e)
+	if !c.Schedulable.Available || c.Schedulable.Note != conciergeSchedulableNote || c.Schedulable.Harness != task.HarnessDefault {
+		t.Errorf("schedulable choices = %+v", c.Schedulable)
+	}
+	if len(c.Sandboxes) != 1 || !c.Sandboxes[0].Schedulable {
+		t.Errorf("sandboxes = %+v", c.Sandboxes)
+	}
+
+	spec := restartSpec(rec)
+	if !spec.Schedulable || spec.AppendSystemPrompt != prompt || !slices.Contains(spec.StaticMCPs, runner.PostOfficeMCP) {
+		t.Errorf("restart spec = %+v", spec)
+	}
+	if _, err := e.d.RestartInteractiveSession(context.Background(), "ix-demo"); err != nil {
+		t.Fatal(err)
+	}
+	if got := agentArgsAfterDash(l.specs[len(l.specs)-1].Command); len(got) < 2 || got[len(got)-2] != "--append-system-prompt" || got[len(got)-1] != prompt {
+		t.Errorf("restart attach = %q", got)
+	}
+	if rec, _ := e.d.interactiveRecord("ix-demo"); !rec.Schedulable {
+		t.Error("restart dropped schedulable from the record")
+	}
+}
+
+func agentArgsAfterDash(command []string) []string {
+	attach := runner.TabAttachCommand(command)
+	if i := slices.Index(attach, "--"); i >= 0 {
+		return attach[i+1:]
+	}
+	return nil
+}
+
+// Flipping schedulable on a sandbox whose tab is open is refused; with the tab
+// closed the sandbox is reused, its gateway re-minted without (or with)
+// post-office, and the prompt dropped (or added).
+func TestConciergeExecutorSchedulableFlip(t *testing.T) {
+	e, l, ws, posts, _ := schedulableExec(t, false)
+	if res := submit(t, e, "req_1", schedulableYAML("req_1", "demo", ws, "")); res.Status != conciergeOpened {
+		t.Fatalf("launch: %+v", res)
+	}
+	l.open["ix-demo"] = true
+	res := submit(t, e, "req_2", reqYAML("req_2", "demo", ws))
+	if res.Status != conciergeRejected || res.Detail != "ix-demo's terminal is open; close it, then resend to turn schedulable off" {
+		t.Fatalf("open-tab flip: %+v", res)
+	}
+	// Same schedulable, tab open: already_open as before.
+	l.open["ix-demo"] = false
+	e.d.runner.Launcher = &openerLauncher{}
+	if res := submit(t, e, "req_3", schedulableYAML("req_3", "demo", ws, "")); res.Status != conciergeAlreadyOpen {
+		t.Fatalf("same flag, open: %+v", res)
+	}
+	e.d.runner.Launcher = l
+	if len(*posts) != 1 {
+		t.Fatalf("gateway posts before the flip = %v", *posts)
+	}
+
+	res = submit(t, e, "req_4", reqYAML("req_4", "demo", ws))
+	if res.Status != conciergeOpened {
+		t.Fatalf("closed-tab flip off: %+v", res)
+	}
+	if got := (*posts)[len(*posts)-1]; !reflect.DeepEqual(got, []string{"github"}) {
+		t.Errorf("re-minted gateway servers = %v, want [github]", got)
+	}
+	if got := agentArgsAfterDash(l.specs[len(l.specs)-1].Command); slices.Contains(got, "--append-system-prompt") {
+		t.Errorf("non-schedulable attach = %q", got)
+	}
+	if rec, _ := e.d.interactiveRecord("ix-demo"); rec.Schedulable {
+		t.Error("record still schedulable")
+	}
+
+	l.open["ix-demo"] = true
+	if res := submit(t, e, "req_5", schedulableYAML("req_5", "demo", ws, "")); res.Status != conciergeRejected || !strings.HasSuffix(res.Detail, "turn schedulable on") {
+		t.Fatalf("open-tab flip on: %+v", res)
+	}
+	l.open["ix-demo"] = false
+	if res := submit(t, e, "req_6", schedulableYAML("req_6", "demo", ws, "")); res.Status != conciergeOpened {
+		t.Fatalf("closed-tab flip on: %+v", res)
+	}
+	if got := (*posts)[len(*posts)-1]; !reflect.DeepEqual(got, []string{"github", runner.PostOfficeMCP}) {
+		t.Errorf("re-minted gateway servers = %v", got)
+	}
+	if got := agentArgsAfterDash(l.specs[len(l.specs)-1].Command); !slices.Contains(got, "--append-system-prompt") {
+		t.Errorf("schedulable attach = %q", got)
+	}
+}
+
+// A gateway minted without post-office (the catalog lacks it) still opens
+// the sandbox, with a warning.
+func TestConciergeExecutorSchedulablePostOfficeMissing(t *testing.T) {
+	e, _, ws, posts, _ := schedulableExec(t, true)
+	res := submit(t, e, "req_1", schedulableYAML("req_1", "demo", ws, ""))
+	if res.Status != conciergeOpened {
+		t.Fatalf("result = %+v", res)
+	}
+	want := "post-office is not on ix-demo's gateway (is it in the catalog?): its agent cannot reach the concierge"
+	if !reflect.DeepEqual(res.Warnings, []string{want}) {
+		t.Errorf("warnings = %q", res.Warnings)
+	}
+	if len(*posts) != 2 || !reflect.DeepEqual((*posts)[1], []string{"github"}) {
+		t.Errorf("gateway posts = %v", *posts)
 	}
 }

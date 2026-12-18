@@ -327,13 +327,16 @@ compares a hash). The agent re-reads it per conversation turn that needs it.
   "placement": {"default": "", "options": ["tab", "panel"],
                 "description": "where the sandbox's terminal opens: …"},
   "limits": {"max_workspaces": 8, "name_max": 59},
+  "schedulable": {"available": true, "harness": "claude-acp",
+                  "note": "spec.schedulable: true adds post-office and lets the sandbox's agent propose a scheduled project to you"},
   "sandboxes": [
     {"name": "ix-foo", "sandbox": "ix-foo", "kind": "concierge", "status": "running",
      "harness": "default", "model": "haiku",
-     "mounts": ["/Users/me/dev/workingman"], "cwd": "/Users/me/dev/workingman"},
+     "mounts": ["/Users/me/dev/workingman"], "cwd": "/Users/me/dev/workingman",
+     "schedulable": true},
     {"name": "session-widget-fix-ci", "sandbox": "session-widget-fix-ci", "kind": "task", "status": "exited",
      "work_stream": "widget", "task": "fix-ci", "harness": "default", "model": "default",
-     "mounts": ["…"], "cwd": "…"}
+     "mounts": ["…"], "cwd": "…", "schedulable": false}
   ]
 }
 ```
@@ -393,7 +396,14 @@ Sources:
   The file is re-hashed on every executor poll (2 s), so a tab opening or
   closing shows within a poll. The concierge reads it to tell whether a
   requested `ix-<name>` exists and to show the user which interactive
-  sandboxes exist and whether their terminal is open.
+  sandboxes exist and whether their terminal is open. `schedulable` is `true`
+  for an `ix-` sandbox launched with `spec.schedulable` (§6.2), taken from
+  the interactive-session record; only such a sandbox's proposals count.
+- **schedulable**: whether `spec.schedulable` can be used
+  ([schedulable-sandboxes.md](schedulable-sandboxes.md) §5). `harness` is the
+  one it needs (`claude-acp`). `available` is `false`, with `note` giving the
+  reason, when the daemon has no MCP gateway (`--mcp-gateway-url`), since
+  post-office reaches the sandbox through it.
 
 ### 5.2 Why files rather than tools
 
@@ -499,8 +509,48 @@ spec:
   cwd: ""                        # optional, must be one of workspaces; default workspaces[0]
   replace: false                 # optional: allow removing a conflicting sandbox (§7)
   placement: panel               # optional: "tab" | "panel"; default per choices.json
+  schedulable: false             # optional: post-office + the schedulable system prompt
 reason: "user asked for a sonnet sandbox on workingman"
 ```
+
+`schedulable: true` makes the sandbox schedulable
+([schedulable-sandboxes.md](schedulable-sandboxes.md) §5): its agent can
+propose a scheduled project to the concierge through post-office. The daemon
+then:
+
+- requires the `claude-acp` harness (empty or `claude-acp`). Anything else is
+  `rejected` with `schedulable sandboxes need the claude-acp harness (codex has
+  no --append-system-prompt)`. It also requires the MCP gateway, otherwise
+  `rejected` with `schedulable sandboxes need the MCP gateway
+  (--mcp-gateway-url): post-office reaches them through it`;
+- adds `post-office` to `static_mcps` when it is missing, after
+  de-duplication; it counts toward the 16-server cap;
+- starts claude with `--append-system-prompt <text>`, one argv element after
+  the `--resume`/`--session-id` and `--model` arguments, on every open,
+  reopen and restart of the tab. The text is
+  `internal/prompts/templates/schedulable.tmpl`, rendered with the sandbox's
+  recipient name `ix-<name>` and the `concierge` recipient: check
+  `next_message` at the start of each turn; with the user's agreement,
+  `send_request` a proposal to `concierge` (what a run does, the cron
+  schedule and stop condition, the MCP servers, repos and network a run
+  needs); answer the concierge's questions; keep waiting while the
+  negotiation is open;
+- records `schedulable: true` in the interactive-session record
+  (`~/.workingman/state/interactive-sessions.json`, which post-office reads to
+  identify the sandbox), in `choices.json` `sandboxes[]` and in the
+  `interactive_open` audit line, and prints `schedulable: yes` in the tab's
+  banner;
+- after an `opened` launch, checks the sandbox's gateway record: when it lacks
+  `post-office` (the catalog has no such entry), the result is still `opened`
+  with the warning `post-office is not on ix-foo's gateway (is it in the
+  catalog?): its agent cannot reach the concierge`.
+
+Changing `schedulable` on an existing `ix-` sandbox is not a mount conflict:
+the gateway is re-minted on the next open and the prompt added or dropped,
+like a `model` change. It is `rejected` only while the sandbox's terminal is
+open (`ix-foo's terminal is open; close it, then resend to turn schedulable
+on`), since the open tab would not pick it up. The same `schedulable` with
+the tab open is `already_open`, as before.
 
 `placement` says where the sandbox's terminal opens: `tab` for a new tab (a
 window in Rex), `panel` for a panel to the right of the pane orch runs in
@@ -578,7 +628,10 @@ kept so the delete can be retried).
 4. `harness` is known to `Runner.resolveHarness`; `model` is `default`, an alias,
    or a string matching `^[A-Za-z0-9._\[\]-]{1,64}$` (it is passed to claude as
    one argv element, never through a shell);
-5. `static_mcps`: ≤ 16 names matching `^[A-Za-z0-9._-]{1,64}$`;
+5. `schedulable`: harness `claude-acp` and an MCP gateway (§6.2);
+   `static_mcps`: ≤ 16 names matching `^[A-Za-z0-9._-]{1,64}$`, `post-office`
+   included when `schedulable` added it; a `schedulable` change on a sandbox
+   whose terminal is open is rejected;
    `dynamic_mcps: true` is downgraded to false (with a warning in the result)
    when `MCPGatewayStatic` is set; unknown names are caught at gateway
    creation, not here;

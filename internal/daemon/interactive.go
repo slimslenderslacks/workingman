@@ -420,6 +420,11 @@ type ConciergeSandboxRequest struct {
 	// pane. Empty is the daemon's default (SetConciergePlacement), itself
 	// empty for the terminal's own default.
 	Placement string
+	// Schedulable adds post-office to StaticMCPs and starts the agent with
+	// the schedulable system prompt, so it can propose a scheduled project
+	// to the concierge (docs/explanation/schedulable-sandboxes.md §5). It
+	// needs the claude harness and the MCP gateway.
+	Schedulable bool
 }
 
 // OpenConciergeSandbox validates req and opens (or resumes) the interactive
@@ -480,6 +485,12 @@ func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxR
 		StaticMCPs:      req.StaticMCPs,
 		DynamicMCPs:     req.DynamicMCPs,
 		NoRecreate:      !req.Replace,
+		Schedulable:     req.Schedulable,
+	}
+	if req.Schedulable {
+		if spec.AppendSystemPrompt, err = schedulableSystemPrompt(spec.SandboxName); err != nil {
+			return "", err
+		}
 	}
 	kv := []string{"kind", "concierge", "sandbox", spec.SandboxName,
 		"harness", req.Harness, "model", req.Model,
@@ -488,6 +499,9 @@ func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxR
 		"placement", placementName(placement)}
 	if req.DynamicMCPs != nil {
 		kv = append(kv, "dynamic_mcps", fmt.Sprint(*req.DynamicMCPs))
+	}
+	if req.Schedulable {
+		kv = append(kv, "schedulable", "true")
 	}
 
 	target, err := d.runner.LaunchInteractive(ctx, spec)
@@ -527,6 +541,14 @@ func (d *Daemon) validateConciergeRequest(req ConciergeSandboxRequest) (Concierg
 	if err := d.runner.CheckHarness(req.Harness); err != nil {
 		return req, err
 	}
+	if req.Schedulable {
+		if req.Harness != "" && req.Harness != task.HarnessDefault {
+			return req, errors.New(schedulableHarnessNote)
+		}
+		if strings.TrimSpace(d.runner.MCPGatewayURL) == "" {
+			return req, errors.New(schedulableGatewayNote)
+		}
+	}
 	req.Model = strings.TrimSpace(req.Model)
 	if req.Model != "" && !conciergeModelRE.MatchString(req.Model) {
 		return req, fmt.Errorf("invalid model %q", req.Model)
@@ -546,6 +568,13 @@ func (d *Daemon) validateConciergeRequest(req ConciergeSandboxRequest) (Concierg
 			seen[m] = true
 			mcps = append(mcps, m)
 		}
+	}
+	// The forced post-office counts toward the cap.
+	if req.Schedulable && !seen[runner.PostOfficeMCP] {
+		mcps = append(mcps, runner.PostOfficeMCP)
+	}
+	if len(mcps) > conciergeMaxMCPs {
+		return req, fmt.Errorf("too many static MCPs: %d (max %d, post-office included)", len(mcps), conciergeMaxMCPs)
 	}
 	// Non-nil even when empty: "no static MCPs" must not fall back to the
 	// `:session` default servers.
@@ -601,12 +630,16 @@ func conciergeBanner(req ConciergeSandboxRequest) string {
 	if len(req.StaticMCPs) > 0 {
 		mcps = strings.Join(req.StaticMCPs, ", ")
 	}
-	return strings.Join([]string{
+	lines := []string{
 		"Sandbox " + conciergeSandboxPrefix + req.Name + " (built by the concierge)",
 		"  harness: " + harness + "   model: " + model,
 		"  static MCPs: " + mcps + "   dynamic MCPs: " + dynamic,
 		"  mounts: " + strings.Join(req.Workspaces, ", "),
-	}, "\n")
+	}
+	if req.Schedulable {
+		lines = append(lines, "  schedulable: yes (post-office recipient "+conciergeSandboxPrefix+req.Name+"; talks to the "+conciergeRecipient+")")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // conciergeExitNotice is what an `ix-` tab prints when its session ends:

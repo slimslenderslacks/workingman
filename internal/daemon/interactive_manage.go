@@ -86,6 +86,12 @@ func restartSpec(rec InteractiveSession) runner.InteractiveSpec {
 	}
 	if rec.Kind == InteractiveKindConcierge {
 		spec.ExitNotice = conciergeExitNotice(rec.Sandbox)
+		// StaticMCPs already holds post-office; the prompt is rebuilt (a
+		// fixed, golden-tested template: its render does not fail).
+		if rec.Schedulable {
+			spec.Schedulable = true
+			spec.AppendSystemPrompt, _ = schedulableSystemPrompt(rec.Sandbox)
+		}
 	}
 	for _, s := range rec.SigningRepos {
 		if r, err := gitsign.ParseRepo(s); err == nil {

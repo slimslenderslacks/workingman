@@ -27,6 +27,11 @@
 // rather than fail silently. The interactive helpers (workingman, sleepy-head,
 // step-up, concierge) do not include it.
 //
+// One template is not an agent kind's instructions: templates/schedulable.tmpl,
+// rendered by [Schedulable], is the system prompt a schedulable concierge
+// sandbox's claude is started with (`--append-system-prompt`,
+// docs/explanation/schedulable-sandboxes.md §5.3).
+//
 // # Key types
 //
 //   - [Data] — the template input shared by every kind. Each template uses

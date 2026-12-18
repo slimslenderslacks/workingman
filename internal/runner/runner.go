@@ -1155,6 +1155,15 @@ type InteractiveSpec struct {
 	// NoRecreate makes an existing sandbox with different mounts a
 	// *SandboxConflictError instead of removing and recreating it.
 	NoRecreate bool
+	// AppendSystemPrompt, when set for a claude sandbox, ends the attach
+	// arguments with `--append-system-prompt <text>`: one argv element, after
+	// the resume/session-id/model arguments, so every open of the tab (a
+	// reopen or restart included) carries it. A codex harness ignores it.
+	AppendSystemPrompt string
+	// Schedulable marks a concierge sandbox launched schedulable
+	// (docs/explanation/schedulable-sandboxes.md). The runner does not read
+	// it; the daemon records it, as with SigningRepos.
+	Schedulable bool
 }
 
 // LaunchInteractive opens an interactive session in a new terminal tab and
@@ -1419,7 +1428,7 @@ func (r *Runner) setupInteractive(ctx context.Context, spec InteractiveSpec, h H
 	runArgs = append(runArgs, sb.env...)
 	runArgs = append(runArgs, gitsign.IdentityEnvArgs(spec.GitName, spec.GitEmail)...)
 	runArgs = append(runArgs, signing.EnvArgs()...)
-	agentArgs := sessionAgentArgs(spec.ClaudeSessionID, prep.resume, spec.Model)
+	agentArgs := sessionAgentArgs(spec.ClaudeSessionID, prep.resume, spec.Model, spec.AppendSystemPrompt)
 	if h.IsCodex() {
 		agentArgs = codexSessionArgs(prep.resume, spec.Model)
 	}

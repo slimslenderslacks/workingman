@@ -97,6 +97,9 @@ type conciergeLaunchSpec struct {
 	Cwd         string   `yaml:"cwd"`
 	Replace     bool     `yaml:"replace"`
 	Placement   string   `yaml:"placement"`
+	// Schedulable adds post-office and the schedulable system prompt
+	// (docs/explanation/schedulable-sandboxes.md §5.1).
+	Schedulable bool `yaml:"schedulable"`
 }
 
 // conciergeDeleteSpec is the spec of delete_interactive_sandbox: the tracked
@@ -345,7 +348,7 @@ func (e *conciergeExecutor) launch(ctx context.Context, id string, req concierge
 		Name: spec.Name, Harness: spec.Harness, Model: spec.Model,
 		StaticMCPs: spec.StaticMCPs, DynamicMCPs: spec.DynamicMCPs,
 		Workspaces: spec.Workspaces, Cwd: spec.Cwd, Replace: spec.Replace,
-		Placement: spec.Placement,
+		Placement: spec.Placement, Schedulable: spec.Schedulable,
 	}
 	if e.d.runner == nil || e.d.runner.Launcher == nil {
 		return conciergeResult{ID: id, Status: conciergeFailed, Detail: "terminal tabs need a runner"}
@@ -372,13 +375,17 @@ func (e *conciergeExecutor) launch(ctx context.Context, id string, req concierge
 		norm.DynamicMCPs = &off
 		warnings = append(warnings, "dynamic MCPs are disabled on this daemon; the sandbox has static MCPs only")
 	}
+	name := conciergeSandboxPrefix + norm.Name
+	if err := e.checkSchedulableFlip(name, norm.Schedulable); err != nil {
+		e.log.Log("concierge_rejected", "id", id, "error", err.Error())
+		return reject(id, "%v", err)
+	}
 	if err := e.takeRate(); err != nil {
 		e.log.Log("concierge_rejected", "id", id, "error", err.Error())
 		return reject(id, "%v", err)
 	}
 	lifecycle.From(ctx).Mark("request_checked")
 
-	name := conciergeSandboxPrefix + norm.Name
 	_ = writeYAMLAtomic(resultPath, conciergeResult{ID: id, Status: conciergePending,
 		Detail:  "launching " + name + "; the first launch can pull an image and wait for the MCP gateway",
 		Sandbox: name, Warnings: []string{}, At: e.now().UTC()})
@@ -412,9 +419,31 @@ func (e *conciergeExecutor) launch(ctx context.Context, id string, req concierge
 		if p != terminal.PlacementDefault {
 			res.Detail = "opened " + name + " in a " + string(p)
 		}
+		if norm.Schedulable && !e.d.gatewayHasPostOffice(sanitizeSandboxName(name)) {
+			res.Warnings = append(res.Warnings, "post-office is not on "+name+"'s gateway (is it in the catalog?): its agent cannot reach the concierge")
+		}
 		e.log.Log("concierge_opened", "id", id, "sandbox", name, "target", target)
 	}
 	return res
+}
+
+// checkSchedulableFlip refuses to turn schedulable on or off for a tracked
+// sandbox whose terminal is open: the open tab would not pick the change up
+// (docs/explanation/schedulable-sandboxes.md §5.4). With the tab closed the
+// next open re-mints the gateway and adds or drops the prompt.
+func (e *conciergeExecutor) checkSchedulableFlip(name string, schedulable bool) error {
+	rec, err := e.d.interactiveRecord(name)
+	if err != nil || rec.Schedulable == schedulable {
+		return nil
+	}
+	if open, known := e.d.runner.InteractiveTabOpen(name); !known || !open {
+		return nil
+	}
+	turn := "off"
+	if schedulable {
+		turn = "on"
+	}
+	return fmt.Errorf("%s's terminal is open; close it, then resend to turn schedulable %s", name, turn)
 }
 
 // deleteSandbox serves a delete_interactive_sandbox request the way the
@@ -665,10 +694,24 @@ type conciergeChoices struct {
 		MaxWorkspaces int `json:"max_workspaces"`
 		NameMax       int `json:"name_max"`
 	} `json:"limits"`
+	// Schedulable says whether spec.schedulable can be used
+	// (docs/explanation/schedulable-sandboxes.md §5.2).
+	Schedulable conciergeSchedulableInfo `json:"schedulable"`
 	// Sandboxes are the interactive sandboxes that still exist, of every
 	// kind (the TUI can delete any of them).
 	Sandboxes []conciergeSandboxInfo `json:"sandboxes"`
 }
+
+// conciergeSchedulableInfo is choices.json's schedulable: Available is false,
+// with Note giving the reason, when no MCP gateway is configured.
+type conciergeSchedulableInfo struct {
+	Available bool   `json:"available"`
+	Harness   string `json:"harness"`
+	Note      string `json:"note"`
+}
+
+// conciergeSchedulableNote is choices.json's schedulable.note when available.
+const conciergeSchedulableNote = "spec.schedulable: true adds post-office and lets the sandbox's agent propose a scheduled project to you"
 
 // conciergeSandboxInfo is one interactive session (InteractiveSession) whose
 // sandbox still exists. Status is "running" while its terminal is open and
@@ -684,6 +727,9 @@ type conciergeSandboxInfo struct {
 	Model      string   `json:"model"`
 	Mounts     []string `json:"mounts"`
 	Cwd        string   `json:"cwd"`
+	// Schedulable: launched with spec.schedulable, so its agent may send
+	// the concierge a scheduled-project proposal.
+	Schedulable bool `json:"schedulable"`
 }
 
 // conciergePlacementNote is choices.json's placement.description.
@@ -769,12 +815,16 @@ func (d *Daemon) Choices(ctx context.Context) conciergeChoices {
 			c.Directories.Candidates = append(c.Directories.Candidates, gitChildren(root)...)
 		}
 	}
+	c.Schedulable = conciergeSchedulableInfo{Harness: task.HarnessDefault, Note: schedulableGatewayNote}
+	if r != nil && strings.TrimSpace(r.MCPGatewayURL) != "" {
+		c.Schedulable.Available, c.Schedulable.Note = true, conciergeSchedulableNote
+	}
 	c.Sandboxes = []conciergeSandboxInfo{}
 	for _, s := range d.existingInteractiveSessions(ctx) {
 		c.Sandboxes = append(c.Sandboxes, conciergeSandboxInfo{
 			Name: s.Name, Sandbox: s.Sandbox, Kind: s.Kind, Status: string(s.Status),
 			WorkStream: s.WorkStream, Task: s.Task, Harness: s.Harness, Model: s.Model,
-			Mounts: nonNil(s.Mounts), Cwd: s.Cwd,
+			Mounts: nonNil(s.Mounts), Cwd: s.Cwd, Schedulable: s.Schedulable,
 		})
 	}
 	return c

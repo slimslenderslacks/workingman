@@ -340,10 +340,12 @@ spec:
 ### 5.3 The role instructions
 
 `schedulableRoleInstructions(sandbox string) string` lives in a new file,
-`internal/daemon/schedulable.go`. It is plain text, under 4 KiB, the same for
-every harness (it names post-office tools, never a CLI flag), and covered by
-a golden test. The same text reaches every harness, through its hook or the
-first notification (§5.2). Content, in this order:
+`internal/daemon/schedulable.go`. It renders the template
+`internal/prompts/templates/schedulable.tmpl` (`prompts.Schedulable`, golden
+`internal/prompts/testdata/schedulable.golden`). It is plain text, under 4 KiB,
+the same for every harness (it names post-office tools, never a CLI flag). The
+same text reaches every harness, through its hook or the first notification
+(§5.2). Content, in this order:
 
 1. You are running in the interactive sandbox `ix-<name>`, opened by the
    orchestrator's concierge as a schedulable sandbox. Your MCP gateway
