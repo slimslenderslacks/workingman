@@ -2,8 +2,8 @@
 
 orch doesn't use tmux. Most agents run as ACP sessions (`--acp-image`). You
 watch those in the TUI's `a` tab view and never need a terminal of their own.
-The sessions that do need a human at a real TTY each open in a **new tab of
-the terminal your `orch tui` runs in** (or, with no TUI attached, the
+The sessions that do need a human at a real TTY each open in a **new tab (in Rex, a panel; see
+[Tab or panel](#tab-or-panel)) of the terminal your `orch tui` runs in** (or, with no TUI attached, the
 terminal the daemon (`orch daemon`) was started from; see
 [Which terminal](#which-terminal)). The daemon always opens them: `:session`, `:orch` and `:workspace` in an attached `orch tui` are
 API calls that ask the daemon to open the tab:
@@ -18,6 +18,27 @@ API calls that ask the daemon to open the tab:
 
 The tab title is always the project's (work stream's) name. The session name
 is the key orch uses to track the tab.
+
+## Tab or panel
+
+A terminal orch opens can be a new **tab** or a **panel**: a split to the
+right of the pane orch (the TUI, or the daemon) runs in. `terminal.Tab` has a
+`Placement` field: `tab`, `panel`, or empty for the terminal's default
+(`terminal.ParsePlacement` reads it from a flag or YAML value; `default` means
+the same as empty). The daemon, runner and concierge don't set it yet, so for
+now every launch gets the default.
+
+| terminal | default | `panel` | `tab` |
+|---|---|---|---|
+| Rex | panel | `rex split` of orch's block | `rex window new` |
+| WezTerm | tab | `wezterm cli split-pane --right` | `wezterm cli spawn` |
+| kitty | tab | `kitty @ launch --type=window --location=vsplit` | `kitty @ launch --type=tab` |
+| Ghostty | tab | a tab (Ghostty can't split from the outside) | a tab |
+
+Everything else on this page applies to panels too: a panel takes focus, is
+tracked by the pid of its command (closing the panel ends the command), and
+running the same command again switches to the open panel. "Tab" below means
+either.
 
 ## New tabs take focus
 
@@ -291,6 +312,10 @@ fires, telling you to switch to the open tab yourself.
   `wezterm cli activate-pane --pane-id <id>`, because `spawn` doesn't
   reliably make the new pane active.
 - Focus: `wezterm cli activate-pane --pane-id <id>`.
+- Panel: `wezterm cli split-pane --right --cwd <dir> -- <command…>` splits
+  `WEZTERM_PANE` (orch's pane; the TUI's, when it reported its terminal) and
+  prints the new pane's id, which is then activated and focused like a tab's.
+  The panel isn't titled: `set-tab-title` would rename orch's own tab.
 
 ### kitty
 
@@ -298,6 +323,11 @@ fires, telling you to switch to the open tab yourself.
   `launch` switches to the new tab unless it's given `--keep-focus`, which orch
   never passes, so no extra focus step is needed.
 - Focus: `kitty @ focus-window --match id:<id>`.
+- Panel: `kitty @ launch --type=window --location=vsplit --next-to id:$KITTY_WINDOW_ID --title <project> --cwd <dir> <command…>`
+  (`--next-to` only when the TUI reported `KITTY_WINDOW_ID`; otherwise it goes
+  next to the active window). kitty honours `vsplit` only in the `splits`
+  layout; in other layouts the panel is placed as that layout places any new
+  window. It is focused by its window id like a tab.
 
 This needs remote control enabled (`allow_remote_control yes`, or a
 `listen_on` socket, in `kitty.conf`).
@@ -305,43 +335,59 @@ This needs remote control enabled (`allow_remote_control yes`, or a
 ### Rex
 
 orch drives [Rex](https://www.superlogical.com/rex/docs/what-is-rex) with its
-`rex` CLI. A Rex tab is a *window* of a Rex session, and orch adds its tabs to
-the session it is running in rather than opening a new app window.
+`rex` CLI ([reference](https://www.superlogical.com/rex/docs/reference/cli)).
+By default orch opens a **panel**: a new block split to the right of orch's
+own block. With placement `tab` it opens a Rex *window* of the session orch
+is running in instead, rather than a new app window.
 
-- Open: `rex window new [-s $REX_SESSION] --cwd <dir> --json <project> -- <command…>`.
+- Open a panel: `rex split [-s $REX_SESSION] -b $REX_BLOCK --split right --cwd <dir> --label <project> --json -- <command…>`.
+  The anchor is orch's own block: `REX_BLOCK`, or a block ID found in
+  `REX_SESSION`. Without either (orch outside Rex with `terminal: rex`) `-b` is
+  left out and Rex splits the focused block. The new block is labelled with
+  the project name. orch keeps `block_ids[0]` from the JSON output, then runs
+  `rex block focus [-s $REX_SESSION] <block-id>` so the panel takes focus even
+  when orch's window isn't the one in front.
+- Open a tab: `rex window new [-s $REX_SESSION] --cwd <dir> --json <project> -- <command…>`.
   The new window is labelled with the project name and becomes the session's
   active window. orch keeps the `window_id` from the JSON output, then runs
   `rex window focus [-s $REX_SESSION] <window-id>` (or the label, without an
   id) so the new window takes focus even if `window new` left another one in
   front.
-- Focus: `rex window focus [-s $REX_SESSION] <window-id>`, or the window's label
-  (the project name) when no id was recorded.
+- Focus: by the recorded id, `rex block focus [-s $REX_SESSION] <block-id>`
+  for a panel or `rex window focus [-s $REX_SESSION] <window-id>` for a tab.
+  With no id recorded, orch tries the label (the project name) as a window,
+  then as a block.
 
 `-s` takes a session target, and `REX_BLOCK` is a block ID, so orch never passes
-it (Rex rejects it with `"block:…" is a block ID, not a session`). orch passes
+it as one (Rex rejects it with `"block:…" is a block ID, not a session`); a
+panel passes it only as the `-b` split anchor. orch passes
 `-s $REX_SESSION` when that is set to a session; otherwise (including when
 orch runs outside Rex with `terminal: rex`) it leaves out `-s`, and the CLI
 falls back to `REX_SESSION` or, failing that, the only session. Because the CLI
 reads those variables itself, a block ID in `REX_SESSION` (and `REX_BLOCK`, when
 no session is passed) is stripped from the child's environment by running rex
-under `env -u`. A failed open reports the rex command that was run. orch runs `$REX_BIN_DIR/rex` when
+under `env -u`; the anchor still reaches `rex split` as its `-b` argument. A
+failed open reports the rex command that was run. orch runs `$REX_BIN_DIR/rex` when
 `REX_BIN_DIR` is set (so the CLI matches the running server), else `rex` from
 `PATH`.
 
 No Rex configuration is needed beyond a running Rex server. Focus is limited to
-the targeted session: a window that was closed, moved to another session, or
-(when falling back to the label) shares its label with another window makes
-`rex window focus` exit 3, which orch reports as tab-not-found.
+the targeted session: a window or panel that was closed, moved to another
+session, or (when falling back to the label) shares its label with another
+makes `rex window focus` / `rex block focus` exit 3, which orch reports as
+tab-not-found.
 
 Adding another terminal means implementing `terminal.Launcher`
 (`Name`/`OpenTab`/`FocusTab`) and registering it in `terminal.ForName` and
 `terminal.Detect`. Its `OpenTab` should also switch to the new tab, returning
-the id with an error wrapping `ErrNotFocused` when only that switch fails.
+the id with an error wrapping `ErrNotFocused` when only that switch fails, and
+honour `Tab.Placement` (or open a tab for `panel` and say so here).
 
 ## Code map
 
 - `internal/terminal/terminal.go`: the `Launcher` interface, `Tab`/`TabRef`,
-  the `ErrFocusUnsupported`/`ErrTabNotFound` sentinels, and quoting helpers.
+  `Placement` and `ParsePlacement`, the `ErrFocusUnsupported`/`ErrTabNotFound`
+  sentinels, and quoting helpers.
 - `internal/terminal/ghostty.go`, `others.go`, `rex.go`: the per-terminal
   launchers.
 - `internal/terminal/detect.go`: `Detect`, `Settings`/`LoadSettings`, and
@@ -430,16 +476,19 @@ Attach `./orch tui` from a terminal inside a Rex session (check
 Ghostty and wherever the daemon was started. (A daemon started inside Rex
 also shows `terminal_env=rex` on its `daemon_start` line.)
 
-1. **`:workspace`.** Expect a new window in the *current* Rex session,
-   labelled with the work stream's name and made active, running bash at the
-   wsp workspace root. No Ghostty tab opens.
-2. **Duplicate.** Switch back to orch's window and run `:workspace` again.
-   Expect no new window: Rex switches to the existing one, and orch's footer
+1. **`:workspace`.** Expect a new panel to the right of the TUI's block,
+   labelled with the work stream's name and focused, running bash at the
+   wsp workspace root. No Ghostty tab and no new Rex window opens.
+2. **Duplicate.** Focus the TUI's block again and run `:workspace` again.
+   Expect no new panel: Rex focuses the existing one, and orch's footer
    shows the `⚠ … already open — switched to it` warning.
 3. **`:session`.** Same as steps 1–2, with the claude session in the
    `session-<work-stream>` sandbox. Enter on its row in the sessions pane
-   switches to its window.
-4. **Concierge.** Ask the concierge for a sandbox. Expect the `ix-<name>` tab
-   to open as a window of the current Rex session, not in Ghostty.
-5. **Closed window.** Close the workspace window, then run `:workspace` again.
-   Expect a fresh window.
+   focuses its panel, also from another Rex window.
+4. **Concierge.** Ask the concierge for a sandbox. Expect the `ix-<name>`
+   terminal to open as a panel beside the TUI, not in Ghostty.
+5. **Closed panel.** Close the workspace panel, then run `:workspace` again.
+   Expect a fresh panel.
+6. **Tab placement.** Once the placement is configurable
+   (`placement-through-launch`), ask for `tab`: expect a new window in the
+   current Rex session, labelled and made active, as before panels.
