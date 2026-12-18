@@ -24,12 +24,12 @@ section says so.
 | Question | Answer |
 |---|---|
 | What it is | a flag on a concierge launch (`spec.schedulable: true`), not a new kind of sandbox or agent |
-| Harness | `claude-acp` only (`task.HarnessDefault`); `codex-acp` is `rejected` |
+| Harness | any harness an interactive sandbox may use (`runner.CheckHarness`): today `claude-acp` and `codex-acp` |
 | Post-office | forced into the sandbox's `static_mcps` (`runner.PostOfficeMCP`) |
 | The sandbox's post-office name | recipient `ix-<name>` (its sbx sandbox name); sender `{agent: "interactive", sandbox: "ix-<name>"}` |
 | The concierge's post-office name | new registered recipient `concierge` → sandbox `sandbox-concierge` (`runner.ConciergeSandbox`) |
 | Who may message whom | any post-office caller → `concierge`; only the concierge → `ix-<name>` |
-| How the ix- agent learns its role | `claude --append-system-prompt` on every attach, plus a first notification from the concierge |
+| How the ix- agent learns its role | `InteractiveSpec.RoleInstructions`, which each harness maps to its own hook on every attach (claude `--append-system-prompt`, codex `-c developer_instructions=…`), plus a first notification from the concierge that carries the full text when the harness has no hook |
 | How the concierge learns of mail | a daemon nudge: one queued ACP turn on `sandbox-concierge`, reusing session-prompt idle detection |
 | The new project | concierge op `create_scheduled_project` → `control.NewProject` writes `<root>/<name>/project.md` → the project agent writes `project.yaml` |
 | Result | `results/<id>.yaml` status `created` (with `project`), or `rejected` / `failed` |
@@ -40,7 +40,8 @@ section says so.
 1. **Schedulable is a flag, not a kind.** The sandbox is still an
    `InteractiveKindConcierge` record (`kind: concierge` in `choices.json`),
    opened by `Daemon.OpenConciergeSandbox` like any other `ix-` sandbox. The
-   flag adds post-office, a system prompt and a post-office identity.
+   flag adds post-office, role instructions and a post-office identity. It
+   does not pick or restrict the harness.
 2. **The scheduled project is an ordinary orch project.** Its cron cycles
    re-plan it, and its tasks run in fresh task sandboxes
    (`<work-stream>-<task>`), not in `ix-<name>`. The ix- sandbox's
@@ -53,11 +54,11 @@ section says so.
    `handleProjectSeed` turns that into the seed `project.yaml` that the
    project agent fills in. The project agent copies the schedule lines from
    the description (§7.4).
-4. **The ix- agent cannot be nudged.** It is a terminal claude on a pty (`sbx
-   run`), not an ACP session, so neither the daemon nor post-office can start
-   a turn in it. It reads its mail at the start of each turn that its user
-   starts, and it waits inside a turn with `wait_for_response` when it
-   expects an answer.
+4. **The ix- agent cannot be nudged.** It is a terminal agent (claude or
+   codex) on a pty (`sbx run`), not an ACP session, so neither the daemon nor
+   post-office can start a turn in it. It reads its mail at the start of each
+   turn that its user starts, and it waits inside a turn with
+   `wait_for_response` when it expects an answer.
 5. **The concierge can be nudged.** It is a persistent ACP session (kind
    `concierge`, already in `persistentPromptKinds`). It is not supervised:
    mail that arrives while it is not summoned waits in post-office (§6.5).
@@ -67,7 +68,7 @@ section says so.
 ```
 user ──(asks the concierge for a schedulable sandbox)──▶ concierge
 concierge ── requests/<id>.yaml {op: launch_interactive_sandbox, spec.schedulable: true} ──▶ daemon
-daemon ── opens ix-foo (post-office on its gateway, --append-system-prompt) ──▶ result opened
+daemon ── opens ix-foo (post-office on its gateway, role instructions via the harness's hook) ──▶ result opened
 concierge ── send_notification(recipient: ix-foo, "you are schedulable; how to propose") ──▶ ix-foo
    … the user works in ix-foo until something works …
 ix-foo ── send_request(recipient: concierge, PROPOSAL) then wait_for_response ──▶ post-office
@@ -123,7 +124,7 @@ An `ix-` sandbox is not in the static map. A recipient name is accepted as
 The recipient name is the sandbox name. An `ix-` sandbox with post-office in
 its `static_mcps` passes these checks whether or not it was launched
 schedulable, and that is intended: post-office checks capability, not
-intent. Only a schedulable sandbox gets the system prompt that tells its
+intent. Only a schedulable sandbox gets the role instructions that tell its
 agent what to do with the capability (§5.3).
 
 Implementation shape: a new `func (s *Server) recipientSandbox(name string)
@@ -225,7 +226,7 @@ Code: `internal/daemon/concierge_exec.go` (`conciergeLaunchSpec`, `launch`),
 `OpenConciergeSandbox`, `validateConciergeRequest`, `conciergeBanner`),
 `internal/daemon/interactive_tracking.go`, `interactive_manage.go`
 (`restartSpec`), `internal/runner/runner.go` (`InteractiveSpec`),
-`internal/runner/session.go` (`sessionAgentArgs`).
+`internal/runner/session.go` (`sessionAgentArgs`, `codexSessionArgs`).
 
 ### 5.1 Request
 
@@ -242,9 +243,10 @@ spec:
 - `conciergeLaunchSpec.Schedulable bool` (`yaml:"schedulable"`) →
   `ConciergeSandboxRequest.Schedulable bool`.
 - `validateConciergeRequest`, when `Schedulable` is true:
-  - the harness must be empty or `task.HarnessDefault` (`claude-acp`). Anything
-    else is an error: `schedulable sandboxes need the claude-acp harness
-    (codex has no --append-system-prompt)`;
+  - the harness is checked exactly as for any launch: `d.runner.CheckHarness`
+    (empty means the default). There is no schedulable-only harness rule, so a
+    harness added to `runner.resolveHarness` is schedulable as soon as it can
+    be launched;
   - `strings.TrimSpace(d.runner.MCPGatewayURL)` must be set, otherwise
     `schedulable sandboxes need the MCP gateway (--mcp-gateway-url): post-office
     reaches them through it`;
@@ -257,22 +259,44 @@ spec:
 ### 5.2 Spec, record and choices
 
 - New `runner.InteractiveSpec` fields:
-  - `AppendSystemPrompt string`: when non-empty for a claude sandbox, the
-    attach arguments end with `--append-system-prompt <text>`. It is one argv
-    element, shell-quoted by `tabBootstrap.ready` like every other element, so
-    it never passes through a shell unquoted. A codex harness ignores it
-    (validation already refused that combination).
+  - `RoleInstructions string`: harness-neutral text the sandbox's agent gets
+    as standing instructions on every attach. Each harness maps it to its own
+    hook; the mapping lives in `internal/runner/session.go`, beside the attach
+    arguments it extends, and `LaunchInteractive` (runner.go, the `agentArgs`
+    lines) passes `spec.RoleInstructions` to whichever builder the harness
+    uses:
+
+    | Harness | Hook | Attach argv |
+    |---|---|---|
+    | `claude-acp` | claude's system prompt | `sessionAgentArgs(id, resume, model, role)`: `[--resume\|--session-id <id>] [--model <m>] [--append-system-prompt <text>]` |
+    | `codex-acp` | Codex's `developer_instructions` config key, set per invocation | `codexSessionArgs(resume, model, role)`: `[-c developer_instructions=<toml string>] [resume --last] [--model <m>]` |
+    | a harness with no hook | none: the runner drops the text | unchanged; the concierge's first notification carries it (§8 rule 2) |
+
+    For codex, `<toml string>` is the text encoded as a TOML basic string
+    (`json.Marshal` output is valid: `\"`, `\\`, `\n`, `\uXXXX`), so `-c` never
+    falls back to parsing it as some other TOML value. The `-c` comes before
+    `resume`, as a top-level Codex option. The image's interactive `codex`
+    shim passes its arguments through to `codex`; `schedulable-launch` must
+    confirm that, and that the image's Codex version knows
+    `developer_instructions`, against `DefaultCodexImage` (manual check
+    step 1, §10). If it does not, the fallback is to write the text to
+    `$CODEX_HOME/AGENTS.md` in the sandbox (Codex's global instructions) with
+    `sbx exec` before the tab starts; the field and the table stay the same.
+
+    Either way the text is one argv element (or one file), shell-quoted by
+    `tabBootstrap.ready` like every other element, so it never passes through
+    a shell unquoted. A spec without it keeps today's argv byte for byte, for
+    both harnesses (pin this with regression tests).
+  - `runner.Harness.RoleHook bool`, set by `resolveHarness` (true for both
+    harnesses today). The daemon reads it to decide whether the concierge
+    must deliver the role text itself (§5.2 result, §8 rule 2), and
+    `choices.json` reports it. A new harness declares its hook here and adds
+    its row to the table above.
   - `Schedulable bool`: the runner ignores it, and the daemon records it, as
     with `SigningRepos`.
-- `sessionAgentArgs(id string, resume bool, model, appendPrompt string)`.
-  The order is `[--resume|--session-id <id>] [--model <m>]
-  [--append-system-prompt <text>]`, so the prompt comes after the
-  resume/session-id/model args. `codexSessionArgs` is unchanged.
-  `LaunchInteractive` passes `spec.AppendSystemPrompt` (runner.go, the
-  `agentArgs` line). A spec without it keeps today's argv byte for byte (pin
-  this with a regression test).
-- `OpenConciergeSandbox` sets `spec.Schedulable` and `spec.AppendSystemPrompt =
-  schedulableSystemPrompt(spec.SandboxName)` (§5.3). It adds `"schedulable",
+- `OpenConciergeSandbox` sets `spec.Schedulable` and `spec.RoleInstructions =
+  schedulableRoleInstructions(spec.SandboxName)` (§5.3), whatever the
+  harness. It adds `"schedulable",
   "true"` to the audit `kv`, and `conciergeBanner` prints `  schedulable: yes
   (post-office recipient ix-foo; talks to the concierge)`.
 - `InteractiveSession.Schedulable bool` (`json:"schedulable,omitempty"`),
@@ -281,7 +305,7 @@ spec:
   sketch assumed one; concierge.md §6.5 mentions it, but the executor keeps
   only the in-memory rate window). The interactive registry is the record.
 - `restartSpec` rebuilds the spec from a record with `Schedulable` set: it
-  sets `Schedulable` and `AppendSystemPrompt` again. `StaticMCPs` already
+  sets `Schedulable` and `RoleInstructions` again. `StaticMCPs` already
   holds `post-office`. A restart from the TUI therefore keeps the sandbox
   schedulable.
 - `choices.json`: `conciergeSandboxInfo.Schedulable bool`
@@ -289,12 +313,23 @@ spec:
   Add a top-level object as well:
 
   ```json
-  "schedulable": {"available": true, "harness": "claude-acp",
+  "schedulable": {"available": true,
+                  "harnesses": [{"name": "claude-acp", "role_hook": true},
+                                {"name": "codex-acp", "role_hook": true}],
                   "note": "spec.schedulable: true adds post-office and lets the sandbox's agent propose a scheduled project to you"}
   ```
 
-  `available` is false, with `note` giving the reason, when no MCP gateway is
-  configured.
+  `harnesses` lists every name in `runner.HarnessNames` that
+  `CheckHarness` accepts, in that order, with its `Harness.RoleHook`. It is
+  the same set as the top-level `harnesses` list: schedulable never narrows
+  it. `available` is false, with `note` giving the reason, when no MCP gateway
+  is configured.
+- When the harness has no role hook (`RoleHook` false), an `opened` or
+  `already_open` result carries the text as `role_instructions:` (new
+  `conciergeResult.RoleInstructions string`, `yaml:"role_instructions,omitempty"`)
+  and the warning `<harness> has no role hook: send role_instructions to
+  ix-foo as your first notification`. `conciergeBanner` adds `  role: via
+  the concierge's first post-office message`.
 - After a successful launch, the executor loads the gateway record
   (`mcpgateway.Store.Load(sandbox)`, the runner's gateway store). If
   `Servers` lacks `post-office`, the result is still `opened` but carries the
@@ -302,11 +337,13 @@ spec:
   agent cannot reach the concierge`. `Manager.Mint` drops catalog-unknown
   servers instead of failing, so this check is the only way to notice.
 
-### 5.3 The system prompt
+### 5.3 The role instructions
 
-`schedulableSystemPrompt(sandbox string) string` lives in a new file,
-`internal/daemon/schedulable.go`. It is plain text, under 4 KiB, and covered
-by a golden test. Content, in this order:
+`schedulableRoleInstructions(sandbox string) string` lives in a new file,
+`internal/daemon/schedulable.go`. It is plain text, under 4 KiB, the same for
+every harness (it names post-office tools, never a CLI flag), and covered by
+a golden test. The same text reaches every harness, through its hook or the
+first notification (§5.2). Content, in this order:
 
 1. You are running in the interactive sandbox `ix-<name>`, opened by the
    orchestrator's concierge as a schedulable sandbox. Your MCP gateway
@@ -351,7 +388,7 @@ The tree has no conflict to hit here. `mcpgateway.Manager.Reusable` compares
 the recorded `Requested` servers with the ones asked for, and
 `ensureSessionSandbox` → `Manager.Ensure` re-mints a gateway when they
 differ. `MCP_URL` is passed on every `sbx run` (`sessionEnv`), and
-`--append-system-prompt` is an attach argument. So the gateway is **not**
+the role instructions are attach arguments for every harness (§5.2). So the gateway is **not**
 fixed at create time, and flipping `schedulable` on an existing `ix-`
 sandbox takes effect on the next open, as a `model` change does. The request
 sketch called this a conflict, and the tree says otherwise. Decision (§11,
@@ -368,15 +405,22 @@ It expires.
 
 ### 5.5 Tests
 
-`internal/runner`: argv order with and without resume and model; no
-`--append-system-prompt` when empty; a nil `AppendSystemPrompt` keeps the old
-`:session` argv. `internal/daemon` (`concierge_exec_test.go`): `schedulable`
-with `codex-acp` is rejected; with no gateway URL it is rejected; post-office
+`internal/runner`: claude argv order with and without resume and model; no
+`--append-system-prompt` when empty; codex argv puts `-c
+developer_instructions=…` before `resume --last` and `--model`, with a text
+containing quotes, backslashes and newlines that round-trips through a TOML
+decoder; an empty `RoleInstructions` keeps the old `:session` argv for both
+harnesses; a harness with `RoleHook` false drops the text.
+`internal/daemon` (`concierge_exec_test.go`): `schedulable` is accepted with
+`claude-acp` and with `codex-acp`, and an unknown harness is rejected with
+`CheckHarness`'s error, as without `schedulable`; with no gateway URL it is
+rejected; post-office
 is added once; the record and `choices.json` carry `schedulable`;
 `restartSpec` keeps it; the open-tab flip is rejected and the closed-tab flip
 re-mints (assert on the fake gateway's POST bodies); the warning appears when
-the minted record lacks post-office. Golden test for
-`schedulableSystemPrompt`.
+the minted record lacks post-office; a fake harness with no role hook gets
+`role_instructions` and its warning in the result. Golden test for
+`schedulableRoleInstructions`.
 
 ## 6. Concierge inbox nudge (task `concierge-inbox-nudge`)
 
@@ -631,14 +675,20 @@ Code: `internal/prompts/templates/concierge.tmpl` and its golden test. New
    Use it when the user says so, or describes a job they want to run on a
    schedule or "later on its own" (cron, nightly, every N hours). Offer it in
    one line otherwise only if `choices.json` `schedulable.available` is true.
-   It needs harness `claude-acp`, and the prompt says that it adds
-   `post-office`. It is shown in the spec table.
+   It works with any harness in `schedulable.harnesses`, so it never changes
+   the harness the user chose. The prompt says that it adds `post-office`. It
+   is shown in the spec table.
 2. **First notification.** After an `opened` (not `already_open`) result for a
    schedulable launch, `send_notification` to `recipient: "ix-<name>"` with
-   subject `You are a schedulable sandbox`. The body is three lines: it can
-   propose a scheduled project to `concierge` with `send_request`, the
-   headed fields of §5.3, and that the concierge will reply `QUESTION:`,
-   `CREATED:` or `DECLINED:`.
+   subject `You are a schedulable sandbox`. When the result has no
+   `role_instructions` (the harness has a role hook), the body is three
+   lines: it can propose a scheduled project to `concierge` with
+   `send_request`, the headed fields of §5.3, and that the concierge will
+   reply `QUESTION:`, `CREATED:` or `DECLINED:`. When the result carries
+   `role_instructions`, the body is that text verbatim: it is the agent's only
+   copy of its role. The agent only reads mail when told to, so the concierge
+   then also tells the user to ask the agent in `ix-<name>` to call
+   `next_message` once.
 3. **On a nudge, and once after the opening turn.** Call `list_inbox`, then
    `next_message` with `timeout_seconds: 0` until it is empty, and
    `check_response` for its own open requests. Never block: no
@@ -696,9 +746,10 @@ Code: `internal/prompts/templates/concierge.tmpl` and its golden test. New
   cannot change) and the daemon's record of the sandbox (the registry here,
   `session.json` elsewhere). The registry file is written by the daemon only
   and lives outside every mount of every sandbox.
-- **System prompt.** It is fixed text plus the sandbox name, which
-  `conciergeNameRE` restricts to `[a-z0-9-]`. It is passed as one argv
-  element.
+- **Role instructions.** They are fixed text plus the sandbox name, which
+  `conciergeNameRE` restricts to `[a-z0-9-]`. They are passed as one argv
+  element whatever the harness (for codex, TOML-quoted inside the `-c`
+  value), or as a post-office message for a harness with no hook.
 
 ## 10. Implementation order
 
@@ -716,7 +767,10 @@ Manual check, once all five are in (needs `sbx`, the gateway with post-office
 in its catalog, and a terminal):
 
 1. Ask the concierge for a schedulable sandbox on a repo → `ix-foo` opens, and
-   its first `next_message` returns the concierge's notification.
+   its first `next_message` returns the concierge's notification. Repeat with
+   harness `codex-acp` → `ix-bar` opens, its argv holds `-c
+   developer_instructions=…`, and asking Codex what its instructions say
+   returns the §5.3 text.
 2. In `ix-foo`, have the agent propose "every day at 03:00, 30 runs, check
    outdated deps" → the concierge gets a nudge turn, asks one question, and
    prints a spec.
