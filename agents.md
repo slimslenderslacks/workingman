@@ -1343,8 +1343,9 @@ tab of the terminal the daemon was started from and built like `:session`'s
 (`Runner.LaunchInteractive`).
 
 **Trigger.** Summoned by a human, never by a status change: `:concierge` in
-the TUI (any pane), or `orch concierge`, which creates the marker
-`<concierge-dir>/summon` for the daemon's executor to consume. Both call
+the TUI (any pane), or `orch concierge`, a chat TUI over the daemon's API
+(`internal/conciergetui`) that summons it with `POST /agents/concierge/summon`,
+talks to it through the session relay and un-summons it on exit. Both reach
 `Daemon.SummonConcierge` (`internal/daemon/concierge.go`), which returns the
 live session if there is one (`session_skip_duplicate`; the TUI focuses its
 tab) and otherwise starts it (`concierge_started`). It requires the ACP path

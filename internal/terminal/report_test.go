@@ -127,25 +127,27 @@ func TestReportedEnvReachesLauncherCommands(t *testing.T) {
 
 	t.Run("rex", func(t *testing.T) {
 		rex := resolve(Report(envOf(map[string]string{"REX_BLOCK": "block:01a1", "REX_SESSION": "session:tui", "REX_BIN_DIR": "/opt/rex/bin"}))).(*Rex)
-		rec := &recorder{out: []string{`{"window_id":"window:1"}`}}
+		rec := &recorder{out: []string{`{"block_ids":["block:2"]}`}}
 		rex.Run = rec.run
 		if _, err := rex.OpenTab(context.Background(), tab); err != nil {
 			t.Fatal(err)
 		}
+		// The default panel splits the TUI's own block.
 		want := []string{"env", "REX_SESSION=session:tui", "REX_BLOCK=block:01a1", "REX_BIN_DIR=/opt/rex/bin",
-			"/opt/rex/bin/rex", "window", "new", "-s", "session:tui", "--json", "w", "--", "bash"}
+			"/opt/rex/bin/rex", "split", "-s", "session:tui", "-b", "block:01a1", "--split", "right", "--label", "w", "--json", "--", "bash"}
 		if !reflect.DeepEqual(rec.calls[0], want) {
 			t.Errorf("call = %q\nwant   %q", rec.calls[0], want)
 		}
 	})
 
 	t.Run("rex block only", func(t *testing.T) {
-		// No session to target: the block ID must not reach rex either way.
+		// No session to target: the block ID must not reach rex as one, from
+		// the environment either; it is only the split anchor.
 		rex := resolve(Reported{Name: "rex", Env: map[string]string{"REX_BLOCK": "block:01a1"}}).(*Rex)
 		rec := &recorder{}
 		rex.Run = rec.run
 		_, _ = rex.OpenTab(context.Background(), tab)
-		want := []string{"env", "-u", "REX_SESSION", "-u", "REX_BLOCK", "-u", "REX_BIN_DIR", "rex", "window", "new", "--json", "w", "--", "bash"}
+		want := []string{"env", "-u", "REX_SESSION", "-u", "REX_BLOCK", "-u", "REX_BIN_DIR", "rex", "split", "-b", "block:01a1", "--split", "right", "--label", "w", "--json", "--", "bash"}
 		if !reflect.DeepEqual(rec.calls[0], want) {
 			t.Errorf("call = %q\nwant   %q", rec.calls[0], want)
 		}

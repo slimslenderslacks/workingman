@@ -498,6 +498,41 @@ func TestLaunchInteractiveReportsAlreadyOpen(t *testing.T) {
 	}
 }
 
+// fakePlacedOpener is a launcher that can place tabs, the way
+// terminal.TabLauncher.OpenPlaced does; it records each placement.
+type fakePlacedOpener struct {
+	fakeTabOpener
+	placements []terminal.Placement
+}
+
+func (f *fakePlacedOpener) OpenPlaced(_ context.Context, spec agent.Spec, p terminal.Placement) (*terminal.TabSession, error) {
+	f.opened = append(f.opened, spec)
+	f.placements = append(f.placements, p)
+	return nil, nil
+}
+
+// InteractiveSpec.Placement reaches a launcher that can place tabs, through
+// OpenPlaced rather than Open; empty asks for the terminal's default.
+func TestLaunchInteractivePassesPlacement(t *testing.T) {
+	opener := &fakePlacedOpener{}
+	r := &Runner{Launcher: opener}
+	for _, p := range []terminal.Placement{terminal.PlacementPanel, terminal.PlacementDefault} {
+		target, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
+			Cwd: "/ws/widget", Inner: []string{"bash"}, Name: "shell-widget", Placement: p,
+		})
+		if err != nil || target != "shell-widget" {
+			t.Fatalf("LaunchInteractive(%q) = %q, %v", p, target, err)
+		}
+	}
+	want := []terminal.Placement{terminal.PlacementPanel, terminal.PlacementDefault}
+	if !reflect.DeepEqual(opener.placements, want) {
+		t.Errorf("placements = %q, want %q", opener.placements, want)
+	}
+	if len(opener.opened) != 2 || opener.last.Name != "" {
+		t.Errorf("OpenPlaced calls = %d, Launch spec = %+v; want two OpenPlaced and no Open/Launch", len(opener.opened), opener.last)
+	}
+}
+
 // A Banner is printed before the command, which then exec's in its place, so
 // the tab's pid is still the command's own.
 func TestLaunchInteractiveBanner(t *testing.T) {

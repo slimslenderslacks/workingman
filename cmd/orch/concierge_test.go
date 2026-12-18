@@ -2,53 +2,94 @@ package main
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/slimslenderslacks/work/internal/daemon"
+	"github.com/slimslenderslacks/work/internal/api"
+	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
-func TestRunConciergeWritesMarker(t *testing.T) {
-	dir := t.TempDir()
-	var out, errb bytes.Buffer
-	if code := runConcierge([]string{"--concierge-dir", dir}, &out, &errb); code != 0 {
-		t.Fatalf("exit %d: %s", code, errb.String())
+func noDaemons(context.Context) ([]api.Daemon, error) { return nil, nil }
+
+func noChat(*testing.T) func(context.Context, *api.Client, terminal.Placement) error {
+	return func(context.Context, *api.Client, terminal.Placement) error { return errors.New("chat must not start") }
+}
+
+func TestRunConciergeUsage(t *testing.T) {
+	for _, args := range [][]string{{"extra"}, {"--api-token", "t"}, {"--api", "10.0.0.1:80"}, {"--placement", "window"}} {
+		var errb bytes.Buffer
+		if code := runConciergeWith(args, &errb, noDaemons, noChat(t)); code != 2 {
+			t.Errorf("%q: exit %d, want 2 (stderr %q)", args, code, errb.String())
+		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, daemon.ConciergeSummonMarker)); err != nil {
-		t.Errorf("marker not written: %v", err)
-	}
-	out.Reset()
-	if code := runConcierge([]string{"--concierge-dir", dir}, &out, &errb); code != 0 || !strings.Contains(out.String(), "already pending") {
-		t.Errorf("repeat: exit %d, out %q", code, out.String())
+	var errb bytes.Buffer
+	runConciergeWith([]string{"-h"}, &errb, noDaemons, noChat(t))
+	for _, want := range []string{"usage: orch concierge", "-api", "-placement", "ctrl+t", "un-summons", "sandboxes it launched stay"} {
+		if !strings.Contains(errb.String(), want) {
+			t.Errorf("-h lacks %q:\n%s", want, errb.String())
+		}
 	}
 }
 
-func TestRunConciergeDefaultsBesideSessionsRoot(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "sessions")
-	dir := filepath.Join(filepath.Dir(root), "concierge")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	var out, errb bytes.Buffer
-	if code := runConcierge([]string{"--sessions-root", root}, &out, &errb); code != 0 {
-		t.Fatalf("exit %d: %s", code, errb.String())
-	}
-	if _, err := os.Stat(filepath.Join(dir, daemon.ConciergeSummonMarker)); err != nil {
-		t.Errorf("marker not written: %v", err)
-	}
-}
-
-func TestRunConciergeUsageAndNoDaemon(t *testing.T) {
-	var out, errb bytes.Buffer
-	if code := runConcierge([]string{"extra"}, &out, &errb); code != 2 {
-		t.Errorf("extra arg: exit %d, want 2", code)
+func TestRunConciergeNoDaemon(t *testing.T) {
+	var errb bytes.Buffer
+	if code := runConciergeWith(nil, &errb, noDaemons, noChat(t)); code != 1 || !strings.Contains(errb.String(), "no running daemon found") {
+		t.Errorf("exit %d, stderr %q", code, errb.String())
 	}
 	errb.Reset()
-	code := runConcierge([]string{"--concierge-dir", filepath.Join(t.TempDir(), "absent")}, &out, &errb)
-	if code != 1 || !strings.Contains(errb.String(), "is the daemon running") {
-		t.Errorf("no daemon: exit %d, stderr %q", code, errb.String())
+	two := func(context.Context) ([]api.Daemon, error) {
+		return []api.Daemon{{PID: 1, Addr: "/a/api.sock"}, {PID: 2, Addr: "/b/api.sock"}}, nil
+	}
+	if code := runConciergeWith(nil, &errb, two, noChat(t)); code != 1 || !strings.Contains(errb.String(), "pick one with --api") {
+		t.Errorf("two daemons: exit %d, stderr %q", code, errb.String())
+	}
+	errb.Reset()
+	// An explicit --api nothing listens on.
+	if code := runConciergeWith([]string{"--api", "127.0.0.1:1", "--api-token", "t"}, &errb, noDaemons, noChat(t)); code != 1 || !strings.Contains(errb.String(), "does not answer") {
+		t.Errorf("dead --api: exit %d, stderr %q", code, errb.String())
+	}
+}
+
+func TestRunConciergeChatsWithTheDiscoveredDaemon(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	t.Setenv(api.EnvToken, "tok")
+	one := func(context.Context) ([]api.Daemon, error) { return []api.Daemon{{PID: 1, Addr: addr}}, nil }
+	var (
+		got    *api.Client
+		placed terminal.Placement
+	)
+	chat := func(_ context.Context, c *api.Client, p terminal.Placement) error { got, placed = c, p; return nil }
+	var errb bytes.Buffer
+	if code := runConciergeWith(nil, &errb, one, chat); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errb.String())
+	}
+	if got == nil || got.Addr != addr || placed != terminal.PlacementDefault {
+		t.Errorf("chat client %+v, placement %q", got, placed)
+	}
+	for flag, want := range map[string]terminal.Placement{"tab": terminal.PlacementTab, " Panel": terminal.PlacementPanel, "default": terminal.PlacementDefault} {
+		placed = "unset"
+		if code := runConciergeWith([]string{"--placement", flag}, &errb, one, chat); code != 0 || placed != want {
+			t.Errorf("--placement %q: exit %d, placement %q, want %q", flag, code, placed, want)
+		}
+	}
+	errb.Reset()
+	failing := func(context.Context, *api.Client, terminal.Placement) error {
+		return errors.New("the concierge is unavailable")
+	}
+	if code := runConciergeWith(nil, &errb, one, failing); code != 1 || !strings.Contains(errb.String(), "orch concierge: the concierge is unavailable") {
+		t.Errorf("failed chat: exit %d, stderr %q", code, errb.String())
 	}
 }
 

@@ -102,8 +102,10 @@
 // sleepy-head; or give its ACP session id), removes its sandbox and clears its
 // state (404 for none running, 409 invalid_state for an agent that cannot be
 // un-summoned); and POST /agents/{kind}/summon, its counterpart, which starts
-// the concierge (202, or a 200 no-op when it already runs; the body names its
-// ACP session for the relay; 404 for another kind, 409 invalid_state when the
+// the concierge (202, or a 200 no-op when it already runs; an optional body
+// {"placement": "tab"|"panel"|"default"} sets where its sandboxes' terminals
+// open from then on, 400 for another placement; the body names its ACP
+// session for the relay; 404 for another kind, 409 invalid_state when the
 // daemon cannot run it); and the TUI clients, POST /tui-clients
 // ({"id", "terminal": {"name", "env"}}: an `orch tui` attached over the API
 // reports the terminal it runs in, so the daemon can open tabs there; 400

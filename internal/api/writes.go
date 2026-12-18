@@ -263,6 +263,34 @@ type AnswerRequest struct {
 	Response string `json:"response,omitempty"`
 }
 
+// SummonRequest is the POST /agents/{kind}/summon body, optional: {} (or no
+// body) summons with the daemon's settings as they are. Placement, when set,
+// becomes the concierge's default terminal placement from this summon on:
+// [PlacementTab], [PlacementPanel], or [PlacementDefault] for the terminal's
+// own default (a panel in Rex, a tab elsewhere). Anything else is a 400.
+type SummonRequest struct {
+	Placement string `json:"placement,omitempty"`
+}
+
+// The placements a [SummonRequest] can name, as internal/terminal spells
+// them.
+const (
+	PlacementDefault = "default"
+	PlacementTab     = "tab"
+	PlacementPanel   = "panel"
+)
+
+// ParseSummonPlacement checks a [SummonRequest.Placement], case- and
+// space-insensitively: it returns [PlacementTab], [PlacementPanel],
+// [PlacementDefault], or "" for none.
+func ParseSummonPlacement(s string) (string, error) {
+	switch p := strings.ToLower(strings.TrimSpace(s)); p {
+	case "", PlacementDefault, PlacementTab, PlacementPanel:
+		return p, nil
+	}
+	return "", fmt.Errorf("%w: invalid placement %q: want %q, %q or %q", ErrInvalid, s, PlacementTab, PlacementPanel, PlacementDefault)
+}
+
 // WriteRequest is what every write action gets beside its own arguments.
 type WriteRequest struct {
 	// IfMatch is the If-Match header ("" when absent): the etag the client
@@ -308,9 +336,11 @@ type Actions interface {
 	// of its ACP session.
 	UnsummonAgent(ctx context.Context, w WriteRequest, kind string) (WriteResult, error)
 	// SummonAgent starts a helper agent the daemon runs on demand (the
-	// concierge), or finds the one already running (a 200 no-op). The body
-	// names the agent's ACP session, which the session relay then attaches to.
-	SummonAgent(ctx context.Context, w WriteRequest, kind string) (WriteResult, error)
+	// concierge), or finds the one already running (a 200 no-op unless req
+	// changed a setting). The body names the agent's ACP session, which the
+	// session relay then attaches to. req.Placement has been through
+	// [ParseSummonPlacement].
+	SummonAgent(ctx context.Context, w WriteRequest, kind string, req SummonRequest) (WriteResult, error)
 }
 
 // MatchETag reports whether an If-Match header admits a resource whose etag
@@ -900,11 +930,16 @@ func (s *Server) handleSummonAgent(r *http.Request, w WriteRequest) (WriteResult
 	if act == nil {
 		return WriteResult{}, fmt.Errorf("%w: this API serves no writes", ErrUnavailable)
 	}
-	var req struct{}
+	var req SummonRequest
 	if err := decodeBody(r, &req); err != nil {
 		return WriteResult{}, err
 	}
-	return act.SummonAgent(r.Context(), w, r.PathValue("kind"))
+	p, err := ParseSummonPlacement(req.Placement)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	req.Placement = p
+	return act.SummonAgent(r.Context(), w, r.PathValue("kind"), req)
 }
 
 // handleUnsummonAgent serves POST /agents/{kind}/unsummon.

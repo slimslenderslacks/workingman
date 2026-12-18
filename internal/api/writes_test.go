@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -62,7 +63,10 @@ func (f *fakeActions) DeleteInteractive(_ context.Context, w WriteRequest, name 
 	return f.record("delete-interactive "+name, w)
 }
 
-func (f *fakeActions) SummonAgent(_ context.Context, w WriteRequest, kind string) (WriteResult, error) {
+func (f *fakeActions) SummonAgent(_ context.Context, w WriteRequest, kind string, req SummonRequest) (WriteResult, error) {
+	if req.Placement != "" {
+		kind += " placement=" + req.Placement
+	}
 	return f.record("summon "+kind, w)
 }
 
@@ -153,6 +157,10 @@ func TestWriteEndpointsRouteAndAnswer202(t *testing.T) {
 		{"POST", Prefix + "/interactive-sessions/ix-demo/restart", "", "restart-interactive ix-demo"},
 		{"DELETE", Prefix + "/interactive-sessions/ix-demo", "", "delete-interactive ix-demo"},
 		{"POST", Prefix + "/agents/concierge/unsummon", "", "unsummon concierge"},
+		{"POST", Prefix + "/agents/concierge/summon", "", "summon concierge"},
+		{"POST", Prefix + "/agents/concierge/summon", `{}`, "summon concierge"},
+		{"POST", Prefix + "/agents/concierge/summon", `{"placement":" Tab "}`, "summon concierge placement=tab"},
+		{"POST", Prefix + "/agents/concierge/summon", `{"placement":"default"}`, "summon concierge placement=default"},
 	} {
 		rec := bearerWrite(t, h, tok, tc.method, tc.path, tc.body, nil)
 		if rec.Code != http.StatusAccepted {
@@ -166,7 +174,7 @@ func TestWriteEndpointsRouteAndAnswer202(t *testing.T) {
 			t.Errorf("%s: call %q, want %q", tc.path, got, tc.call)
 		}
 	}
-	if len(*logged) != 6 {
+	if len(*logged) != 10 {
 		t.Errorf("audit lines: %v", *logged)
 	}
 	// The test logger joins keys and values with spaces.
@@ -180,6 +188,35 @@ func TestWriteEndpointsRouteAndAnswer202(t *testing.T) {
 	}
 	if rec := do(t, h, "POST", Prefix+"/projects/p_0.demo/intake/x", "127.0.0.1:7078", tok, nil); rec.Header().Get("Allow") != "DELETE, GET, HEAD" {
 		t.Errorf("POST intake/x: %d allow=%q", rec.Code, rec.Header().Get("Allow"))
+	}
+}
+
+// A summon body naming no placement there is, or another field, is a 400
+// that never reaches the daemon.
+func TestSummonPlacementRejected(t *testing.T) {
+	src, h, tok, _ := newWriteServer(t)
+	for _, body := range []string{`{"placement":"window"}`, `{"placement":3}`, `{"where":"tab"}`} {
+		rec := bearerWrite(t, h, tok, "POST", Prefix+"/agents/concierge/summon", body, nil)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), CodeBadRequest) {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if rec := bearerWrite(t, h, tok, "POST", Prefix+"/agents/concierge/summon", `{"placement":"window"}`, nil); !strings.Contains(rec.Body.String(), `invalid placement \"window\"`) {
+		t.Errorf("message: %s", rec.Body)
+	}
+	if len(src.calls) != 0 {
+		t.Errorf("a rejected summon reached the daemon: %q", src.calls)
+	}
+}
+
+func TestParseSummonPlacement(t *testing.T) {
+	for in, want := range map[string]string{"": "", " PANEL": PlacementPanel, "tab": PlacementTab, "Default": PlacementDefault} {
+		if got, err := ParseSummonPlacement(in); err != nil || got != want {
+			t.Errorf("ParseSummonPlacement(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if _, err := ParseSummonPlacement("split"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("split: err = %v", err)
 	}
 }
 

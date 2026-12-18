@@ -4,17 +4,21 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/task"
+	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
 // newConciergeExec builds an executor over a concierge daemon whose allowed
@@ -423,5 +427,115 @@ func TestConciergeExecutorAlreadyOpenSkipsSetup(t *testing.T) {
 	}
 	if raw, _ := os.ReadFile(log); strings.Contains(string(raw), "create") || strings.Contains(string(raw), "secret") {
 		t.Errorf("setup ran for an already-open tab:\n%s", raw)
+	}
+}
+
+// placedLauncher is a tab launcher that can place tabs, like
+// terminal.TabLauncher.OpenPlaced; it records each placement.
+type placedLauncher struct {
+	dirTabLauncher
+	placements []terminal.Placement
+}
+
+func (l *placedLauncher) OpenPlaced(_ context.Context, spec agent.Spec, p terminal.Placement) (*terminal.TabSession, error) {
+	l.specs = append(l.specs, spec)
+	l.placements = append(l.placements, p)
+	return nil, nil
+}
+
+// spec.placement reaches the terminal; a request without one gets the
+// daemon's default, and an unknown one is rejected before anything launches.
+func TestConciergeExecutorPlacement(t *testing.T) {
+	e, _, root, _ := newConciergeExec(t)
+	e.cfg.MaxPerHour = 10
+	l := &placedLauncher{}
+	e.d.runner.Launcher = l
+	ws := filepath.Join(root, "proj")
+	if err := os.Mkdir(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	withPlacement := func(id, name, p string) string {
+		return strings.Replace(reqYAML(id, name, ws), "  model: haiku", "  model: haiku\n  placement: "+p, 1)
+	}
+
+	res := submit(t, e, "req_1", withPlacement("req_1", "a", "tab"))
+	if res.Status != conciergeOpened || res.Detail != "opened ix-a in a tab" {
+		t.Fatalf("tab: %+v", res)
+	}
+	res = submit(t, e, "req_2", reqYAML("req_2", "b", ws))
+	if res.Status != conciergeOpened || res.Detail != "opened tab ix-b" {
+		t.Fatalf("no placement: %+v", res)
+	}
+	if err := e.d.SetConciergePlacement(terminal.PlacementPanel); err != nil {
+		t.Fatal(err)
+	}
+	res = submit(t, e, "req_3", reqYAML("req_3", "c", ws))
+	if res.Status != conciergeOpened || res.Detail != "opened ix-c in a panel" {
+		t.Fatalf("daemon default: %+v", res)
+	}
+	// The request's own placement beats the daemon's default.
+	if res := submit(t, e, "req_4", withPlacement("req_4", "d", "TAB")); res.Status != conciergeOpened {
+		t.Fatalf("request over default: %+v", res)
+	}
+	want := []terminal.Placement{terminal.PlacementTab, terminal.PlacementDefault, terminal.PlacementPanel, terminal.PlacementTab}
+	if !reflect.DeepEqual(l.placements, want) {
+		t.Errorf("placements = %q, want %q", l.placements, want)
+	}
+
+	res = submit(t, e, "req_5", withPlacement("req_5", "e", "window"))
+	if res.Status != conciergeRejected || !strings.Contains(res.Detail, `invalid placement "window"`) || !strings.Contains(res.Detail, `"panel"`) {
+		t.Fatalf("bad placement: %+v", res)
+	}
+	if len(l.placements) != len(want) {
+		t.Errorf("a rejected request launched a tab")
+	}
+}
+
+func TestSetConciergePlacement(t *testing.T) {
+	e, _, _, _ := newConciergeExec(t)
+	if err := e.d.SetConciergePlacement("sideways"); err == nil {
+		t.Error("bad placement accepted")
+	}
+	if err := e.d.SetConciergePlacement(" Tab "); err != nil || e.d.ConciergePlacement() != terminal.PlacementTab {
+		t.Errorf("err = %v, placement = %q", err, e.d.ConciergePlacement())
+	}
+	if err := e.d.SetConciergePlacement(""); err != nil || e.d.ConciergePlacement() != terminal.PlacementDefault {
+		t.Errorf("err = %v, placement = %q", err, e.d.ConciergePlacement())
+	}
+	d, _, _, _ := newConciergeDaemon(t)
+	d.concierge = nil
+	if err := d.SetConciergePlacement(terminal.PlacementTab); !errors.Is(err, ErrConciergeUnavailable) {
+		t.Errorf("without a concierge: err = %v", err)
+	}
+	if d.ConciergePlacement() != terminal.PlacementDefault {
+		t.Error("placement without a concierge")
+	}
+}
+
+// choices.json advertises the placements and follows the daemon's default.
+func TestConciergeChoicesPlacement(t *testing.T) {
+	e, _, _, _ := newConciergeExec(t)
+	read := func() conciergeChoices {
+		t.Helper()
+		e.refreshChoices(context.Background())
+		data, err := os.ReadFile(filepath.Join(e.info(), conciergeChoicesFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c conciergeChoices
+		if err := json.Unmarshal(data, &c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	c := read()
+	if c.Placement.Default != "" || !reflect.DeepEqual(c.Placement.Options, []string{"tab", "panel"}) || !strings.Contains(c.Placement.Description, "Rex") {
+		t.Fatalf("placement = %+v", c.Placement)
+	}
+	if err := e.d.SetConciergePlacement(terminal.PlacementTab); err != nil {
+		t.Fatal(err)
+	}
+	if c := read(); c.Placement.Default != "tab" {
+		t.Errorf("default after set = %q, want tab", c.Placement.Default)
 	}
 }

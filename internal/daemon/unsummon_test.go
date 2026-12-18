@@ -11,6 +11,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/api"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/session"
+	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
 func summonedConcierge(t *testing.T) (*Daemon, *fakeSbxState, string) {
@@ -126,10 +127,10 @@ func TestSummonAPI(t *testing.T) {
 	d, _, _ := newSummonDaemon(t)
 	src := apiSource{d: d}
 	ctx := context.Background()
-	if _, err := src.SummonAgent(ctx, api.WriteRequest{}, "wolf"); !errors.Is(err, api.ErrNotFound) {
+	if _, err := src.SummonAgent(ctx, api.WriteRequest{}, "wolf", api.SummonRequest{}); !errors.Is(err, api.ErrNotFound) {
 		t.Errorf("wolf: err = %v, want not found", err)
 	}
-	res, err := src.SummonAgent(ctx, api.WriteRequest{}, "concierge")
+	res, err := src.SummonAgent(ctx, api.WriteRequest{}, "concierge", api.SummonRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestSummonAPI(t *testing.T) {
 	if !ok || first.Session == "" || first.Existing || res.Noop {
 		t.Fatalf("first summon = %#v noop=%v", res.Body, res.Noop)
 	}
-	res, err = src.SummonAgent(ctx, api.WriteRequest{}, "concierge")
+	res, err = src.SummonAgent(ctx, api.WriteRequest{}, "concierge", api.SummonRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +147,41 @@ func TestSummonAPI(t *testing.T) {
 	}
 
 	off, _ := newTestDaemon(t)
-	if _, err := (apiSource{d: off}).SummonAgent(ctx, api.WriteRequest{}, "concierge"); !errors.Is(err, api.ErrInvalidState) {
+	if _, err := (apiSource{d: off}).SummonAgent(ctx, api.WriteRequest{}, "concierge", api.SummonRequest{}); !errors.Is(err, api.ErrInvalidState) {
 		t.Errorf("no concierge configured: err = %v, want invalid state", err)
+	}
+	if _, err := (apiSource{d: off}).SummonAgent(ctx, api.WriteRequest{}, "concierge", api.SummonRequest{Placement: "tab"}); !errors.Is(err, api.ErrInvalidState) {
+		t.Errorf("no concierge configured, placed: err = %v, want invalid state", err)
+	}
+}
+
+// A summon's placement becomes the concierge's default placement, for a new
+// session and the running one alike; changing it is not a no-op.
+func TestSummonAPIPlacement(t *testing.T) {
+	d, _, _ := newSummonDaemon(t)
+	src := apiSource{d: d}
+	ctx := context.Background()
+	summon := func(p string) (Summoned, bool) {
+		t.Helper()
+		res, err := src.SummonAgent(ctx, api.WriteRequest{}, "concierge", api.SummonRequest{Placement: p})
+		if err != nil {
+			t.Fatalf("placement %q: %v", p, err)
+		}
+		return res.Body.(Summoned), res.Noop
+	}
+	if got, noop := summon("tab"); got.Existing || noop || got.Placement != "tab" || d.ConciergePlacement() != terminal.PlacementTab {
+		t.Errorf("first summon = %#v noop=%v, default %q", got, noop, d.ConciergePlacement())
+	}
+	if got, noop := summon("tab"); !got.Existing || !noop {
+		t.Errorf("same placement = %#v noop=%v, want a no-op", got, noop)
+	}
+	if got, noop := summon("panel"); !got.Existing || noop || got.Placement != "panel" || d.ConciergePlacement() != terminal.PlacementPanel {
+		t.Errorf("new placement = %#v noop=%v, default %q", got, noop, d.ConciergePlacement())
+	}
+	if got, noop := summon(""); !noop || got.Placement != "panel" {
+		t.Errorf("no placement = %#v noop=%v, want the default kept", got, noop)
+	}
+	if got, noop := summon("default"); noop || got.Placement != "" || d.ConciergePlacement() != terminal.PlacementDefault {
+		t.Errorf("default = %#v noop=%v", got, noop)
 	}
 }

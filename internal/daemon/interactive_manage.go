@@ -52,7 +52,7 @@ func interactiveConvo(rec InteractiveSession) string {
 }
 
 // restartSpec rebuilds the launch spec of a tracked session from its record:
-// the same sandbox, mounts, harness, model and MCP set, with NoRecreate set so
+// the same sandbox, mounts, harness, model, MCP set and placement, with NoRecreate set so
 // that a sandbox whose mounts changed is an error rather than a new sandbox.
 func restartSpec(rec InteractiveSession) runner.InteractiveSpec {
 	title := rec.Name
@@ -70,6 +70,7 @@ func restartSpec(rec InteractiveSession) runner.InteractiveSpec {
 		ClaudeSessionID: sessionUUID(interactiveConvo(rec)),
 		Name:            rec.Name,
 		Title:           title,
+		Placement:       rec.Placement,
 		GitName:         gitName,
 		GitEmail:        gitEmail,
 		Model:           rec.Model,

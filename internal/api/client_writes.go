@@ -108,9 +108,17 @@ func (c *Client) DismissMessage(ctx context.Context, id string) (WriteResponse, 
 }
 
 // SummonAgent starts (or finds) a helper agent the daemon runs on demand:
-// POST /agents/{kind}/summon. The body is the daemon's Summoned.
+// POST /agents/{kind}/summon, with no body. The body is the daemon's
+// Summoned.
 func (c *Client) SummonAgent(ctx context.Context, kind string) (WriteResponse, error) {
 	return c.Write(ctx, http.MethodPost, Prefix+"/agents/"+url.PathEscape(kind)+"/summon", WriteOptions{}, nil)
+}
+
+// SummonAgentWith is [Client.SummonAgent] with a body: req's placement
+// becomes the concierge's default terminal placement. A summon of the agent
+// already running applies it too.
+func (c *Client) SummonAgentWith(ctx context.Context, kind string, req SummonRequest) (WriteResponse, error) {
+	return c.Write(ctx, http.MethodPost, Prefix+"/agents/"+url.PathEscape(kind)+"/summon", WriteOptions{}, req)
 }
 
 // UnsummonAgent kills a summoned helper agent, by kind or ACP session id:

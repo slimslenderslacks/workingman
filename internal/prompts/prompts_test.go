@@ -856,6 +856,8 @@ func TestRenderConcierge(t *testing.T) {
 		// the interview covers every part of a sandbox
 		"harness", "model", "static MCPs", "dynamic MCPs", "directories", "name",
 		"mcp-find",
+		// the terminal can open as a panel or a tab, and the agent asks
+		"placement", "`panel`", "`tab`", `Ask "panel or tab?"`, "placement: panel",
 		// both harnesses, and what model means for codex
 		"`claude-acp`", "`codex-acp`", "the claude aliases do not apply",
 		// the launch contract
