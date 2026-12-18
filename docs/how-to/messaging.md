@@ -112,7 +112,10 @@ static_mcps: [post-office, github]   # replaces the default set, so list everyth
 - The **sender is never a tool argument**. post-office works it out from the
   calling gateway: the sandbox, then that sandbox's newest live session (kind,
   project and task). Messages show up as `task fix-ci (workingman-messaging)`,
-  `step-up` or `workingman agent`.
+  `step-up` or `workingman agent`. An `ix-` sandbox opened by the concierge
+  has no session; post-office finds it in the daemon's interactive registry
+  (`~/.workingman/state/interactive-sessions.json`, flag
+  `--interactive-registry`) and shows it as `interactive ix-foo`.
 
 The Step-Up agent always has `post-office` (and nothing else). The workingman
 agent also always has it, on top of its dynamic gateway, so it can receive and
@@ -129,8 +132,15 @@ answer messages. The sleepy-head agent does not.
 | `cancel_request(request_id, reason?)` | Withdraws the question. It leaves your inbox and the channels say "⌛ No longer needed". |
 | `list_requests(status?)` | Recovers a lost `request_id`. |
 
-`recipient` is empty (or `operator`) for you, `step-up`, or `workingman-agent` (the always-on orch observer; it reads its
-inbox with `next_message` and answers with `reply`). Any other name is
+`recipient` is empty (or `operator`) for you, `step-up`, `workingman-agent` (the always-on orch observer; it reads its
+inbox with `next_message` and answers with `reply`), or `concierge` (the
+concierge session, sandbox `sandbox-concierge`; it reads its mail the same
+way when it is summoned). The concierge, and only the concierge, may also
+send to an `ix-<name>` sandbox. That works when the sandbox's gateway was
+minted with `post-office` and the daemon has it recorded as a concierge
+sandbox; otherwise the send is rejected with the reason. An ix- sandbox
+reads its own mail with `next_message`, `reply` and `list_inbox`, and cannot
+see another's. Any other name is
 rejected, so a typo never creates a message nobody can read. `options` are
 suggested answers. You can still answer freely, and an answer matching an
 option (by text or by number) is reported as that option. A request expires

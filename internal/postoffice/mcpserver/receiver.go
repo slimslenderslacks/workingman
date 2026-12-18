@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -32,7 +34,8 @@ func (s *Server) receiver(c Caller, tool string) (string, *result) {
 }
 
 func (s *Server) knownAgents() string {
-	return strings.TrimPrefix(strings.TrimPrefix(s.knownRecipients(), postoffice.RecipientOperator), ", ")
+	agents := slices.Sorted(maps.Keys(s.cfg.Recipients))
+	return strings.Join(append(agents, "and "+postoffice.InteractivePrefix+"<name> sandboxes"), ", ")
 }
 
 type nextMessageIn struct {

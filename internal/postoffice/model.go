@@ -90,7 +90,7 @@ type Sender struct {
 }
 
 // Display renders the sender for humans: "task fix-ci (workingman-messaging)",
-// "step-up", or "workingman agent".
+// "step-up", "workingman agent", or "interactive ix-foo".
 func (s Sender) Display() string {
 	project := ""
 	if s.Project != "" {
@@ -107,6 +107,8 @@ func (s Sender) Display() string {
 		return agent + " " + s.Task
 	case agent == "workingman":
 		return "workingman agent"
+	case agent == AgentInteractive && s.Sandbox != "":
+		return agent + " " + s.Sandbox
 	case project != "":
 		return fmt.Sprintf("%s (%s)", agent, project)
 	}

@@ -127,17 +127,31 @@ never taken from tool arguments:
 ```
 
 Rendered for humans as `task design-messaging-plan (workingman-messaging)`, or
-`step-up`, or `workingman agent`.
+`step-up`, or `workingman agent`, or `interactive ix-foo`.
+
+An `ix-` sandbox (a concierge-opened interactive sandbox) has no ACP
+session. post-office identifies it from the daemon's interactive-session
+registry instead, as `{"agent": "interactive", "sandbox": "ix-foo"}` with no
+project, task or session id ([schedulable-sandboxes.md](schedulable-sandboxes.md)
+§4.3).
 
 ### 2.4 Recipient
 
 - Empty, omitted, or `"operator"` means the **human operator**. The message
   goes to the TUI inbox and every active channel (§5).
 - Anything else must name a **registered agent recipient**. There are
-  two: `"step-up"` and `"workingman-agent"`. The registry is a small static map in post-office
+  three: `"concierge"`, `"step-up"` and `"workingman-agent"`. The registry is a small static map in post-office
   (`recipient name → sandbox name`), not a free-form address, so a typo
   is rejected (`status: rejected`, `reason: unknown recipient "stepup"; known:
-  operator, step-up, workingman-agent`) instead of creating an unreadable message.
+  operator, concierge, step-up, workingman-agent, ix-<name> (from the concierge only), …`)
+  instead of creating an unreadable message.
+- Or an **`ix-<name>` sandbox**, a dynamic recipient named by its sandbox.
+  It is accepted only when the name is valid (`ix-` then `[a-z0-9-]`, at most
+  63 characters), the sandbox has a gateway record minted with `post-office`,
+  and the daemon's interactive registry has a `kind: concierge` record for it.
+  Each failure is rejected with its own reason. Only the concierge may send
+  to an ix- sandbox (`only the concierge may message ix- sandboxes; you are
+  …`). See [schedulable-sandboxes.md](schedulable-sandboxes.md) §4.2 and §4.4.
 - Agent recipients receive messages through `next_message` (§4.5). They do
   **not** go to channels. They do appear in the TUI inbox as read-only rows
   under a "To agents" heading, so the operator can see agent-to-agent traffic
@@ -565,10 +579,15 @@ agent's id gives `status: rejected`, `reason: not your request`.
 ### 4.5 Receiver tools (agent recipients)
 
 These are listed by `tools/list` **only** for callers whose sandbox is a
-registered recipient (Step-Up and the workingman agent). Other callers do not see them.
+registered recipient (Step-Up, the workingman agent and the concierge), and
+for identified `ix-` callers. Other callers do not see them.
 
 **As built** (`internal/postoffice/mcpserver/receiver.go`): the registry is
-`Config.Recipients` (`DefaultRecipients`: `step-up` → sandbox `step-up`, `workingman-agent` → sandbox `workingman-agent`). Messages to either are never `ToOperator()`, so they never reach channels.
+`Config.Recipients` (`DefaultRecipients`: `step-up` → sandbox `step-up`, `workingman-agent` → sandbox `workingman-agent`, `concierge` → sandbox `sandbox-concierge`, which must match `runner.ConciergeSandbox`). On top of it, `Server.recipientSandbox` accepts `ix-<name>`
+names (§2.4), and `recipientOf` makes a caller identified as agent
+`interactive` the recipient named by its own sandbox, so an ix- sandbox
+uses `next_message`, `reply` and `list_inbox` for mail addressed to it, and
+only that mail. Messages to any of these are never `ToOperator()`, so they never reach channels.
 Every receiver call is checked against it, and a non-recipient gets `status:
 rejected`. `tools/list` hides the receiver tools and `send_request`'s
 `in_reply_to` from callers post-office has **identified** as non-recipients.

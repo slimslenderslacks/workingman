@@ -34,6 +34,8 @@ type env struct {
 	srv      *Server
 	url      string
 	tasks    string
+	// registry is the daemon's interactive-session registry file.
+	registry string
 
 	// skew is added to the clock of the store and the server.
 	skew atomic.Int64
@@ -57,12 +59,13 @@ func newEnv(t *testing.T, mutate ...func(*Config)) *env {
 		gateways: mcpgateway.Store{Dir: filepath.Join(root, "gateways")},
 		sessions: session.Store{Root: filepath.Join(root, "sessions")},
 		tasks:    filepath.Join(root, "orch", "proj", "tasks"),
+		registry: filepath.Join(root, "state", "interactive-sessions.json"),
 	}
 	store.Now = e.now
 	cfg := Config{
 		Now:        e.now,
 		Store:      store,
-		Resolver:   &Resolver{Gateways: e.gateways, Sessions: e.sessions},
+		Resolver:   &Resolver{Gateways: e.gateways, Sessions: e.sessions, InteractiveRegistry: e.registry},
 		MaxWait:    3 * time.Second,
 		Heartbeat:  100 * time.Millisecond,
 		OutboxPoll: 50 * time.Millisecond,
@@ -353,7 +356,7 @@ func TestSendNotification(t *testing.T) {
 
 	text, _ = c.call("send_notification", map[string]any{"subject": "x", "body": "y", "recipient": "stepup"})
 	wantStatus(t, text, "rejected")
-	if got := field(text, "reason"); got != `unknown recipient "stepup"; known: operator, step-up, workingman-agent, or session:<session-id> to prompt a live session` {
+	if got := field(text, "reason"); got != `unknown recipient "stepup"; known: operator, concierge, step-up, workingman-agent, ix-<name> (from the concierge only), or session:<session-id> to prompt a live session` {
 		t.Fatalf("reason = %q", got)
 	}
 	text, _ = c.call("send_notification", map[string]any{"subject": strings.Repeat("x", 201), "body": "y"})
