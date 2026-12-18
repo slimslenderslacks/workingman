@@ -14,6 +14,8 @@ A short demo walkthrough is the tutorial
 [concierge-demo.md](../tutorials/concierge-demo.md).
 How long each step of bringing an `ix-` sandbox up takes is logged in
 `daemon.log`; see [sandbox-lifecycle-log.md](sandbox-lifecycle-log.md).
+Schedulable `ix-` sandboxes, which propose scheduled projects to the concierge
+over post-office, are designed in [schedulable-sandboxes.md](schedulable-sandboxes.md).
 
 This document is the contract for the implementation tasks. File and symbol
 names below were checked against the tree at the time of writing.
