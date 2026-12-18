@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -35,13 +36,18 @@ import (
 // ConciergeRequestVersion is the request format version.
 const ConciergeRequestVersion = 1
 
-const opLaunchInteractiveSandbox = "launch_interactive_sandbox"
+// Ops, the request's op: field.
+const (
+	opLaunchInteractiveSandbox = "launch_interactive_sandbox"
+	opDeleteInteractiveSandbox = "delete_interactive_sandbox"
+)
 
 // Result statuses.
 const (
 	conciergePending     = "pending"
 	conciergeOpened      = "opened"
 	conciergeAlreadyOpen = "already_open"
+	conciergeDeleted     = "deleted"
 	conciergeRejected    = "rejected"
 	conciergeFailed      = "failed"
 )
@@ -52,7 +58,14 @@ const (
 	conciergeMaxOutput    = 16 << 10
 	defaultConciergePoll  = 2 * time.Second
 	defaultConciergeLimit = 6
-	conciergeRateWindow   = time.Hour
+	// defaultConciergeDeleteLimit caps deletes per hour, apart from (and far
+	// above) launches: a delete creates nothing, and a user tidying up may
+	// drop many exited sandboxes at once.
+	defaultConciergeDeleteLimit = 30
+	conciergeRateWindow         = time.Hour
+	// conciergeMaxDeleteName bounds spec.name of a delete; it only ever
+	// looks up a tracked session.
+	conciergeMaxDeleteName = 128
 	// defaultConciergeSettle is how long a request file may stay empty or
 	// unparseable (a write in progress) before it is rejected.
 	defaultConciergeSettle = 10 * time.Second
@@ -60,23 +73,37 @@ const (
 
 var conciergeID = regexp.MustCompile(`^req_[A-Za-z0-9_-]{1,64}$`)
 
-// conciergeRequest is requests/<id>.yaml.
+// conciergeRequest is requests/<id>.yaml. Spec is decoded, strictly, into
+// the op's own spec type: Launch or Delete.
 type conciergeRequest struct {
-	Version int    `yaml:"version"`
-	ID      string `yaml:"id"`
-	Op      string `yaml:"op"`
-	Spec    struct {
-		Name        string   `yaml:"name"`
-		Harness     string   `yaml:"harness"`
-		Model       string   `yaml:"model"`
-		StaticMCPs  []string `yaml:"static_mcps"`
-		DynamicMCPs *bool    `yaml:"dynamic_mcps"`
-		Workspaces  []string `yaml:"workspaces"`
-		Cwd         string   `yaml:"cwd"`
-		Replace     bool     `yaml:"replace"`
-		Placement   string   `yaml:"placement"`
-	} `yaml:"spec"`
-	Reason string `yaml:"reason"`
+	Version int       `yaml:"version"`
+	ID      string    `yaml:"id"`
+	Op      string    `yaml:"op"`
+	Spec    yaml.Node `yaml:"spec"`
+	Reason  string    `yaml:"reason"`
+
+	Launch conciergeLaunchSpec `yaml:"-"`
+	Delete conciergeDeleteSpec `yaml:"-"`
+}
+
+// conciergeLaunchSpec is the spec of launch_interactive_sandbox.
+type conciergeLaunchSpec struct {
+	Name        string   `yaml:"name"`
+	Harness     string   `yaml:"harness"`
+	Model       string   `yaml:"model"`
+	StaticMCPs  []string `yaml:"static_mcps"`
+	DynamicMCPs *bool    `yaml:"dynamic_mcps"`
+	Workspaces  []string `yaml:"workspaces"`
+	Cwd         string   `yaml:"cwd"`
+	Replace     bool     `yaml:"replace"`
+	Placement   string   `yaml:"placement"`
+}
+
+// conciergeDeleteSpec is the spec of delete_interactive_sandbox: the tracked
+// session's name (choices.json sandboxes[].name, e.g. ix-foo), or a concierge
+// sandbox's bare name (foo).
+type conciergeDeleteSpec struct {
+	Name string `yaml:"name"`
 }
 
 // conciergeResult is results/<id>.yaml.
@@ -100,6 +127,7 @@ type conciergeExecutor struct {
 	log      *audit.Logger
 	mu       sync.Mutex // one launch at a time: two would both run `sbx create`
 	launches []time.Time
+	deletes  []time.Time
 	lastHash [32]byte
 	// notReady records when each request file was first seen empty or
 	// syntactically unparseable. Only the drain goroutine touches it.
@@ -203,15 +231,28 @@ func (e *conciergeExecutor) handle(ctx context.Context, name string) {
 	if e.stillWriting(id, path) {
 		return
 	}
-	// The sandbox's lifecycle trace starts here, at pickup: waiting for the
-	// one-launch-at-a-time lock is part of what the requester waits for.
-	tr := e.d.newLifecycleTrace("concierge", "", e.now)
+	// The sandbox's lifecycle trace counts from here, the pickup: waiting
+	// for the one-request-at-a-time lock is part of what the requester waits
+	// for.
+	picked := e.now()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	res := e.process(lifecycle.With(ctx, tr), id, path, resultPath)
-	// A request turned down before the launch never reached the runner.
-	if res.Status != conciergeOpened && res.Status != conciergeAlreadyOpen {
-		tr.End(errors.New(string(res.Status) + ": " + res.Detail))
+	var res conciergeResult
+	req, turnedDown := e.load(id, path)
+	if turnedDown == nil && req.Op == opDeleteInteractiveSandbox {
+		// A delete creates no sandbox, so it has no lifecycle trace.
+		res = e.deleteSandbox(ctx, id, req)
+	} else {
+		tr := lifecycle.New(lifecycle.Options{Kind: "concierge", Start: picked, Now: e.now, Logf: e.d.lifecycleLogf})
+		if turnedDown != nil {
+			res = *turnedDown
+		} else {
+			res = e.launch(lifecycle.With(ctx, tr), id, req, resultPath)
+		}
+		// A request turned down before the launch never reached the runner.
+		if res.Status != conciergeOpened && res.Status != conciergeAlreadyOpen {
+			tr.End(errors.New(string(res.Status) + ": " + res.Detail))
+		}
 	}
 	res.At = e.now().UTC()
 	if res.Warnings == nil {
@@ -271,29 +312,40 @@ func reject(id, format string, args ...any) conciergeResult {
 	return conciergeResult{ID: id, Status: conciergeRejected, Detail: fmt.Sprintf(format, args...)}
 }
 
-// process checks one request and, if it passes, launches the sandbox.
-func (e *conciergeExecutor) process(ctx context.Context, id, path, resultPath string) conciergeResult {
+// load checks the kill file and reads and parses one request. A request
+// turned down here comes back as its result.
+func (e *conciergeExecutor) load(id, path string) (conciergeRequest, *conciergeResult) {
+	turnDown := func(format string, args ...any) (conciergeRequest, *conciergeResult) {
+		res := reject(id, format, args...)
+		return conciergeRequest{}, &res
+	}
 	if _, err := os.Stat(filepath.Join(e.dir, conciergeKillFile)); err == nil {
 		e.log.Log("concierge_rejected", "id", id, "error", "disabled")
-		return reject(id, "the concierge is disabled (kill file present)")
+		return turnDown("the concierge is disabled (kill file present)")
 	}
 	data, err := readCapped(path, conciergeMaxRequest)
 	if err != nil {
-		return reject(id, "read request: %v", err)
+		return turnDown("read request: %v", err)
 	}
 	req, err := parseConciergeRequest(data, id)
 	if err != nil {
 		e.log.Log("concierge_rejected", "id", id, "error", err.Error())
-		return reject(id, "%v", err)
+		return turnDown("%v", err)
 	}
 	raw, _ := yamlToJSON(data)
 	e.log.Log("concierge_request", "id", id, "request", string(raw))
+	return req, nil
+}
 
+// launch checks a launch_interactive_sandbox request and, if it passes,
+// launches the sandbox.
+func (e *conciergeExecutor) launch(ctx context.Context, id string, req conciergeRequest, resultPath string) conciergeResult {
+	spec := req.Launch
 	sreq := ConciergeSandboxRequest{
-		Name: req.Spec.Name, Harness: req.Spec.Harness, Model: req.Spec.Model,
-		StaticMCPs: req.Spec.StaticMCPs, DynamicMCPs: req.Spec.DynamicMCPs,
-		Workspaces: req.Spec.Workspaces, Cwd: req.Spec.Cwd, Replace: req.Spec.Replace,
-		Placement: req.Spec.Placement,
+		Name: spec.Name, Harness: spec.Harness, Model: spec.Model,
+		StaticMCPs: spec.StaticMCPs, DynamicMCPs: spec.DynamicMCPs,
+		Workspaces: spec.Workspaces, Cwd: spec.Cwd, Replace: spec.Replace,
+		Placement: spec.Placement,
 	}
 	if e.d.runner == nil || e.d.runner.Launcher == nil {
 		return conciergeResult{ID: id, Status: conciergeFailed, Detail: "terminal tabs need a runner"}
@@ -365,6 +417,58 @@ func (e *conciergeExecutor) process(ctx context.Context, id, path, resultPath st
 	return res
 }
 
+// deleteSandbox serves a delete_interactive_sandbox request the way the
+// TUI's `d` on an exited agent does: DeleteInteractiveSession removes the
+// sandbox and forgets the session. It refuses a session whose tab is open.
+// On success choices.json is rewritten before the result, so it no longer
+// lists the sandbox and its name is free for a launch at once.
+func (e *conciergeExecutor) deleteSandbox(ctx context.Context, id string, req conciergeRequest) conciergeResult {
+	turnDown := func(format string, args ...any) conciergeResult {
+		res := reject(id, format, args...)
+		e.log.Log("concierge_delete_rejected", "id", id, "name", req.Delete.Name, "error", res.Detail)
+		return res
+	}
+	name := strings.TrimSpace(req.Delete.Name)
+	if name == "" {
+		return turnDown("spec.name is required: the sandbox's name from choices.json sandboxes")
+	}
+	if len(name) > conciergeMaxDeleteName {
+		return turnDown("spec.name is longer than %d characters", conciergeMaxDeleteName)
+	}
+	if e.d.runner == nil {
+		return conciergeResult{ID: id, Status: conciergeFailed, Detail: "interactive sessions need a runner"}
+	}
+	rec, err := e.d.interactiveRecord(name)
+	if errors.Is(err, ErrInteractiveNotFound) && !strings.HasPrefix(name, conciergeSandboxPrefix) {
+		if r, err2 := e.d.interactiveRecord(conciergeSandboxPrefix + name); err2 == nil {
+			rec, err, name = r, nil, r.Name
+		}
+	}
+	if err != nil {
+		return turnDown("no interactive sandbox named %q is tracked; pick a name from choices.json sandboxes", name)
+	}
+	if err := e.takeDeleteRate(); err != nil {
+		return turnDown("%v", err)
+	}
+	e.log.Log("concierge_delete_pending", "id", id, "name", name, "sandbox", rec.Sandbox)
+	res := conciergeResult{ID: id, Sandbox: rec.Sandbox}
+	err = e.d.DeleteInteractiveSession(ctx, name)
+	switch {
+	case errors.Is(err, ErrInteractiveRunning):
+		return turnDown("%s's terminal is still open, so it was not deleted. Ask the user to close that tab or panel first, then send the delete again", name)
+	case errors.Is(err, ErrInteractiveNotFound):
+		return turnDown("no interactive sandbox named %q is tracked; pick a name from choices.json sandboxes", name)
+	case err != nil:
+		res.Status, res.Detail = conciergeFailed, capString(err.Error())
+		e.log.Log("concierge_delete_failed", "id", id, "name", name, "sandbox", rec.Sandbox, "error", err.Error())
+		return res
+	}
+	e.refreshChoices(ctx)
+	res.Status, res.Detail = conciergeDeleted, "deleted sandbox "+rec.Sandbox+"; its name can be used again"
+	e.log.Log("concierge_deleted", "id", id, "name", name, "sandbox", rec.Sandbox)
+	return res
+}
+
 func capString(s string) string {
 	if len(s) > conciergeMaxOutput {
 		return s[:conciergeMaxOutput]
@@ -372,12 +476,11 @@ func capString(s string) string {
 	return s
 }
 
-// parseConciergeRequest decodes a request strictly (unknown fields rejected).
+// parseConciergeRequest decodes a request strictly (unknown fields rejected,
+// in the spec too, against the op's own spec type).
 func parseConciergeRequest(data []byte, fileID string) (conciergeRequest, error) {
 	var req conciergeRequest
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeStrict(data, &req); err != nil {
 		return req, fmt.Errorf("invalid request: %v", err)
 	}
 	if req.Version != ConciergeRequestVersion {
@@ -386,13 +489,41 @@ func parseConciergeRequest(data []byte, fileID string) (conciergeRequest, error)
 	if req.ID != fileID {
 		return req, fmt.Errorf("id %q does not match the file name %q", req.ID, fileID)
 	}
-	if req.Op != opLaunchInteractiveSandbox {
-		return req, fmt.Errorf("unknown op %q (allowed: %s)", req.Op, opLaunchInteractiveSandbox)
+	var spec any
+	switch req.Op {
+	case opLaunchInteractiveSandbox:
+		spec = &req.Launch
+	case opDeleteInteractiveSandbox:
+		spec = &req.Delete
+	default:
+		return req, fmt.Errorf("unknown op %q (allowed: %s, %s)", req.Op, opLaunchInteractiveSandbox, opDeleteInteractiveSandbox)
+	}
+	// yaml.Node.Decode cannot reject unknown fields, so the spec goes
+	// through a strict decoder of its own.
+	if req.Spec.Kind != 0 {
+		raw, err := yaml.Marshal(&req.Spec)
+		if err != nil {
+			return req, fmt.Errorf("invalid request: spec: %v", err)
+		}
+		if err := decodeStrict(raw, spec); err != nil {
+			return req, fmt.Errorf("invalid request: spec for %s: %v", req.Op, err)
+		}
 	}
 	if len(req.Reason) > conciergeMaxReason {
 		req.Reason = req.Reason[:conciergeMaxReason]
 	}
 	return req, nil
+}
+
+// decodeStrict decodes one YAML document into v, rejecting unknown fields.
+func decodeStrict(data []byte, v any) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	err := dec.Decode(v)
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
 }
 
 // checkWorkspace resolves symlinks and requires dir to be inside an allowed
@@ -430,18 +561,28 @@ func (e *conciergeExecutor) takeRate() error {
 	if limit <= 0 {
 		limit = defaultConciergeLimit
 	}
+	return e.takeFrom(&e.launches, limit, "launches")
+}
+
+// takeDeleteRate records one delete, or fails when the hourly delete limit
+// (separate from launches') is reached.
+func (e *conciergeExecutor) takeDeleteRate() error {
+	return e.takeFrom(&e.deletes, defaultConciergeDeleteLimit, "deletes")
+}
+
+func (e *conciergeExecutor) takeFrom(times *[]time.Time, limit int, what string) error {
 	now := e.now()
-	kept := e.launches[:0]
-	for _, t := range e.launches {
+	kept := (*times)[:0]
+	for _, t := range *times {
 		if now.Sub(t) < conciergeRateWindow {
 			kept = append(kept, t)
 		}
 	}
-	e.launches = kept
+	*times = kept
 	if len(kept) >= limit {
-		return fmt.Errorf("rate limit: at most %d launches per hour", limit)
+		return fmt.Errorf("rate limit: at most %d %s per hour", limit, what)
 	}
-	e.launches = append(e.launches, now)
+	*times = append(*times, now)
 	return nil
 }
 

@@ -608,3 +608,206 @@ func TestConciergeChoicesSandboxes(t *testing.T) {
 		t.Errorf("with sbx ls failing = %+v, want both records", got)
 	}
 }
+
+func deleteYAML(id, name string) string {
+	return "version: 1\nid: " + id + "\nop: delete_interactive_sandbox\nspec:\n  name: " + name + "\nreason: tab closed\n"
+}
+
+// deleteExec is an executor whose concierge sandbox "demo" was launched
+// through a request, whose tab is closed, and which the fake sbx lists.
+func deleteExec(t *testing.T) (*conciergeExecutor, *livenessLauncher, *fakeSbxState, string, *bytes.Buffer) {
+	t.Helper()
+	e, _, root, _ := newConciergeExec(t)
+	e.cfg.MaxPerHour = 10
+	buf := &bytes.Buffer{}
+	e.log, e.d.audit = audit.New(buf), audit.New(buf)
+	l := &livenessLauncher{open: map[string]bool{}}
+	e.d.runner.Launcher = l
+	fs := newFakeSbxState(t, `[]`)
+	e.d.runner.SbxPath = fs.bin
+	ws := filepath.Join(root, "proj")
+	if err := os.Mkdir(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if res := submit(t, e, "req_launch", reqYAML("req_launch", "demo", ws)); res.Status != conciergeOpened {
+		t.Fatalf("launch: %+v", res)
+	}
+	fs.setLS(t, `[{"name":"ix-demo","workspaces":["`+ws+`"]}]`)
+	e.d.sandboxLister().Invalidate()
+	return e, l, fs, root, buf
+}
+
+func readChoices(t *testing.T, e *conciergeExecutor) conciergeChoices {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(e.info(), conciergeChoicesFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c conciergeChoices
+	if err := json.Unmarshal(data, &c); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// A delete removes the sandbox and the record like the TUI's `d`, rewrites
+// choices.json without it, and frees the name for a launch with other mounts
+// at once.
+func TestConciergeExecutorDeletes(t *testing.T) {
+	e, l, fs, root, buf := deleteExec(t)
+	e.refreshChoices(context.Background())
+	if got := readChoices(t, e).Sandboxes; len(got) != 1 || got[0].Name != "ix-demo" {
+		t.Fatalf("choices before the delete = %+v", got)
+	}
+
+	res := submit(t, e, "req_del", deleteYAML("req_del", "ix-demo"))
+	if res.Status != conciergeDeleted || res.Sandbox != "ix-demo" || !strings.Contains(res.Detail, "deleted sandbox ix-demo") {
+		t.Fatalf("delete: %+v", res)
+	}
+	if got := fs.calls(t, "rm"); len(got) != 1 || got[0] != "rm --force ix-demo" {
+		t.Errorf("sbx rm calls = %v", got)
+	}
+	if got := e.d.ListInteractiveSessions(); len(got) != 0 {
+		t.Errorf("sessions after delete = %+v", got)
+	}
+	if got := readChoices(t, e).Sandboxes; len(got) != 0 {
+		t.Errorf("choices after delete = %+v, want none", got)
+	}
+	for _, want := range []string{"concierge_request", "concierge_delete_pending", "interactive_delete", "concierge_deleted"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("audit lacks %s:\n%s", want, buf)
+		}
+	}
+
+	// The name is free: a launch with different mounts is no conflict.
+	other := filepath.Join(root, "other")
+	if err := os.Mkdir(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	launches := len(l.specs)
+	if res := submit(t, e, "req_again", reqYAML("req_again", "demo", other)); res.Status != conciergeOpened || res.Sandbox != "ix-demo" {
+		t.Fatalf("relaunch: %+v", res)
+	}
+	if len(l.specs) != launches+1 || len(fs.calls(t, "create")) != 2 {
+		t.Errorf("relaunch: launches %d -> %d, creates %v", launches, len(l.specs), fs.calls(t, "create"))
+	}
+	if got := e.d.ListInteractiveSessions(); len(got) != 1 || got[0].Mounts[0] != other {
+		t.Errorf("sessions after relaunch = %+v", got)
+	}
+}
+
+// A concierge sandbox can be named without its ix- prefix; one already
+// removed outside orch just drops its record.
+func TestConciergeExecutorDeletesBareNameAndGoneSandbox(t *testing.T) {
+	e, _, fs, _, _ := deleteExec(t)
+	fs.setLS(t, `[]`)
+	e.d.sandboxLister().Invalidate()
+	if res := submit(t, e, "req_del", deleteYAML("req_del", "demo")); res.Status != conciergeDeleted || res.Sandbox != "ix-demo" {
+		t.Fatalf("delete: %+v", res)
+	}
+	if got := fs.calls(t, "rm"); len(got) != 0 {
+		t.Errorf("rm of a missing sandbox: %v", got)
+	}
+	if got := e.d.ListInteractiveSessions(); len(got) != 0 {
+		t.Errorf("sessions after delete = %+v", got)
+	}
+}
+
+func TestConciergeExecutorDeleteRejects(t *testing.T) {
+	e, l, fs, _, buf := deleteExec(t)
+	l.open["ix-demo"] = true
+	res := submit(t, e, "req_1", deleteYAML("req_1", "ix-demo"))
+	if res.Status != conciergeRejected || !strings.Contains(res.Detail, "still open") || !strings.Contains(res.Detail, "close that tab") {
+		t.Errorf("open tab: %+v", res)
+	}
+	l.open["ix-demo"] = false
+
+	cases := map[string]string{
+		"unknown name":  deleteYAML("req_2", "ix-nope"),
+		"empty name":    "version: 1\nid: req_3\nop: delete_interactive_sandbox\nspec: {name: \"\"}\n",
+		"no spec":       "version: 1\nid: req_4\nop: delete_interactive_sandbox\n",
+		"launch field":  "version: 1\nid: req_5\nop: delete_interactive_sandbox\nspec: {name: ix-demo, workspaces: [/tmp]}\n",
+		"unknown field": "version: 1\nid: req_6\nop: delete_interactive_sandbox\nspec: {name: ix-demo, force: true}\n",
+		"long name":     deleteYAML("req_7", strings.Repeat("a", conciergeMaxDeleteName+1)),
+	}
+	for name, body := range cases {
+		id := strings.TrimPrefix(strings.SplitN(body, "\n", 3)[1], "id: ")
+		if res := submit(t, e, id, body); res.Status != conciergeRejected {
+			t.Errorf("%s: status = %q (%s)", name, res.Status, res.Detail)
+		}
+	}
+	if res := submit(t, e, "req_8", deleteYAML("req_8", "ix-nope")); !strings.Contains(res.Detail, "choices.json") {
+		t.Errorf("unknown name detail = %q", res.Detail)
+	}
+
+	if err := os.WriteFile(filepath.Join(e.dir, conciergeKillFile), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res := submit(t, e, "req_9", deleteYAML("req_9", "ix-demo")); res.Status != conciergeRejected || !strings.Contains(res.Detail, "disabled") {
+		t.Errorf("kill file: %+v", res)
+	}
+
+	if got := fs.calls(t, "rm"); len(got) != 0 {
+		t.Errorf("a rejected delete ran sbx rm: %v", got)
+	}
+	if len(e.d.ListInteractiveSessions()) != 1 {
+		t.Error("a rejected delete dropped the record")
+	}
+	if !strings.Contains(buf.String(), "concierge_delete_rejected") {
+		t.Errorf("audit lacks concierge_delete_rejected:\n%s", buf)
+	}
+}
+
+// The launch spec stays strict too: a field no op knows is rejected.
+func TestParseConciergeRequestSpecPerOp(t *testing.T) {
+	if _, err := parseConciergeRequest([]byte("version: 1\nid: req_1\nop: launch_interactive_sandbox\nspec: {name: x, bogus: 1}\n"), "req_1"); err == nil {
+		t.Error("unknown launch field accepted")
+	}
+	req, err := parseConciergeRequest([]byte(deleteYAML("req_1", "ix-x")), "req_1")
+	if err != nil || req.Delete.Name != "ix-x" || req.Launch.Name != "" {
+		t.Errorf("delete: %+v, %v", req.Delete, err)
+	}
+	if _, err := parseConciergeRequest([]byte("version: 1\nid: req_1\nop: rm_rf\nspec: {name: x}\n"), "req_1"); err == nil || !strings.Contains(err.Error(), opDeleteInteractiveSandbox) {
+		t.Errorf("unknown op: %v", err)
+	}
+}
+
+// A failed `sbx rm` is "failed" and keeps the record so the delete can be
+// retried.
+func TestConciergeExecutorDeleteRmFails(t *testing.T) {
+	e, _, fs, _, buf := deleteExec(t)
+	fs.failRm(t)
+	res := submit(t, e, "req_1", deleteYAML("req_1", "ix-demo"))
+	if res.Status != conciergeFailed || !strings.Contains(res.Detail, "ix-demo") {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(e.d.ListInteractiveSessions()) != 1 {
+		t.Error("record dropped although the sandbox is still there")
+	}
+	if !strings.Contains(buf.String(), "concierge_delete_failed") {
+		t.Errorf("audit lacks concierge_delete_failed:\n%s", buf)
+	}
+}
+
+// Deletes have their own hourly limit: spent launches do not block them.
+func TestConciergeExecutorDeleteRateLimit(t *testing.T) {
+	e, _, fs, _, _ := deleteExec(t)
+	now := e.now()
+	e.launches = nil
+	for i := 0; i < 10; i++ {
+		e.launches = append(e.launches, now)
+	}
+	for i := 0; i < defaultConciergeDeleteLimit; i++ {
+		e.deletes = append(e.deletes, now)
+	}
+	if res := submit(t, e, "req_1", deleteYAML("req_1", "ix-demo")); res.Status != conciergeRejected || !strings.Contains(res.Detail, "deletes per hour") {
+		t.Fatalf("delete over the limit: %+v", res)
+	}
+	e.deletes = e.deletes[:defaultConciergeDeleteLimit-1]
+	if res := submit(t, e, "req_2", deleteYAML("req_2", "ix-demo")); res.Status != conciergeDeleted {
+		t.Fatalf("delete with launches spent: %+v", res)
+	}
+	if got := fs.calls(t, "rm"); len(got) != 1 {
+		t.Errorf("sbx rm calls = %v", got)
+	}
+}

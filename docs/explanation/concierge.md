@@ -131,9 +131,8 @@ Goals: summon a conversational agent; let it enumerate choices; let the user
 confirm a complete spec; open that sandbox in a terminal tab; make re-runs
 predictable (reuse, focus, never silently destroy).
 
-Non-goals: ACP tabs for the spawned sandboxes; managing/deleting sandboxes
-after creation (the user uses `sbx`); new harnesses beyond the runner's known
-set (the schema carries a `harness` field and validates against it: today
+Non-goals: ACP tabs for the spawned sandboxes; new harnesses beyond the
+runner's known set (the schema carries a `harness` field and validates against it: today
 `claude-acp` and `codex-acp`); channel (WhatsApp/Signal) summoning in v1.
 
 ## 4. Summoning
@@ -382,7 +381,8 @@ Sources:
   `sandbox` the sbx sandbox; `harness`/`model` are `default` when none was
   asked for; `mounts` are every host path mounted, the first being `cwd`.
   `status` is `running` while the terminal tab (or panel) is open and
-  `exited` once it has closed (also when the terminal cannot tell). Only
+  `exited` once it has closed (also when the terminal cannot tell); an
+  `exited` one can be removed with `delete_interactive_sandbox` (§6.2). Only
   records whose sandbox still exists are listed, judged by the daemon's cached
   `sbx ls` (`Daemon.sandboxLister`, a 5 s TTL shared with the API, invalidated
   when orch itself removes one), so a sandbox removed outside orch (`sbx rm`)
@@ -493,15 +493,37 @@ which the `orch concierge` TUI sets per summon), and when that is empty too,
 the terminal's own default. It applies only to a new terminal: an `ix-` tab
 that is already open is focused where it is.
 
-Ops (allowlist, like `stepUpOps`): `launch_interactive_sandbox`,
-`describe_sandbox` (returns the daemon's record and the `sbx ls` view of one
-`ix-` sandbox, for the agent to explain a conflict). No delete op in v1.
+Ops (allowlist, like `stepUpOps`): `launch_interactive_sandbox` and
+`delete_interactive_sandbox`. Each op has its own spec type and the spec is
+decoded strictly against it, so a launch field in a delete (or the reverse)
+is `rejected`.
+
+```yaml
+version: 1
+id: req_20261203_2
+op: delete_interactive_sandbox
+spec:
+  name: ix-foo                   # required: choices.json sandboxes[].name; a bare concierge name (foo) also works
+reason: "user closed the ix-foo terminal and wants it gone"
+```
+
+A delete does what the TUI's `d` on an exited agent does
+(`Daemon.DeleteInteractiveSession`): `sbx rm --force` the sandbox (skipped
+when `sbx ls` shows it already gone), release its gateway, and forget the
+interactive-session record. Any kind of tracked interactive sandbox can be
+deleted, not only `ix-` ones. It is refused while the session's tab or panel
+is open: the user must close it first. On success the executor rewrites
+`info/choices.json` before writing the result, so the sandbox is gone from
+`sandboxes` and its name can be reused by the next launch at once (the
+daemon's `sbx ls` cache is invalidated by the delete). Deletes honour the
+kill file and have their own rate limit, 30 per hour, apart from launches'.
+No `pending` result is written for a delete.
 
 ### 6.3 Result (`results/<id>.yaml`)
 
 ```yaml
 id: req_20261203_1
-status: opened          # pending | opened | already_open | rejected | failed
+status: opened          # pending | opened | already_open | deleted | rejected | failed
 detail: "opened tab ix-foo"   # "opened ix-foo in a panel" when a placement applied
 sandbox: ix-foo
 tab: ix-foo
@@ -515,6 +537,12 @@ the first launch can pull an image and wait on the gateway for minutes
 (`MCPGatewayReadyTimeout`). The final write replaces it atomically. The agent
 polls for a non-`pending` status for up to 10 minutes, then tells the user it is
 still working.
+
+A delete's result is `deleted` (detail `deleted sandbox ix-foo; its name can
+be used again`, `sandbox` set, no `tab`), `rejected` for an unknown name or a
+session whose terminal is still open (the detail tells the user to close it
+and resend), or `failed` with the error when `sbx rm` fails (the record is
+kept so the delete can be retried).
 
 ### 6.4 Executor checks (in order; all enforced in the daemon)
 
@@ -591,7 +619,11 @@ Steps in `OpenConciergeSandbox`:
 
 Audit events: `concierge_request`, `concierge_pending`, `concierge_opened`,
 `concierge_already_open`, `concierge_rejected`, `concierge_failed`, plus the
-existing `interactive_open` line with `kind=concierge`.
+existing `interactive_open` line with `kind=concierge`. Deletes log
+`concierge_request`, `concierge_delete_pending`, then `concierge_deleted`,
+`concierge_delete_rejected` or `concierge_delete_failed`, plus
+`DeleteInteractiveSession`'s own `interactive_delete` /
+`interactive_delete_failed`.
 
 ### 6.6 LLM gateway environment
 
@@ -677,8 +709,10 @@ unknown, i.e. conflict unless the user passes `replace`.
   elements; the agent's text never reaches a shell. `reason` is stored in the
   audit, capped at 500 characters.
 - A prompt-injected concierge can at worst create sandboxes inside the allowed
-  roots, up to the rate limit. v1 has no way to delete or modify existing ones
-  without `replace` on `ix-` sandboxes it launched.
+  roots, up to the rate limit, and delete tracked interactive sandboxes whose
+  terminal is closed (`delete_interactive_sandbox`, 30 per hour). It cannot
+  delete one whose terminal is open, nor any sandbox the daemon does not
+  track as an interactive session (task runs, the wolf, step-up).
 
 ## 10. Testing plan
 
