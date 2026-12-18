@@ -95,6 +95,7 @@ Optional fields are omitted when empty.
 | `projects` | object[] | one per `project.yaml`, sorted by path |
 | `sessions` | object[] | live sessions (daemon) or ACP dirs on disk (offline), oldest first |
 | `interactive_sessions` | object[] | agents opened in terminal tabs (`:session`, concierge `ix-` sandboxes), running or exited; daemon snapshots only, omitted when none (see below) |
+| `terminal` | object | the terminal the daemon last resolved for a tab, and from where; daemon snapshots only, omitted until the daemon first opens or focuses a tab (see below) |
 | `audit_events` | object[] | last N audit events, oldest first (default 50) |
 
 ### `daemon`
@@ -301,6 +302,30 @@ match `project_path`, or `<path>` as a prefix of `key`, rather than the exact
 `key`. Task names never contain `#`, so the marker is always what follows the
 last `#` (`task:<name>` for a task agent).
 
+### `terminal`
+
+The outcome of the last terminal resolution for a daemon tab (the
+`--wolf-host` wolf, `:session`/`:orch`/`:workspace`, the concierge's `ix-`
+sandboxes). The daemon resolves each time it opens or focuses a tab, in order:
+the terminal reported by the most recently attached, still-connected TUI
+(`POST /api/v1/tui-clients`), the daemon's own environment, then `terminal:`
+in `~/.config/workingman/settings.yaml` (see
+[terminal-tabs.md § Which terminal](../explanation/terminal-tabs.md#which-terminal)).
+Each resolution is also an
+audit event: `terminal_resolved` (`terminal`, `source`) or
+`terminal_resolve_failed` (`err`). The `daemon_start` line's `terminal_env` is
+only the environment detection at startup, not what tabs use.
+
+| field | notes |
+|---|---|
+| `name` | `ghostty`, `wezterm`, `kitty` or `rex`; absent when the resolution failed |
+| `source` | `tui`, `env` or `settings`; absent when the resolution failed |
+| `error` | why no terminal could be resolved (no TUI attached, none detected, no setting); absent on success |
+| `resolved_at` | RFC3339: when it was resolved |
+
+The text output (`orch status`) shows it as `terminal: kitty (source: tui)`,
+or `terminal: none (<error>)`.
+
 ### `audit_events[]`
 
 `{time, event, fields}` — the audit line `2026-… session_ended key=/x err="…"`
@@ -383,6 +408,7 @@ The full contract, including events of later phases, is D3 in
                         "session_dir": "/Users/me/.workingman/sessions/task-my-feature-build-1",
                         "socket_path": "/Users/me/.workingman/sessions/task-my-feature-build-1/agent.sock",
                         "status": "running"}}],
+  "terminal": {"name": "ghostty", "source": "tui", "resolved_at": "2026-10-02T23:05:00Z"},
   "audit_events": [{"time": "2026-10-02T23:20:00Z", "event": "acp_session_started",
                     "fields": {"kind": "task", "session_id": "task-my-feature-build-1"}}]
 }
@@ -395,5 +421,7 @@ The full contract, including events of later phases, is D3 in
 - `internal/daemon/snapshot_live.go` — `--state-file` plumbing, the publish
   loop, in-memory state capture, atomic write.
 - `internal/daemon/snapshot_text.go` — text rendering, `ReadSnapshot`.
+- `internal/daemon/tab_terminal.go` — `ResolveTerminal`, the daemon tabs'
+  terminal resolution behind `terminal`.
 - `internal/audit` — in-memory audit tail, line parser, `TailFile`, `Redact`.
 - `cmd/orch/status.go` — `orch status`.

@@ -150,6 +150,20 @@
 //     session_prompt_turn_error are audited, never with the body.
 //   - reconcile.go: at startup, adopts ACP sessions left on disk by a
 //     previous orch process so they are not dispatched twice.
+//   - tui_registry.go, api_tui_clients.go: the TUIs attached over the API
+//     that reported their terminal (POST /tui-clients, the api.TUIClients
+//     the daemon's source implements): an in-memory registry of leases
+//     renewed by heartbeat, pruned when they expire (tui_expired), with
+//     [Daemon.TUITerminal] returning the most recently attached live one.
+//   - tab_terminal.go: [Daemon.ResolveTerminal], the Resolve of cmd/orch's
+//     terminal.TabLauncher, so every daemon tab (the wolf, :session/:orch/
+//     :workspace, concierge `ix-` sandboxes) resolves its terminal here:
+//     the attached TUI's ([Daemon.TUITerminal]), else the daemon's own
+//     environment, else `terminal:` in settings.yaml
+//     (terminal.ResolveFrom). Each resolution is audited
+//     (terminal_resolved with terminal and source, or
+//     terminal_resolve_failed) and kept as the snapshot's terminal
+//     ([TerminalSnapshot]).
 //   - interactive.go: [Daemon.OpenInteractiveSession],
 //     [Daemon.OpenTaskSession], [Daemon.OpenOrchDirTab],
 //     [Daemon.OpenWorkspaceDirTab] and [Daemon.OpenTaskWorktreeDirTab], which
@@ -282,6 +296,8 @@
 //     [SessionSnapshot], [AuditEvent], ...) behind --state-file and
 //     `orch status`. Built live by [Daemon.Snapshot], from disk alone by
 //     [BuildOfflineSnapshot], and read back by [ReadSnapshot].
+//     [TerminalSnapshot] is its last tab-terminal resolution.
+//   - [TUIUnregisterResult] — the DELETE /tui-clients/{id} body.
 //
 // # Collaborators
 //
@@ -308,7 +324,7 @@
 // (wolf alerts), internal/policy (sandbox rules), internal/sbx (sandbox
 // liveness), internal/gitsign (git identity and signing key),
 // internal/hostgit (hardened host git, pushes), internal/terminal (host
-// tabs), and internal/postoffice and internal/acpchat (the Step-Up driver
+// tabs and their terminal's resolution), and internal/postoffice and internal/acpchat (the Step-Up driver
 // reads the message store and prompts the agent's session; session prompt
 // delivery reads session: requests, claims their outcome and prompts the
 // target session).

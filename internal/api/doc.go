@@ -91,7 +91,8 @@
 // touches and areas only ([TaskPatch]; If-Match required, 422 when the edit
 // would break the task graph); the host tabs of §A.4.6, open-session and
 // open-shell ({"where": "orch"|"workspace"}) on a project and on a task,
-// which open a tab in the daemon's terminal and write nothing; and the
+// which open a tab in the terminal the daemon resolves (an attached TUI's,
+// see /tui-clients below) and write nothing; and the
 // inbox answers of §A.4.5, POST /messages/{id}/answer and /dismiss; and
 // the management of an exited interactive agent, POST
 // /interactive-sessions/{name}/restart (reopen its tab on the same sandbox)
@@ -103,8 +104,16 @@
 // un-summoned); and POST /agents/{kind}/summon, its counterpart, which starts
 // the concierge (202, or a 200 no-op when it already runs; the body names its
 // ACP session for the relay; 404 for another kind, 409 invalid_state when the
-// daemon cannot run it). The
-// project, task and intake writes need the write scope, the inbox answers
+// daemon cannot run it); and the TUI clients, POST /tui-clients
+// ({"id", "terminal": {"name", "env"}}: an `orch tui` attached over the API
+// reports the terminal it runs in, so the daemon can open tabs there; 400
+// for a terminal name orch does not know), POST /tui-clients/{id}/heartbeat
+// and DELETE /tui-clients/{id}. A registration is a lease of [TUILeaseTTL],
+// renewed by a heartbeat every [TUIHeartbeatInterval] (404 once it has
+// expired, and the client registers again) and dropped on DELETE; the
+// daemon uses the most recently registered live one ([TUIClients]). A
+// heartbeat checks the scope but is neither audited nor replayed. The
+// project, task, intake and TUI-client writes need the write scope, the inbox answers
 // the answer scope (403 without it; the bearer token has every scope).
 // Every write follows §A.4.1:
 // a JSON body with no unknown fields; If-Match, checked by the action
@@ -168,7 +177,11 @@
 //     [RelayFrame], [RelayTurn], [RelayEnded], [RelayError] and
 //     [RelayClientMessage] are its WebSocket messages.
 //   - [Client], [ReadSSE] — a client for the API and its event stream;
-//     [Client.LoginCode] mints a browser login code.
+//     [Client.LoginCode] mints a browser login code, and
+//     [Client.AttachTUI] keeps a TUI's terminal registered
+//     ([Client.RegisterTUI], [Client.RenewTUI], [Client.UnregisterTUI]).
+//   - [TUIClients], [TUIRegistration], [TUITerminal], [TUILease] — the TUI
+//     client registry the daemon's source implements, and its bodies.
 //   - [LoginCode], [SessionInfo] — the login flow's bodies.
 //
 // # Collaborators

@@ -26,8 +26,13 @@ type Rex struct {
 	// Binary is the rex binary. Defaults to $REX_BIN_DIR/rex when REX_BIN_DIR
 	// is set (it matches the server), else "rex".
 	Binary string
-	// Getenv reads the environment. Defaults to os.Getenv.
+	// Getenv reads the environment. Defaults to reading Env when that is
+	// set, else os.Getenv.
 	Getenv func(string) string
+	// Env, when non-nil, is the environment of the Rex terminal to open tabs
+	// in (see ForReported): rex runs with its REX_* variables, and without
+	// those it lacks, instead of this process's.
+	Env map[string]string
 	// Run executes commands. Defaults to ExecRunner.
 	Run Runner
 }
@@ -37,6 +42,9 @@ func (r *Rex) Name() string { return "rex" }
 func (r *Rex) getenv(k string) string {
 	if r.Getenv != nil {
 		return r.Getenv(k)
+	}
+	if r.Env != nil {
+		return r.Env[k]
 	}
 	return os.Getenv(k)
 }
@@ -56,20 +64,17 @@ func (r *Rex) binary() string {
 // absent, so a block ID in either would still reach it as a session target
 // ("session target "block:..." not found: ... is a block ID, not a session")
 // even though orch never passes it with -s. When the environment holds one,
-// the call runs under `env -u` to strip it from the child's environment.
+// the call runs under `env -u` to strip it from the child's environment. With
+// Env set, the call also runs under Env's REX_* variables.
 func (r *Rex) rexCommand(args []string) (string, []string) {
-	bin := r.binary()
-	var unset []string
+	unset := map[string]bool{}
 	if s := r.getenv("REX_SESSION"); strings.HasPrefix(s, "block:") {
-		unset = append(unset, "-u", "REX_SESSION")
+		unset["REX_SESSION"] = true
 	}
 	if len(r.sessionArgs()) == 0 && r.getenv("REX_BLOCK") != "" {
-		unset = append(unset, "-u", "REX_BLOCK")
+		unset["REX_BLOCK"] = true
 	}
-	if len(unset) == 0 {
-		return bin, args
-	}
-	return "env", append(append(unset, bin), args...)
+	return withEnv(r.Env, reportedEnv["rex"], unset, r.binary(), args)
 }
 
 func (r *Rex) runRex(ctx context.Context, args []string) ([]byte, error) {

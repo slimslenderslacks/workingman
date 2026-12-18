@@ -113,29 +113,8 @@ func ForName(name string) Launcher {
 // Resolve picks the Launcher for session tabs: the detected terminal when Detect
 // recognizes it, else the `terminal:` setting in the settings file (settingsPath,
 // or DefaultSettingsPath when empty). With neither it returns an error telling
-// the user how to configure one.
+// the user how to configure one. It is ResolveFrom with no TUI source.
 func Resolve(getenv func(string) string, settingsPath string) (Launcher, error) {
-	if name := Detect(getenv); name != "" {
-		return ForName(name), nil
-	}
-	if settingsPath == "" {
-		p, err := DefaultSettingsPath(getenv)
-		if err != nil {
-			return nil, err
-		}
-		settingsPath = p
-	}
-	s, err := LoadSettings(settingsPath)
-	if err != nil {
-		return nil, fmt.Errorf("terminal settings: %w", err)
-	}
-	if s.Terminal != "" {
-		return ForName(s.Terminal), nil
-	}
-	detected := getenv("TERM_PROGRAM")
-	if detected == "" {
-		detected = "unknown"
-	}
-	return nil, fmt.Errorf("don't know how to open a terminal tab here (TERM_PROGRAM=%s): run orch from %s, or set `terminal: ghostty` in %s",
-		detected, strings.Join(Supported, "/"), settingsPath)
+	l, _, err := ResolveFrom(nil, getenv, settingsPath)
+	return l, err
 }

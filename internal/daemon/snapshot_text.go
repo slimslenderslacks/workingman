@@ -54,6 +54,13 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 		p("  workspace-manager=%s acp-kit=%s acp-image=%s\n", orDash(d.WorkspaceManager), orDash(d.AcpKit), orDash(d.AcpImage))
 		p("  sessions-root=%s state-file=%s\n", orDash(d.SessionsRoot), orDash(d.StateFile))
 	}
+	if t := s.Terminal; t != nil {
+		if t.Error != "" {
+			p("terminal: none (%s)\n", oneLine(t.Error))
+		} else {
+			p("terminal: %s (source: %s)\n", t.Name, t.Source)
+		}
+	}
 	p("roots: %s\n", strings.Join(s.Roots, ", "))
 	for _, n := range s.Notes {
 		p("note: %s\n", n)

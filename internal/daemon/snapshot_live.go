@@ -310,6 +310,7 @@ func (d *Daemon) buildSnapshotN(live bool, n int) *Snapshot {
 		snap.Sessions = d.liveSessionSnapshots()
 		attachSessionWorktrees(snap.Sessions, snap.Projects)
 		snap.InteractiveSessions = d.ListInteractiveSessions()
+		snap.Terminal = d.lastTerminal()
 		for i := range snap.Projects {
 			pr := &snap.Projects[i]
 			pr.Live = d.projectLive(pr.Path, snap.Sessions)
