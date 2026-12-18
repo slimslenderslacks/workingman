@@ -239,6 +239,30 @@ func (d *Daemon) ListInteractiveSessions() []InteractiveSession {
 	return out
 }
 
+// existingInteractiveSessions is ListInteractiveSessions without the records
+// whose sandbox is gone, judged by the daemon's cached `sbx ls` (so a sandbox
+// removed outside orch drops out within its TTL). A session whose tab is open
+// is kept regardless, as pruneInteractive keeps it: its sandbox may still be
+// being created. When `sbx ls` fails nothing is dropped.
+func (d *Daemon) existingInteractiveSessions(ctx context.Context) []InteractiveSession {
+	all := d.ListInteractiveSessions()
+	list, err := d.listSandboxes(ctx)
+	if err != nil {
+		return all
+	}
+	live := make(map[string]bool, len(list))
+	for _, s := range list {
+		live[s.Name] = true
+	}
+	out := all[:0]
+	for _, s := range all {
+		if live[s.Sandbox] || s.Status == SessionStatusRunning {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // pruneInteractive forgets exited sessions whose sandbox `sbx ls` no longer
 // reports. A failed `sbx ls` prunes nothing.
 func (d *Daemon) pruneInteractive(ctx context.Context) {

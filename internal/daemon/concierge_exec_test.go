@@ -17,6 +17,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/runner"
+	"github.com/slimslenderslacks/work/internal/sbx"
 	"github.com/slimslenderslacks/work/internal/task"
 	"github.com/slimslenderslacks/work/internal/terminal"
 )
@@ -537,5 +538,73 @@ func TestConciergeChoicesPlacement(t *testing.T) {
 	}
 	if c := read(); c.Placement.Default != "tab" {
 		t.Errorf("default after set = %q, want tab", c.Placement.Default)
+	}
+}
+
+// choices.json lists the interactive sandboxes that still exist, with whether
+// their terminal is open, and follows tab and `sbx ls` changes.
+func TestConciergeChoicesSandboxes(t *testing.T) {
+	e, _, _, _ := newConciergeExec(t)
+	l := &livenessLauncher{open: map[string]bool{}}
+	e.d.runner.Launcher = l
+	for _, name := range []string{"demo", "gone"} {
+		if _, err := e.d.OpenConciergeSandbox(context.Background(), ConciergeSandboxRequest{
+			Name: name, Model: "haiku", Workspaces: []string{t.TempDir()},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ls := `[{"name": "ix-demo", "workspaces": []}, {"name": "other", "workspaces": []}]`
+	var lsErr error
+	e.d.sbxList = &sbx.ListCache{Client: sbx.Client{Attempts: 1, Run: func(context.Context, string, ...string) ([]byte, []byte, error) {
+		return []byte(ls), nil, lsErr
+	}}}
+	read := func() []conciergeSandboxInfo {
+		t.Helper()
+		e.d.sbxList.Invalidate()
+		e.refreshChoices(context.Background())
+		data, err := os.ReadFile(filepath.Join(e.info(), conciergeChoicesFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c conciergeChoices
+		if err := json.Unmarshal(data, &c); err != nil {
+			t.Fatal(err)
+		}
+		return c.Sandboxes
+	}
+
+	l.open["ix-demo"] = true
+	got := read()
+	if len(got) != 1 {
+		t.Fatalf("sandboxes = %+v, want ix-demo only", got)
+	}
+	if s := got[0]; s.Name != "ix-demo" || s.Sandbox != "ix-demo" || s.Kind != InteractiveKindConcierge || s.Status != "running" ||
+		s.Harness != "default" || s.Model != "haiku" || len(s.Mounts) != 1 || s.Cwd != s.Mounts[0] {
+		t.Errorf("sandbox = %+v", s)
+	}
+
+	l.open["ix-demo"] = false
+	if got := read(); len(got) != 1 || got[0].Status != "exited" {
+		t.Errorf("after the tab closed = %+v, want ix-demo exited", got)
+	}
+
+	// An open tab is listed even before its sandbox shows in `sbx ls`.
+	l.open["ix-gone"] = true
+	if got := read(); len(got) != 2 || got[1].Name != "ix-gone" || got[1].Status != "running" {
+		t.Errorf("with ix-gone's tab open = %+v", got)
+	}
+	l.open["ix-gone"] = false
+
+	// `sbx rm` outside orch: the sandbox drops out.
+	ls = `[]`
+	if got := read(); len(got) != 0 {
+		t.Errorf("after sbx rm = %+v, want none", got)
+	}
+
+	// A failed `sbx ls` drops nothing.
+	lsErr = errors.New("sbx down")
+	if got := read(); len(got) != 2 {
+		t.Errorf("with sbx ls failing = %+v, want both records", got)
 	}
 }

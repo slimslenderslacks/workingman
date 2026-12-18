@@ -524,6 +524,25 @@ type conciergeChoices struct {
 		MaxWorkspaces int `json:"max_workspaces"`
 		NameMax       int `json:"name_max"`
 	} `json:"limits"`
+	// Sandboxes are the interactive sandboxes that still exist, of every
+	// kind (the TUI can delete any of them).
+	Sandboxes []conciergeSandboxInfo `json:"sandboxes"`
+}
+
+// conciergeSandboxInfo is one interactive session (InteractiveSession) whose
+// sandbox still exists. Status is "running" while its terminal is open and
+// "exited" once it has closed.
+type conciergeSandboxInfo struct {
+	Name       string   `json:"name"`
+	Sandbox    string   `json:"sandbox"`
+	Kind       string   `json:"kind"`
+	Status     string   `json:"status"`
+	WorkStream string   `json:"work_stream,omitempty"`
+	Task       string   `json:"task,omitempty"`
+	Harness    string   `json:"harness"`
+	Model      string   `json:"model"`
+	Mounts     []string `json:"mounts"`
+	Cwd        string   `json:"cwd"`
 }
 
 // conciergePlacementNote is choices.json's placement.description.
@@ -557,8 +576,9 @@ type conciergeDirInfo struct {
 
 const conciergeMaxCandidates = 200
 
-// Choices describes what a concierge sandbox can be built from.
-func (d *Daemon) Choices() conciergeChoices {
+// Choices describes what a concierge sandbox can be built from, and which
+// interactive sandboxes already exist.
+func (d *Daemon) Choices(ctx context.Context) conciergeChoices {
 	var c conciergeChoices
 	c.Version = 1
 	c.GeneratedAt = time.Now().UTC()
@@ -608,6 +628,14 @@ func (d *Daemon) Choices() conciergeChoices {
 			c.Directories.Candidates = append(c.Directories.Candidates, gitChildren(root)...)
 		}
 	}
+	c.Sandboxes = []conciergeSandboxInfo{}
+	for _, s := range d.existingInteractiveSessions(ctx) {
+		c.Sandboxes = append(c.Sandboxes, conciergeSandboxInfo{
+			Name: s.Name, Sandbox: s.Sandbox, Kind: s.Kind, Status: string(s.Status),
+			WorkStream: s.WorkStream, Task: s.Task, Harness: s.Harness, Model: s.Model,
+			Mounts: nonNil(s.Mounts), Cwd: s.Cwd,
+		})
+	}
 	return c
 }
 
@@ -643,9 +671,11 @@ func gitChildren(root string) []conciergeDirInfo {
 }
 
 // refreshChoices rewrites info/choices.json atomically when its content
-// (ignoring the timestamp) changed.
+// (ignoring the timestamp) changed. It runs on every executor poll
+// (defaultConciergePoll), so a terminal opening or closing shows within a
+// poll and a removed sandbox within a poll plus the `sbx ls` cache TTL.
 func (e *conciergeExecutor) refreshChoices(ctx context.Context) {
-	c := e.d.Choices()
+	c := e.d.Choices(ctx)
 	c.GeneratedAt = time.Time{}
 	probe, err := json.Marshal(c)
 	if err != nil {

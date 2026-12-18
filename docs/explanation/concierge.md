@@ -323,11 +323,17 @@ compares a hash). The agent re-reads it per conversation turn that needs it.
     ],
     "recent": ["/Users/me/dev/other"]
   },
-  "sandboxes": {"existing": [{"name": "ix-foo", "workspaces": ["…"], "tab_open": true}],
-                "reserved_prefixes": ["session-", "acp-", "workingman-", "sleepy-", "step-up"]},
   "placement": {"default": "", "options": ["tab", "panel"],
                 "description": "where the sandbox's terminal opens: …"},
-  "limits": {"max_workspaces": 8, "name_max": 59}
+  "limits": {"max_workspaces": 8, "name_max": 59},
+  "sandboxes": [
+    {"name": "ix-foo", "sandbox": "ix-foo", "kind": "concierge", "status": "running",
+     "harness": "default", "model": "haiku",
+     "mounts": ["/Users/me/dev/workingman"], "cwd": "/Users/me/dev/workingman"},
+    {"name": "session-widget-fix-ci", "sandbox": "session-widget-fix-ci", "kind": "task", "status": "exited",
+     "work_stream": "widget", "task": "fix-ci", "harness": "default", "model": "default",
+     "mounts": ["…"], "cwd": "…"}
+  ]
 }
 ```
 
@@ -368,8 +374,24 @@ Sources:
   `""` for the terminal's own: a panel to the right in Rex, a tab elsewhere.
   It changes when the default is set, and the hash check rewrites the file
   on the next poll.
-- **sandboxes.existing**: `sbx ls` via `Runner.sbxClient().List` filtered to the
-  `ix-` prefix, joined with the daemon's records, plus whether a tab is open.
+- **sandboxes**: every interactive session the daemon tracks
+  (`Daemon.ListInteractiveSessions`, the same registry the TUI lists and
+  deletes from), of every `kind`: `concierge` (an `ix-` sandbox), `session`
+  (`:session` on a work stream) and `task` (a task's `:session`, with
+  `work_stream` and `task` set). `name` is the terminal's session name,
+  `sandbox` the sbx sandbox; `harness`/`model` are `default` when none was
+  asked for; `mounts` are every host path mounted, the first being `cwd`.
+  `status` is `running` while the terminal tab (or panel) is open and
+  `exited` once it has closed (also when the terminal cannot tell). Only
+  records whose sandbox still exists are listed, judged by the daemon's cached
+  `sbx ls` (`Daemon.sandboxLister`, a 5 s TTL shared with the API, invalidated
+  when orch itself removes one), so a sandbox removed outside orch (`sbx rm`)
+  drops out within a poll plus that TTL; a record with its tab open is kept even
+  before its sandbox shows in `sbx ls`, and a failed `sbx ls` drops nothing.
+  The file is re-hashed on every executor poll (2 s), so a tab opening or
+  closing shows within a poll. The concierge reads it to tell whether a
+  requested `ix-<name>` exists and to show the user which interactive
+  sandboxes exist and whether their terminal is open.
 
 ### 5.2 Why files rather than tools
 
