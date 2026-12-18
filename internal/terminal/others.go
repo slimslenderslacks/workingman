@@ -14,6 +14,10 @@ import (
 type WezTerm struct {
 	// Binary is the wezterm binary. Defaults to "wezterm".
 	Binary string
+	// Env, when non-nil, is the environment of the WezTerm pane to open tabs
+	// next to (see ForReported): `wezterm cli` runs with its WEZTERM_*
+	// variables, and without those it lacks, instead of this process's.
+	Env map[string]string
 	// Run executes commands. Defaults to ExecRunner.
 	Run Runner
 }
@@ -27,9 +31,15 @@ func (w *WezTerm) binary() string {
 	return "wezterm"
 }
 
-// spawnArgs builds `wezterm cli spawn [--cwd DIR] -- <command>`.
+// cli runs `wezterm cli <args>` under Env.
+func (w *WezTerm) cli(ctx context.Context, args ...string) ([]byte, error) {
+	name, argv := withEnv(w.Env, reportedEnv["wezterm"], nil, w.binary(), append([]string{"cli"}, args...))
+	return run(ctx, w.Run, name, argv...)
+}
+
+// spawnArgs builds the arguments of `wezterm cli spawn [--cwd DIR] -- <command>`.
 func (w *WezTerm) spawnArgs(tab Tab) []string {
-	args := []string{"cli", "spawn"}
+	args := []string{"spawn"}
 	if tab.Dir != "" {
 		args = append(args, "--cwd", tab.Dir)
 	}
@@ -41,13 +51,13 @@ func (w *WezTerm) OpenTab(ctx context.Context, tab Tab) (string, error) {
 	if len(tab.Command) == 0 {
 		return "", fmt.Errorf("wezterm: tab %q has no command", tab.Title)
 	}
-	out, err := run(ctx, w.Run, w.binary(), w.spawnArgs(tab)...)
+	out, err := w.cli(ctx, w.spawnArgs(tab)...)
 	if err != nil {
 		return "", fmt.Errorf("wezterm: open tab %q: %w", tab.Title, err)
 	}
 	pane := strings.TrimSpace(string(out))
 	if tab.Title != "" && pane != "" {
-		if _, err := run(ctx, w.Run, w.binary(), "cli", "set-tab-title", "--pane-id", pane, tab.Title); err != nil {
+		if _, err := w.cli(ctx, "set-tab-title", "--pane-id", pane, tab.Title); err != nil {
 			return pane, fmt.Errorf("wezterm: title tab %q: %w", tab.Title, err)
 		}
 	}
@@ -63,7 +73,7 @@ func (w *WezTerm) FocusTab(ctx context.Context, ref TabRef) error {
 	if ref.ID == "" {
 		return fmt.Errorf("wezterm: no pane id for tab %q: %w", ref.Title, ErrTabNotFound)
 	}
-	if _, err := run(ctx, w.Run, w.binary(), "cli", "activate-pane", "--pane-id", ref.ID); err != nil {
+	if _, err := w.cli(ctx, "activate-pane", "--pane-id", ref.ID); err != nil {
 		return fmt.Errorf("wezterm: focus tab %q: %w", ref.Title, err)
 	}
 	return nil
@@ -76,6 +86,10 @@ func (w *WezTerm) FocusTab(ctx context.Context, ref TabRef) error {
 type Kitty struct {
 	// Binary is the kitty binary. Defaults to "kitty".
 	Binary string
+	// Env, when non-nil, is the environment of the kitty window to open tabs
+	// from (see ForReported): `kitty @` runs with its KITTY_* variables, and
+	// without those it lacks, instead of this process's.
+	Env map[string]string
 	// Run executes commands. Defaults to ExecRunner.
 	Run Runner
 }
@@ -87,6 +101,12 @@ func (k *Kitty) binary() string {
 		return k.Binary
 	}
 	return "kitty"
+}
+
+// remote runs `kitty <args>` under Env.
+func (k *Kitty) remote(ctx context.Context, args ...string) ([]byte, error) {
+	name, argv := withEnv(k.Env, reportedEnv["kitty"], nil, k.binary(), args)
+	return run(ctx, k.Run, name, argv...)
 }
 
 // launchArgs builds `kitty @ launch --type=tab [--tab-title T] [--cwd DIR] <command>`.
@@ -105,7 +125,7 @@ func (k *Kitty) OpenTab(ctx context.Context, tab Tab) (string, error) {
 	if len(tab.Command) == 0 {
 		return "", fmt.Errorf("kitty: tab %q has no command", tab.Title)
 	}
-	out, err := run(ctx, k.Run, k.binary(), k.launchArgs(tab)...)
+	out, err := k.remote(ctx, k.launchArgs(tab)...)
 	if err != nil {
 		return "", fmt.Errorf("kitty: open tab %q (is allow_remote_control on?): %w", tab.Title, err)
 	}
@@ -117,7 +137,7 @@ func (k *Kitty) FocusTab(ctx context.Context, ref TabRef) error {
 	if ref.ID == "" {
 		match = "title:^" + regexp.QuoteMeta(ref.Title) + "$"
 	}
-	if _, err := run(ctx, k.Run, k.binary(), "@", "focus-window", "--match", match); err != nil {
+	if _, err := k.remote(ctx, "@", "focus-window", "--match", match); err != nil {
 		return fmt.Errorf("kitty: focus tab %q: %w", ref.Title, err)
 	}
 	return nil
