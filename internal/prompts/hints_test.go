@@ -231,3 +231,32 @@ func TestRenderPlanningAsksForDependsOnReasons(t *testing.T) {
 		}
 	}
 }
+
+// Every planning path tells the planner to list `bacon` in `static_mcps` for
+// tasks that trigger or inspect Bacon CI, after the post-office guidance and
+// with an example, mirroring the logseq and post-office paragraphs.
+func TestRenderPlanningBaconGuidance(t *testing.T) {
+	for _, tc := range planningGoldenCases {
+		for _, limit := range []int{1, 2} {
+			d := planningData(tc.data)
+			d.MaxParallelTasks = limit
+			out, err := Render(agent.PlanningAgent, d)
+			if err != nil {
+				t.Fatalf("%s: Render: %v", tc.name, err)
+			}
+			for _, want := range []string{
+				"Bacon CI (`bacon`).",
+				"it MUST include `bacon` in its `static_mcps`",
+				"Leave it off tasks that never touch CI.",
+				"  static_mcps:\n    - bacon\n    - github\n",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s at limit %d missing %q", tc.name, limit, want)
+				}
+			}
+			if po, bacon := strings.Index(out, "Messaging (`post-office`)"), strings.Index(out, "Bacon CI (`bacon`)"); po < 0 || bacon < po {
+				t.Errorf("%s at limit %d: bacon guidance (%d) should follow post-office (%d)", tc.name, limit, bacon, po)
+			}
+		}
+	}
+}

@@ -114,5 +114,5 @@ commands write `updated_by: agent`, so the daemon acts on them.
 | `resolved_model:` | The concrete model the session reported, recorded by acp-wrapper, e.g. `claude-opus-5-5`. |
 | `harness:` | Requested agent harness. Empty means `claude-acp` (claude over ACP on the `--acp-image` template), the only one today. |
 | `resolved_harness:` | The sbx template the sandbox was created from (the `-t` image, or `claude` for the stock template). |
-| `static_mcps:` | Catalog server names for the sandbox's MCP gateway ([how-to/mcp-gateway.md](../how-to/mcp-gateway.md#3-choose-which-servers-a-sandbox-gets)). |
+| `static_mcps:` | Catalog server names for the sandbox's MCP gateway ([how-to/mcp-gateway.md](../how-to/mcp-gateway.md#3-choose-which-servers-a-sandbox-gets)). List `bacon` for a task that triggers or inspects Bacon CI; it needs `ocm` logged in on the gateway host ([how-to/mcp-gateway.md § 4](../how-to/mcp-gateway.md#4-give-a-task-bacon-ci)). |
 | `policies:` | sbx policy rules applied in order right after `sbx create`. |
