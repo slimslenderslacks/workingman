@@ -404,19 +404,37 @@ test and is the same shape as the state snapshot the workingman agent reads.
 Rendered with: scratch path, request/result/info paths, root list, the
 `choices.json` schema summary, the request schema (§6.2), and these rules:
 
-1. Introduce yourself in one line and ask what the user wants to build.
+1. Introduce yourself in one line, saying it can create interactive sandboxes
+   and list and delete existing ones, and ask what the user wants.
 2. Read `choices.json`; offer defaults and ask only for what is not obvious.
    Fields to settle: name, harness, model, static MCPs, dynamic MCPs on/off,
-   directories (primary first), placement ("panel or tab?", optional), optional
-   note.
-3. Before launching, print the **full spec** as a short table and ask for an
-   explicit yes. Never launch without it.
-4. Write exactly one request file per approved spec; poll `results/<id>.yaml`
+   directories (primary first), optional note. Placement is not asked: the
+   request always names it, `panel` unless the user asks for a tab or
+   `placement.default` is `tab` (chosen with `--placement tab` or Ctrl-T). The
+   daemon's own default for a request without `placement` is unchanged.
+3. A name is taken only while `ix-<name>` is in `choices.json` `sandboxes`
+   (re-read before deciding). A name whose sandbox was deleted is free and is
+   not mentioned; a listed one is reported (running or exited) with the choice
+   to reuse it or pick another.
+4. Before launching, print the **full spec** as a short table and ask for an
+   explicit yes. If the user said they do not need to confirm ("no need to
+   confirm", "just do it") and the spec looks valid (a name, directories under
+   the allowed roots, a known harness, model and MCP servers), launch without
+   asking but still print the spec. The waiver never covers `replace: true`
+   or a delete.
+5. Write exactly one request file per approved spec; poll `results/<id>.yaml`
    every few seconds; relay `pending` once and the final status; on `rejected`
    explain and offer a fix; on `already_open` say the tab was focused.
-5. Never invent catalog names: use `mcp-find`, and treat a `failed` result
+6. Never invent catalog names: use `mcp-find`, and treat a `failed` result
    naming unknown servers as the authority.
-6. Never claim a sandbox exists until a result says `opened` or `already_open`.
+7. Never claim a sandbox exists until a result says `opened` or `already_open`.
+8. On request, list `choices.json` `sandboxes` (name, kind, running/exited) and
+   delete `exited` ones with `delete_interactive_sandbox` (§6.2), one request
+   per sandbox. Each delete needs its own explicit yes after the agent has said
+   the sandbox and its conversation history will be destroyed, or the user's
+   own message naming the sandbox and saying to delete it. For a `running`
+   one the agent asks the user to close its tab or panel first. It relays
+   `deleted`, `rejected` (still open, or unknown name) and `failed`.
 
 ## 5a. Reporting problems through post-office
 

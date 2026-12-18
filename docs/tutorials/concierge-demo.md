@@ -23,10 +23,10 @@ unavailable.
    concierge is already running (from `:concierge` in the TUI, say), the
    chat joins its conversation instead. Type a line and press Enter to send
    it. Esc or Ctrl-C while the agent is working cancels the turn. PgUp/PgDn
-   scroll. New sandbox terminals open where the terminal puts them by
-   default (a panel to the right in Rex, a tab elsewhere); pass
-   `--placement tab` or `--placement panel` to choose, or press Ctrl-T in the
-   chat to flip between the two. The header shows the current choice.
+   scroll. New sandbox terminals open as a panel to the right (a tab in
+   terminals that cannot split, such as Ghostty) unless you ask the agent
+   for a tab, pass `--placement tab`, or press Ctrl-T in the chat to flip
+   between the two. The header shows the current choice.
 2. **Choices.** The agent reads `choices.json` (harnesses, models, MCP servers,
    candidate working directories) and asks you to pick, for example: harness
    `claude`, model `haiku`, static MCP `github`, dynamic MCPs off, working
@@ -45,8 +45,10 @@ unavailable.
 6. **Quit.** Ctrl-D, or Ctrl-C at an idle prompt, leaves the chat and
    un-summons the concierge (even one it joined), removing its sandbox and
    session. A SIGINT or SIGTERM does the same. If the un-summon fails,
-   `orch concierge` says so on stderr. `ix-demo` keeps running: remove it with `sbx rm ix-demo` when
-   you are done.
+   `orch concierge` says so on stderr. `ix-demo` keeps running: when you are done,
+   close its terminal and ask the concierge to delete it (it asks you to
+   confirm, since that destroys its conversation history), or run
+   `sbx rm ix-demo`.
 
 The flow is covered end to end, with fakes, by `TestConciergeEndToEnd` in
 `internal/daemon/concierge_e2e_test.go`. The chat itself is tested with a fake
