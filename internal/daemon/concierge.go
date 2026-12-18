@@ -203,6 +203,24 @@ func (d *Daemon) SummonConcierge(ctx context.Context) (s ConciergeSession, exist
 	return cur, !started, nil
 }
 
+// SummonConciergePlaced is SummonConcierge for a summon that names a
+// placement (POST /agents/concierge/summon's body): p, "tab", "panel" or
+// "default" (the terminal's own), becomes the default placement of the
+// concierge's launches first (SetConciergePlacement), so it holds for the
+// session summoned and for the one already running alike; "" keeps the
+// current default. changed reports that the default moved.
+func (d *Daemon) SummonConciergePlaced(ctx context.Context, p string) (s ConciergeSession, existing, changed bool, err error) {
+	if p != "" {
+		prev := d.ConciergePlacement()
+		if err := d.SetConciergePlacement(terminal.Placement(p)); err != nil {
+			return ConciergeSession{}, false, false, err
+		}
+		changed = d.ConciergePlacement() != prev
+	}
+	s, existing, err = d.SummonConcierge(ctx)
+	return s, existing, changed, err
+}
+
 // conciergePlan builds the launch Plan: a scratch working dir, the requests
 // directory writable, results/info and the candidate roots read-only.
 func (d *Daemon) conciergePlan() (runner.Plan, error) {

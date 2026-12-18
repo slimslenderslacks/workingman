@@ -11,6 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/slimslenderslacks/work/internal/api"
+	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
 // UnsummonTimeout bounds the un-summon made as the chat exits.
@@ -25,6 +26,10 @@ type Options struct {
 	Stderr io.Writer
 	// NoAltScreen draws inline instead of on the alternate screen.
 	NoAltScreen bool
+	// Placement is where the concierge's sandboxes open their terminals,
+	// sent with the summon; ctrl+t flips it in the chat. PlacementDefault
+	// is the terminal's own default (a panel in Rex, a tab elsewhere).
+	Placement terminal.Placement
 }
 
 // Run is `orch concierge` once a daemon has been found: it reports the
@@ -42,6 +47,7 @@ func Run(ctx context.Context, c Client, o Options) error {
 	defer cancel()
 
 	m := New(rctx, c)
+	m.placement = o.Placement
 	opts := []tea.ProgramOption{tea.WithContext(rctx)}
 	if o.Input != nil {
 		opts = append(opts, tea.WithInput(o.Input))
@@ -80,7 +86,7 @@ func Run(ctx context.Context, c Client, o Options) error {
 	}()
 	go func() {
 		defer wg.Done()
-		sid, existing, err := c.Summon(rctx)
+		sid, existing, err := c.Summon(rctx, o.Placement)
 		summonErr = err
 		p.Send(summonedMsg{sid: sid, existing: existing, err: err})
 	}()

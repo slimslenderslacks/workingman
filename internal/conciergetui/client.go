@@ -26,8 +26,10 @@ const SandboxKind = "concierge"
 // Client is the daemon the chat talks to.
 type Client interface {
 	// Summon starts the concierge, or finds the one running, and returns
-	// its session id.
-	Summon(ctx context.Context) (sid string, existing bool, err error)
+	// its session id. placement becomes the daemon's default placement of
+	// the terminals the concierge's sandboxes open in; PlacementDefault is
+	// the terminal's own (a panel in Rex, a tab elsewhere).
+	Summon(ctx context.Context, placement terminal.Placement) (sid string, existing bool, err error)
 	// Unsummon ends the concierge. One that is not running is not an
 	// error.
 	Unsummon(ctx context.Context) error
@@ -73,8 +75,12 @@ type apiClient struct {
 	getenv func(string) string
 }
 
-func (a *apiClient) Summon(ctx context.Context) (string, bool, error) {
-	res, err := a.c.SummonAgent(ctx, Kind)
+func (a *apiClient) Summon(ctx context.Context, placement terminal.Placement) (string, bool, error) {
+	p := string(placement)
+	if placement == terminal.PlacementDefault {
+		p = api.PlacementDefault
+	}
+	res, err := a.c.SummonAgentWith(ctx, Kind, api.SummonRequest{Placement: p})
 	if err != nil {
 		return "", false, err
 	}

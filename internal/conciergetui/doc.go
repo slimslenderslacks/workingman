@@ -3,12 +3,14 @@
 //
 // Role: tui
 //
-// [Run] summons the concierge (POST /agents/concierge/summon), attaches to
+// [Run] summons the concierge (POST /agents/concierge/summon, with the
+// [Options] placement of the terminals its sandboxes open), attaches to
 // its session relay (GET /sessions/{sid}/acp, mode interactive) and shows a
 // scrolling transcript: what the user typed, the agent's streamed reply, and
 // one short line per tool call or status change. Enter sends the line as a
-// prompt, Esc or Ctrl-C during a turn cancels it, and Ctrl-C at an idle
-// prompt or Ctrl-D quits. While it runs it reports its terminal to the daemon
+// prompt, Esc or Ctrl-C during a turn cancels it, Ctrl-T flips the placement
+// between tab and panel (summoning again with it) and the header shows it, and
+// Ctrl-C at an idle prompt or Ctrl-D quits. While it runs it reports its terminal to the daemon
 // ([api.Client.AttachTUI]), so the `ix-` sandbox tabs the concierge has the
 // daemon open land in the terminal the user ran `orch concierge` from, and it
 // polls GET /interactive-sessions to say in the chat when one opens or
@@ -25,7 +27,7 @@
 //     ended), the transcript and the input line. [New] makes one.
 //   - [Sandbox] — the part of an interactive-session resource the chat
 //     reports.
-//   - [Options] — Run's input, output and stderr.
+//   - [Options] — Run's input, output, stderr and placement.
 //
 // # Collaborators
 //

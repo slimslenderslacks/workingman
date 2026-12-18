@@ -13,11 +13,15 @@ import (
 
 	"github.com/slimslenderslacks/work/internal/api"
 	"github.com/slimslenderslacks/work/internal/conciergetui"
+	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
 // conciergeOptions are `orch concierge`'s flags.
 type conciergeOptions struct {
 	api, token, tokenFile, sessionsRoot string
+	// placement is where the concierge's sandboxes open their terminals
+	// (--placement); PlacementDefault is the terminal's own default.
+	placement terminal.Placement
 }
 
 // conciergeAttachTimeout bounds finding the daemon and checking that it
@@ -29,25 +33,31 @@ const conciergeAttachTimeout = 15 * time.Second
 // daemon as `orch tui` does, summons the concierge, attaches to its session
 // relay, and un-summons it on the way out; the sandboxes it launched stay.
 func runConcierge(args []string, stderr io.Writer) int {
-	return runConciergeWith(args, stderr, api.Discover, func(ctx context.Context, c *api.Client) error {
-		return conciergetui.Run(ctx, conciergetui.APIClient(c), conciergetui.Options{Stderr: stderr})
+	return runConciergeWith(args, stderr, api.Discover, func(ctx context.Context, c *api.Client, p terminal.Placement) error {
+		return conciergetui.Run(ctx, conciergetui.APIClient(c), conciergetui.Options{Stderr: stderr, Placement: p})
 	})
 }
 
 // runConciergeWith is runConcierge with the daemon discovery and the chat
-// as seams.
-func runConciergeWith(args []string, stderr io.Writer, discover func(context.Context) ([]api.Daemon, error), chat func(context.Context, *api.Client) error) int {
+// as seams; the chat gets the --placement.
+func runConciergeWith(args []string, stderr io.Writer, discover func(context.Context) ([]api.Daemon, error), chat func(context.Context, *api.Client, terminal.Placement) error) int {
 	var o conciergeOptions
 	fs := flag.NewFlagSet("orch concierge", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&o.api, "api", "", "the daemon's API: its unix socket (e.g. ~/.workingman/api.sock) or a loopback host:port (default: the one running daemon)")
 	fs.StringVar(&o.token, "api-token", "", "the API's bearer token (default: --api-token-file, then $"+api.EnvToken+", then the token file beside the socket)")
 	fs.StringVar(&o.tokenFile, "api-token-file", "", "file holding the API's bearer token")
+	fs.Func("placement", "where the terminals of the sandboxes the concierge launches open: panel (to the right of this pane) or tab (default: the terminal's own, a panel in Rex, a tab elsewhere); ctrl+t flips it in the chat", func(s string) error {
+		p, err := terminal.ParsePlacement(s)
+		o.placement = p
+		return err
+	})
 	fs.StringVar(&o.sessionsRoot, "sessions-root", "", "sessions root whose workingman directory holds the token for a loopback --api (default ~/.workingman/sessions)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: orch concierge [--api <api.sock|host:port>] [--api-token t | --api-token-file f]")
+		fmt.Fprintln(stderr, "usage: orch concierge [--api <api.sock|host:port>] [--api-token t | --api-token-file f] [--placement panel|tab]")
 		fmt.Fprintln(stderr, "  chat with the sandbox-concierge agent, which builds interactive sandboxes; the daemon must be running with --acp-image.")
-		fmt.Fprintln(stderr, "  enter sends, esc or ctrl+c cancels a running turn, ctrl+c at an idle prompt or ctrl+d quits. Quitting un-summons")
+		fmt.Fprintln(stderr, "  enter sends, esc or ctrl+c cancels a running turn, ctrl+t flips new terminals between tab and panel,")
+		fmt.Fprintln(stderr, "  ctrl+c at an idle prompt or ctrl+d quits. Quitting un-summons")
 		fmt.Fprintln(stderr, "  the concierge; the sandboxes it launched stay until you remove them.")
 		fs.PrintDefaults()
 	}
@@ -77,7 +87,7 @@ func runConciergeWith(args []string, stderr io.Writer, discover func(context.Con
 		fmt.Fprintln(stderr, "orch concierge:", err)
 		return 1
 	}
-	if err := chat(ctx, c); err != nil {
+	if err := chat(ctx, c, o.placement); err != nil {
 		fmt.Fprintln(stderr, "orch concierge:", err)
 		return 1
 	}

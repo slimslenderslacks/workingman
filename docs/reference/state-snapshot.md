@@ -270,8 +270,13 @@ are told to stop, so each can be un-summoned from its tab:
   harness record.
 - `POST /agents/concierge/summon` is the other direction, what `:concierge` calls
   from an `orch tui` attached with `--api`: it starts the concierge, or finds the
-  running one. 202 with `{kind, session, existing: false}`, or a 200 no-op with
-  `existing: true`; `session` is the ACP session id the relay attaches to. It needs
+  running one. 202 with `{kind, session, existing: false, placement}`, or a 200
+  no-op with `existing: true`; `session` is the ACP session id the relay attaches
+  to. The optional body `{"placement": "tab"|"panel"|"default"}` (what `orch
+  concierge --placement` sends) sets where the concierge's sandboxes open their
+  terminals from then on; the response's `placement` is the default in force (`""`
+  for the terminal's own), and a summon of the running concierge that changes it
+  is a 202, not a no-op. Any other placement, or another field, is a 400. It needs
   the `write` scope. 404 for any other kind (sleepy-head is summoned by the daemon
   on wake), 409 `invalid_state` when the daemon cannot run the concierge (no
   concierge config, or no `--acp-image`).

@@ -81,6 +81,9 @@ func TestClientWriteHelpers(t *testing.T) {
 		}, `answer m1 "yes" ""`},
 		{"dismiss", func() (WriteResponse, error) { return c.DismissMessage(ctx, "m2") }, "dismiss m2"},
 		{"summon", func() (WriteResponse, error) { return c.SummonAgent(ctx, "concierge") }, "summon concierge"},
+		{"summon placed", func() (WriteResponse, error) {
+			return c.SummonAgentWith(ctx, "concierge", SummonRequest{Placement: "panel"})
+		}, "summon concierge placement=panel"},
 		{"unsummon", func() (WriteResponse, error) { return c.UnsummonAgent(ctx, "sleepy-head") }, "unsummon sleepy-head"},
 		{"restart", func() (WriteResponse, error) { return c.RestartInteractive(ctx, "s1") }, "restart-interactive s1"},
 		{"delete", func() (WriteResponse, error) { return c.DeleteInteractive(ctx, "s1") }, "delete-interactive s1"},

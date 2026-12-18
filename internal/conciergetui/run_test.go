@@ -10,15 +10,22 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/api"
+	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
 // runAsync starts Run with input from the returned writer, and returns a
 // channel with its result.
 func runAsync(ctx context.Context, c *fakeClient, stderr io.Writer) (*io.PipeWriter, <-chan error) {
+	return runAsyncWith(ctx, c, Options{Stderr: stderr})
+}
+
+// runAsyncWith is runAsync with o's other fields.
+func runAsyncWith(ctx context.Context, c *fakeClient, o Options) (*io.PipeWriter, <-chan error) {
 	in, w := io.Pipe()
+	o.Input, o.Output, o.NoAltScreen = in, io.Discard, true
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(ctx, c, Options{Input: in, Output: io.Discard, Stderr: stderr, NoAltScreen: true})
+		done <- Run(ctx, c, o)
 	}()
 	return w, done
 }
@@ -92,5 +99,22 @@ func TestRunSummonRefused(t *testing.T) {
 	}
 	if _, u := c.counts(); u != 0 {
 		t.Errorf("unsummoned a refused summon (%d)", u)
+	}
+}
+
+// Options.Placement goes with the summon.
+func TestRunSummonsWithPlacement(t *testing.T) {
+	c := &fakeClient{relay: newFakeRelay()}
+	ctx, cancel := context.WithCancel(context.Background())
+	_, done := runAsyncWith(ctx, c, Options{Stderr: io.Discard, Placement: terminal.PlacementTab})
+	waitFor(t, "the summon", func() bool { s, _ := c.counts(); return s == 1 })
+	cancel()
+	if err := wait(t, done); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.placements) != 1 || c.placements[0] != terminal.PlacementTab {
+		t.Errorf("summoned with %q, want tab", c.placements)
 	}
 }

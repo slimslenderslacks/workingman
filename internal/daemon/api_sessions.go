@@ -758,28 +758,32 @@ func (s apiSource) DeleteInteractive(ctx context.Context, _ api.WriteRequest, na
 }
 
 // Summoned is the response of POST /agents/{kind}/summon: the agent's ACP
-// session, and whether it was running already.
+// session, whether it was running already, and the default placement of the
+// terminals its launches open ("tab", "panel", or "" for the terminal's own).
 type Summoned struct {
-	Kind     string `json:"kind"`
-	Session  string `json:"session"`
-	Existing bool   `json:"existing"`
+	Kind      string `json:"kind"`
+	Session   string `json:"session"`
+	Existing  bool   `json:"existing"`
+	Placement string `json:"placement"`
 }
 
 // SummonAgent is POST /agents/{kind}/summon. Only the concierge can be
 // summoned this way: sleepy-head is summoned by the daemon itself on wake.
-func (s apiSource) SummonAgent(ctx context.Context, _ api.WriteRequest, kind string) (api.WriteResult, error) {
+// req.Placement, when set, becomes the concierge's default placement; a
+// summon of the running concierge that changes it is not a no-op.
+func (s apiSource) SummonAgent(ctx context.Context, _ api.WriteRequest, kind string, req api.SummonRequest) (api.WriteResult, error) {
 	if k, ok := agent.ParseKind(kind); !ok || k != agent.ConciergeAgent {
 		return api.WriteResult{}, fmt.Errorf("%w: %q is not an agent that can be summoned (only concierge)", api.ErrNotFound, kind)
 	}
-	cur, existing, err := s.d.SummonConcierge(ctx)
+	cur, existing, changed, err := s.d.SummonConciergePlaced(ctx, req.Placement)
 	if errors.Is(err, ErrConciergeUnavailable) {
 		return api.WriteResult{}, fmt.Errorf("%w: %s", api.ErrInvalidState, err.Error())
 	}
 	if err != nil {
 		return api.WriteResult{}, err
 	}
-	res := Summoned{Kind: agent.ConciergeAgent.String(), Session: cur.ID, Existing: existing}
-	return api.WriteResult{Noop: existing, Body: res, Path: res.Kind}, nil
+	res := Summoned{Kind: agent.ConciergeAgent.String(), Session: cur.ID, Existing: existing, Placement: string(s.d.ConciergePlacement())}
+	return api.WriteResult{Noop: existing && !changed, Body: res, Path: res.Kind}, nil
 }
 
 // UnsummonAgent is POST /agents/{kind}/unsummon: it kills a summoned helper

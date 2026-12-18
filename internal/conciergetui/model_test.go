@@ -14,6 +14,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/acpclient"
 	"github.com/slimslenderslacks/work/internal/api"
 	"github.com/slimslenderslacks/work/internal/runner"
+	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
 // fakeRelay is a Relay whose messages the test pushes.
@@ -80,17 +81,19 @@ type fakeClient struct {
 	dialErrs  []error
 	sandboxes []Sandbox
 
-	mu        sync.Mutex
-	summons   int
-	unsummons int
-	dials     []string
-	attached  bool
+	mu         sync.Mutex
+	summons    int
+	placements []terminal.Placement
+	unsummons  int
+	dials      []string
+	attached   bool
 }
 
-func (c *fakeClient) Summon(context.Context) (string, bool, error) {
+func (c *fakeClient) Summon(_ context.Context, p terminal.Placement) (string, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.summons++
+	c.placements = append(c.placements, p)
 	if c.summonErr != nil {
 		return "", false, c.summonErr
 	}
@@ -416,7 +419,7 @@ func TestSandboxesReported(t *testing.T) {
 		{Name: "session-x", Kind: "session", Sandbox: "x", Status: "running"},
 	})
 	v := m.View()
-	if !strings.Contains(v, "sandbox ix-demo is up: its terminal opened in a new tab, ix-demo, in /src/demo") {
+	if !strings.Contains(v, "sandbox ix-demo is up: its terminal opened, ix-demo, in /src/demo") {
 		t.Errorf("new sandbox not reported:\n%s", v)
 	}
 	if strings.Contains(v, "session-x") || strings.Contains(v, "ix-old") {
@@ -443,5 +446,43 @@ func TestViewScrolls(t *testing.T) {
 	}
 	if n := strings.Count(m.View(), "\n"); n != 7 {
 		t.Errorf("view is %d lines, want 8", n+1)
+	}
+}
+
+// ctrl+t re-summons with the other placement, and the header shows it.
+func TestPlacementToggle(t *testing.T) {
+	m, c := attached(t)
+	if v := m.View(); !strings.Contains(v, "terminals: default") || !strings.Contains(v, "ctrl+t tab/panel") {
+		t.Errorf("view:\n%s", v)
+	}
+	ctrlT := tea.KeyMsg{Type: tea.KeyCtrlT}
+	for _, want := range []terminal.Placement{terminal.PlacementTab, terminal.PlacementPanel, terminal.PlacementTab} {
+		_, cmd := m.Update(ctrlT)
+		if _, again := m.Update(ctrlT); again != nil {
+			t.Error("a second ctrl+t while the first is on its way sent again")
+		}
+		send(m, exec(cmd)...)
+		if m.placement != want || !strings.Contains(m.View(), "terminals: "+string(want)) || !strings.Contains(m.View(), "new sandbox terminals open in a "+string(want)) {
+			t.Errorf("placement %q, want %q; view:\n%s", m.placement, want, m.View())
+		}
+	}
+	if got := c.placements; len(got) != 3 || got[0] != terminal.PlacementTab || got[1] != terminal.PlacementPanel {
+		t.Errorf("summoned with %q", got)
+	}
+
+	c.summonErr = &api.StatusError{Status: http.StatusBadRequest, Msg: "nope"}
+	_, cmd := m.Update(ctrlT)
+	send(m, exec(cmd)...)
+	if m.placement != terminal.PlacementTab || !strings.Contains(m.View(), "placement not changed: nope") {
+		t.Errorf("failed flip: placement %q; view:\n%s", m.placement, m.View())
+	}
+
+	relay(m, api.RelayMessage{T: api.MsgEnded, Reason: "exited"})
+	if _, cmd := m.Update(ctrlT); cmd != nil {
+		t.Error("ctrl+t summoned an ended concierge again")
+	}
+	m = New(context.Background(), c)
+	if _, cmd := m.Update(ctrlT); cmd != nil {
+		t.Error("ctrl+t before the summon answered")
 	}
 }

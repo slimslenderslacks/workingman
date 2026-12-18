@@ -175,7 +175,10 @@ Mirror sleepy-head:
    `~/.workingman/daemons`, or `--api`, with the same token rules) and exits
    non-zero with a clear message when none answers or when the summon is
    refused (`concierge unavailable`). Then:
-   - it summons with `POST /agents/concierge/summon`, showing "summoning…"
+   - it summons with `POST /agents/concierge/summon` and the body
+     `{"placement": "panel"|"tab"|"default"}` from `--placement` (no flag
+     sends `default`: the terminal's own, a panel to the right in Rex, a tab
+     elsewhere), showing "summoning…"
      until the answer names the session (`sandbox-concierge`), and attaches
      to that session's relay (`GET /sessions/{sid}/acp`, mode interactive),
      retrying while the session is not listed yet. The replay shows the
@@ -184,6 +187,10 @@ Mirror sleepy-head:
      one short line per tool call. Enter sends a line as a prompt (one turn
      at a time), Esc or Ctrl-C during a turn cancels it, Ctrl-C at an idle
      prompt or Ctrl-D quits;
+   - the header shows the placement (`terminals: default|tab|panel`), and
+     Ctrl-T flips it between `tab` and `panel` (from the default, to `tab`)
+     by summoning again with the new placement: the concierge already runs,
+     so that only moves the daemon's default;
    - while it runs it reports its terminal to the daemon (`AttachTUI`, as
      `orch tui` does), so the `ix-` tabs open in the terminal the user ran it
      from, and it polls `GET /interactive-sessions` to say in the chat when a
@@ -196,6 +203,18 @@ Mirror sleepy-head:
    The summon marker (`<concierge-dir>/summon`, consumed by the executor
    watcher, §6.5) is no longer written by the CLI; the daemon still honours
    one.
+
+The summon body is optional (`{}` or none summons with the daemon's settings
+as they are; unknown fields are a 400). Its `placement` is checked by
+`api.ParseSummonPlacement` (case and surrounding space ignored; anything but
+`tab`, `panel` or `default` is a 400 `bad_request`) and applied by
+`Daemon.SummonConciergePlaced`: it becomes the concierge default placement
+(`Daemon.SetConciergePlacement`, §5.1 `placement`) before the summon, so it
+holds for the launches of a new session and of the one already running
+alike, until the next summon that names one. The response is `{kind, session,
+existing, placement}`, `placement` being the default now in force (`""` for
+the terminal's own); a summon of the running concierge is a 200 no-op unless
+it changed the placement.
 
 `SummonConcierge` semantics:
 

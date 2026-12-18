@@ -23,7 +23,10 @@ unavailable.
    concierge is already running (from `:concierge` in the TUI, say), the
    chat joins its conversation instead. Type a line and press Enter to send
    it. Esc or Ctrl-C while the agent is working cancels the turn. PgUp/PgDn
-   scroll.
+   scroll. New sandbox terminals open where the terminal puts them by
+   default (a panel to the right in Rex, a tab elsewhere); pass
+   `--placement tab` or `--placement panel` to choose, or press Ctrl-T in the
+   chat to flip between the two. The header shows the current choice.
 2. **Choices.** The agent reads `choices.json` (harnesses, models, MCP servers,
    candidate working directories) and asks you to pick, for example: harness
    `claude`, model `haiku`, static MCP `github`, dynamic MCPs off, working
@@ -31,12 +34,11 @@ unavailable.
 3. **Launch.** The agent writes `requests/<id>.yaml`; the daemon validates it
    (allowed roots, name, rate limit) and writes `results/<id>.yaml`, first
    `pending`, then `opened`.
-4. **Interactive tab.** A new terminal tab `ix-demo` appears running the
+4. **Interactive tab.** A new terminal tab (or panel) `ix-demo` appears running the
    sandbox's own interactive claude, in the first working directory. While
    `orch concierge` runs it reports its terminal to the daemon, so the tab
    opens in that terminal. The chat prints a status line like
-   `sandbox ix-demo is up: its terminal opened in a new tab, ix-demo, in
-   ~/dev/myrepo`. It is a plain terminal tab, not an ACP tab, and the chat
+   `sandbox ix-demo is up: its terminal opened, ix-demo, in ~/dev/myrepo`. It is a plain terminal tab, not an ACP tab, and the chat
    stays open for the next sandbox.
 5. **Check.** `sbx ls` shows `ix-demo`; asking for the same name again reports
    `already_open` and focuses the tab.

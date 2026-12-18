@@ -121,7 +121,7 @@ func (f *apiFake) AnswerMessage(_ context.Context, w api.WriteRequest, id string
 func (f *apiFake) DismissMessage(_ context.Context, w api.WriteRequest, id string) (api.WriteResult, error) {
 	return f.record("dismiss "+id, w.IfMatch)
 }
-func (f *apiFake) SummonAgent(_ context.Context, w api.WriteRequest, kind string) (api.WriteResult, error) {
+func (f *apiFake) SummonAgent(_ context.Context, w api.WriteRequest, kind string, _ api.SummonRequest) (api.WriteResult, error) {
 	return f.record("summon "+kind, w.IfMatch)
 }
 func (f *apiFake) UnsummonAgent(_ context.Context, w api.WriteRequest, kind string) (api.WriteResult, error) {

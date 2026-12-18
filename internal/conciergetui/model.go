@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/slimslenderslacks/work/internal/acpclient"
 	"github.com/slimslenderslacks/work/internal/api"
+	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
 // phase is where the chat is in its life.
@@ -64,9 +65,15 @@ type (
 		err error
 	}
 	cancelSentMsg struct{ err error }
-	resendMsg     struct{}
-	sandboxTick   struct{}
-	sandboxesMsg  struct {
+	// placedMsg is the answer to the summon ctrl+t re-sends with a new
+	// placement.
+	placedMsg struct {
+		placement terminal.Placement
+		err       error
+	}
+	resendMsg    struct{}
+	sandboxTick  struct{}
+	sandboxesMsg struct {
 		list []Sandbox
 		err  error
 	}
@@ -100,6 +107,12 @@ type Model struct {
 	// one refused as not connected yet is sent again until deadline.
 	pending  string
 	deadline time.Time
+
+	// placement is where the concierge's sandboxes open their terminals,
+	// as last sent with a summon; placing is set while ctrl+t's summon is
+	// on its way.
+	placement terminal.Placement
+	placing   bool
 
 	// sandboxes is the concierge sandboxes' last seen status by tab name;
 	// nil before the first listing, which is taken as the baseline.
@@ -175,6 +188,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.tr.fail("cancel not sent: " + msg.err.Error())
 		}
 		return m, nil
+	case placedMsg:
+		m.placing = false
+		if msg.err != nil {
+			m.tr.fail("placement not changed: " + api.Message(msg.err))
+			return m, nil
+		}
+		m.placement = msg.placement
+		m.tr.status("new sandbox terminals open in a " + string(msg.placement))
+		return m, nil
 	case resendMsg:
 		if m.pending == "" || m.relay == nil {
 			return m, nil
@@ -202,10 +224,12 @@ func summonError(err error) error {
 }
 
 // key handles a keystroke: ctrl+c and esc cancel a running turn, ctrl+c at
-// an idle prompt and ctrl+d quit, the scroll keys scroll and the rest edit
-// the input line, whose enter sends it.
+// an idle prompt and ctrl+d quit, ctrl+t flips the placement, the scroll keys
+// scroll and the rest edit the input line, whose enter sends it.
 func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
 	switch msg.String() {
+	case "ctrl+t":
+		return m.flipPlacement()
 	case "ctrl+c":
 		if m.running && m.relay != nil {
 			return m.cancel()
@@ -254,6 +278,39 @@ func (m *Model) key(msg tea.KeyMsg) tea.Cmd {
 	m.tr.typed(text)
 	m.running, m.pending, m.deadline = true, text, time.Now().Add(promptWait)
 	return m.prompt(text)
+}
+
+// flipPlacement switches new sandbox terminals between a tab and a panel
+// (from the terminal's default, to a tab: Rex's default is a panel) by
+// summoning the running concierge again with the other placement.
+func (m *Model) flipPlacement() tea.Cmd {
+	switch {
+	case m.phase == phaseSummoning:
+		m.tr.status("the concierge is being summoned; wait a moment")
+		return nil
+	case m.phase == phaseEnded:
+		m.tr.fail("the concierge session has ended; ctrl+d quits")
+		return nil
+	case m.placing:
+		return nil
+	}
+	next := terminal.PlacementTab
+	if m.placement == terminal.PlacementTab {
+		next = terminal.PlacementPanel
+	}
+	m.placing = true
+	return func() tea.Msg {
+		_, _, err := m.client.Summon(m.ctx, next)
+		return placedMsg{placement: next, err: err}
+	}
+}
+
+// placementLabel is the placement for the header.
+func placementLabel(p terminal.Placement) string {
+	if p == terminal.PlacementDefault {
+		return "terminals: default"
+	}
+	return "terminals: " + string(p)
 }
 
 func (m *Model) cancel() tea.Cmd {
@@ -423,7 +480,7 @@ func (m *Model) noteSandboxes(list []Sandbox) {
 		switch {
 		case first || prev == s.Status:
 		case !known && s.Status == "running":
-			text := "sandbox " + sb + " is up: its terminal opened in a new tab, " + s.Name
+			text := "sandbox " + sb + " is up: its terminal opened, " + s.Name
 			if s.Cwd != "" {
 				text += ", in " + s.Cwd
 			}
@@ -480,7 +537,8 @@ func (m *Model) View() string {
 	if m.sid != "" {
 		head += " · " + m.sid
 	}
-	head = headStyle.Render(truncate(head, w-len(m.state())-3)) + dimStyle.Render(" · "+m.state())
+	tail := " · " + placementLabel(m.placement) + " · " + m.state()
+	head = headStyle.Render(truncate(head, w-len(tail))) + dimStyle.Render(tail)
 
 	lines := m.tr.lines(w)
 	h := m.bodyHeight()
@@ -491,7 +549,7 @@ func (m *Model) View() string {
 		body = append(body, "")
 	}
 
-	hint := "enter send · ctrl+c/ctrl+d quit · pgup/pgdn scroll"
+	hint := "enter send · ctrl+t tab/panel · ctrl+c/ctrl+d quit · pgup/pgdn scroll"
 	if m.running {
 		hint = "esc/ctrl+c cancel the turn · ctrl+d quit · pgup/pgdn scroll"
 	}
