@@ -77,6 +77,12 @@ import (
 //     delivered, or rejected with the reason, which the sender sees through
 //     check_response / wait_for_response. Expired and cancelled ones are
 //     claimed by post-office.
+//   - Nudges. Besides post-office prompts, a queue holds at most one
+//     daemon-generated turn (sessionNudge; the concierge inbox nudge,
+//     concierge_inbox.go). It is no post-office message: nothing is claimed.
+//     It goes after the queued prompts, under the same liveness and idle
+//     rules, its text is computed when it is sent (and it is dropped when
+//     there is nothing left to say), and a session that is not live drops it.
 //   - Audit. session_prompt_queued when a prompt is accepted for delivery,
 //     session_prompt_injected sender=<display> target=<session-id> msg=<id>
 //     when it is sent, session_prompt_rejected ... reason=<why>,
@@ -130,7 +136,9 @@ type sessionPromptState struct {
 	dir    string
 	attach sessionPromptAttachFunc
 	poll   time.Duration
-	p      *sessionPrompter
+	// nudgeGap overrides conciergeNudgeMinInterval (<= 0 means the default).
+	nudgeGap time.Duration
+	p        *sessionPrompter
 }
 
 // persistentPromptKinds are the kinds whose sessions may be prompted without
@@ -157,12 +165,34 @@ type sessionPrompter struct {
 	queues map[string]*sessionPromptQueue // by target session id
 }
 
-// sessionPromptQueue is one session's FIFO of accepted prompts, drained by
-// its own worker goroutine, which exists while the queue is non-empty.
+// sessionPromptQueue is one session's FIFO of accepted prompts, plus at most
+// one nudge, drained by its own worker goroutine, which exists while the
+// queue is non-empty.
 type sessionPromptQueue struct {
-	msgs []postoffice.Message
-	wake chan struct{}
+	msgs  []postoffice.Message
+	nudge *sessionNudge
+	wake  chan struct{}
 }
+
+// sessionNudge is a daemon-generated turn for a session: see "Nudges" at the
+// top of this file.
+type sessionNudge struct {
+	// text is computed at send time; false means nothing is left to say, and
+	// the nudge is dropped.
+	text func() (string, bool)
+	// event is the audit prefix: <event>_sent, <event>_dropped (reason) and
+	// <event>_error.
+	event string
+	// notBefore holds the nudge back until then, even when the session is
+	// idle.
+	notBefore time.Time
+}
+
+// Nudge drop reasons, as audited.
+const (
+	nudgeNothingNew = "nothing new"
+	nudgeNotLive    = "not live"
+)
 
 func (q *sessionPromptQueue) poke() {
 	select {
@@ -210,6 +240,7 @@ func (d *Daemon) beginSessionPrompts(ctx context.Context) {
 			p.scan()
 		}
 	}()
+	d.beginConciergeInbox(ctx, p)
 }
 
 // scan rescans the inbox: it takes each new session prompt, and wakes every
@@ -272,15 +303,43 @@ func (p *sessionPrompter) route(m postoffice.Message) {
 		return
 	}
 	p.mu.Lock()
-	q, running := p.queues[id]
-	if !running {
-		q = &sessionPromptQueue{wake: make(chan struct{}, 1)}
-		p.queues[id] = q
-	}
+	q, running := p.queueLocked(id)
 	q.msgs = append(q.msgs, m)
 	ahead := len(q.msgs) - 1
 	p.mu.Unlock()
 	p.d.audit.Log("session_prompt_queued", p.fields(m, id, "ahead", strconv.Itoa(ahead))...)
+	p.run(id, q, running)
+}
+
+// nudge queues n for session id. It returns false, queuing nothing, when a
+// nudge is already queued there: however much happens meanwhile, there is
+// never more than one nudge waiting, and its text covers it all.
+func (p *sessionPrompter) nudge(id string, n sessionNudge) bool {
+	p.mu.Lock()
+	q, running := p.queueLocked(id)
+	if q.nudge != nil {
+		p.mu.Unlock()
+		return false
+	}
+	q.nudge = &n
+	p.mu.Unlock()
+	p.run(id, q, running)
+	return true
+}
+
+// queueLocked returns id's queue, creating it; running reports that it
+// existed, so it has a worker. p.mu is held.
+func (p *sessionPrompter) queueLocked(id string) (q *sessionPromptQueue, running bool) {
+	q, running = p.queues[id]
+	if !running {
+		q = &sessionPromptQueue{wake: make(chan struct{}, 1)}
+		p.queues[id] = q
+	}
+	return q, running
+}
+
+// run wakes q's worker, or starts it when the queue is new.
+func (p *sessionPrompter) run(id string, q *sessionPromptQueue, running bool) {
 	if running {
 		q.poke()
 		return
@@ -365,9 +424,9 @@ func (d *Daemon) tracksSessionID(id string) bool {
 }
 
 // drain is one session's worker: it delivers the queue's prompts in order,
-// one at a time, each when the session is idle, and returns once the queue is
-// empty (removing it), the session is gone (rejecting what is left) or the
-// daemon stops. Its attachment is closed on return: the end-of-turn
+// then its nudge, one at a time, each when the session is idle, and returns
+// once the queue is empty (removing it), the session is gone (rejecting what
+// is left) or the daemon stops. Its attachment is closed on return: the end-of-turn
 // disconnect.
 func (p *sessionPrompter) drain(id string, q *sessionPromptQueue) {
 	w := &promptWorker{p: p, id: id, q: q}
@@ -375,11 +434,16 @@ func (p *sessionPrompter) drain(id string, q *sessionPromptQueue) {
 	ticker := time.NewTicker(p.poll)
 	defer ticker.Stop()
 	for {
-		m, ok := w.head()
+		m, n, ok := w.head()
 		if !ok {
 			return
 		}
-		ready, done := w.step(m)
+		var ready, done bool
+		if n != nil {
+			ready, done = w.stepNudge(*n)
+		} else {
+			ready, done = w.step(m)
+		}
 		if done {
 			return
 		}
@@ -411,15 +475,19 @@ type promptWorker struct {
 	log     *turnLog
 }
 
-// head returns the first queued prompt, or removes the empty queue.
-func (w *promptWorker) head() (postoffice.Message, bool) {
+// head returns the first queued prompt or, when there is none, the nudge
+// (n non-nil), or removes the empty queue.
+func (w *promptWorker) head() (m postoffice.Message, n *sessionNudge, ok bool) {
 	w.p.mu.Lock()
 	defer w.p.mu.Unlock()
-	if len(w.q.msgs) == 0 {
-		delete(w.p.queues, w.id)
-		return postoffice.Message{}, false
+	switch {
+	case len(w.q.msgs) > 0:
+		return w.q.msgs[0], nil, true
+	case w.q.nudge != nil:
+		return postoffice.Message{}, w.q.nudge, true
 	}
-	return w.q.msgs[0], true
+	delete(w.p.queues, w.id)
+	return postoffice.Message{}, nil, false
 }
 
 func (w *promptWorker) pop() {
@@ -439,7 +507,72 @@ func (w *promptWorker) step(m postoffice.Message) (ready, done bool) {
 		w.pop()
 		return true, false
 	}
-	rec, state := p.liveness(w.id)
+	if ok, done := w.await(); !ok {
+		return false, done
+	}
+
+	if _, err := p.store.Claim(postoffice.DeliveredResolution(m.ID)); err != nil {
+		// Cancelled or expired meanwhile: post-office closed it.
+		w.pop()
+		if !errors.Is(err, postoffice.ErrAlreadyClosed) {
+			p.d.audit.Log("session_prompt_error", p.fields(m, w.id, "err", err.Error())...)
+		}
+		return true, false
+	}
+	w.pop()
+	if err := bumpPromptCount(p.sessions, w.id); err != nil {
+		p.d.audit.Log("session_prompt_error", p.fields(m, w.id, "err", err.Error())...)
+	}
+	p.d.audit.Log("session_prompt_injected", p.fields(m, w.id)...)
+
+	stopping, err := w.turn(m.Body, sessionPromptMeta(m))
+	if stopping {
+		return false, true
+	}
+	if err != nil {
+		p.d.audit.Log("session_prompt_turn_error", p.fields(m, w.id, "err", err.Error())...)
+	}
+	return true, false
+}
+
+// stepNudge is step for the queue's nudge, once no prompt is ahead of it.
+func (w *promptWorker) stepNudge(n sessionNudge) (ready, done bool) {
+	p := w.p
+	if ok, done := w.await(); !ok {
+		return false, done
+	}
+	if time.Now().Before(n.notBefore) {
+		return false, false
+	}
+	// Taken off the queue before its text is computed: whatever a later
+	// nudge call is for, either this text sees it or that call queues anew.
+	p.mu.Lock()
+	w.q.nudge = nil
+	p.mu.Unlock()
+	text, ok := n.text()
+	if !ok {
+		p.d.audit.Log(n.event+"_dropped", "target", w.id, "reason", nudgeNothingNew)
+		return true, false
+	}
+	if err := bumpPromptCount(p.sessions, w.id); err != nil {
+		p.d.audit.Log(n.event+"_error", "target", w.id, "err", err.Error())
+	}
+	p.d.audit.Log(n.event+"_sent", "target", w.id)
+	stopping, err := w.turn(text, sessionNudgeMeta())
+	if stopping {
+		return false, true
+	}
+	if err != nil {
+		p.d.audit.Log(n.event+"_error", "target", w.id, "err", err.Error())
+	}
+	return true, false
+}
+
+// await reports whether the session can take a turn now: it is live, has
+// finished its opening turn, is attached to and is idle. done is true when
+// the session is gone; what was queued has been rejected or dropped.
+func (w *promptWorker) await() (ok, done bool) {
+	rec, state := w.p.liveness(w.id)
 	if w.gone {
 		state = sessionDead
 	}
@@ -460,40 +593,28 @@ func (w *promptWorker) step(m postoffice.Message) (ready, done bool) {
 		}
 		return false, false
 	}
-	if w.busy(rec) {
-		return false, false
-	}
+	return !w.busy(rec), false
+}
 
-	if _, err := p.store.Claim(postoffice.DeliveredResolution(m.ID)); err != nil {
-		// Cancelled or expired meanwhile: post-office closed it.
-		w.pop()
-		if !errors.Is(err, postoffice.ErrAlreadyClosed) {
-			p.d.audit.Log("session_prompt_error", p.fields(m, w.id, "err", err.Error())...)
-		}
-		return true, false
-	}
-	w.pop()
-	if err := bumpPromptCount(p.sessions, w.id); err != nil {
-		p.d.audit.Log("session_prompt_error", p.fields(m, w.id, "err", err.Error())...)
-	}
-	p.d.audit.Log("session_prompt_injected", p.fields(m, w.id)...)
-
+// turn sends one injected turn. err is the failure worth auditing (nil when
+// the turn ended or was refused); stopping is true when the daemon is
+// stopping.
+func (w *promptWorker) turn(text string, meta map[string]any) (stopping bool, err error) {
 	// As in prime: the turn runs under its own context, and a stopping daemon
 	// closes the conversation instead of cancelling the turn.
-	stop := context.AfterFunc(p.d.ctx, func() { _ = w.conv.Close() })
+	stop := context.AfterFunc(w.p.d.ctx, func() { _ = w.conv.Close() })
 	defer stop()
-	_, err := w.conv.Ask(context.Background(), m.Body, acpchat.WithMeta(sessionPromptMeta(m)))
+	_, err = w.conv.Ask(context.Background(), text, acpchat.WithMeta(meta))
 	switch {
 	case err == nil, errors.Is(err, acpchat.ErrRefused):
-	case p.d.ctx.Err() != nil:
-		return false, true
-	default:
-		p.d.audit.Log("session_prompt_turn_error", p.fields(m, w.id, "err", err.Error())...)
-		if errors.Is(err, acpchat.ErrSessionGone) || errors.Is(err, acpchat.ErrClosed) {
-			w.gone = true
-		}
+		return false, nil
+	case w.p.d.ctx.Err() != nil:
+		return true, nil
 	}
-	return true, false
+	if errors.Is(err, acpchat.ErrSessionGone) || errors.Is(err, acpchat.ErrClosed) {
+		w.gone = true
+	}
+	return false, err
 }
 
 // closed reports whether m was closed by someone else (the sender cancelled
@@ -513,13 +634,17 @@ func (w *promptWorker) closed(m postoffice.Message) bool {
 	return true
 }
 
-// rejectAll rejects every queued prompt: the session is not live.
+// rejectAll rejects every queued prompt, and drops the nudge: the session is
+// not live.
 func (w *promptWorker) rejectAll() {
 	w.p.mu.Lock()
-	msgs := w.q.msgs
-	w.q.msgs = nil
+	msgs, n := w.q.msgs, w.q.nudge
+	w.q.msgs, w.q.nudge = nil, nil
 	delete(w.p.queues, w.id)
 	w.p.mu.Unlock()
+	if n != nil {
+		w.p.d.audit.Log(n.event+"_dropped", "target", w.id, "reason", nudgeNotLive)
+	}
 	for _, m := range msgs {
 		if _, claimed, _ := w.p.store.Claimed(m.ID); claimed {
 			continue
@@ -606,6 +731,12 @@ func (w *promptWorker) busy(rec session.Session) bool {
 // was injected, which the bridge copies onto its stream.log record.
 func sessionPromptMeta(m postoffice.Message) map[string]any {
 	return map[string]any{acpclient.MetaSender: m.From.Display(), acpclient.MetaInjected: true}
+}
+
+// sessionNudgeMeta is a nudge's _meta: post-office is the sender, since the
+// nudge stands for mail waiting there.
+func sessionNudgeMeta() map[string]any {
+	return map[string]any{acpclient.MetaSender: "post-office", acpclient.MetaInjected: true}
 }
 
 // bumpPromptCount adds one to the session's prompt_count.

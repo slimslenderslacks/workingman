@@ -459,6 +459,48 @@ recipient (`mcpserver.DefaultRecipients` holds `step-up` and `workingman-agent`)
 so the concierge can hand it a message instead of the operator. The concierge sandbox is accepted as a
 sender: its newest live session identifies it.
 
+### Receiving mail: the inbox nudge
+
+The concierge is also a post-office recipient (`concierge`,
+`mcpserver.RecipientConcierge`, mapped to `sandbox-concierge`), but it is a
+human-driven session: it calls `next_message` only when a turn tells it to.
+The daemon supplies that turn (`internal/daemon/concierge_inbox.go`; contract
+in [schedulable-sandboxes.md](schedulable-sandboxes.md) §6). It watches the
+post-office inbox and done records for
+
+- new mail: open messages addressed to `concierge` that it has not received
+  (`received_at` unset), not expired and not claimed;
+- answered requests: the concierge's own requests that closed (other than by
+  its own cancelling) since the daemon started.
+
+When there is something it has not nudged about and the concierge is live,
+the daemon queues one turn into the concierge session through the session
+prompt queue ([session-prompts.md](session-prompts.md),
+`internal/daemon/session_prompt.go`), as sender `post-office`:
+
+```
+You have 2 new post-office message(s) (from interactive ix-foo, task fix-ci (proj)) and 1 answered request of yours (to ix-foo): call next_message with timeout_seconds 0 until it returns empty, check_response for your open requests, handle them, then end your turn.
+```
+
+- **Coalesced.** At most one nudge is queued at a time; however much mail
+  arrives before it is sent, its text (computed at send time) counts it all.
+  A message or answer a nudge was queued for never triggers another, and a
+  message the concierge has already received does not trigger at all. If the
+  concierge took the mail before the nudge was sent, the nudge is dropped.
+- **Same delivery rules as session prompts.** Session prompts queued for the
+  concierge go first. The nudge waits until the opening turn has ended and the
+  session is idle (no open turn in `stream.log`, none seen on the attachment),
+  so a human typing delays it until their turn ends. At most one nudge per
+  10 s. A session that ends drops it.
+- **Not summoned.** No nudge is sent, nothing is summoned, and nothing is
+  marked: the mail waits in post-office. A newly summoned concierge starts
+  with a clean slate, so if mail is open it gets one nudge after its opening
+  turn.
+- **Audit.** `concierge_nudge_queued` (`new`, `answered`, `from`),
+  `concierge_nudge_sent`, `concierge_nudge_dropped` (`reason`: `nothing new` |
+  `not live`), `concierge_nudge_error` (`err`). Bodies are never logged or
+  quoted.
+
 ## 6. Launching an interactive sandbox from the concierge
 
 ### 6.1 Mechanism: request directory + daemon executor
