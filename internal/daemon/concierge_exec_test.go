@@ -20,6 +20,7 @@ import (
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/audit"
+	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/sbx"
 	"github.com/slimslenderslacks/work/internal/task"
@@ -1076,5 +1077,310 @@ func TestConciergeExecutorSchedulablePostOfficeMissing(t *testing.T) {
 	}
 	if len(*posts) != 2 || !reflect.DeepEqual((*posts)[1], []string{"github"}) {
 		t.Errorf("gateway posts = %v", *posts)
+	}
+}
+
+// projectYAML is a create_scheduled_project request from ix-foo, with spec
+// lines replaced or added by extra (a "key: value" line per entry; an empty
+// value drops the key).
+func projectYAML(id string, extra ...string) string {
+	fields := [][2]string{
+		{"name", "nightly-deps"},
+		{"description", "|\n    Check the workingman repo's go.mod for outdated direct dependencies.\n    Open an issue listing them."},
+		{"cron", `"0 3 * * *"`},
+		{"cron_max_runs", "30"},
+		{"cron_until", "2027-01-31T00:00:00Z"},
+		{"static_mcps", "[github]"},
+		{"repos", "[slimslenderslacks/workingman]"},
+		{"network", "[proxy.golang.org]"},
+		{"source_sandbox", "ix-foo"},
+	}
+	for _, x := range extra {
+		k, v, _ := strings.Cut(x, ": ")
+		found := false
+		for i := range fields {
+			if fields[i][0] == k {
+				fields[i][1], found = v, true
+			}
+		}
+		if !found {
+			fields = append(fields, [2]string{k, v})
+		}
+	}
+	var b strings.Builder
+	b.WriteString("version: 1\nid: " + id + "\nop: create_scheduled_project\nspec:\n")
+	for _, f := range fields {
+		if f[1] != "" {
+			b.WriteString("  " + f[0] + ": " + f[1] + "\n")
+		}
+	}
+	b.WriteString("reason: ix-foo proposed a nightly dependency check; user said yes\n")
+	return b.String()
+}
+
+// projectExec is an executor at a fixed time whose daemon tracks ix-foo
+// (schedulable) and ix-plain (not), and whose first orch root is returned.
+func projectExec(t *testing.T) (*conciergeExecutor, string, *bytes.Buffer) {
+	t.Helper()
+	e, _, _, _ := newConciergeExec(t)
+	buf := &bytes.Buffer{}
+	e.log, e.d.audit = audit.New(buf), audit.New(buf)
+	now := time.Date(2026, 12, 18, 16, 0, 0, 0, time.UTC)
+	e.now = func() time.Time { return now }
+	reg := e.d.interactiveReg()
+	reg.mu.Lock()
+	reg.recs["ix-foo"] = InteractiveSession{Name: "ix-foo", Kind: InteractiveKindConcierge, Sandbox: "ix-foo", Schedulable: true}
+	reg.recs["ix-plain"] = InteractiveSession{Name: "ix-plain", Kind: InteractiveKindConcierge, Sandbox: "ix-plain"}
+	reg.recs["session-widget"] = InteractiveSession{Name: "session-widget", Kind: InteractiveKindSession, Sandbox: "session-widget", Schedulable: true}
+	reg.mu.Unlock()
+	root, err := filepath.Abs(e.d.roots[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e, root, buf
+}
+
+const wantScheduledProjectMD = `Check the workingman repo's go.mod for outdated direct dependencies.
+Open an issue listing them.
+
+## Schedule
+
+This project runs on a schedule. Put these lines in project.yaml exactly as written:
+
+    cron: "0 3 * * *"
+    cron_max_runs: 30
+    cron_until: 2027-01-31T00:00:00Z
+
+## Sandbox for each task
+
+Every task runs in a fresh task sandbox. Give each task that needs them:
+
+- static_mcps: [github]
+  (static_mcps replaces the default server set, so list every server the task needs)
+- policies allowing these network hosts (action: allow, type: network, resource: <host>):
+  - proxy.golang.org
+
+Repos: slimslenderslacks/workingman (put them in project.yaml ` + "`repos`" + `).
+
+Keep this section in the project description: the planner needs it.
+
+## Origin
+
+Proposed by the interactive sandbox ix-foo through the concierge on 2026-12-18.
+Scheduled runs do not use ix-foo.
+`
+
+// A create seeds <root>/<name>/project.md with the composed description,
+// which the daemon's seed handler turns into project.yaml.
+func TestConciergeExecutorCreatesScheduledProject(t *testing.T) {
+	e, root, buf := projectExec(t)
+	res := submit(t, e, "req_p", projectYAML("req_p"))
+	wantPath := filepath.Join(root, "nightly-deps", "project.md")
+	if res.Status != conciergeCreated || res.Project != wantPath {
+		t.Fatalf("create: %+v", res)
+	}
+	if !strings.HasPrefix(res.Detail, "created project nightly-deps in "+root+"; the project agent will write its project.yaml") ||
+		!strings.Contains(res.Detail, wantScheduledProjectMD) {
+		t.Errorf("detail = %q", res.Detail)
+	}
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings = %v", res.Warnings)
+	}
+	got, err := os.ReadFile(wantPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != wantScheduledProjectMD+"\n" && string(got) != wantScheduledProjectMD {
+		t.Errorf("project.md:\n%s\nwant:\n%s", got, wantScheduledProjectMD)
+	}
+	for _, want := range []string{"concierge_request id=req_p", "concierge_project_created id=req_p name=nightly-deps root=" + root + " source_sandbox=ix-foo cron=\"0 3 * * *\""} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("audit lacks %s:\n%s", want, buf)
+		}
+	}
+	c := readChoices(t, e)
+	if !reflect.DeepEqual(c.Projects.Roots, []string{root}) || c.Projects.DefaultRoot != root || c.Projects.MaxPerHour != 5 || c.Projects.MinCronInterval != "5m" {
+		t.Errorf("choices projects = %+v", c.Projects)
+	}
+
+	e.d.handleProjectSeed(wantPath)
+	yml, err := os.ReadFile(filepath.Join(root, "nightly-deps", "project.yaml"))
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if !strings.Contains(string(yml), `cron: "0 3 * * *"`) || !strings.Contains(string(yml), "## Sandbox for each task") {
+		t.Errorf("project.yaml:\n%s", yml)
+	}
+}
+
+// Absent optional fields leave their lines out, or say there is nothing.
+func TestComposeScheduledProjectMinimal(t *testing.T) {
+	md := composeScheduledProject(conciergeProjectSpec{
+		Description: "Say hi.", Cron: "@daily", CronUntil: "2027-01-31T00:00:00Z", SourceSandbox: "ix-foo",
+	}, time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC))
+	for _, want := range []string{
+		"    cron: \"@daily\"\n    cron_until: 2027-01-31T00:00:00Z\n\n",
+		"- Tasks need no MCP servers beyond the default set\n",
+		"- Tasks need no network policies beyond the sandbox's defaults\n",
+		"Repos: none. This project needs no repository",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("project.md lacks %q:\n%s", want, md)
+		}
+	}
+	if strings.Contains(md, "cron_max_runs") || strings.Contains(md, "static_mcps:") {
+		t.Errorf("project.md has absent fields:\n%s", md)
+	}
+}
+
+// Every check of schedulable-sandboxes.md §7.2 rejects, and creates nothing.
+func TestConciergeExecutorCreateProjectRejects(t *testing.T) {
+	tooMany := func(n int, f func(i int) string) string {
+		var s []string
+		for i := 0; i < n; i++ {
+			s = append(s, f(i))
+		}
+		return "[" + strings.Join(s, ", ") + "]"
+	}
+	cases := []struct {
+		name  string
+		extra []string
+		want  string
+	}{
+		{"bad name", []string{"name: Nightly_Deps"}, "kebab-case"},
+		{"no name", []string{"name: "}, "needs a name"},
+		{"root not an orch root", []string{"root: /tmp"}, "is not an orch root"},
+		{"no description", []string{"description: "}, "spec.description is required"},
+		{"long description", []string{"description: " + strings.Repeat("x", conciergeMaxProjectDescription+1)}, "the limit is 8192"},
+		{"no cron", []string{"cron: "}, "spec.cron is required"},
+		{"bad cron", []string{`cron: "0 3 * *"`}, "does not parse"},
+		{"long cron", []string{`cron: "` + strings.Repeat("1,", 60) + `1 * * * *"`}, "longer than 100"},
+		{"cron too often", []string{`cron: "* * * * *"`}, "more often than every 5m0s"},
+		{"every 1s", []string{`cron: "@every 1s"`}, "more often than every"},
+		{"dense hour", []string{`cron: "0,1 3 * * *"`}, "more often than every"},
+		{"no stop condition", []string{"cron_max_runs: ", "cron_until: "}, "needs a stop condition"},
+		{"max runs too high", []string{"cron_max_runs: 1001"}, "out of range"},
+		{"max runs negative", []string{"cron_max_runs: -1"}, "out of range"},
+		{"until not RFC3339", []string{"cron_until: next week"}, "not an RFC3339 time"},
+		{"until in the past", []string{"cron_until: 2026-01-01T00:00:00Z"}, "not in the future"},
+		{"until too far", []string{"cron_until: 2028-01-01T00:00:00Z"}, "more than a year ahead"},
+		{"bad mcp", []string{"static_mcps: [\"git hub\"]"}, "not a server name"},
+		{"too many mcps", []string{"static_mcps: " + tooMany(17, func(i int) string { return fmt.Sprintf("m%d", i) })}, "the limit is 16"},
+		{"bad repo", []string{"repos: [workingman]"}, "must be org/name"},
+		{"repo with path", []string{"repos: [a/b/c]"}, "must be org/name"},
+		{"too many repos", []string{"repos: " + tooMany(9, func(i int) string { return fmt.Sprintf("o/r%d", i) })}, "the limit is 8"},
+		{"ip host", []string{"network: [10.0.0.1]"}, "IP address"},
+		{"localhost", []string{"network: [localhost]"}, "network resource"},
+		{"url host", []string{"network: [\"https://proxy.golang.org\"]"}, "without a scheme"},
+		{"too many hosts", []string{"network: " + tooMany(17, func(i int) string { return fmt.Sprintf("h%d.example.com", i) })}, "the limit is 16"},
+		{"no source", []string{"source_sandbox: "}, "spec.source_sandbox is required"},
+		{"unknown source", []string{"source_sandbox: ix-nope"}, "is not a tracked ix- sandbox"},
+		{"source not ix-", []string{"source_sandbox: session-widget"}, "is not a tracked ix- sandbox"},
+		{"source not schedulable", []string{"source_sandbox: ix-plain"}, "is not schedulable"},
+		{"launch field", []string{"workspaces: [/tmp]"}, "field workspaces not found"},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e, root, buf := projectExec(t)
+			id := fmt.Sprintf("req_%d", i)
+			res := submit(t, e, id, projectYAML(id, tc.extra...))
+			if res.Status != conciergeRejected || !strings.Contains(res.Detail, tc.want) {
+				t.Fatalf("got %+v, want rejected with %q", res, tc.want)
+			}
+			if ents, _ := os.ReadDir(root); len(ents) != 0 {
+				t.Errorf("root has %v", ents)
+			}
+			if tc.name != "launch field" && !strings.Contains(buf.String(), "concierge_project_rejected") {
+				t.Errorf("audit lacks concierge_project_rejected:\n%s", buf)
+			}
+		})
+	}
+}
+
+// root may name any orch root; an omitted one is the first.
+func TestConciergeExecutorCreateProjectRoot(t *testing.T) {
+	e, root, _ := projectExec(t)
+	second := t.TempDir()
+	e.d.roots = append(e.d.roots, second)
+	res := submit(t, e, "req_1", projectYAML("req_1", "root: "+second+"/"))
+	if res.Status != conciergeCreated || res.Project != filepath.Join(second, "nightly-deps", "project.md") {
+		t.Fatalf("second root: %+v", res)
+	}
+	res = submit(t, e, "req_2", projectYAML("req_2", "name: other"))
+	if res.Status != conciergeCreated || res.Project != filepath.Join(root, "other", "project.md") {
+		t.Fatalf("default root: %+v", res)
+	}
+}
+
+func TestConciergeExecutorCreateProjectDuplicate(t *testing.T) {
+	e, root, _ := projectExec(t)
+	if res := submit(t, e, "req_1", projectYAML("req_1")); res.Status != conciergeCreated {
+		t.Fatalf("first: %+v", res)
+	}
+	res := submit(t, e, "req_2", projectYAML("req_2", "description: something else"))
+	if res.Status != conciergeRejected || res.Detail != "a project named nightly-deps already exists in "+root+"; pick another name" {
+		t.Fatalf("duplicate: %+v", res)
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "nightly-deps", "project.md")); strings.Contains(string(got), "something else") {
+		t.Errorf("project.md overwritten:\n%s", got)
+	}
+}
+
+// Projects have their own hourly limit, apart from launches', and the kill
+// file stops them.
+func TestConciergeExecutorCreateProjectRateLimitAndKillFile(t *testing.T) {
+	e, _, _ := projectExec(t)
+	now := e.now()
+	for i := 0; i < 10; i++ {
+		e.launches = append(e.launches, now)
+	}
+	for i := 0; i < defaultConciergeProjectLimit; i++ {
+		id := fmt.Sprintf("req_%d", i)
+		if res := submit(t, e, id, projectYAML(id, fmt.Sprintf("name: p%d", i))); res.Status != conciergeCreated {
+			t.Fatalf("%s with launches spent: %+v", id, res)
+		}
+	}
+	if res := submit(t, e, "req_over", projectYAML("req_over", "name: over")); res.Status != conciergeRejected || !strings.Contains(res.Detail, "at most 5 projects per hour") {
+		t.Fatalf("over the limit: %+v", res)
+	}
+	if len(e.launches) != 10 || len(e.deletes) != 0 {
+		t.Errorf("projects counted against launches or deletes: %d, %d", len(e.launches), len(e.deletes))
+	}
+	later := now.Add(2 * time.Hour)
+	e.now = func() time.Time { return later }
+	if err := os.WriteFile(filepath.Join(e.dir, conciergeKillFile), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res := submit(t, e, "req_killed", projectYAML("req_killed", "name: killed")); res.Status != conciergeRejected || !strings.Contains(res.Detail, "disabled") {
+		t.Fatalf("kill file: %+v", res)
+	}
+}
+
+// An I/O error creating the project is failed, not rejected.
+func TestConciergeExecutorCreateProjectFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	e, root, buf := projectExec(t)
+	if err := os.Chmod(root, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+	res := submit(t, e, "req_1", projectYAML("req_1"))
+	if res.Status != conciergeFailed || !strings.Contains(res.Detail, "permission denied") {
+		t.Fatalf("got %+v", res)
+	}
+	if !strings.Contains(buf.String(), "concierge_project_failed") {
+		t.Errorf("audit lacks concierge_project_failed:\n%s", buf)
+	}
+}
+
+// A long but valid name is created with control.ProjectNameWarning.
+func TestConciergeExecutorCreateProjectNameWarning(t *testing.T) {
+	e, _, _ := projectExec(t)
+	name := strings.Repeat("a", 50)
+	res := submit(t, e, "req_1", projectYAML("req_1", "name: "+name))
+	if res.Status != conciergeCreated || len(res.Warnings) != 1 || res.Warnings[0] != control.ProjectNameWarning(name) {
+		t.Fatalf("got %+v", res)
 	}
 }

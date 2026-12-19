@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -21,9 +22,11 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/slimslenderslacks/work/internal/audit"
+	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/lifecycle"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/sbx"
+	"github.com/slimslenderslacks/work/internal/scheduler"
 	"github.com/slimslenderslacks/work/internal/task"
 	"github.com/slimslenderslacks/work/internal/terminal"
 )
@@ -40,6 +43,9 @@ const ConciergeRequestVersion = 1
 const (
 	opLaunchInteractiveSandbox = "launch_interactive_sandbox"
 	opDeleteInteractiveSandbox = "delete_interactive_sandbox"
+	// opCreateScheduledProject seeds a cron project that a schedulable ix-
+	// sandbox proposed (docs/explanation/schedulable-sandboxes.md §7).
+	opCreateScheduledProject = "create_scheduled_project"
 )
 
 // Result statuses.
@@ -48,6 +54,7 @@ const (
 	conciergeOpened      = "opened"
 	conciergeAlreadyOpen = "already_open"
 	conciergeDeleted     = "deleted"
+	conciergeCreated     = "created"
 	conciergeRejected    = "rejected"
 	conciergeFailed      = "failed"
 )
@@ -69,12 +76,30 @@ const (
 	// defaultConciergeSettle is how long a request file may stay empty or
 	// unparseable (a write in progress) before it is rejected.
 	defaultConciergeSettle = 10 * time.Second
+	// defaultConciergeProjectLimit caps scheduled projects created per hour,
+	// in a window of its own.
+	defaultConciergeProjectLimit = 5
+	// conciergeMaxProjectDescription bounds spec.description of a
+	// create_scheduled_project, in bytes after trimming.
+	conciergeMaxProjectDescription = 8 << 10
+	conciergeMaxCron               = 100
+	// conciergeMinCronInterval is the shortest gap allowed between two
+	// successive ticks of a scheduled project's cron.
+	conciergeMinCronInterval = 5 * time.Minute
+	conciergeMaxCronRuns     = 1000
+	conciergeMaxCronUntil    = 365 * 24 * time.Hour
+	conciergeMaxProjectMCPs  = 16
+	conciergeMaxProjectRepos = 8
+	conciergeMaxProjectHosts = 16
 )
 
-var conciergeID = regexp.MustCompile(`^req_[A-Za-z0-9_-]{1,64}$`)
+var (
+	conciergeID     = regexp.MustCompile(`^req_[A-Za-z0-9_-]{1,64}$`)
+	conciergeRepoRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+)
 
 // conciergeRequest is requests/<id>.yaml. Spec is decoded, strictly, into
-// the op's own spec type: Launch or Delete.
+// the op's own spec type: Launch, Delete or Project.
 type conciergeRequest struct {
 	Version int       `yaml:"version"`
 	ID      string    `yaml:"id"`
@@ -82,8 +107,9 @@ type conciergeRequest struct {
 	Spec    yaml.Node `yaml:"spec"`
 	Reason  string    `yaml:"reason"`
 
-	Launch conciergeLaunchSpec `yaml:"-"`
-	Delete conciergeDeleteSpec `yaml:"-"`
+	Launch  conciergeLaunchSpec  `yaml:"-"`
+	Delete  conciergeDeleteSpec  `yaml:"-"`
+	Project conciergeProjectSpec `yaml:"-"`
 }
 
 // conciergeLaunchSpec is the spec of launch_interactive_sandbox.
@@ -109,13 +135,31 @@ type conciergeDeleteSpec struct {
 	Name string `yaml:"name"`
 }
 
+// conciergeProjectSpec is the spec of create_scheduled_project
+// (docs/explanation/schedulable-sandboxes.md §7.1). CronMaxRuns 0 and an
+// empty CronUntil mean unset; at least one must be set.
+type conciergeProjectSpec struct {
+	Name          string   `yaml:"name"`
+	Root          string   `yaml:"root"`
+	Description   string   `yaml:"description"`
+	Cron          string   `yaml:"cron"`
+	CronMaxRuns   int      `yaml:"cron_max_runs"`
+	CronUntil     string   `yaml:"cron_until"`
+	StaticMCPs    []string `yaml:"static_mcps"`
+	Repos         []string `yaml:"repos"`
+	Network       []string `yaml:"network"`
+	SourceSandbox string   `yaml:"source_sandbox"`
+}
+
 // conciergeResult is results/<id>.yaml.
 type conciergeResult struct {
-	ID       string    `yaml:"id"`
-	Status   string    `yaml:"status"`
-	Detail   string    `yaml:"detail"`
-	Sandbox  string    `yaml:"sandbox,omitempty"`
-	Tab      string    `yaml:"tab,omitempty"`
+	ID      string `yaml:"id"`
+	Status  string `yaml:"status"`
+	Detail  string `yaml:"detail"`
+	Sandbox string `yaml:"sandbox,omitempty"`
+	Tab     string `yaml:"tab,omitempty"`
+	// Project is the project.md a create_scheduled_project wrote.
+	Project  string    `yaml:"project,omitempty"`
 	Warnings []string  `yaml:"warnings"`
 	At       time.Time `yaml:"at"`
 }
@@ -131,6 +175,7 @@ type conciergeExecutor struct {
 	mu       sync.Mutex // one launch at a time: two would both run `sbx create`
 	launches []time.Time
 	deletes  []time.Time
+	projects []time.Time
 	lastHash [32]byte
 	// notReady records when each request file was first seen empty or
 	// syntactically unparseable. Only the drain goroutine touches it.
@@ -245,6 +290,10 @@ func (e *conciergeExecutor) handle(ctx context.Context, name string) {
 	if turnedDown == nil && req.Op == opDeleteInteractiveSandbox {
 		// A delete creates no sandbox, so it has no lifecycle trace.
 		res = e.deleteSandbox(ctx, id, req)
+	} else if turnedDown == nil && req.Op == opCreateScheduledProject {
+		// Nor does a project: it is seeded on disk, and no pending result is
+		// written.
+		res = e.createProject(ctx, id, req)
 	} else {
 		tr := lifecycle.New(lifecycle.Options{Kind: "concierge", Start: picked, Now: e.now, Logf: e.d.lifecycleLogf})
 		if turnedDown != nil {
@@ -498,6 +547,245 @@ func (e *conciergeExecutor) deleteSandbox(ctx context.Context, id string, req co
 	return res
 }
 
+// createProject serves a create_scheduled_project request: it checks the
+// spec (docs/explanation/schedulable-sandboxes.md §7.2), composes project.md
+// and seeds the work stream with control.NewProject. The daemon's watcher
+// does the rest, as for a hand-made seed. On success choices.json is
+// rewritten before the result.
+func (e *conciergeExecutor) createProject(ctx context.Context, id string, req conciergeRequest) conciergeResult {
+	turnDown := func(format string, args ...any) conciergeResult {
+		res := reject(id, format, args...)
+		e.log.Log("concierge_project_rejected", "id", id, "error", res.Detail)
+		return res
+	}
+	spec, root, err := e.checkProjectSpec(req.Project)
+	if err != nil {
+		return turnDown("%v", err)
+	}
+	if err := e.takeProjectRate(); err != nil {
+		return turnDown("%v", err)
+	}
+	md := composeScheduledProject(spec, e.now())
+	path, err := control.NewProject(root, spec.Name, md)
+	switch {
+	case errors.Is(err, control.ErrExists):
+		return turnDown("a project named %s already exists in %s; pick another name", spec.Name, root)
+	case errors.Is(err, control.ErrInvalid):
+		return turnDown("%v", err)
+	case err != nil:
+		e.log.Log("concierge_project_failed", "id", id, "error", err.Error())
+		return conciergeResult{ID: id, Status: conciergeFailed, Detail: capString(err.Error())}
+	}
+	res := conciergeResult{ID: id, Status: conciergeCreated, Project: path}
+	res.Detail = capString("created project " + spec.Name + " in " + root +
+		"; the project agent will write its project.yaml and the daemon will schedule it. project.md reads:\n\n" + md)
+	if w := control.ProjectNameWarning(spec.Name); w != "" {
+		res.Warnings = append(res.Warnings, w)
+	}
+	e.log.Log("concierge_project_created", "id", id, "name", spec.Name, "root", root,
+		"source_sandbox", spec.SourceSandbox, "cron", spec.Cron, "project", path)
+	e.refreshChoices(ctx)
+	return res
+}
+
+// checkProjectSpec runs the create_scheduled_project checks after the shared
+// ones, in the order of schedulable-sandboxes.md §7.2 (bar the rate limit and
+// the create itself). It returns the spec trimmed and de-duplicated, and the
+// project root.
+func (e *conciergeExecutor) checkProjectSpec(spec conciergeProjectSpec) (conciergeProjectSpec, string, error) {
+	fail := func(format string, args ...any) (conciergeProjectSpec, string, error) {
+		return spec, "", fmt.Errorf(format, args...)
+	}
+	spec.Name = strings.TrimSpace(spec.Name)
+	if err := control.ValidProjectName(spec.Name); err != nil {
+		return fail("spec.name: %v", err)
+	}
+	roots := e.projectRoots()
+	if len(roots) == 0 {
+		return fail("the daemon watches no orch root")
+	}
+	root := roots[0]
+	if r := strings.TrimSpace(spec.Root); r != "" {
+		abs, err := filepath.Abs(r)
+		if err != nil || !slices.Contains(roots, filepath.Clean(abs)) {
+			return fail("spec.root %s is not an orch root; use one of %s", r, strings.Join(roots, ", "))
+		}
+		root = filepath.Clean(abs)
+	}
+	spec.Description = strings.TrimSpace(spec.Description)
+	if spec.Description == "" {
+		return fail("spec.description is required: what one run does, as instructions for the project's agents")
+	}
+	if len(spec.Description) > conciergeMaxProjectDescription {
+		return fail("spec.description is %d bytes; the limit is %d", len(spec.Description), conciergeMaxProjectDescription)
+	}
+	spec.Cron = strings.TrimSpace(spec.Cron)
+	if err := checkProjectCron(spec.Cron, e.now()); err != nil {
+		return fail("%v", err)
+	}
+	if spec.CronMaxRuns == 0 && strings.TrimSpace(spec.CronUntil) == "" {
+		return fail("spec needs a stop condition: cron_max_runs, cron_until or both")
+	}
+	if spec.CronMaxRuns < 0 || spec.CronMaxRuns > conciergeMaxCronRuns {
+		return fail("spec.cron_max_runs %d is out of range: 1 to %d", spec.CronMaxRuns, conciergeMaxCronRuns)
+	}
+	if u := strings.TrimSpace(spec.CronUntil); u != "" {
+		until, err := time.Parse(time.RFC3339, u)
+		if err != nil {
+			return fail("spec.cron_until %q is not an RFC3339 time (e.g. 2027-01-31T00:00:00Z)", u)
+		}
+		now := e.now()
+		if !until.After(now) {
+			return fail("spec.cron_until %s is not in the future", u)
+		}
+		if until.Sub(now) > conciergeMaxCronUntil {
+			return fail("spec.cron_until %s is more than a year ahead", u)
+		}
+		spec.CronUntil = until.UTC().Format(time.RFC3339)
+	}
+	var err error
+	if spec.StaticMCPs, err = checkProjectList("static_mcps", spec.StaticMCPs, conciergeMaxProjectMCPs, func(m string) error {
+		if !conciergeMCPRE.MatchString(m) {
+			return fmt.Errorf("static_mcps entry %q is not a server name", m)
+		}
+		return nil
+	}); err != nil {
+		return fail("spec.%v", err)
+	}
+	if spec.Repos, err = checkProjectList("repos", spec.Repos, conciergeMaxProjectRepos, func(r string) error {
+		if !conciergeRepoRE.MatchString(r) || strings.Contains(r, "..") {
+			return fmt.Errorf("repos entry %q must be org/name", r)
+		}
+		return nil
+	}); err != nil {
+		return fail("spec.%v", err)
+	}
+	if spec.Network, err = checkProjectList("network", spec.Network, conciergeMaxProjectHosts, func(h string) error {
+		return validateNetworkResource(h, nil)
+	}); err != nil {
+		return fail("spec.%v", err)
+	}
+	spec.SourceSandbox = strings.TrimSpace(spec.SourceSandbox)
+	if spec.SourceSandbox == "" {
+		return fail("spec.source_sandbox is required: the schedulable ix- sandbox that proposed the project")
+	}
+	rec, err := e.d.interactiveRecord(spec.SourceSandbox)
+	if err != nil || !strings.HasPrefix(rec.Name, conciergeSandboxPrefix) {
+		return fail("spec.source_sandbox %q is not a tracked ix- sandbox; pick one from choices.json sandboxes", spec.SourceSandbox)
+	}
+	if !rec.Schedulable {
+		return fail("spec.source_sandbox %s is not schedulable: only a sandbox launched with schedulable: true may propose a project", spec.SourceSandbox)
+	}
+	return spec, root, nil
+}
+
+// checkProjectCron requires spec to parse with the scheduler's own parser
+// and its first three ticks after now to be conciergeMinCronInterval apart.
+func checkProjectCron(spec string, now time.Time) error {
+	if spec == "" {
+		return errors.New("spec.cron is required: a 5-field cron schedule such as \"0 3 * * *\"")
+	}
+	if len(spec) > conciergeMaxCron {
+		return fmt.Errorf("spec.cron is longer than %d characters", conciergeMaxCron)
+	}
+	sched, err := scheduler.Parse(spec)
+	if err != nil {
+		return fmt.Errorf("spec.cron %q does not parse: %v", spec, err)
+	}
+	prev := sched.Next(now)
+	if prev.IsZero() {
+		return fmt.Errorf("spec.cron %q never fires", spec)
+	}
+	for i := 0; i < 2; i++ {
+		next := sched.Next(prev)
+		if !next.IsZero() && next.Sub(prev) < conciergeMinCronInterval {
+			return fmt.Errorf("spec.cron %q fires more often than every %s", spec, conciergeMinCronInterval)
+		}
+		prev = next
+	}
+	return nil
+}
+
+// checkProjectList trims and de-duplicates list, keeping its order, and
+// checks its length and each entry.
+func checkProjectList(field string, list []string, max int, check func(string) error) ([]string, error) {
+	var out []string
+	for _, v := range list {
+		v = strings.TrimSpace(v)
+		if slices.Contains(out, v) {
+			continue
+		}
+		if err := check(v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	if len(out) > max {
+		return nil, fmt.Errorf("%s has %d entries; the limit is %d", field, len(out), max)
+	}
+	return out, nil
+}
+
+// projectRoots are the daemon's orch roots, absolute and cleaned, in order:
+// where a create_scheduled_project may put its project.
+func (e *conciergeExecutor) projectRoots() []string {
+	return absRoots(e.d.roots)
+}
+
+func absRoots(roots []string) []string {
+	out := []string{}
+	for _, r := range roots {
+		if abs, err := filepath.Abs(r); err == nil {
+			out = append(out, filepath.Clean(abs))
+		}
+	}
+	return out
+}
+
+// composeScheduledProject is the project.md of a create_scheduled_project
+// (schedulable-sandboxes.md §7.4). Its headings are part of the contract: the
+// project agent and the planner look for them.
+func composeScheduledProject(spec conciergeProjectSpec, now time.Time) string {
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(spec.Description))
+	b.WriteString("\n\n## Schedule\n\n")
+	b.WriteString("This project runs on a schedule. Put these lines in project.yaml exactly as written:\n\n")
+	fmt.Fprintf(&b, "    cron: %q\n", spec.Cron)
+	if spec.CronMaxRuns > 0 {
+		fmt.Fprintf(&b, "    cron_max_runs: %d\n", spec.CronMaxRuns)
+	}
+	if spec.CronUntil != "" {
+		fmt.Fprintf(&b, "    cron_until: %s\n", spec.CronUntil)
+	}
+	b.WriteString("\n## Sandbox for each task\n\n")
+	b.WriteString("Every task runs in a fresh task sandbox. Give each task that needs them:\n\n")
+	if len(spec.StaticMCPs) > 0 {
+		fmt.Fprintf(&b, "- static_mcps: [%s]\n", strings.Join(spec.StaticMCPs, ", "))
+		b.WriteString("  (static_mcps replaces the default server set, so list every server the task needs)\n")
+	} else {
+		b.WriteString("- Tasks need no MCP servers beyond the default set\n")
+	}
+	if len(spec.Network) > 0 {
+		b.WriteString("- policies allowing these network hosts (action: allow, type: network, resource: <host>):\n")
+		for _, h := range spec.Network {
+			fmt.Fprintf(&b, "  - %s\n", h)
+		}
+	} else {
+		b.WriteString("- Tasks need no network policies beyond the sandbox's defaults\n")
+	}
+	b.WriteString("\n")
+	if len(spec.Repos) > 0 {
+		fmt.Fprintf(&b, "Repos: %s (put them in project.yaml `repos`).\n", strings.Join(spec.Repos, ", "))
+	} else {
+		b.WriteString("Repos: none. This project needs no repository: leave project.yaml `repos` empty.\n")
+	}
+	b.WriteString("\nKeep this section in the project description: the planner needs it.\n")
+	b.WriteString("\n## Origin\n\n")
+	fmt.Fprintf(&b, "Proposed by the interactive sandbox %s through the concierge on %s.\n", spec.SourceSandbox, now.Format("2006-01-02"))
+	fmt.Fprintf(&b, "Scheduled runs do not use %s.\n", spec.SourceSandbox)
+	return b.String()
+}
+
 func capString(s string) string {
 	if len(s) > conciergeMaxOutput {
 		return s[:conciergeMaxOutput]
@@ -524,8 +812,10 @@ func parseConciergeRequest(data []byte, fileID string) (conciergeRequest, error)
 		spec = &req.Launch
 	case opDeleteInteractiveSandbox:
 		spec = &req.Delete
+	case opCreateScheduledProject:
+		spec = &req.Project
 	default:
-		return req, fmt.Errorf("unknown op %q (allowed: %s, %s)", req.Op, opLaunchInteractiveSandbox, opDeleteInteractiveSandbox)
+		return req, fmt.Errorf("unknown op %q (allowed: %s, %s, %s)", req.Op, opLaunchInteractiveSandbox, opDeleteInteractiveSandbox, opCreateScheduledProject)
 	}
 	// yaml.Node.Decode cannot reject unknown fields, so the spec goes
 	// through a strict decoder of its own.
@@ -597,6 +887,12 @@ func (e *conciergeExecutor) takeRate() error {
 // (separate from launches') is reached.
 func (e *conciergeExecutor) takeDeleteRate() error {
 	return e.takeFrom(&e.deletes, defaultConciergeDeleteLimit, "deletes")
+}
+
+// takeProjectRate records one created project, or fails when the hourly
+// project limit (separate from launches' and deletes') is reached.
+func (e *conciergeExecutor) takeProjectRate() error {
+	return e.takeFrom(&e.projects, defaultConciergeProjectLimit, "projects")
 }
 
 func (e *conciergeExecutor) takeFrom(times *[]time.Time, limit int, what string) error {
@@ -697,9 +993,21 @@ type conciergeChoices struct {
 	// Schedulable says whether spec.schedulable can be used
 	// (docs/explanation/schedulable-sandboxes.md §5.2).
 	Schedulable conciergeSchedulableInfo `json:"schedulable"`
+	// Projects says where create_scheduled_project may put a project
+	// (docs/explanation/schedulable-sandboxes.md §7.5).
+	Projects conciergeProjectsInfo `json:"projects"`
 	// Sandboxes are the interactive sandboxes that still exist, of every
 	// kind (the TUI can delete any of them).
 	Sandboxes []conciergeSandboxInfo `json:"sandboxes"`
+}
+
+// conciergeProjectsInfo is choices.json's projects: the daemon's orch roots,
+// absolute and in order, the one an omitted spec.root gets, and the limits.
+type conciergeProjectsInfo struct {
+	Roots           []string `json:"roots"`
+	DefaultRoot     string   `json:"default_root"`
+	MaxPerHour      int      `json:"max_per_hour"`
+	MinCronInterval string   `json:"min_cron_interval"`
 }
 
 // conciergeSchedulableInfo is choices.json's schedulable: Available is false,
@@ -818,6 +1126,10 @@ func (d *Daemon) Choices(ctx context.Context) conciergeChoices {
 	c.Schedulable = conciergeSchedulableInfo{Harness: task.HarnessDefault, Note: schedulableGatewayNote}
 	if r != nil && strings.TrimSpace(r.MCPGatewayURL) != "" {
 		c.Schedulable.Available, c.Schedulable.Note = true, conciergeSchedulableNote
+	}
+	c.Projects = conciergeProjectsInfo{Roots: absRoots(d.roots), MaxPerHour: defaultConciergeProjectLimit, MinCronInterval: "5m"}
+	if len(c.Projects.Roots) > 0 {
+		c.Projects.DefaultRoot = c.Projects.Roots[0]
 	}
 	c.Sandboxes = []conciergeSandboxInfo{}
 	for _, s := range d.existingInteractiveSessions(ctx) {

@@ -329,6 +329,8 @@ compares a hash). The agent re-reads it per conversation turn that needs it.
   "limits": {"max_workspaces": 8, "name_max": 59},
   "schedulable": {"available": true, "harness": "claude-acp",
                   "note": "spec.schedulable: true adds post-office and lets the sandbox's agent propose a scheduled project to you"},
+  "projects": {"roots": ["/Users/me/orch"], "default_root": "/Users/me/orch",
+               "max_per_hour": 5, "min_cron_interval": "5m"},
   "sandboxes": [
     {"name": "ix-foo", "sandbox": "ix-foo", "kind": "concierge", "status": "running",
      "harness": "default", "model": "haiku",
@@ -404,6 +406,11 @@ Sources:
   one it needs (`claude-acp`). `available` is `false`, with `note` giving the
   reason, when the daemon has no MCP gateway (`--mcp-gateway-url`), since
   post-office reaches the sandbox through it.
+- **projects**: where `create_scheduled_project` (§6.2) may put a project.
+  `roots` are the daemon's orch roots (`d.roots`), absolute and in order;
+  `default_root` is the first, which a request without `spec.root` gets.
+  `max_per_hour` is the op's own rate limit and `min_cron_interval` the
+  shortest gap allowed between two ticks of its `cron`.
 
 ### 5.2 Why files rather than tools
 
@@ -605,10 +612,10 @@ which the `orch concierge` TUI sets per summon), and when that is empty too,
 the terminal's own default. It applies only to a new terminal: an `ix-` tab
 that is already open is focused where it is.
 
-Ops (allowlist, like `stepUpOps`): `launch_interactive_sandbox` and
-`delete_interactive_sandbox`. Each op has its own spec type and the spec is
-decoded strictly against it, so a launch field in a delete (or the reverse)
-is `rejected`.
+Ops (allowlist, like `stepUpOps`): `launch_interactive_sandbox`,
+`delete_interactive_sandbox` and `create_scheduled_project`. Each op has its
+own spec type and the spec is decoded strictly against it, so a launch field
+in a delete (or the reverse) is `rejected`.
 
 ```yaml
 version: 1
@@ -631,11 +638,44 @@ daemon's `sbx ls` cache is invalidated by the delete). Deletes honour the
 kill file and have their own rate limit, 30 per hour, apart from launches'.
 No `pending` result is written for a delete.
 
+```yaml
+version: 1
+id: req_20261218_3
+op: create_scheduled_project
+spec:
+  name: nightly-deps              # required: control.ValidProjectName
+  root: /Users/me/orch            # optional: one of choices.json projects.roots; default projects.default_root
+  description: |                  # required, at most 8 KiB: what one run does
+    Check the workingman repo's go.mod for outdated direct dependencies …
+  cron: "0 3 * * *"               # required: the scheduler's cron parser, ticks at least 5 minutes apart
+  cron_max_runs: 30               # at least one of cron_max_runs (1-1000) /
+  cron_until: 2027-01-31T00:00:00Z  #   cron_until (RFC3339, future, at most a year ahead)
+  static_mcps: [github]           # optional, at most 16: the servers every task needs
+  repos: [slimslenderslacks/workingman]   # optional, at most 8, org/name
+  network: [proxy.golang.org]     # optional, at most 16 hosts (Step-Up's host rules)
+  source_sandbox: ix-foo          # required: a tracked schedulable ix- sandbox
+reason: "ix-foo proposed a nightly dependency check; user said yes"
+```
+
+A create seeds a new work stream for a proposal from a schedulable sandbox
+([schedulable-sandboxes.md](schedulable-sandboxes.md) §7). The daemon checks
+the spec in the order of that section's §7.2, composes `project.md` from it
+(the description, then `## Schedule` with the exact `cron`/`cron_max_runs`/
+`cron_until` lines for project.yaml, `## Sandbox for each task` with the
+`static_mcps`, network allow policies and repos, or "no repository", and
+`## Origin`), and writes it with `control.NewProject` into
+`<root>/<name>/`. The daemon's seed handler and project agent take it from
+there. It creates no sandbox, so no `pending` result is written. Creates
+honour the kill file, have their own rate limit, 5 per hour, apart from
+launches' and deletes', and are audited as `concierge_project_created`,
+`concierge_project_rejected` or `concierge_project_failed`. On success the
+executor rewrites `info/choices.json` before the result.
+
 ### 6.3 Result (`results/<id>.yaml`)
 
 ```yaml
 id: req_20261203_1
-status: opened          # pending | opened | already_open | deleted | rejected | failed
+status: opened          # pending | opened | already_open | deleted | created | rejected | failed
 detail: "opened tab ix-foo"   # "opened ix-foo in a panel" when a placement applied
 sandbox: ix-foo
 tab: ix-foo
@@ -655,6 +695,16 @@ be used again`, `sandbox` set, no `tab`), `rejected` for an unknown name or a
 session whose terminal is still open (the detail tells the user to close it
 and resend), or `failed` with the error when `sbx rm` fails (the record is
 kept so the delete can be retried).
+
+A create's result is `created`, with `project:` set to the new `project.md`
+and the detail `created project nightly-deps in /Users/me/orch; the project
+agent will write its project.yaml and the daemon will schedule it.
+project.md reads:` followed by the composed description, and
+`control.ProjectNameWarning` in `warnings` when the name will be shortened
+in sandbox names. It is `rejected` for a spec that fails a check or a name
+that already exists (`a project named nightly-deps already exists in
+/Users/me/orch; pick another name`), nothing having been created, and
+`failed` with the error for an I/O failure.
 
 ### 6.4 Executor checks (in order; all enforced in the daemon)
 

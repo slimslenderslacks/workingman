@@ -138,6 +138,16 @@ func (s *Scheduler) Stop(ctx context.Context) error {
 	}
 }
 
+// Parse parses spec with the parser Register and TicksBetween use, so a
+// caller can check a spec before it reaches a project.yaml.
+func Parse(spec string) (cron.Schedule, error) {
+	sched, err := cron.ParseStandard(spec)
+	if err != nil {
+		return nil, fmt.Errorf("scheduler: parse %q: %w", spec, err)
+	}
+	return sched, nil
+}
+
 // TicksBetween counts the ticks of spec that fall in the half-open interval
 // (after, upTo], using the same parser Register does. It returns the count and
 // the latest such tick (zero when there are none). Counting stops at limit
@@ -145,9 +155,9 @@ func (s *Scheduler) Stop(ctx context.Context) error {
 // long gap cannot spin; the returned count is then a lower bound, and last is
 // the limit'th tick rather than the true latest.
 func TicksBetween(spec string, after, upTo time.Time, limit int) (count int, last time.Time, err error) {
-	sched, err := cron.ParseStandard(spec)
+	sched, err := Parse(spec)
 	if err != nil {
-		return 0, time.Time{}, fmt.Errorf("scheduler: parse %q: %w", spec, err)
+		return 0, time.Time{}, err
 	}
 	for t := sched.Next(after); !t.IsZero() && !t.After(upTo); t = sched.Next(t) {
 		count++
