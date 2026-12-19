@@ -128,6 +128,10 @@ first of these that names a chat is used:
 5. the chats the channel has received an admitted message from since the
    daemon started.
 
+Only the first step that names a chat is used, so a Slack `post-office` route
+to your user id (the DM-to-self) means nothing goes to a different
+`options.channel`. To use a channel, point the route at that channel's id.
+
 A `notify: false` route still keeps notifications off its chat: they do not
 fall through to steps 2–5. A message no open channel has a chat for yet is
 audit-logged once as `postoffice_no_route` and sent on a later pass, for

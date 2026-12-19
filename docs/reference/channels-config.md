@@ -112,7 +112,17 @@ A topic may have several routes; each receives the message, concurrently, and on
 channel failing never holds up the others. A topic with no route is not an error:
 nothing is sent. The topic is shown as a `[topic] ` prefix, since neither
 WhatsApp nor Signal has threads. A `chat` is a phone number for WhatsApp, and for
-Signal an E.164 number, a UUID or `group:<groupId>`.
+Signal an E.164 number, a UUID or `group:<groupId>`. For Slack it is a channel id
+(`C…`, `G…`, `D…`) or a user id (`U…`, which Slack posts to as the DM with that
+user, so your own id is the DM-to-self).
+
+A Slack route's `chat` *replaces* `options.channel` as the place post-office
+messages go; it is not posted to as well (`options.channel` is only the fallback
+when no route names a chat; see
+[Which chats get post-office messages](../explanation/channels.md#which-chats-get-post-office-messages)).
+The channel reads top-level messages (`/inbox`, `#r1t8w staging`) only in
+`options.channel`, while thread replies to a request are read wherever the
+request was posted, so give the route the same id as `options.channel`.
 
 ## Routing rules
 
