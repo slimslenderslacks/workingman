@@ -53,9 +53,9 @@ unavailable.
 ## A schedulable sandbox
 
 A schedulable sandbox is one whose agent can hand work back to the concierge
-to run on a schedule. It needs the MCP gateway (`--mcp-gateway-url`) and the
-`claude-acp` harness; `choices.json` `schedulable.available` says whether this
-daemon can do it. The design is in
+to run on a schedule. It needs the MCP gateway (`--mcp-gateway-url`) and
+works with any harness (`claude-acp` or `codex-acp`); `choices.json`
+`schedulable.available` says whether this daemon can do it. The design is in
 [explanation/schedulable-sandboxes.md](../explanation/schedulable-sandboxes.md).
 
 1. **Ask for one.** Tell the concierge "I want something I can schedule in
@@ -66,7 +66,11 @@ daemon can do it. The design is in
 2. **First message.** Once the result is `opened`, the concierge sends
    `ix-demo` a post-office notification, `You are a schedulable sandbox`,
    explaining how to propose a schedule. The agent in `ix-demo` reads its mail
-   at the start of each turn.
+   at the start of each turn. It already has its standing instructions: claude
+   gets them as `--append-system-prompt`, Codex as `-c
+   developer_instructions=…`. (A harness with no such hook gets them in this
+   first message instead, and the concierge asks you to tell the agent to
+   read its mail once.)
 3. **Build and propose.** Work with the agent in `ix-demo` until the job works
    (say, a check for outdated Go dependencies). Ask it to schedule it. It sends
    the concierge a request with `NAME`, `WHAT`, `SCHEDULE`, `STOP`, `MCPS`,

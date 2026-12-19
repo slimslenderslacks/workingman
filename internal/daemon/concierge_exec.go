@@ -123,8 +123,8 @@ type conciergeLaunchSpec struct {
 	Cwd         string   `yaml:"cwd"`
 	Replace     bool     `yaml:"replace"`
 	Placement   string   `yaml:"placement"`
-	// Schedulable adds post-office and the schedulable system prompt
-	// (docs/explanation/schedulable-sandboxes.md §5.1).
+	// Schedulable adds post-office and the schedulable role instructions,
+	// under any harness (docs/explanation/schedulable-sandboxes.md §5.1).
 	Schedulable bool `yaml:"schedulable"`
 }
 
@@ -159,9 +159,13 @@ type conciergeResult struct {
 	Sandbox string `yaml:"sandbox,omitempty"`
 	Tab     string `yaml:"tab,omitempty"`
 	// Project is the project.md a create_scheduled_project wrote.
-	Project  string    `yaml:"project,omitempty"`
-	Warnings []string  `yaml:"warnings"`
-	At       time.Time `yaml:"at"`
+	Project string `yaml:"project,omitempty"`
+	// RoleInstructions is a schedulable sandbox's role text when its
+	// harness has no role hook: the concierge sends it as its first
+	// notification (docs/explanation/schedulable-sandboxes.md §5.2).
+	RoleInstructions string    `yaml:"role_instructions,omitempty"`
+	Warnings         []string  `yaml:"warnings"`
+	At               time.Time `yaml:"at"`
 }
 
 type conciergeExecutor struct {
@@ -448,6 +452,7 @@ func (e *conciergeExecutor) launch(ctx context.Context, id string, req concierge
 	case errors.As(err, &already):
 		res.Status, res.Detail, res.Tab = conciergeAlreadyOpen, "tab "+name+" was already open and was focused", name
 		e.log.Log("concierge_already_open", "id", id, "sandbox", name)
+		e.addRoleInstructions(&res, norm)
 	case errors.As(err, &conflict) && conflict.ExistingAgent != "":
 		res.Status = conciergeRejected
 		res.Detail = fmt.Sprintf("sandbox %s exists running %s, not the requested harness's %s; nothing was removed. Pick another name, ask for the harness it was built with, or resend with replace: true after the user agrees to lose the sandbox's conversation history", name, conflict.ExistingAgent, conflict.WantedAgent)
@@ -471,9 +476,25 @@ func (e *conciergeExecutor) launch(ctx context.Context, id string, req concierge
 		if norm.Schedulable && !e.d.gatewayHasPostOffice(sanitizeSandboxName(name)) {
 			res.Warnings = append(res.Warnings, "post-office is not on "+name+"'s gateway (is it in the catalog?): its agent cannot reach the concierge")
 		}
+		e.addRoleInstructions(&res, norm)
 		e.log.Log("concierge_opened", "id", id, "sandbox", name, "target", target)
 	}
 	return res
+}
+
+// addRoleInstructions puts a schedulable sandbox's role text, and a warning
+// saying to send it, on an opened or already_open result when the harness
+// cannot pass it on attach.
+func (e *conciergeExecutor) addRoleInstructions(res *conciergeResult, req ConciergeSandboxRequest) {
+	if !req.Schedulable || harnessRoleHook(e.d.runner, req.Harness) {
+		return
+	}
+	text, err := schedulableRoleInstructions(sanitizeSandboxName(res.Sandbox))
+	if err != nil {
+		return
+	}
+	res.RoleInstructions = text
+	res.Warnings = append(res.Warnings, noRoleHookWarning(req.Harness, res.Sandbox))
 }
 
 // checkSchedulableFlip refuses to turn schedulable on or off for a tracked
@@ -1011,11 +1032,21 @@ type conciergeProjectsInfo struct {
 }
 
 // conciergeSchedulableInfo is choices.json's schedulable: Available is false,
-// with Note giving the reason, when no MCP gateway is configured.
+// with Note giving the reason, when no MCP gateway is configured. Harnesses
+// are every harness a sandbox can be built from, in runner.HarnessNames
+// order: schedulable never narrows them.
 type conciergeSchedulableInfo struct {
-	Available bool   `json:"available"`
-	Harness   string `json:"harness"`
-	Note      string `json:"note"`
+	Available bool                          `json:"available"`
+	Harnesses []conciergeSchedulableHarness `json:"harnesses"`
+	Note      string                        `json:"note"`
+}
+
+// conciergeSchedulableHarness is one of choices.json's
+// schedulable.harnesses. RoleHook false means the launch result carries
+// role_instructions for the concierge to send.
+type conciergeSchedulableHarness struct {
+	Name     string `json:"name"`
+	RoleHook bool   `json:"role_hook"`
 }
 
 // conciergeSchedulableNote is choices.json's schedulable.note when available.
@@ -1123,7 +1154,14 @@ func (d *Daemon) Choices(ctx context.Context) conciergeChoices {
 			c.Directories.Candidates = append(c.Directories.Candidates, gitChildren(root)...)
 		}
 	}
-	c.Schedulable = conciergeSchedulableInfo{Harness: task.HarnessDefault, Note: schedulableGatewayNote}
+	c.Schedulable = conciergeSchedulableInfo{Harnesses: []conciergeSchedulableHarness{}, Note: schedulableGatewayNote}
+	if r != nil {
+		for _, name := range runner.HarnessNames {
+			if err := r.CheckHarness(name); err == nil {
+				c.Schedulable.Harnesses = append(c.Schedulable.Harnesses, conciergeSchedulableHarness{Name: name, RoleHook: harnessRoleHook(r, name)})
+			}
+		}
+	}
 	if r != nil && strings.TrimSpace(r.MCPGatewayURL) != "" {
 		c.Schedulable.Available, c.Schedulable.Note = true, conciergeSchedulableNote
 	}

@@ -910,11 +910,12 @@ func TestRenderConciergeSchedulable(t *testing.T) {
 		"call post-office `list_inbox` once",
 		// recognising and launching a schedulable sandbox
 		"schedulable  true or false", "\"something I\n               can schedule\"", "\"run\n               this every morning\"",
-		"`schedulable.available`", "`schedulable.harness`", "Only for\n               `claude-acp`",
+		"`schedulable.available`", "any harness in `schedulable.harnesses`", "never changes the harness the user chose",
 		"adds `post-office` to its static MCPs", "schedulable: true", "Add a `schedulable` row",
 		// introducing itself to the sandbox after opened
 		"After an `opened` result (not `already_open`)", "`recipient: \"ix-<name>\"`",
 		"`You are a schedulable sandbox`", "`send_request` to `concierge`",
+		"`role_instructions` (its harness has no role hook)", "that text verbatim", "call `next_message` once",
 		// reading mail on a nudge, without blocking, from schedulable senders only
 		"You have N new post-office message(s)", "`next_message` with `timeout_seconds: 0`",
 		"`check_response`", "Never block", "`interactive ix-<name>`", "`schedulable: true`",

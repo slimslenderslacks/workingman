@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -510,16 +511,29 @@ func sessionAgentArgs(id string, resume bool, model, appendPrompt string) []stri
 
 // codexSessionArgs are sessionAgentArgs for a codex tab: `resume --last`
 // when the sandbox already holds a Codex session (resume), and the model
-// other than ""/"default" as `--model <model>`.
-func codexSessionArgs(resume bool, model string) []string {
+// other than ""/"default" as `--model <model>`. A non-empty role comes
+// first, as the top-level option `-c developer_instructions=<text>` with the
+// text a TOML basic string (JSON's string encoding is one), so Codex never
+// reads it as another TOML value; the pair is two argv elements.
+func codexSessionArgs(resume bool, model, role string) []string {
 	var args []string
+	if role != "" {
+		args = append(args, "-c", "developer_instructions="+tomlString(role))
+	}
 	if resume {
-		args = []string{"resume", "--last"}
+		args = append(args, "resume", "--last")
 	}
 	if m := strings.TrimSpace(model); m != "" && m != "default" {
 		args = append(args, "--model", m)
 	}
 	return args
+}
+
+// tomlString encodes s as a TOML basic string: JSON's string encoding is
+// one, bar DEL, which TOML wants escaped too.
+func tomlString(s string) string {
+	quoted, _ := json.Marshal(s) // a string always marshals
+	return strings.ReplaceAll(string(quoted), "\x7f", `\u007f`)
 }
 
 func (r *Runner) audit(event string, kv ...string) {

@@ -879,24 +879,30 @@ func schedulableYAML(id, name, ws, extra string) string {
 	return strings.Replace(reqYAML(id, name, ws), "  model: haiku", "  model: haiku\n  schedulable: true"+extra, 1)
 }
 
-// schedulable needs claude and the gateway; a refusal launches nothing.
+// schedulable needs the gateway, and checks the harness as any launch does;
+// a refusal launches nothing.
 func TestConciergeExecutorSchedulableRejects(t *testing.T) {
 	e, l, ws, posts, _ := schedulableExec(t, false)
-	res := submit(t, e, "req_1", schedulableYAML("req_1", "demo", ws, "\n  harness: codex-acp"))
-	if res.Status != conciergeRejected || res.Detail != schedulableHarnessNote {
-		t.Errorf("codex: %+v", res)
+	res := submit(t, e, "req_1", schedulableYAML("req_1", "demo", ws, "\n  harness: nope"))
+	want := e.d.runner.CheckHarness("nope")
+	if want == nil || res.Status != conciergeRejected || res.Detail != want.Error() {
+		t.Errorf("unknown harness: %+v, want %v", res, want)
 	}
 	e.d.runner.MCPGatewayURL = ""
 	res = submit(t, e, "req_2", schedulableYAML("req_2", "demo", ws, ""))
 	if res.Status != conciergeRejected || !strings.Contains(res.Detail, "--mcp-gateway-url") {
 		t.Errorf("no gateway: %+v", res)
 	}
+	res = submit(t, e, "req_3", schedulableYAML("req_3", "demo", ws, "\n  harness: codex-acp"))
+	if res.Status != conciergeRejected || !strings.Contains(res.Detail, "--mcp-gateway-url") {
+		t.Errorf("codex, no gateway: %+v", res)
+	}
 	if len(l.specs) != 0 || len(*posts) != 0 {
 		t.Errorf("a rejected request launched: specs %d, gateway posts %v", len(l.specs), *posts)
 	}
-	// Without the gateway choices.json says so.
+	// Without the gateway choices.json says so, and still lists the harnesses.
 	e.refreshChoices(context.Background())
-	if c := readChoices(t, e).Schedulable; c.Available || c.Harness != task.HarnessDefault || c.Note != schedulableGatewayNote {
+	if c := readChoices(t, e).Schedulable; c.Available || c.Note != schedulableGatewayNote || len(c.Harnesses) != 2 {
 		t.Errorf("schedulable choices without a gateway = %+v", c)
 	}
 }
@@ -929,8 +935,10 @@ func TestValidateConciergeRequestSchedulableMCPs(t *testing.T) {
 	if _, err := d.validateConciergeRequest(ConciergeSandboxRequest{Name: "demo", Schedulable: true, StaticMCPs: full, Workspaces: []string{ws}}); err == nil || !strings.Contains(err.Error(), "post-office included") {
 		t.Errorf("16 MCPs plus post-office: err = %v", err)
 	}
-	if _, err := d.validateConciergeRequest(ConciergeSandboxRequest{Name: "demo", Schedulable: true, Harness: task.HarnessDefault, Workspaces: []string{ws}}); err != nil {
-		t.Errorf("explicit claude-acp: %v", err)
+	for _, h := range []string{task.HarnessDefault, task.HarnessCodex} {
+		if _, err := d.validateConciergeRequest(ConciergeSandboxRequest{Name: "demo", Schedulable: true, Harness: h, Workspaces: []string{ws}}); err != nil {
+			t.Errorf("schedulable %s: %v", h, err)
+		}
 	}
 }
 
@@ -942,13 +950,13 @@ func TestConciergeExecutorSchedulableLaunch(t *testing.T) {
 	e, l, ws, posts, buf := schedulableExec(t, false)
 	body := strings.Replace(schedulableYAML("req_1", "demo", ws, ""), "static_mcps: [github]", "static_mcps: [github, post-office]", 1)
 	res := submit(t, e, "req_1", body)
-	if res.Status != conciergeOpened || len(res.Warnings) != 0 || len(l.specs) != 1 {
+	if res.Status != conciergeOpened || len(res.Warnings) != 0 || res.RoleInstructions != "" || len(l.specs) != 1 {
 		t.Fatalf("result = %+v, launches = %d", res, len(l.specs))
 	}
 	if !reflect.DeepEqual(*posts, [][]string{{"github", runner.PostOfficeMCP}}) {
 		t.Errorf("gateway posts = %v", *posts)
 	}
-	prompt, err := schedulableSystemPrompt("ix-demo")
+	prompt, err := schedulableRoleInstructions("ix-demo")
 	if err != nil || !strings.Contains(prompt, "recipient `ix-demo`") || !strings.Contains(prompt, "recipient `concierge`") {
 		t.Fatalf("prompt = %q, err = %v", prompt, err)
 	}
@@ -979,7 +987,8 @@ func TestConciergeExecutorSchedulableLaunch(t *testing.T) {
 
 	e.refreshChoices(context.Background())
 	c := readChoices(t, e)
-	if !c.Schedulable.Available || c.Schedulable.Note != conciergeSchedulableNote || c.Schedulable.Harness != task.HarnessDefault {
+	wantHarnesses := []conciergeSchedulableHarness{{Name: task.HarnessDefault, RoleHook: true}, {Name: task.HarnessCodex, RoleHook: true}}
+	if !c.Schedulable.Available || c.Schedulable.Note != conciergeSchedulableNote || !reflect.DeepEqual(c.Schedulable.Harnesses, wantHarnesses) {
 		t.Errorf("schedulable choices = %+v", c.Schedulable)
 	}
 	if len(c.Sandboxes) != 1 || !c.Sandboxes[0].Schedulable {
@@ -987,7 +996,7 @@ func TestConciergeExecutorSchedulableLaunch(t *testing.T) {
 	}
 
 	spec := restartSpec(rec)
-	if !spec.Schedulable || spec.AppendSystemPrompt != prompt || !slices.Contains(spec.StaticMCPs, runner.PostOfficeMCP) {
+	if !spec.Schedulable || spec.RoleInstructions != prompt || !slices.Contains(spec.StaticMCPs, runner.PostOfficeMCP) {
 		t.Errorf("restart spec = %+v", spec)
 	}
 	if _, err := e.d.RestartInteractiveSession(context.Background(), "ix-demo"); err != nil {
@@ -998,6 +1007,88 @@ func TestConciergeExecutorSchedulableLaunch(t *testing.T) {
 	}
 	if rec, _ := e.d.interactiveRecord("ix-demo"); !rec.Schedulable {
 		t.Error("restart dropped schedulable from the record")
+	}
+}
+
+// A schedulable codex-acp launch opens, gets the role instructions as
+// Codex's developer_instructions, and a restart keeps both.
+func TestConciergeExecutorSchedulableCodexLaunch(t *testing.T) {
+	e, l, ws, posts, _ := schedulableExec(t, false)
+	res := submit(t, e, "req_1", schedulableYAML("req_1", "bar", ws, "\n  harness: codex-acp"))
+	if res.Status != conciergeOpened || len(res.Warnings) != 0 || res.RoleInstructions != "" || len(l.specs) != 1 {
+		t.Fatalf("result = %+v, launches = %d", res, len(l.specs))
+	}
+	if !reflect.DeepEqual(*posts, [][]string{{"github", runner.PostOfficeMCP}}) {
+		t.Errorf("gateway posts = %v", *posts)
+	}
+	prompt, err := schedulableRoleInstructions("ix-bar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted, _ := json.Marshal(prompt)
+	want := []string{"-c", "developer_instructions=" + string(quoted), "--model", "haiku"}
+	if got := agentArgsAfterDash(l.specs[0].Command); !reflect.DeepEqual(got, want) {
+		t.Errorf("attach = %q, want %q", got, want)
+	}
+	if cmd := tabCommand(l.specs[0]); !strings.Contains(cmd, "schedulable: yes") || strings.Contains(cmd, "role: via") {
+		t.Errorf("banner:\n%s", cmd)
+	}
+	rec, err := e.d.interactiveRecord("ix-bar")
+	if err != nil || !rec.Schedulable || rec.Harness != task.HarnessCodex {
+		t.Fatalf("record = %+v, err = %v", rec, err)
+	}
+	spec := restartSpec(rec)
+	if !spec.Schedulable || spec.RoleInstructions != prompt || spec.Harness != task.HarnessCodex {
+		t.Errorf("restart spec = %+v", spec)
+	}
+	real, _ := filepath.EvalSymlinks(ws)
+	e.d.runner.SbxPath, _ = scriptedSbx(t, `[ "$1" = ls ] && { echo '[{"name":"ix-bar","workspaces":["`+real+`"]}]'; exit 0; }`)
+	if _, err := e.d.RestartInteractiveSession(context.Background(), "ix-bar"); err != nil {
+		t.Fatal(err)
+	}
+	if got := agentArgsAfterDash(l.specs[len(l.specs)-1].Command); len(got) < 2 || got[0] != "-c" || got[1] != want[1] {
+		t.Errorf("restart attach = %q", got)
+	}
+}
+
+// A harness without a role hook opens schedulable too: the result carries
+// the role text for the concierge's first notification, with a warning,
+// and the banner says how the role arrives.
+func TestConciergeExecutorSchedulableNoRoleHook(t *testing.T) {
+	e, l, ws, _, _ := schedulableExec(t, false)
+	orig := harnessRoleHook
+	harnessRoleHook = func(*runner.Runner, string) bool { return false }
+	t.Cleanup(func() { harnessRoleHook = orig })
+	res := submit(t, e, "req_1", schedulableYAML("req_1", "demo", ws, ""))
+	prompt, _ := schedulableRoleInstructions("ix-demo")
+	if res.Status != conciergeOpened || res.RoleInstructions != prompt {
+		t.Fatalf("result = %+v", res)
+	}
+	want := "claude-acp has no role hook: send role_instructions to ix-demo as your first notification"
+	if !reflect.DeepEqual(res.Warnings, []string{want}) {
+		t.Errorf("warnings = %q", res.Warnings)
+	}
+	if cmd := tabCommand(l.specs[0]); !strings.Contains(cmd, "  role: via the concierge's first post-office message") {
+		t.Errorf("banner lacks the role line:\n%s", cmd)
+	}
+	raw, err := os.ReadFile(filepath.Join(e.results(), "req_1.yaml"))
+	if err != nil || !strings.Contains(string(raw), "role_instructions:") {
+		t.Errorf("result file = %s (%v)", raw, err)
+	}
+	// already_open carries it too; a non-schedulable launch never does.
+	e.d.runner.Launcher = &openerLauncher{}
+	if res := submit(t, e, "req_2", schedulableYAML("req_2", "demo", ws, "")); res.Status != conciergeAlreadyOpen || res.RoleInstructions != prompt {
+		t.Errorf("already_open = %+v", res)
+	}
+	e.d.runner.Launcher = l
+	if res := submit(t, e, "req_3", reqYAML("req_3", "plain", ws)); res.RoleInstructions != "" || len(res.Warnings) != 0 {
+		t.Errorf("plain launch = %+v", res)
+	}
+	e.refreshChoices(context.Background())
+	for _, h := range readChoices(t, e).Schedulable.Harnesses {
+		if h.RoleHook {
+			t.Errorf("choices harness %+v has a role hook", h)
+		}
 	}
 }
 

@@ -73,7 +73,7 @@ type InteractiveSession struct {
 	// Schedulable is set for a concierge sandbox launched schedulable
 	// (docs/explanation/schedulable-sandboxes.md §5): post-office identifies
 	// it as the recipient ix-<name> from this record, and a restart starts
-	// its agent with the schedulable system prompt again.
+	// its agent with the schedulable role instructions again.
 	Schedulable bool `json:"schedulable,omitempty"`
 	// StartedAt is when the tab was last opened.
 	StartedAt time.Time `json:"started_at"`

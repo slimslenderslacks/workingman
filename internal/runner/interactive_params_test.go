@@ -3,9 +3,11 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -257,9 +259,10 @@ func TestLaunchInteractiveNoRecreate(t *testing.T) {
 	}
 }
 
-// AppendSystemPrompt comes after the resume/session-id/model arguments as one
-// argv element, however it is punctuated; a codex harness ignores it.
-func TestLaunchInteractiveAppendSystemPrompt(t *testing.T) {
+// RoleInstructions reach claude as `--append-system-prompt <text>` after
+// the resume/session-id/model arguments, one argv element however it is
+// punctuated.
+func TestLaunchInteractiveRoleInstructionsClaude(t *testing.T) {
 	const prompt = "You are ix-a.\nCall `next_message` first; don't $(rm -rf /) or \"quote\" 'it'."
 	for _, c := range []struct {
 		model  string
@@ -279,7 +282,7 @@ func TestLaunchInteractiveAppendSystemPrompt(t *testing.T) {
 		r, launcher := paramsRunner(t, fs, gwSrv.URL, nil)
 		if _, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
 			SandboxName: "ix-a", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-a",
-			ClaudeSessionID: "abc", Model: c.model, AppendSystemPrompt: prompt, Schedulable: true,
+			ClaudeSessionID: "abc", Model: c.model, RoleInstructions: prompt, Schedulable: true,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -294,23 +297,136 @@ func TestLaunchInteractiveAppendSystemPrompt(t *testing.T) {
 	if got := sessionAgentArgs("abc", false, "haiku", ""); !reflect.DeepEqual(got, []string{"--session-id", "abc", "--model", "haiku"}) {
 		t.Errorf("no prompt: args = %q", got)
 	}
+}
 
-	gwSrv, _ := newGatewayServer(t)
-	fs := &fakeSbx{}
-	r, launcher := paramsRunner(t, fs, gwSrv.URL, nil)
-	if _, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
-		SandboxName: "ix-a", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-a",
-		Harness: task.HarnessCodex, Model: "gpt-6.1-sol", AppendSystemPrompt: prompt,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if got := agentArgsOf(launcher.last.Command); !reflect.DeepEqual(got, []string{"--model", "gpt-6.1-sol"}) {
-		t.Errorf("codex agent args = %q, want the prompt ignored", got)
+// RoleInstructions reach Codex as `-c developer_instructions=<toml string>`,
+// a top-level option before `resume --last` and `--model`, and the value
+// decodes back to the text.
+func TestLaunchInteractiveRoleInstructionsCodex(t *testing.T) {
+	const prompt = "You are ix-a.\nCall `next_message` first; don't $(rm -rf /) or \"quote\" 'it' \\ back\\slash\ttab <&> \u00e9\x7f\x01 end"
+	for _, c := range []struct {
+		model  string
+		resume bool
+		want   []string
+	}{
+		{"", false, nil},
+		{"gpt-6.1-sol", false, []string{"--model", "gpt-6.1-sol"}},
+		{"gpt-6.1-sol", true, []string{"resume", "--last", "--model", "gpt-6.1-sol"}},
+		{"default", true, []string{"resume", "--last"}},
+	} {
+		gwSrv, _ := newGatewayServer(t)
+		fs := &fakeSbx{resume: c.resume, codex: c.resume}
+		if c.resume {
+			fs.ls = `[{"name":"ix-a","workspaces":["/ws"]}]`
+		}
+		r, launcher := paramsRunner(t, fs, gwSrv.URL, nil)
+		if _, err := r.LaunchInteractive(context.Background(), InteractiveSpec{
+			SandboxName: "ix-a", Workspaces: []string{"/ws"}, Cwd: "/ws", Name: "ix-a",
+			Harness: task.HarnessCodex, ClaudeSessionID: "abc", Model: c.model, RoleInstructions: prompt,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got := agentArgsOf(launcher.last.Command)
+		if len(got) < 2 || got[0] != "-c" || !strings.HasPrefix(got[1], "developer_instructions=") {
+			t.Fatalf("model %q resume %v: agent args = %q, want -c developer_instructions=… first", c.model, c.resume, got)
+		}
+		if rest := got[2:]; !reflect.DeepEqual(rest, c.want) && !(len(rest) == 0 && c.want == nil) {
+			t.Errorf("model %q resume %v: args after -c = %q, want %q", c.model, c.resume, rest, c.want)
+		}
+		decoded, err := decodeTOMLBasicString(strings.TrimPrefix(got[1], "developer_instructions="))
+		if err != nil || decoded != prompt {
+			t.Errorf("developer_instructions decodes to %q, %v; want %q", decoded, err, prompt)
+		}
 	}
 }
 
-// A spec without AppendSystemPrompt attaches with exactly today's argv, and
-// Schedulable alone changes nothing.
+// A harness without a role hook drops RoleInstructions: its argv is the one
+// without them.
+func TestHarnessWithoutRoleHookDropsRoleInstructions(t *testing.T) {
+	spec := InteractiveSpec{ClaudeSessionID: "abc", Model: "haiku", RoleInstructions: "be schedulable"}
+	plain := spec
+	plain.RoleInstructions = ""
+	for _, agent := range []string{AgentClaude, AgentCodex} {
+		h := Harness{Name: "hookless", Agent: agent}
+		if got, want := h.attachArgs(spec, true), h.attachArgs(plain, true); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s without a role hook: args = %q, want %q", agent, got, want)
+		}
+		h.RoleHook = true
+		if got := strings.Join(h.attachArgs(spec, true), " "); !strings.Contains(got, "be schedulable") {
+			t.Errorf("%s with a role hook: args = %q lack the text", agent, got)
+		}
+	}
+	r := &Runner{Image: "img"}
+	for _, name := range HarnessNames {
+		if h, err := r.Harness(name); err != nil || !h.RoleHook {
+			t.Errorf("Harness(%s) = %+v, %v; want a role hook", name, h, err)
+		}
+	}
+}
+
+// decodeTOMLBasicString decodes a TOML basic string (toml.io/en/v1.0.0
+// #string) strictly: the escapes TOML defines and no raw control
+// characters other than tab, so the test fails on anything Codex's TOML
+// parser would reject or read differently.
+func decodeTOMLBasicString(s string) (string, error) {
+	if len(s) < 2 || s[0] != '"' || s[len(s)-1] != '"' {
+		return "", fmt.Errorf("not a basic string: %q", s)
+	}
+	var b strings.Builder
+	rs := []rune(s[1 : len(s)-1])
+	for i := 0; i < len(rs); i++ {
+		c := rs[i]
+		switch {
+		case c == '"':
+			return "", fmt.Errorf("unescaped quote at %d", i)
+		case c == 0x7f || (c < 0x20 && c != '\t'):
+			return "", fmt.Errorf("raw control character %U at %d", c, i)
+		case c != '\\':
+			b.WriteRune(c)
+			continue
+		}
+		i++
+		if i >= len(rs) {
+			return "", errors.New("trailing backslash")
+		}
+		switch rs[i] {
+		case 'b':
+			b.WriteRune('\b')
+		case 't':
+			b.WriteRune('\t')
+		case 'n':
+			b.WriteRune('\n')
+		case 'f':
+			b.WriteRune('\f')
+		case 'r':
+			b.WriteRune('\r')
+		case '"':
+			b.WriteRune('"')
+		case '\\':
+			b.WriteRune('\\')
+		case 'u', 'U':
+			n := 4
+			if rs[i] == 'U' {
+				n = 8
+			}
+			if i+n >= len(rs) {
+				return "", errors.New("short unicode escape")
+			}
+			v, err := strconv.ParseUint(string(rs[i+1:i+1+n]), 16, 32)
+			if err != nil {
+				return "", err
+			}
+			b.WriteRune(rune(v))
+			i += n
+		default:
+			return "", fmt.Errorf("invalid escape \\%c", rs[i])
+		}
+	}
+	return b.String(), nil
+}
+
+// A spec without RoleInstructions attaches with exactly today's argv, for
+// claude and for codex, and Schedulable alone changes nothing.
 func TestLaunchInteractiveNoAppendPromptArgvUnchanged(t *testing.T) {
 	launch := func(spec InteractiveSpec) []string {
 		t.Helper()
@@ -334,5 +450,18 @@ func TestLaunchInteractiveNoAppendPromptArgvUnchanged(t *testing.T) {
 	marked.Schedulable = true
 	if again := launch(marked); strings.Join(again, "\x00") != strings.Join(got, "\x00") {
 		t.Errorf("Schedulable changed the argv:\n%q\n%q", again, got)
+	}
+
+	codex := base
+	codex.Harness = task.HarnessCodex
+	got = launch(codex)
+	i = slices.Index(got, "--")
+	if i < 0 || !reflect.DeepEqual(got[i:], []string{"--", "--model", "haiku"}) || slices.Contains(got, "-c") {
+		t.Fatalf("codex argv = %q", got)
+	}
+	marked = codex
+	marked.Schedulable = true
+	if again := launch(marked); strings.Join(again, "\x00") != strings.Join(got, "\x00") {
+		t.Errorf("Schedulable changed the codex argv:\n%q\n%q", again, got)
 	}
 }

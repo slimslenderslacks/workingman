@@ -327,7 +327,9 @@ compares a hash). The agent re-reads it per conversation turn that needs it.
   "placement": {"default": "", "options": ["tab", "panel"],
                 "description": "where the sandbox's terminal opens: …"},
   "limits": {"max_workspaces": 8, "name_max": 59},
-  "schedulable": {"available": true, "harness": "claude-acp",
+  "schedulable": {"available": true,
+                  "harnesses": [{"name": "claude-acp", "role_hook": true},
+                                {"name": "codex-acp", "role_hook": true}],
                   "note": "spec.schedulable: true adds post-office and lets the sandbox's agent propose a scheduled project to you"},
   "projects": {"roots": ["/Users/me/orch"], "default_root": "/Users/me/orch",
                "max_per_hour": 5, "min_cron_interval": "5m"},
@@ -402,9 +404,11 @@ Sources:
   for an `ix-` sandbox launched with `spec.schedulable` (§6.2), taken from
   the interactive-session record; only such a sandbox's proposals count.
 - **schedulable**: whether `spec.schedulable` can be used
-  ([schedulable-sandboxes.md](schedulable-sandboxes.md) §5). `harness` is the
-  one it needs (`claude-acp`). `available` is `false`, with `note` giving the
-  reason, when the daemon has no MCP gateway (`--mcp-gateway-url`), since
+  ([schedulable-sandboxes.md](schedulable-sandboxes.md) §5). `harnesses`
+  lists every harness a sandbox can be built from (the same set as the
+  top-level `harnesses`: schedulable never narrows it), each with `role_hook`,
+  whether its attach arguments carry the role instructions. `available` is
+  `false`, with `note` giving the reason, when the daemon has no MCP gateway (`--mcp-gateway-url`), since
   post-office reaches the sandbox through it.
 - **projects**: where `create_scheduled_project` (§6.2) may put a project.
   `roots` are the daemon's orch roots (`d.roots`), absolute and in order;
@@ -584,7 +588,7 @@ spec:
   cwd: ""                        # optional, must be one of workspaces; default workspaces[0]
   replace: false                 # optional: allow removing a conflicting sandbox (§7)
   placement: panel               # optional: "tab" | "panel"; default per choices.json
-  schedulable: false             # optional: post-office + the schedulable system prompt
+  schedulable: false             # optional: post-office + the schedulable role instructions, any harness
 reason: "user asked for a sonnet sandbox on workingman"
 ```
 
@@ -593,16 +597,21 @@ reason: "user asked for a sonnet sandbox on workingman"
 propose a scheduled project to the concierge through post-office. The daemon
 then:
 
-- requires the `claude-acp` harness (empty or `claude-acp`). Anything else is
-  `rejected` with `schedulable sandboxes need the claude-acp harness (codex has
-  no --append-system-prompt)`. It also requires the MCP gateway, otherwise
-  `rejected` with `schedulable sandboxes need the MCP gateway
+- checks the harness as for any launch (`Runner.CheckHarness`): every
+  harness an interactive sandbox may use can be schedulable. It requires the
+  MCP gateway, otherwise `rejected` with `schedulable sandboxes need the MCP gateway
   (--mcp-gateway-url): post-office reaches them through it`;
 - adds `post-office` to `static_mcps` when it is missing, after
   de-duplication; it counts toward the 16-server cap;
-- starts claude with `--append-system-prompt <text>`, one argv element after
-  the `--resume`/`--session-id` and `--model` arguments, on every open,
-  reopen and restart of the tab. The text is
+- gives the agent standing role instructions on every open, reopen and
+  restart of the tab, through its harness's role hook: claude gets
+  `--append-system-prompt <text>`, one argv element after the
+  `--resume`/`--session-id` and `--model` arguments; Codex gets `-c
+  developer_instructions=<text as a TOML string>` before `resume --last` and
+  `--model`. A harness without a hook gets nothing on attach: the `opened` or
+  `already_open` result then carries the text as `role_instructions`, with
+  the warning `<harness> has no role hook: send role_instructions to ix-foo
+  as your first notification`, and the concierge sends it. The text is
   `internal/prompts/templates/schedulable.tmpl`, rendered with the sandbox's
   recipient name `ix-<name>` and the `concierge` recipient: check
   `next_message` at the start of each turn; with the user's agreement,
@@ -621,7 +630,7 @@ then:
   catalog?): its agent cannot reach the concierge`.
 
 Changing `schedulable` on an existing `ix-` sandbox is not a mount conflict:
-the gateway is re-minted on the next open and the prompt added or dropped,
+the gateway is re-minted on the next open and the role instructions added or dropped,
 like a `model` change. It is `rejected` only while the sandbox's terminal is
 open (`ix-foo's terminal is open; close it, then resend to turn schedulable
 on`), since the open tab would not pick it up. The same `schedulable` with
@@ -746,7 +755,7 @@ that already exists (`a project named nightly-deps already exists in
 4. `harness` is known to `Runner.resolveHarness`; `model` is `default`, an alias,
    or a string matching `^[A-Za-z0-9._\[\]-]{1,64}$` (it is passed to claude as
    one argv element, never through a shell);
-5. `schedulable`: harness `claude-acp` and an MCP gateway (§6.2);
+5. `schedulable`: an MCP gateway (§6.2), with any harness;
    `static_mcps`: ≤ 16 names matching `^[A-Za-z0-9._-]{1,64}$`, `post-office`
    included when `schedulable` added it; a `schedulable` change on a sandbox
    whose terminal is open is rejected;

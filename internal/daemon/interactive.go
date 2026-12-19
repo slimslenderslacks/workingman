@@ -420,10 +420,10 @@ type ConciergeSandboxRequest struct {
 	// pane. Empty is the daemon's default (SetConciergePlacement), itself
 	// empty for the terminal's own default.
 	Placement string
-	// Schedulable adds post-office to StaticMCPs and starts the agent with
-	// the schedulable system prompt, so it can propose a scheduled project
+	// Schedulable adds post-office to StaticMCPs and gives the agent the
+	// schedulable role instructions, so it can propose a scheduled project
 	// to the concierge (docs/explanation/schedulable-sandboxes.md §5). It
-	// needs the claude harness and the MCP gateway.
+	// works with any harness and needs the MCP gateway.
 	Schedulable bool
 }
 
@@ -478,7 +478,7 @@ func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxR
 		GitName:         gitName,
 		GitEmail:        gitEmail,
 		Signing:         signing,
-		Banner:          conciergeBanner(req),
+		Banner:          conciergeBanner(req, harnessRoleHook(d.runner, req.Harness)),
 		ExitNotice:      conciergeExitNotice(sanitizeSandboxName(name)),
 		Harness:         req.Harness,
 		Model:           req.Model,
@@ -488,7 +488,7 @@ func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxR
 		Schedulable:     req.Schedulable,
 	}
 	if req.Schedulable {
-		if spec.AppendSystemPrompt, err = schedulableSystemPrompt(spec.SandboxName); err != nil {
+		if spec.RoleInstructions, err = schedulableRoleInstructions(spec.SandboxName); err != nil {
 			return "", err
 		}
 	}
@@ -541,13 +541,9 @@ func (d *Daemon) validateConciergeRequest(req ConciergeSandboxRequest) (Concierg
 	if err := d.runner.CheckHarness(req.Harness); err != nil {
 		return req, err
 	}
-	if req.Schedulable {
-		if req.Harness != "" && req.Harness != task.HarnessDefault {
-			return req, errors.New(schedulableHarnessNote)
-		}
-		if strings.TrimSpace(d.runner.MCPGatewayURL) == "" {
-			return req, errors.New(schedulableGatewayNote)
-		}
+	// Any harness CheckHarness accepts may be schedulable.
+	if req.Schedulable && strings.TrimSpace(d.runner.MCPGatewayURL) == "" {
+		return req, errors.New(schedulableGatewayNote)
 	}
 	req.Model = strings.TrimSpace(req.Model)
 	if req.Model != "" && !conciergeModelRE.MatchString(req.Model) {
@@ -613,9 +609,11 @@ func (d *Daemon) validateConciergeRequest(req ConciergeSandboxRequest) (Concierg
 	return req, nil
 }
 
-// conciergeBanner is what an `ix-` tab prints before claude starts: what the
-// sandbox was built with, useful when the tab is reopened later.
-func conciergeBanner(req ConciergeSandboxRequest) string {
+// conciergeBanner is what an `ix-` tab prints before its agent starts: what
+// the sandbox was built with, useful when the tab is reopened later.
+// roleHook says whether a schedulable sandbox's harness takes the role
+// instructions on attach; without it they come by post-office.
+func conciergeBanner(req ConciergeSandboxRequest, roleHook bool) string {
 	harness, model, dynamic := req.Harness, req.Model, "default"
 	if harness == "" {
 		harness = "default"
@@ -638,6 +636,9 @@ func conciergeBanner(req ConciergeSandboxRequest) string {
 	}
 	if req.Schedulable {
 		lines = append(lines, "  schedulable: yes (post-office recipient "+conciergeSandboxPrefix+req.Name+"; talks to the "+conciergeRecipient+")")
+		if !roleHook {
+			lines = append(lines, "  role: via the concierge's first post-office message")
+		}
 	}
 	return strings.Join(lines, "\n")
 }

@@ -55,15 +55,14 @@ What a sandbox is made of
   schedulable  true or false (default false). True makes the sandbox's agent able
                to propose a scheduled project to you through post-office: the
                daemon adds `post-office` to its static MCPs (you need not list
-               it) and gives its agent standing instructions. Only for
-               `claude-acp` (see `schedulable.harness` in `choices.json`) and
-               only while `schedulable.available` is true; otherwise relay
+               it) and gives its agent standing instructions. It works with
+               any harness in `schedulable.harnesses` in `choices.json`, so it
+               never changes the harness the user chose, but only while
+               `schedulable.available` is true; otherwise relay
                `schedulable.note`. Use it when the user asks for "something I
                can schedule", or describes a job to run on its own later ("run
                this every morning", nightly, every N hours, cron). Otherwise
-               offer it in one line only if `schedulable.available` is true. If
-               they asked for Codex, say schedulable needs claude and ask which
-               they want; do not switch harness silently.
+               offer it in one line only if `schedulable.available` is true.
   note         optional, one line, recorded with the request as `reason`.
 
 What to do, in order
@@ -200,7 +199,11 @@ sandbox, so anything a run needs must be in the project spec or in a repo.
    `send_request` to `concierge` with the lines NAME, WHAT, SCHEDULE, STOP,
    MCPS, REPOS, NETWORK, then keep waiting; the concierge may send it
    `QUESTION:` requests (answer each with `reply`), replies `AGREED:` or
-   `DECLINED:`, and notifies the outcome as `CREATED:` or `DECLINED:`. Tell the user the sandbox can propose a schedule to you, and
+   `DECLINED:`, and notifies the outcome as `CREATED:` or `DECLINED:`. When
+   the result has `role_instructions` (its harness has no role hook), the
+   body is that text verbatim instead: it is the agent's only copy of its
+   role, and the agent reads mail only when told to, so also tell the user
+   to ask the agent in `ix-<name>` to call `next_message` once. Tell the user the sandbox can propose a schedule to you, and
    that they will need this chat open (or `orch concierge`) when it does.
 
 2. READ YOUR MAIL. On a nudge ("You have N new post-office message(s) …"), or

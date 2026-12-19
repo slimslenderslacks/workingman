@@ -86,11 +86,12 @@ func restartSpec(rec InteractiveSession) runner.InteractiveSpec {
 	}
 	if rec.Kind == InteractiveKindConcierge {
 		spec.ExitNotice = conciergeExitNotice(rec.Sandbox)
-		// StaticMCPs already holds post-office; the prompt is rebuilt (a
-		// fixed, golden-tested template: its render does not fail).
+		// StaticMCPs already holds post-office; the role instructions are
+		// rebuilt (a fixed, golden-tested template: its render does not
+		// fail), whatever the harness.
 		if rec.Schedulable {
 			spec.Schedulable = true
-			spec.AppendSystemPrompt, _ = schedulableSystemPrompt(rec.Sandbox)
+			spec.RoleInstructions, _ = schedulableRoleInstructions(rec.Sandbox)
 		}
 	}
 	for _, s := range rec.SigningRepos {
