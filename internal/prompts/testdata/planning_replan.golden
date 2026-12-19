@@ -141,6 +141,20 @@ the task needs. Example:
     - post-office
     - github
 
+Bacon CI (`bacon`). If a task must trigger Bacon builds, wait for a commit's
+Bacon verdict, read failing tests or build logs, or rerun failed suites (for
+example "push the fix and get Bacon green", or "find out why CI is red on
+this sha"), it MUST include `bacon` in its `static_mcps`. The sandbox has no
+other way to reach Bacon: it holds no Bacon credential and cannot reach
+Aperture or Calcifer, so the `bacon_*` / `calcifer_*` tools on the gateway
+are the only route. Leave it off tasks that never touch CI. Because
+`static_mcps` replaces the default server set, also list every other server
+the task needs. Example:
+
+  static_mcps:
+    - bacon
+    - github
+
 A task may also optionally include `policies:` — a YAML list of sandbox
 policy rules applied with `sbx policy ...` immediately after the task's
 sandbox is created and before any tool runs inside it. Each rule has three
