@@ -44,12 +44,12 @@ no doc.go or no valid `Role:` line yet.
 | `internal/onepassword` | daemon | Package onepassword reads secrets from 1Password, and writes standalone-codemode secrets to it, through the 1Password Go SDK (github.com/1password/onepassword-sdk-go), authenticated as a service account, so nothing in workingman needs the `op` CLI, `op signin` or a biometric unlock. | `ItemStore`, `Resolver` | `Change`, `KeychainItem`, `KeychainLookup`, `TokenSource`, `Vault` |
 | `internal/pathlock` | shared | Package pathlock serializes in-process writers of the same file with one mutex per path. | — | — |
 | `internal/policy` | shared | Package policy defines the per-task sandbox policy rules (allow or deny one network or filesystem resource pattern) and turns them into `sbx policy` commands. | — | `Action`, `Batch`, `Kind`, `Rule` |
-| `internal/postoffice` | shared | Package postoffice is the agent messaging store: the message model and the file-backed Store under ~/.workingman/post-office/ that post-office, the orch daemon and the TUI share. | `Auditor`, `Outbound` | `Delivery`, `DeliveryRecord`, `Dispatcher`, `DispatcherConfig`, `DoneRecord`, `Draft`, `Kind`, `Lock`, `Message`, `Outcome`, `Resolution`, `Responder`, `Sender`, `Store`, `Waiters` |
+| `internal/postoffice` | shared | Package postoffice is the agent messaging store: the message model and the file-backed Store under ~/.workingman/post-office/ that post-office, the orch daemon and the TUI share. | `Auditor`, `Outbound` | `Delivery`, `DeliveryRecord`, `Dispatcher`, `DispatcherConfig`, `DoneRecord`, `Draft`, `InteractiveRecord`, `Kind`, `Lock`, `Message`, `Outcome`, `Resolution`, `Responder`, `Sender`, `Store`, `Waiters` |
 | `internal/postoffice/mcpserver` | daemon | Package mcpserver is the post-office MCP server: the sender tools agents use to notify and ask the operator or another agent, and the receiver tools agent recipients such as Step-Up answer them with, over the shared postoffice.Store. | — | `Caller`, `Config`, `Resolver`, `Server` |
 | `internal/postoffice/tokensync` | shared | Package tokensync keeps the post-office bearer token in the standalone-codemode vault in step with the copy on disk (~/.workingman/post-office/token), so the gateway's post-office catalog entry, which sends ${post_office_token}, holds the token post-office checks. | `Secrets` | `Launchctl`, `Restarter`, `Result` |
 | `internal/power` | daemon | Package power reports whether the host is running on AC power or battery, so the daemon can stand down while a laptop is unplugged. | `Source` | `ACSource`, `Pmset` |
 | `internal/project` | shared | Package project is the data model and on-disk format of a work stream's project.yaml, plus the two sidecar records the daemon and the wolf agent keep next to it. | — | `BlockedSession`, `CheckState`, `PRFingerprint`, `PlannedSnapshot`, `Project`, `PullRequest`, `Repo`, `Status`, `Writer` |
-| `internal/prompts` | daemon | Package prompts renders the per-kind instruction text that orch writes to .orch/instructions.md for a newly launched agent. | — | `BehindProject`, `Data`, `InFlightTask`, `IntegrationReport`, `Repo`, `RepoCommit`, `UnintegratedTask` |
+| `internal/prompts` | daemon | Package prompts renders the per-kind instruction text that orch writes to .orch/instructions.md for a newly launched agent. | — | `BehindProject`, `Data`, `InFlightTask`, `IntegrationReport`, `Repo`, `RepoCommit`, `SchedulableData`, `UnintegratedTask` |
 | `internal/router` | daemon | Package router connects inbound channel messages (WhatsApp, Signal, Slack) to agent conversations and post-office requests, and sends the replies back. | `Agent`, `Auditor`, `LiveSessions`, `Outbound`, `PostOffice`, `SessionPromptPoster`, `Source` | `Attacher`, `Config`, `Router`, `Session` |
 | `internal/runner` | daemon | Package runner turns the daemon's request to launch an agent (a Plan) into a running session: it prepares the workspace, writes the .orch handoff, and starts the agent over ACP or in a terminal tab. | — | `CommandBuilder`, `Harness`, `InteractiveSpec`, `Observe`, `Plan`, `Runner`, `SandboxConflictError`, `SandboxCreator`, `SandboxSpec`, `SessionConfig` |
 | `internal/sbx` | shared | Package sbx holds the shared helpers for the sbx sandbox CLI: sandbox-name rules, the robust runner for sbx's JSON-output commands, and the `sbx ls --json` existence check. | — | `Client`, `ExtraCA`, `ListCache`, `OutputFunc`, `RunFunc`, `Sandbox`, `Step`, `StepResult` |
@@ -227,6 +227,7 @@ graph LR
   internal_daemon --> internal_notify
   internal_daemon --> internal_policy
   internal_daemon --> internal_postoffice
+  internal_daemon --> internal_postoffice_mcpserver
   internal_daemon --> internal_power
   internal_daemon --> internal_project
   internal_daemon --> internal_prompts
@@ -331,7 +332,7 @@ The same graph as text: each package's internal imports and importers.
 | `internal/channels/yamledit` | `channels` | `channels/signal/setup`, `channels/slack/setup` |
 | `internal/conciergetui` | `acpclient`, `api`, `terminal` | `cmd/orch` |
 | `internal/control` | `pathlock`, `project`, `sbx`, `task`, `taskgraph`, `worktree` | `daemon`, `tui` |
-| `internal/daemon` | `acpchat`, `acpclient`, `agent`, `api`, `audit`, `channels`, `control`, `gitsign`, `hostgit`, `lifecycle`, `mcpgateway`, `notify`, `policy`, `postoffice`, `power`, `project`, `prompts`, `runner`, `sbx`, `scheduler`, `session`, `task`, `taskgraph`, `terminal`, `workspace`, `worktree` | `cmd/orch` |
+| `internal/daemon` | `acpchat`, `acpclient`, `agent`, `api`, `audit`, `channels`, `control`, `gitsign`, `hostgit`, `lifecycle`, `mcpgateway`, `notify`, `policy`, `postoffice`, `postoffice/mcpserver`, `power`, `project`, `prompts`, `runner`, `sbx`, `scheduler`, `session`, `task`, `taskgraph`, `terminal`, `workspace`, `worktree` | `cmd/orch` |
 | `internal/gitsign` | `hostgit` | `cmd/acp-wrapper`, `acpwrapper`, `daemon`, `runner` |
 | `internal/hostgit` | — | `cmd/acp-wrapper`, `cmd/orch`, `daemon`, `gitsign`, `runner`, `workspace`, `worktree` |
 | `internal/launchconfig` | — | `cmd/orch` |
@@ -342,7 +343,7 @@ The same graph as text: each package's internal imports and importers.
 | `internal/pathlock` | — | `control`, `project`, `task` |
 | `internal/policy` | — | `cmd/acp-wrapper`, `acpwrapper`, `daemon`, `mcpgateway`, `runner`, `task`, `tui` |
 | `internal/postoffice` | `audit`, `channels` | `cmd/orch`, `cmd/post-office`, `daemon`, `postoffice/mcpserver`, `router`, `tui` |
-| `internal/postoffice/mcpserver` | `mcpgateway`, `postoffice`, `session`, `task` | `cmd/orch`, `cmd/post-office` |
+| `internal/postoffice/mcpserver` | `mcpgateway`, `postoffice`, `session`, `task` | `cmd/orch`, `cmd/post-office`, `daemon` |
 | `internal/postoffice/tokensync` | `onepassword` | `cmd/orch`, `cmd/post-office` |
 | `internal/power` | — | `cmd/orch`, `daemon` |
 | `internal/project` | `pathlock` | `acpwrapper`, `control`, `daemon`, `taskgraph`, `tui` |

@@ -18,7 +18,9 @@
 //     never changes that list, so a dynamic gateway cannot grant itself the
 //     capability (§4.2) — and the sandbox's newest live session gives the
 //     agent kind, project and task. The fixed-name agents (workingman-agent,
-//     sleepy-head, step-up) are identified by sandbox name. Results are
+//     sleepy-head, step-up) are identified by sandbox name, and an ix-
+//     sandbox, which has no session, by its kind: concierge record in the
+//     daemon's interactive registry (agent "interactive"). Results are
 //     cached for 30 s; a rejected caller gets a JSON-RPC error;
 //  3. serves the tools with the schemas and descriptions of §4.4
 //     (send_notification, send_request, wait_for_response, check_response,
@@ -39,8 +41,10 @@
 // through wait_for_response / check_response as status: delivered or
 // rejected with the daemon's reason.
 //
-// Registered recipients (Config.Recipients; v1 step-up → sandbox step-up)
-// also get the receiver tools (§4.5): next_message (the oldest unreceived
+// Registered recipients (Config.Recipients: step-up, workingman-agent and
+// concierge → sandbox-concierge) and ix-<name> sandboxes (dynamic recipients
+// that only the concierge may send to; see
+// docs/explanation/schedulable-sandboxes.md §4) also get the receiver tools (§4.5): next_message (the oldest unreceived
 // message addressed to them, marked received with a compare-and-set so it is
 // returned once; a notification is then dismissed), reply (an agent answer,
 // or status: closed with the outcome that won the claim) and list_inbox. On

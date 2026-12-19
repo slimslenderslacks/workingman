@@ -78,11 +78,20 @@ type Config struct {
 	Version string
 }
 
-// DefaultRecipients is the recipient registry (§2.4): the Step-Up agent and
-// the workingman agent, each keyed by its name and mapped to its fixed sandbox
-// (runner.StepUpSandbox, runner.WorkingmanAgentSandbox).
+// RecipientConcierge is the concierge's recipient name. Only a caller that
+// receives as it may send to ix- sandboxes (schedulable-sandboxes.md §4.4).
+const RecipientConcierge = "concierge"
+
+// RecipientWorkingmanAgent is the workingman agent's recipient name.
+const RecipientWorkingmanAgent = "workingman-agent"
+
+// DefaultRecipients is the recipient registry (§2.4): the Step-Up agent, the
+// workingman agent and the concierge, each keyed by its name and mapped to
+// its fixed sandbox (runner.StepUpSandbox, runner.WorkingmanAgentSandbox,
+// runner.ConciergeSandbox). ix- sandboxes are recipients too, but dynamic
+// ones (recipientSandbox).
 func DefaultRecipients() map[string]string {
-	return map[string]string{"step-up": "step-up", "workingman-agent": "workingman-agent"}
+	return map[string]string{"step-up": "step-up", RecipientWorkingmanAgent: "workingman-agent", RecipientConcierge: "sandbox-concierge"}
 }
 
 // Server is the post-office MCP server (§4): the sender tools and the
@@ -133,7 +142,8 @@ func New(cfg Config) (*Server, error) {
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: cfg.Version}, &mcp.ServerOptions{
 		Instructions: "Send notifications and requests to the human operator or to another agent. " +
 			"Requests are durable: if send_request returns status: pending, loop on wait_for_response with the request_id. " +
-			"Registered recipients (such as step-up and workingman-agent) also receive messages with next_message and answer them with reply. " +
+			"Registered recipients (such as concierge, step-up and workingman-agent) also receive messages with next_message and answer them with reply. " +
+			"The concierge may also message ix-<name> sandboxes, which receive the same way. " +
 			"The wolf and the workingman agent can prompt another live session (recipient session:<session-id>) with prompt_session.",
 	})
 	s.mcp.AddReceivingMiddleware(s.authorize)
@@ -432,16 +442,28 @@ func (s *Server) promptSession(ctx context.Context, req *mcp.CallToolRequest, c 
 // sender, and writes it to the inbox. A non-nil result is the rejection.
 func (s *Server) put(c Caller, d postoffice.Draft) (postoffice.Message, *result) {
 	rcpt := postoffice.NormalizeRecipient(d.Recipient)
+	_, static := s.cfg.Recipients[rcpt]
+	interactive := !static && postoffice.IsInteractiveRecipient(rcpt)
 	if postoffice.IsSessionRecipient(rcpt) {
 		if r := s.sessionPrompt(c, d.Kind, rcpt); r != nil {
 			return postoffice.Message{}, r
 		}
-	} else if _, ok := s.cfg.Recipients[rcpt]; rcpt != postoffice.RecipientOperator && !ok {
-		return postoffice.Message{}, rejected(fmt.Sprintf("unknown recipient %q; known: %s, or %s<session-id> to prompt a live session",
-			strings.TrimSpace(d.Recipient), s.knownRecipients(), postoffice.RecipientSessionPrefix))
+	} else if rcpt != postoffice.RecipientOperator && !static {
+		if !interactive {
+			return postoffice.Message{}, rejected(fmt.Sprintf("unknown recipient %q; known: %s, or %s<session-id> to prompt a live session",
+				strings.TrimSpace(d.Recipient), s.knownRecipients(), postoffice.RecipientSessionPrefix))
+		}
+		if err := s.cfg.Resolver.InteractiveRecipient(rcpt); err != nil {
+			return postoffice.Message{}, rejected(fmt.Sprintf("unknown recipient %q: %v", strings.TrimSpace(d.Recipient), err))
+		}
 	}
-	if self, ok := s.recipientOf(c); ok && self == rcpt {
+	self, isRecipient := s.recipientOf(c)
+	if isRecipient && self == rcpt {
 		return postoffice.Message{}, rejected(fmt.Sprintf("you are %q; you cannot send to yourself", rcpt))
+	}
+	if interactive && self != RecipientConcierge {
+		s.logf("post-office: reject send to %s from %s (%s)", rcpt, c.Sender.Display(), c.Sender.Sandbox)
+		return postoffice.Message{}, rejected("only the concierge may message ix- sandboxes; you are " + c.Sender.Display())
 	}
 	d.From = c.Sender
 	m, err := postoffice.NewMessage(d, s.now())
@@ -488,6 +510,7 @@ func (s *Server) knownRecipients() string {
 		agents = append(agents, n)
 	}
 	sort.Strings(agents)
+	agents = append(agents, postoffice.InteractivePrefix+"<name> (from the concierge only)")
 	return strings.Join(append(names, agents...), ", ")
 }
 
@@ -797,15 +820,32 @@ func (s *Server) readMessage(ctx context.Context, req *mcp.ReadResourceRequest) 
 }
 
 func (s *Server) isRecipient(m postoffice.Message, c Caller) bool {
-	sb, ok := s.cfg.Recipients[m.Recipient]
+	sb, ok := s.recipientSandbox(m.Recipient)
 	return ok && sb == c.Sender.Sandbox
 }
 
-// recipientOf returns the registered recipient name whose sandbox is the
-// caller's, if any (§2.4).
+// recipientSandbox reports whether name is a recipient and which sandbox
+// receives for it: a registered recipient, or an ix- sandbox that passes
+// Resolver.InteractiveRecipient, which receives under its own name.
+func (s *Server) recipientSandbox(name string) (string, bool) {
+	if sb, ok := s.cfg.Recipients[name]; ok {
+		return sb, true
+	}
+	if postoffice.IsInteractiveRecipient(name) && s.cfg.Resolver.InteractiveRecipient(name) == nil {
+		return name, true
+	}
+	return "", false
+}
+
+// recipientOf returns the recipient name whose sandbox is the caller's, if
+// any (§2.4): a registered recipient, or for an ix- caller (agent
+// interactive) its sandbox name.
 func (s *Server) recipientOf(c Caller) (string, bool) {
 	if c.Sender.Sandbox == "" {
 		return "", false
+	}
+	if c.Sender.Agent == postoffice.AgentInteractive && postoffice.IsInteractiveRecipient(c.Sender.Sandbox) {
+		return c.Sender.Sandbox, true
 	}
 	var names []string
 	for name, sb := range s.cfg.Recipients {

@@ -98,7 +98,7 @@ func TestReceiverToolsRefusedForOthers(t *testing.T) {
 	} {
 		text, _ := task.call(tool, args)
 		wantStatus(t, text, "rejected")
-		if !strings.Contains(field(text, "reason"), "only for registered recipients (step-up, workingman-agent)") {
+		if !strings.Contains(field(text, "reason"), "only for registered recipients (concierge, step-up, workingman-agent, and ix-<name> sandboxes)") {
 			t.Fatalf("%s: %s", tool, text)
 		}
 	}
@@ -592,7 +592,7 @@ func (e *env) workingmanAgent() string {
 
 func TestDefaultRecipientsRegistry(t *testing.T) {
 	r := DefaultRecipients()
-	if r["workingman-agent"] != "workingman-agent" || r["step-up"] != "step-up" || len(r) != 2 {
+	if r["workingman-agent"] != "workingman-agent" || r["step-up"] != "step-up" || r["concierge"] != "sandbox-concierge" || len(r) != 3 {
 		t.Fatalf("DefaultRecipients = %v", r)
 	}
 }

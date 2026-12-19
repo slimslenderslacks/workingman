@@ -1155,6 +1155,18 @@ type InteractiveSpec struct {
 	// NoRecreate makes an existing sandbox with different mounts a
 	// *SandboxConflictError instead of removing and recreating it.
 	NoRecreate bool
+	// RoleInstructions are harness-neutral standing instructions for the
+	// sandbox's agent, passed on every attach (a reopen or restart included)
+	// through the harness's role hook: claude's `--append-system-prompt`,
+	// Codex's `-c developer_instructions=…` (see sessionAgentArgs and
+	// codexSessionArgs). Either way the text is one argv element. A harness
+	// without a hook (Harness.RoleHook false) drops it. Empty keeps the
+	// attach argv unchanged.
+	RoleInstructions string
+	// Schedulable marks a concierge sandbox launched schedulable
+	// (docs/explanation/schedulable-sandboxes.md). The runner does not read
+	// it; the daemon records it, as with SigningRepos.
+	Schedulable bool
 }
 
 // LaunchInteractive opens an interactive session in a new terminal tab and
@@ -1213,13 +1225,9 @@ func (r *Runner) LaunchInteractive(ctx context.Context, spec InteractiveSpec) (_
 	}
 	ctx, tr := r.lifecycleTrace(ctx, "interactive", spec.SandboxName)
 	defer func() { tr.End(err) }()
-	// No harness is today's `:session` kit and image, even when unset.
-	h := Harness{Name: task.HarnessDefault, Agent: AgentClaude, Kit: r.Kit, Image: r.Image}
-	if strings.TrimSpace(spec.Harness) != "" {
-		var err error
-		if h, err = r.resolveHarness(spec.Harness); err != nil {
-			return "", err
-		}
+	h, err := r.InteractiveHarness(spec.Harness)
+	if err != nil {
+		return "", err
 	}
 	gw, err := r.sessionGatewayFor(spec)
 	if err != nil {
@@ -1419,11 +1427,7 @@ func (r *Runner) setupInteractive(ctx context.Context, spec InteractiveSpec, h H
 	runArgs = append(runArgs, sb.env...)
 	runArgs = append(runArgs, gitsign.IdentityEnvArgs(spec.GitName, spec.GitEmail)...)
 	runArgs = append(runArgs, signing.EnvArgs()...)
-	agentArgs := sessionAgentArgs(spec.ClaudeSessionID, prep.resume, spec.Model)
-	if h.IsCodex() {
-		agentArgs = codexSessionArgs(prep.resume, spec.Model)
-	}
-	if len(agentArgs) > 0 {
+	if agentArgs := h.attachArgs(spec, prep.resume); len(agentArgs) > 0 {
 		runArgs = append(append(runArgs, "--"), agentArgs...)
 	}
 	return append([]string{sbxBin}, runArgs...), nil
@@ -1589,16 +1593,33 @@ const (
 // (task.HarnessDefault for the claude ACP image, task.HarnessCodex for the
 // Codex one); Image and Kit are what reach `acp-wrapper --template` / `--kit`.
 // Agent is the agent kind the sandbox runs (AgentClaude or AgentCodex); empty
-// is AgentClaude.
+// is AgentClaude. RoleHook says whether the harness's attach arguments can
+// carry InteractiveSpec.RoleInstructions; without one the daemon has the
+// concierge deliver the text (docs/explanation/schedulable-sandboxes.md §5.2).
 type Harness struct {
-	Name  string
-	Agent string
-	Kit   string
-	Image string
+	Name     string
+	Agent    string
+	Kit      string
+	Image    string
+	RoleHook bool
 }
 
 // IsCodex reports whether the harness runs Codex rather than claude.
 func (h Harness) IsCodex() bool { return h.Agent == AgentCodex }
+
+// attachArgs are the agent arguments after `sbx run --name <sandbox> --`
+// for spec: the codex or claude builder, given spec.RoleInstructions only
+// when the harness has a role hook.
+func (h Harness) attachArgs(spec InteractiveSpec, resume bool) []string {
+	role := spec.RoleInstructions
+	if !h.RoleHook {
+		role = ""
+	}
+	if h.IsCodex() {
+		return codexSessionArgs(resume, spec.Model, role)
+	}
+	return sessionAgentArgs(spec.ClaudeSessionID, resume, spec.Model, role)
+}
 
 // sbxAgent is the agent argument of `sbx create` for the harness's sandboxes.
 func (h Harness) sbxAgent() string {
@@ -1637,16 +1658,25 @@ func (r *Runner) resolveHarness(name string) (Harness, error) {
 		if strings.TrimSpace(r.Kit) == "" && strings.TrimSpace(r.Image) == "" {
 			return Harness{}, fmt.Errorf("runner: acp launch requires Image (the prebuilt ACP sandbox image) or Kit")
 		}
-		return Harness{Name: name, Agent: AgentClaude, Kit: r.Kit, Image: r.Image}, nil
+		return Harness{Name: name, Agent: AgentClaude, Kit: r.Kit, Image: r.Image, RoleHook: true}, nil
 	case task.HarnessCodex:
 		img := strings.TrimSpace(r.CodexImage)
 		if img == "" {
 			img = DefaultCodexImage
 		}
-		return Harness{Name: name, Agent: AgentCodex, Image: img}, nil
+		return Harness{Name: name, Agent: AgentCodex, Image: img, RoleHook: true}, nil
 	default:
 		return Harness{}, fmt.Errorf("runner: unknown harness %q (available: %s)", name, strings.Join(HarnessNames, ", "))
 	}
+}
+
+// InteractiveHarness resolves a harness name as LaunchInteractive does: no
+// harness is today's `:session` kit and image, even when unset.
+func (r *Runner) InteractiveHarness(name string) (Harness, error) {
+	if strings.TrimSpace(name) == "" {
+		return Harness{Name: task.HarnessDefault, Agent: AgentClaude, Kit: r.Kit, Image: r.Image, RoleHook: true}, nil
+	}
+	return r.resolveHarness(name)
 }
 
 // Harness resolves a harness name (empty for the default) as a launch would.

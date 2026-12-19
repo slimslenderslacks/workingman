@@ -8,7 +8,8 @@
 // Usage:
 //
 //	post-office [serve] [--listen 127.0.0.1:7077] [--dir DIR] [--sessions-root DIR]
-//	            [--gateways-dir DIR] [--max-wait 50s] [--session-prompt-senders LIST]
+//	            [--gateways-dir DIR] [--interactive-registry FILE] [--max-wait 50s]
+//	            [--session-prompt-senders LIST]
 //	post-office setup [--dir DIR] [--rotate] [--print] [--vault NAME | --no-vault]
 //	post-office version (or --version)
 //
@@ -25,6 +26,11 @@
 // sandbox names that may prompt another session (recipient
 // session:<session-id>), beyond the operator, the wolf and the workingman
 // agent.
+//
+// --interactive-registry is the daemon's interactive-session registry
+// (default <sessions-root>/../state/interactive-sessions.json). It
+// identifies ix- sandboxes, which have no ACP session, as callers and as
+// recipients (docs/explanation/schedulable-sandboxes.md §4).
 package main
 
 import (
@@ -87,7 +93,7 @@ func main() {
 
 // paths are the directories post-office reads and writes.
 type paths struct {
-	dir, sessions, gateways string
+	dir, sessions, gateways, interactive string
 }
 
 func (p *paths) flags(fs *flag.FlagSet, withState bool) {
@@ -95,6 +101,7 @@ func (p *paths) flags(fs *flag.FlagSet, withState bool) {
 	if withState {
 		fs.StringVar(&p.sessions, "sessions-root", "", "ACP sessions root (default ~/.workingman/sessions)")
 		fs.StringVar(&p.gateways, "gateways-dir", "", "gateway records directory (default beside the sessions root)")
+		fs.StringVar(&p.interactive, "interactive-registry", "", "the daemon's interactive-session registry (default <sessions-root>/../state/interactive-sessions.json)")
 	}
 }
 
@@ -110,6 +117,9 @@ func (p *paths) resolve() error {
 	}
 	if p.gateways == "" {
 		p.gateways = mcpgateway.StateDir(p.sessions)
+	}
+	if p.interactive == "" {
+		p.interactive = postoffice.InteractiveRegistryPath(p.sessions)
 	}
 	return nil
 }
@@ -230,8 +240,9 @@ func serve(ctx context.Context, args []string, logOut io.Writer) error {
 	srv, err := mcpserver.New(mcpserver.Config{
 		Store: store,
 		Resolver: &mcpserver.Resolver{
-			Gateways: mcpgateway.Store{Dir: p.gateways},
-			Sessions: session.Store{Root: p.sessions},
+			Gateways:            mcpgateway.Store{Dir: p.gateways},
+			Sessions:            session.Store{Root: p.sessions},
+			InteractiveRegistry: p.interactive,
 		},
 		SessionPromptSenders: splitList(*promptSenders),
 		MaxWait:              *maxWait,

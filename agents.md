@@ -1377,6 +1377,12 @@ launches (`--concierge-max-per-hour`, default 6), honours the `disabled` kill
 switch and logs to `audit.jsonl`. The checks and request/result formats are in
 [docs/explanation/concierge.md](docs/explanation/concierge.md) §6.
 
+Schedulable sandboxes: an `ix-` sandbox launched with `schedulable: true`
+gets post-office and proposes a cron project to the concierge, which
+negotiates it, gets the user's yes and writes a `create_scheduled_project`
+request (result `created`); see
+[docs/explanation/schedulable-sandboxes.md](docs/explanation/schedulable-sandboxes.md).
+
 **Prompt structure (`concierge.tmpl`).** Introduce itself and ask what the user
 wants; read `choices.json` and ask only for what has no obvious default; print
 the full spec and get an explicit yes before writing a request; poll the result
@@ -1456,9 +1462,13 @@ such as `step-up`. Without it, those tools do not exist for the agent.
   both catalogs.
 - **Receiving (agent recipients).** `recipient` must be `operator` (the
   default) or a **registered recipient**: a static map in post-office
-  (`mcpserver.DefaultRecipients`: `step-up` → sandbox `step-up` and
-  `workingman-agent` → sandbox `workingman-agent`), so a typo
-  is rejected rather than stored. A caller whose sandbox is a registered
+  (`mcpserver.DefaultRecipients`: `step-up` → sandbox `step-up`,
+  `workingman-agent` → sandbox `workingman-agent` and `concierge` → sandbox
+  `sandbox-concierge`), so a typo is rejected rather than stored. An
+  `ix-<name>` sandbox is a dynamic recipient: accepted only from the
+  concierge, when its gateway was minted with `post-office` and the daemon's
+  interactive registry has a `kind: concierge` record for it
+  (schedulable-sandboxes.md §4.2, §4.4). A caller whose sandbox is a registered
   recipient also gets `next_message` (the oldest open message addressed to it
   that it has not received; sets `received_at`, waits up to the max wait,
   `status: empty` otherwise; each message is returned once, even across

@@ -63,6 +63,11 @@ type Resolver struct {
 	Gateways mcpgateway.Store
 	// Sessions is the ACP sessions root (~/.workingman/sessions).
 	Sessions session.Store
+	// InteractiveRegistry is the daemon's interactive-session registry
+	// (postoffice.InteractiveRegistryPath), which identifies ix- sandboxes:
+	// they have no ACP session. Empty: ix- sandboxes are not identified.
+	// It is re-read on each uncached resolve.
+	InteractiveRegistry string
 	// TTL is how long a successful resolution is cached; zero means
 	// DefaultIdentityTTL. Failures are not cached, so a gateway record saved
 	// just after its sub-gateway connected is picked up on the next call.
@@ -156,6 +161,16 @@ func (r *Resolver) resolve(gatewayID string) (Caller, error) {
 		}
 		return Caller{GatewayID: gatewayID, Sender: sender}, nil
 	}
+	if !haveSession && postoffice.IsInteractiveRecipient(rec.Sandbox) {
+		_, ok, err := postoffice.FindInteractive(r.InteractiveRegistry, rec.Sandbox)
+		if err != nil {
+			return Caller{}, fmt.Errorf("post-office: interactive registry: %w", err)
+		}
+		if ok {
+			sender.Agent = postoffice.AgentInteractive
+			return Caller{GatewayID: gatewayID, Sender: sender}, nil
+		}
+	}
 	if !haveSession {
 		return Caller{}, fmt.Errorf("%w %s", ErrNoSession, rec.Sandbox)
 	}
@@ -164,6 +179,33 @@ func (r *Resolver) resolve(gatewayID string) (Caller, error) {
 	sender.Task = taskName(sess.TaskPath)
 	sender.SessionID = sess.ID
 	return Caller{GatewayID: gatewayID, Sender: sender}, nil
+}
+
+// InteractiveRecipient reports why name cannot receive mail as an ix-
+// sandbox, or nil when it can (schedulable-sandboxes.md §4.2): a valid ix-
+// name, a gateway record minted with post-office, and a concierge record in
+// the interactive registry.
+func (r *Resolver) InteractiveRecipient(name string) error {
+	if err := postoffice.ValidInteractiveName(name); err != nil {
+		return fmt.Errorf("invalid ix- recipient: %w", err)
+	}
+	rec, ok, err := r.Gateways.Load(name)
+	switch {
+	case err != nil:
+		return fmt.Errorf("could not read the gateway record for %s: %w", name, err)
+	case !ok:
+		return fmt.Errorf("no sandbox %s: it has no gateway record", name)
+	case !slices.Contains(rec.Servers, ServerName):
+		return fmt.Errorf("sandbox %s does not have post-office (its gateway was not minted with %s)", name, ServerName)
+	}
+	_, ok, err = postoffice.FindInteractive(r.InteractiveRegistry, name)
+	switch {
+	case err != nil:
+		return fmt.Errorf("could not read the interactive registry: %w", err)
+	case !ok:
+		return fmt.Errorf("sandbox %s is not a concierge sandbox the daemon has recorded", name)
+	}
+	return nil
 }
 
 // newestLive returns the most recently created starting or running session

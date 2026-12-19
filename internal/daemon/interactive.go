@@ -420,6 +420,11 @@ type ConciergeSandboxRequest struct {
 	// pane. Empty is the daemon's default (SetConciergePlacement), itself
 	// empty for the terminal's own default.
 	Placement string
+	// Schedulable adds post-office to StaticMCPs and gives the agent the
+	// schedulable role instructions, so it can propose a scheduled project
+	// to the concierge (docs/explanation/schedulable-sandboxes.md §5). It
+	// works with any harness and needs the MCP gateway.
+	Schedulable bool
 }
 
 // OpenConciergeSandbox validates req and opens (or resumes) the interactive
@@ -473,13 +478,19 @@ func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxR
 		GitName:         gitName,
 		GitEmail:        gitEmail,
 		Signing:         signing,
-		Banner:          conciergeBanner(req),
+		Banner:          conciergeBanner(req, harnessRoleHook(d.runner, req.Harness)),
 		ExitNotice:      conciergeExitNotice(sanitizeSandboxName(name)),
 		Harness:         req.Harness,
 		Model:           req.Model,
 		StaticMCPs:      req.StaticMCPs,
 		DynamicMCPs:     req.DynamicMCPs,
 		NoRecreate:      !req.Replace,
+		Schedulable:     req.Schedulable,
+	}
+	if req.Schedulable {
+		if spec.RoleInstructions, err = schedulableRoleInstructions(spec.SandboxName); err != nil {
+			return "", err
+		}
 	}
 	kv := []string{"kind", "concierge", "sandbox", spec.SandboxName,
 		"harness", req.Harness, "model", req.Model,
@@ -488,6 +499,9 @@ func (d *Daemon) OpenConciergeSandbox(ctx context.Context, req ConciergeSandboxR
 		"placement", placementName(placement)}
 	if req.DynamicMCPs != nil {
 		kv = append(kv, "dynamic_mcps", fmt.Sprint(*req.DynamicMCPs))
+	}
+	if req.Schedulable {
+		kv = append(kv, "schedulable", "true")
 	}
 
 	target, err := d.runner.LaunchInteractive(ctx, spec)
@@ -527,6 +541,10 @@ func (d *Daemon) validateConciergeRequest(req ConciergeSandboxRequest) (Concierg
 	if err := d.runner.CheckHarness(req.Harness); err != nil {
 		return req, err
 	}
+	// Any harness CheckHarness accepts may be schedulable.
+	if req.Schedulable && strings.TrimSpace(d.runner.MCPGatewayURL) == "" {
+		return req, errors.New(schedulableGatewayNote)
+	}
 	req.Model = strings.TrimSpace(req.Model)
 	if req.Model != "" && !conciergeModelRE.MatchString(req.Model) {
 		return req, fmt.Errorf("invalid model %q", req.Model)
@@ -546,6 +564,13 @@ func (d *Daemon) validateConciergeRequest(req ConciergeSandboxRequest) (Concierg
 			seen[m] = true
 			mcps = append(mcps, m)
 		}
+	}
+	// The forced post-office counts toward the cap.
+	if req.Schedulable && !seen[runner.PostOfficeMCP] {
+		mcps = append(mcps, runner.PostOfficeMCP)
+	}
+	if len(mcps) > conciergeMaxMCPs {
+		return req, fmt.Errorf("too many static MCPs: %d (max %d, post-office included)", len(mcps), conciergeMaxMCPs)
 	}
 	// Non-nil even when empty: "no static MCPs" must not fall back to the
 	// `:session` default servers.
@@ -584,9 +609,11 @@ func (d *Daemon) validateConciergeRequest(req ConciergeSandboxRequest) (Concierg
 	return req, nil
 }
 
-// conciergeBanner is what an `ix-` tab prints before claude starts: what the
-// sandbox was built with, useful when the tab is reopened later.
-func conciergeBanner(req ConciergeSandboxRequest) string {
+// conciergeBanner is what an `ix-` tab prints before its agent starts: what
+// the sandbox was built with, useful when the tab is reopened later.
+// roleHook says whether a schedulable sandbox's harness takes the role
+// instructions on attach; without it they come by post-office.
+func conciergeBanner(req ConciergeSandboxRequest, roleHook bool) string {
 	harness, model, dynamic := req.Harness, req.Model, "default"
 	if harness == "" {
 		harness = "default"
@@ -601,12 +628,19 @@ func conciergeBanner(req ConciergeSandboxRequest) string {
 	if len(req.StaticMCPs) > 0 {
 		mcps = strings.Join(req.StaticMCPs, ", ")
 	}
-	return strings.Join([]string{
+	lines := []string{
 		"Sandbox " + conciergeSandboxPrefix + req.Name + " (built by the concierge)",
 		"  harness: " + harness + "   model: " + model,
 		"  static MCPs: " + mcps + "   dynamic MCPs: " + dynamic,
 		"  mounts: " + strings.Join(req.Workspaces, ", "),
-	}, "\n")
+	}
+	if req.Schedulable {
+		lines = append(lines, "  schedulable: yes (post-office recipient "+conciergeSandboxPrefix+req.Name+"; talks to the "+conciergeRecipient+")")
+		if !roleHook {
+			lines = append(lines, "  role: via the concierge's first post-office message")
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // conciergeExitNotice is what an `ix-` tab prints when its session ends:

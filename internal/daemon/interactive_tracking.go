@@ -70,6 +70,11 @@ type InteractiveSession struct {
 	// Placement is what the tab was opened as ("tab" or "panel"; empty for
 	// the terminal's default), so a restart opens it the same way.
 	Placement terminal.Placement `json:"placement,omitempty"`
+	// Schedulable is set for a concierge sandbox launched schedulable
+	// (docs/explanation/schedulable-sandboxes.md §5): post-office identifies
+	// it as the recipient ix-<name> from this record, and a restart starts
+	// its agent with the schedulable role instructions again.
+	Schedulable bool `json:"schedulable,omitempty"`
 	// StartedAt is when the tab was last opened.
 	StartedAt time.Time `json:"started_at"`
 	// Status is SessionStatusRunning or SessionStatusExited, derived from
@@ -172,6 +177,7 @@ func (d *Daemon) trackInteractive(spec runner.InteractiveSpec, kind, workStream,
 	rec.Cwd = spec.Cwd
 	rec.Mounts = slices.Clone(spec.Workspaces)
 	rec.MCPs = slices.Clone(spec.StaticMCPs)
+	rec.Schedulable = spec.Schedulable
 	rec.SigningRepos = nil
 	for _, r := range spec.SigningRepos {
 		rec.SigningRepos = append(rec.SigningRepos, r.String())
@@ -236,6 +242,30 @@ func (d *Daemon) ListInteractiveSessions() []InteractiveSession {
 		}
 		return out[i].StartedAt.Before(out[j].StartedAt)
 	})
+	return out
+}
+
+// existingInteractiveSessions is ListInteractiveSessions without the records
+// whose sandbox is gone, judged by the daemon's cached `sbx ls` (so a sandbox
+// removed outside orch drops out within its TTL). A session whose tab is open
+// is kept regardless, as pruneInteractive keeps it: its sandbox may still be
+// being created. When `sbx ls` fails nothing is dropped.
+func (d *Daemon) existingInteractiveSessions(ctx context.Context) []InteractiveSession {
+	all := d.ListInteractiveSessions()
+	list, err := d.listSandboxes(ctx)
+	if err != nil {
+		return all
+	}
+	live := make(map[string]bool, len(list))
+	for _, s := range list {
+		live[s.Name] = true
+	}
+	out := all[:0]
+	for _, s := range all {
+		if live[s.Sandbox] || s.Status == SessionStatusRunning {
+			out = append(out, s)
+		}
+	}
 	return out
 }
 

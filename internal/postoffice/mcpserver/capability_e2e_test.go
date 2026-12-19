@@ -19,6 +19,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
+	"github.com/slimslenderslacks/work/internal/postoffice"
 	"github.com/slimslenderslacks/work/internal/session"
 	"github.com/slimslenderslacks/work/internal/task"
 )
@@ -249,4 +250,40 @@ func TestStaticMCPsCapabilityEndToEnd(t *testing.T) {
 	if open, _ := e.store.ListOpen(); len(open) != 1 {
 		t.Fatalf("store has %d open messages, want only the permitted one", len(open))
 	}
+}
+
+// TestInteractiveSandboxEndToEnd: an ix- sandbox minted with post-office,
+// with a concierge record in the daemon's registry and no ACP session, can
+// call post-office through its gateway as agent interactive.
+func TestInteractiveSandboxEndToEnd(t *testing.T) {
+	e := newEnv(t)
+	codemode := newFakeCodemode(t, e.url, testToken)
+	m := mcpgateway.Manager{
+		Client:  mcpgateway.Client{BaseURL: codemode.srv.URL},
+		Store:   e.gateways,
+		Servers: []string{"github", ServerName},
+		Dynamic: true,
+		Log:     testWriter{t},
+	}
+	rec, err := m.Mint(context.Background(), "ix-foo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	e.record(ixRecord("ix-foo"))
+
+	c := connectVia(t, rec.URL)
+	text, _ := c.call("send_notification", map[string]any{"subject": "hello", "body": "from ix-foo", "recipient": "concierge"})
+	wantStatus(t, text, "sent")
+	msg, err := e.store.Get(field(text, "message_id"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.From.Agent != postoffice.AgentInteractive || msg.From.Sandbox != "ix-foo" || msg.Recipient != "concierge" {
+		t.Fatalf("message = %+v", msg)
+	}
+	text, _ = c.call("next_message", map[string]any{"timeout_seconds": 0})
+	wantStatus(t, text, "empty")
 }
