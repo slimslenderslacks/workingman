@@ -48,7 +48,7 @@ const usageHeader = `usage: orch daemon --root <dir> [flags] run the daemon, API
        orch gui [--project id]          open the web GUI, logged in (needs --api=loopback)
        orch catchup <project-path>      fire a behind project's schedule once, now (used by sleepy-head)
        orch session prompt <id> [text]  send a prompt into a live agent session (e.g. resume one stalled after an API error)
-       orch concierge                   summon the sandbox-concierge agent (an ACP tab that builds interactive sandboxes)
+       orch concierge [--api <addr>]    chat with the sandbox-concierge agent, which opens interactive sandboxes (see orch concierge -h)
        orch whatsapp <subcommand>       set up and check the WhatsApp channel (see docs/how-to/channels.md)
        orch signal <subcommand>         set up and check the Signal channel (see docs/how-to/channels.md)
        orch slack <subcommand>          set up and check the Slack channel (see docs/how-to/channels.md)
@@ -107,7 +107,7 @@ func main() {
 		os.Exit(runSession(args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "concierge" {
-		os.Exit(runConcierge(args[1:], os.Stdout, os.Stderr))
+		os.Exit(runConcierge(args[1:], os.Stderr))
 	}
 	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "-help" || args[0] == "--help") {
 		fmt.Fprint(os.Stdout, usageHeader)
@@ -252,10 +252,12 @@ func serveDaemon(o *daemonFlags) {
 	agent.AugmentSearchPath(agent.DefaultPATHCandidates())
 
 	// Sessions that need a human at a real TTY — the --wolf-host wolf, the
-	// TUI's :session/:orch/:workspace — open in a new tab of the user's terminal. The
-	// terminal is resolved when a tab is first needed (detected from the
-	// environment, else ~/.config/workingman/settings.yaml), so an unknown
-	// terminal only fails the launch that needs one.
+	// TUI's :session/:orch/:workspace, the concierge's ix- sandboxes — open in a
+	// new tab of the user's terminal. The terminal is resolved each time a tab is
+	// needed, by the daemon once it exists (tabs.Resolve below): the terminal the
+	// attached TUI reported, else the daemon's environment, else
+	// ~/.config/workingman/settings.yaml. So an unknown terminal only fails the
+	// launch that needs one.
 	tabs := &terminal.TabLauncher{}
 
 	r := &runner.Runner{
@@ -403,6 +405,11 @@ func serveDaemon(o *daemonFlags) {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// Every daemon tab (the runner's wolf and :session tabs, concierge and
+	// interactive launches, which all go through r.Launcher) resolves its
+	// terminal through the daemon: TUI-reported first, audited, and recorded in
+	// the snapshot.
+	tabs.Resolve = d.ResolveTerminal
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
@@ -413,7 +420,9 @@ func serveDaemon(o *daemonFlags) {
 		"pid", fmt.Sprintf("%d", os.Getpid()),
 		"workspace_manager", o.workspaceMode,
 		"roots", strings.Join(o.roots, ","),
-		"terminal", terminal.Detect(os.Getenv),
+		// Only the daemon's own environment: tabs prefer the terminal an
+		// attached TUI reports (see the terminal_resolved events).
+		"terminal_env", terminal.Detect(os.Getenv),
 		"acp_kit", o.acpKit,
 		"acp_image", o.acpImage,
 		"codex_image", o.codexImage,

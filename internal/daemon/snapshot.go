@@ -74,7 +74,25 @@ type Snapshot struct {
 	// (`:session`, concierge sandboxes), running or exited. Daemon-sourced
 	// snapshots only; omitted when there are none.
 	InteractiveSessions []InteractiveSession `json:"interactive_sessions,omitempty"`
-	AuditEvents         []AuditEvent         `json:"audit_events"`
+	// Terminal is the terminal the daemon last resolved for a tab, and from
+	// which source. Daemon-sourced snapshots only; omitted until the daemon
+	// first opens (or focuses) a tab.
+	Terminal    *TerminalSnapshot `json:"terminal,omitempty"`
+	AuditEvents []AuditEvent      `json:"audit_events"`
+}
+
+// TerminalSnapshot is the outcome of the daemon's last terminal resolution
+// for a tab (Daemon.ResolveTerminal).
+type TerminalSnapshot struct {
+	// Name is the terminal's settings name (ghostty, wezterm, kitty, rex);
+	// empty when the resolution failed.
+	Name string `json:"name,omitempty"`
+	// Source is where it came from: "tui" (reported by the attached TUI),
+	// "env" (the daemon's own environment) or "settings" (settings.yaml).
+	Source string `json:"source,omitempty"`
+	// Error is why no terminal could be resolved; empty on success.
+	Error      string    `json:"error,omitempty"`
+	ResolvedAt time.Time `json:"resolved_at"`
 }
 
 // DaemonInfo describes the daemon process that produced (or last produced) a

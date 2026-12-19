@@ -169,11 +169,52 @@ Mirror sleepy-head:
    (`internal/tui/interactive.go`; implemented in `cmd/orch/main.go` over the
    daemon like `OpenInteractiveSession`). The standalone TUI (no daemon) reports
    "concierge unavailable".
-2. **CLI**: `orch concierge` (new `cmd/orch/concierge.go`, like `catchup.go`)
-   creates `<concierge-dir>/summon` (create-only, like the catch-up marker); the
-   daemon's executor watcher (§6.5) sees it and calls `SummonConcierge`. The
-   command also works with the daemon down: it fails with the same "daemon not
-   running" message `orch catchup` gives.
+2. **CLI**: `orch concierge` (`cmd/orch/concierge.go`, the chat in
+   `internal/conciergetui`) is a small bubbletea chat with the concierge over
+   the daemon's API. It finds the daemon as `orch tui` does (the registry in
+   `~/.workingman/daemons`, or `--api`, with the same token rules) and exits
+   non-zero with a clear message when none answers or when the summon is
+   refused (`concierge unavailable`). Then:
+   - it summons with `POST /agents/concierge/summon` and the body
+     `{"placement": "panel"|"tab"|"default"}` from `--placement` (no flag
+     sends `default`: the terminal's own, a panel to the right in Rex, a tab
+     elsewhere), showing "summoning…"
+     until the answer names the session (`sandbox-concierge`), and attaches
+     to that session's relay (`GET /sessions/{sid}/acp`, mode interactive),
+     retrying while the session is not listed yet. The replay shows the
+     conversation so far, the daemon's opening prompt included;
+   - the transcript holds what the user typed, the agent's streamed text and
+     one short line per tool call. Enter sends a line as a prompt (one turn
+     at a time), Esc or Ctrl-C during a turn cancels it, Ctrl-C at an idle
+     prompt or Ctrl-D quits;
+   - the header shows the placement (`terminals: default|tab|panel`), and
+     Ctrl-T flips it between `tab` and `panel` (from the default, to `tab`)
+     by summoning again with the new placement: the concierge already runs,
+     so that only moves the daemon's default;
+   - while it runs it reports its terminal to the daemon (`AttachTUI`, as
+     `orch tui` does), so the `ix-` tabs open in the terminal the user ran it
+     from, and it polls `GET /interactive-sessions` to say in the chat when a
+     concierge sandbox's tab opens or closes;
+   - on the way out (quit key, SIGINT/SIGTERM, a failed attach) it always
+     un-summons, unless the daemon refused the summon: `POST /agents/concierge/unsummon` with a
+     10 s timeout, reporting a failure on stderr. The sandboxes the concierge
+     launched are left alone.
+
+   The summon marker (`<concierge-dir>/summon`, consumed by the executor
+   watcher, §6.5) is no longer written by the CLI; the daemon still honours
+   one.
+
+The summon body is optional (`{}` or none summons with the daemon's settings
+as they are; unknown fields are a 400). Its `placement` is checked by
+`api.ParseSummonPlacement` (case and surrounding space ignored; anything but
+`tab`, `panel` or `default` is a 400 `bad_request`) and applied by
+`Daemon.SummonConciergePlaced`: it becomes the concierge default placement
+(`Daemon.SetConciergePlacement`, §5.1 `placement`) before the summon, so it
+holds for the launches of a new session and of the one already running
+alike, until the next summon that names one. The response is `{kind, session,
+existing, placement}`, `placement` being the default now in force (`""` for
+the terminal's own); a summon of the running concierge is a 200 no-op unless
+it changed the placement.
 
 `SummonConcierge` semantics:
 
@@ -190,7 +231,7 @@ prompt is the rendered `concierge.tmpl`, sent by the TUI (or the daemon if no TU
 attaches) via the existing claim.
 
 Implemented as `Daemon.SummonConcierge` (`internal/daemon/concierge.go`),
-`orch concierge` (`cmd/orch/concierge.go`) and the TUI's `:concierge`
+`orch concierge` (`cmd/orch/concierge.go`, `internal/conciergetui`) and the TUI's `:concierge`
 (`internal/tui/interactive.go`, the optional `ConciergeSummoner` interface). The
 summon marker is `<concierge-dir>/summon`, consumed by the executor loop. The TUI
 selects the concierge's ACP tab (`acpFocusID` covers the moment before ACP
@@ -284,6 +325,8 @@ compares a hash). The agent re-reads it per conversation turn that needs it.
   },
   "sandboxes": {"existing": [{"name": "ix-foo", "workspaces": ["…"], "tab_open": true}],
                 "reserved_prefixes": ["session-", "acp-", "workingman-", "sleepy-", "step-up"]},
+  "placement": {"default": "", "options": ["tab", "panel"],
+                "description": "where the sandbox's terminal opens: …"},
   "limits": {"max_workspaces": 8, "name_max": 59}
 }
 ```
@@ -319,6 +362,12 @@ Sources:
   the work streams' workspace paths; `recent` comes from the `sandboxes/`
   records. Scanning is shallow (depth 1, ≤ 200 entries per root) and runs in the
   daemon, never in the sandbox.
+- **placement**: `options` are `terminal.PlacementTab` and
+  `PlacementPanel`; `default` is the daemon's concierge default
+  (`Daemon.ConciergePlacement`, set with `Daemon.SetConciergePlacement`),
+  `""` for the terminal's own: a panel to the right in Rex, a tab elsewhere.
+  It changes when the default is set, and the hash check rewrites the file
+  on the next poll.
 - **sandboxes.existing**: `sbx ls` via `Runner.sbxClient().List` filtered to the
   `ix-` prefix, joined with the daemon's records, plus whether a tab is open.
 
@@ -336,7 +385,8 @@ Rendered with: scratch path, request/result/info paths, root list, the
 1. Introduce yourself in one line and ask what the user wants to build.
 2. Read `choices.json`; offer defaults and ask only for what is not obvious.
    Fields to settle: name, harness, model, static MCPs, dynamic MCPs on/off,
-   directories (primary first), optional note.
+   directories (primary first), placement ("panel or tab?", optional), optional
+   note.
 3. Before launching, print the **full spec** as a short table and ask for an
    explicit yes. Never launch without it.
 4. Write exactly one request file per approved spec; poll `results/<id>.yaml`
@@ -406,8 +456,20 @@ spec:
     - /Users/me/dev/other
   cwd: ""                        # optional, must be one of workspaces; default workspaces[0]
   replace: false                 # optional: allow removing a conflicting sandbox (§7)
+  placement: panel               # optional: "tab" | "panel"; default per choices.json
 reason: "user asked for a sonnet sandbox on workingman"
 ```
+
+`placement` says where the sandbox's terminal opens: `tab` for a new tab (a
+window in Rex), `panel` for a panel to the right of the pane orch runs in
+(terminals that cannot split from the outside, such as Ghostty, open a tab).
+It is parsed by `terminal.ParsePlacement` (case and surrounding space
+ignored; `default` means empty); anything else is `rejected` with the detail
+`invalid placement "<value>": want "tab", "panel", or empty for the default`.
+Empty gets the daemon's concierge default (`Daemon.SetConciergePlacement`,
+which the `orch concierge` TUI sets per summon), and when that is empty too,
+the terminal's own default. It applies only to a new terminal: an `ix-` tab
+that is already open is focused where it is.
 
 Ops (allowlist, like `stepUpOps`): `launch_interactive_sandbox`,
 `describe_sandbox` (returns the daemon's record and the `sbx ls` view of one
@@ -418,7 +480,7 @@ Ops (allowlist, like `stepUpOps`): `launch_interactive_sandbox`,
 ```yaml
 id: req_20261203_1
 status: opened          # pending | opened | already_open | rejected | failed
-detail: "opened tab ix-foo"
+detail: "opened tab ix-foo"   # "opened ix-foo in a panel" when a placement applied
 sandbox: ix-foo
 tab: ix-foo
 reused: false           # existing sandbox reused unchanged
@@ -487,6 +549,7 @@ New `runner.InteractiveSpec` fields (all optional; zero value = today's
 | `Model string` | claude model | appended to the post-`--` agent args: `--model <m>` unless `default`/empty |
 | `StaticMCPs []string` | gateway servers | gateway = `mcpGateway(nonBlank(StaticMCPs), dynamic)` instead of `sessionGateway()` |
 | `DynamicMCPs *bool` | nil = `!MCPGatewayStatic` | same call; `MCPGatewayStatic` still wins (forces false) |
+| `Placement terminal.Placement` | `tab`, `panel`, or empty for the terminal's default | `openInteractiveTab` → `terminal.TabLauncher.OpenPlaced` → `Tab.Placement`; recorded in the tab's state file and in the interactive-session record, so a restart (`RestartInteractiveSession`) opens the same way |
 | `NoRecreate bool` | do not `sbx rm` on a mount mismatch | `ensureSessionSandbox` returns `*SandboxConflictError{Name, Existing, Wanted}` instead of removing |
 | `Marker string` | opaque spec hash | see §7 |
 
@@ -638,8 +701,10 @@ Unit (no sbx, no terminal; use the existing seams `Runner.sbxRun`,
 - `internal/tui` and `cmd/orch`: `:concierge` appears in the picker on every
   pane, calls the summon seam, focuses the ACP tab, reports "unavailable"
   without a daemon (`interactive_test.go`, `command_picker_*_test.go` patterns);
-  `orch concierge` writes the marker and fails cleanly with no daemon
-  (`catchup_test.go` pattern).
+  `orch concierge` fails cleanly with no daemon (`concierge_test.go`), and
+  `internal/conciergetui` tests the chat model with a fake client and relay
+  (summon, attach, transcript, send, cancel, sandbox lines) and that every way
+  out un-summons (`run_test.go`).
 
 Integration (`-tags` or the existing e2e style in `internal/daemon` /
 `cmd/orch/channels_e2e_test.go`): start a daemon with a fake ACP launcher and a

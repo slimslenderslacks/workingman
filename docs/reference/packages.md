@@ -20,7 +20,7 @@ no doc.go or no valid `Role:` line yet.
 | `internal/acpclient` | shared | Package acpclient is the client side of an ACP session: it dials a session's agent.sock, speaks the Agent Client Protocol over it, and decodes the streamed agent output into Events. | — | `Client`, `ConfigOption`, `ConfigValue`, `Event`, `EventKind`, `Options`, `PlanEntry`, `PromptRecord`, `RequestHandler`, `State` |
 | `internal/acpwrapper` | wrapper | Package acpwrapper is the core of the acp-wrapper binary: it runs a Claude (or Codex) ACP agent inside an sbx sandbox and serves it to clients over a per-session unix socket, agent.sock. | — | `Agent`, `Config` |
 | `internal/agent` | daemon | Package agent defines the process model for orch's claude-code sessions: agent kinds, the launch spec, and the Launcher and Session interfaces. | `Launcher`, `Session` | `Kind`, `ProcessLauncher`, `Spec` |
-| `internal/api` | daemon | Package api is the daemon's optional HTTP API: the listener, its lifecycle and authentication, the response conventions every endpoint shares, the live event stream, the write actions' rules, and the web GUI's static bundle and browser login. | `Actions`, `LogReader`, `Relays`, `Resources`, `Source`, `Upstream` | `APIInfo`, `AnswerRequest`, `AuditQuery`, `Client`, `Config`, `CursorData`, `Daemon`, `DiscoverOptions`, `ErrorBody`, `ErrorDetail`, `Event`, `Hello`, `Hub`, `List`, `LogFrame`, `LoginCode`, `MessageQuery`, `Mode`, `NewProjectRequest`, `ProjectActionRequest`, `ProjectOptions`, `ProjectQuery`, `QueueIntakeRequest`, `RelayClientMessage`, `RelayConn`, `RelayEnded`, `RelayError`, `RelayFrame`, `RelayHello`, `RelayMessage`, `RelayOptions`, `RelaySession`, `RelayState`, `RelayTurn`, `SandboxQuery`, `Server`, `SessionInfo`, `SessionQuery`, `Status`, `StatusError`, `StreamEvent`, `Subscription`, `TaskActionRequest`, `TaskPatch`, `Transcript`, `WriteOptions`, `WriteRequest`, `WriteResponse`, `WriteResult` |
+| `internal/api` | daemon | Package api is the daemon's optional HTTP API: the listener, its lifecycle and authentication, the response conventions every endpoint shares, the live event stream, the write actions' rules, and the web GUI's static bundle and browser login. | `Actions`, `LogReader`, `Relays`, `Resources`, `Source`, `TUIClients`, `Upstream` | `APIInfo`, `AnswerRequest`, `AuditQuery`, `Client`, `Config`, `CursorData`, `Daemon`, `DiscoverOptions`, `ErrorBody`, `ErrorDetail`, `Event`, `Hello`, `Hub`, `List`, `LogFrame`, `LoginCode`, `MessageQuery`, `Mode`, `NewProjectRequest`, `ProjectActionRequest`, `ProjectOptions`, `ProjectQuery`, `QueueIntakeRequest`, `RelayClientMessage`, `RelayConn`, `RelayEnded`, `RelayError`, `RelayFrame`, `RelayHello`, `RelayMessage`, `RelayOptions`, `RelaySession`, `RelayState`, `RelayTurn`, `SandboxQuery`, `Server`, `SessionInfo`, `SessionQuery`, `Status`, `StatusError`, `StreamEvent`, `Subscription`, `SummonRequest`, `TUILease`, `TUIRegistration`, `TUITerminal`, `TaskActionRequest`, `TaskPatch`, `Transcript`, `WriteOptions`, `WriteRequest`, `WriteResponse`, `WriteResult` |
 | `internal/audit` | daemon | Package audit writes and reads the daemon's append-only audit log of timestamped key=value events, and redacts secrets from text before it is published. | — | `Event`, `Line`, `Logger` |
 | `internal/channels` | daemon | Package channels is the messaging-channel foundation for the workingman daemon: the Channel interface transports implement, the Registry that runs them, and the channels.yaml config they are built from. | `Channel`, `Chunker`, `ConversationIndex`, `HomeChatter`, `Resolver`, `Typer` | `ChannelConfig`, `Config`, `ConversationTarget`, `CredentialRef`, `Credentials`, `Factory`, `FileConversationIndex`, `InboundHandler`, `InboundMessage`, `Notifier`, `NotifyConfig`, `OutboundMessage`, `Registry`, `Resolution`, `Route`, `RouterConfig`, `Secret`, `SendResult` |
 | `internal/channels/channeltest` | daemon | Package channeltest provides an in-memory fake channels.Channel for tests of code that sends to, or receives from, a channel. | — | `Fake` |
@@ -32,8 +32,9 @@ no doc.go or no valid `Role:` line yet.
 | `internal/channels/whatsapp/bridge` | daemon | Package bridge runs and talks to the vendored Baileys WhatsApp bridge: the "personal number, QR pairing, no public webhook" WhatsApp backend. | `Process` | `APIError`, `Backoff`, `Client`, `Event`, `Health`, `Launch`, `ReadKey`, `SendResult`, `Starter`, `Supervisor`, `SupervisorStatus` |
 | `internal/channels/whatsapp/setup` | daemon | Package setup holds the non-interactive core of `orch whatsapp setup`, `status` and `test`. | — | `Cred`, `Current`, `Guide`, `SaveResult`, `Store`, `Update`, `WebhookSettings` |
 | `internal/channels/yamledit` | daemon | Package yamledit edits channels.yaml as a yaml.Node tree, so the `orch signal` and `orch slack` setup commands can rewrite their own section while comments and everything else in the file survive. | — | — |
+| `internal/conciergetui` | tui | Package conciergetui is `orch concierge`: a small chat TUI over a running daemon's API for talking to the sandbox-concierge agent. | `Client`, `Relay` | `Model`, `Options`, `Sandbox` |
 | `internal/control` | shared | Package control holds the write actions that steer a work stream through its files: stop/start, summon the wolf, review, cleanup, hide/show and archive on project.yaml, the catch-up marker beside it, the create-only new project and intake, and the task actions on tasks/<name>.yaml, each with its precondition and its user-facing refusal text. | `WorkspaceRemover` | `Option`, `Retry`, `RetryResult`, `TaskEdit` |
-| `internal/daemon` | daemon | Package daemon is the orch control loop: it watches the orch roots, drives each project and task through its state machine, and launches the agent sessions that do the work. | `ChannelBroadcaster`, `ChannelSender`, `PrimeConversation`, `SessionPromptConversation`, `StepUpConversation` | `ACPInfo`, `APIAuditEvent`, `APIBlockedSession`, `APICheckState`, `APIIntegration`, `APIPRFingerprint`, `APIPolicyRule`, `APIPullRequest`, `APIRepo`, `APITaskSource`, `AgentResource`, `AuditEvent`, `ChannelOption`, `ConciergeConfig`, `ConciergeSandboxRequest`, `ConciergeSession`, `Daemon`, `DaemonInfo`, `DeferredInfo`, `Graph`, `GraphEdge`, `GraphNode`, `HostTabResult`, `IntakeRemovedEvent`, `IntakeRequest`, `IntakeTask`, `IntakeWriteResult`, `IntegrationSnapshot`, `InteractiveDeleted`, `InteractiveSession`, `MessageRemovedEvent`, `MessageResource`, `MessageWriteResult`, `MissedSchedule`, `NewProjectResult`, `OfflineOptions`, `Option`, `OverlapDetail`, `ProjectActionResult`, `ProjectDetail`, `ProjectFlags`, `ProjectLive`, `ProjectLiveEvent`, `ProjectRemovedEvent`, `ProjectSnapshot`, `ProjectStatusEvent`, `ProjectSummary`, `ProjectUpdatedEvent`, `PromptFiles`, `PublishInfo`, `PullRequest`, `PullRequestSummary`, `QueueUpdatedEvent`, `RepoCommit`, `ReviewBudgets`, `ReviewGatewayConfig`, `ReviewPollInfo`, `RuntimeInfo`, `SandboxResource`, `SessionACP`, `SessionEndedEvent`, `SessionGateway`, `SessionInfo`, `SessionResource`, `SessionSandbox`, `SessionSnapshot`, `SessionStatus`, `SessionUpdatedEvent`, `SleepyHeadSession`, `Snapshot`, `StallInfo`, `StepUpAgentConfig`, `StepUpAgentSession`, `Summoned`, `TaskActionResult`, `TaskCapabilities`, `TaskOutput`, `TaskRemovedEvent`, `TaskResource`, `TaskSnapshot`, `TaskStatusEvent`, `TaskUpdatedEvent`, `Unsummoned`, `VerifyChecks`, `WolfSession`, `WorkingmanAgentConfig`, `WorkingmanAgentSession`, `WriteInfo` |
+| `internal/daemon` | daemon | Package daemon is the orch control loop: it watches the orch roots, drives each project and task through its state machine, and launches the agent sessions that do the work. | `ChannelBroadcaster`, `ChannelSender`, `PrimeConversation`, `SessionPromptConversation`, `StepUpConversation` | `ACPInfo`, `APIAuditEvent`, `APIBlockedSession`, `APICheckState`, `APIIntegration`, `APIPRFingerprint`, `APIPolicyRule`, `APIPullRequest`, `APIRepo`, `APITaskSource`, `AgentResource`, `AuditEvent`, `ChannelOption`, `ConciergeConfig`, `ConciergeSandboxRequest`, `ConciergeSession`, `Daemon`, `DaemonInfo`, `DeferredInfo`, `Graph`, `GraphEdge`, `GraphNode`, `HostTabResult`, `IntakeRemovedEvent`, `IntakeRequest`, `IntakeTask`, `IntakeWriteResult`, `IntegrationSnapshot`, `InteractiveDeleted`, `InteractiveSession`, `MessageRemovedEvent`, `MessageResource`, `MessageWriteResult`, `MissedSchedule`, `NewProjectResult`, `OfflineOptions`, `Option`, `OverlapDetail`, `ProjectActionResult`, `ProjectDetail`, `ProjectFlags`, `ProjectLive`, `ProjectLiveEvent`, `ProjectRemovedEvent`, `ProjectSnapshot`, `ProjectStatusEvent`, `ProjectSummary`, `ProjectUpdatedEvent`, `PromptFiles`, `PublishInfo`, `PullRequest`, `PullRequestSummary`, `QueueUpdatedEvent`, `RepoCommit`, `ReviewBudgets`, `ReviewGatewayConfig`, `ReviewPollInfo`, `RuntimeInfo`, `SandboxResource`, `SessionACP`, `SessionEndedEvent`, `SessionGateway`, `SessionInfo`, `SessionResource`, `SessionSandbox`, `SessionSnapshot`, `SessionStatus`, `SessionUpdatedEvent`, `SleepyHeadSession`, `Snapshot`, `StallInfo`, `StepUpAgentConfig`, `StepUpAgentSession`, `Summoned`, `TUIUnregisterResult`, `TaskActionResult`, `TaskCapabilities`, `TaskOutput`, `TaskRemovedEvent`, `TaskResource`, `TaskSnapshot`, `TaskStatusEvent`, `TaskUpdatedEvent`, `TerminalSnapshot`, `Unsummoned`, `VerifyChecks`, `WolfSession`, `WorkingmanAgentConfig`, `WorkingmanAgentSession`, `WriteInfo` |
 | `internal/gitsign` | shared | Package gitsign makes a sandboxed agent commit as the host user, SSH-sign those commits, and check that the SSH agent forwarded into the sandbox can sign. | — | `Config`, `Keys`, `Repo`, `RepoKey`, `RunFunc`, `Signing` |
 | `internal/hostgit` | shared | Package hostgit runs every git command the daemon executes on the host, hardened so that it never runs code an agent controls. | — | `AheadResult`, `AheadState`, `Error`, `FetchOptions`, `OrgGlobs`, `Policy`, `PushOptions`, `PushResult`, `PushStatus`, `SSH` |
 | `internal/launchconfig` | shared | Package launchconfig reads and writes daemon.yaml, the per-laptop settings the orch daemon's launch script needs before orch itself starts. | — | `Config` |
@@ -58,7 +59,7 @@ no doc.go or no valid `Role:` line yet.
 | `internal/setup` | daemon | Package setup writes the .orch handoff files and installs skills in an agent's working directory before the agent is launched. | — | `Commit`, `Context`, `InFlightTask`, `Skill`, `UnintegratedTask` |
 | `internal/task` | shared | Package task is the data model and on-disk format of one tasks/*.yaml file, including the task-name rules that keep a task's sandbox name legal. | — | `Commit`, `Integration`, `Source`, `Status`, `Task` |
 | `internal/taskgraph` | daemon | Package taskgraph loads a project's tasks/*.yaml files into an immutable, validated dependency graph that the daemon queries to decide what to dispatch next. | — | `Admission`, `Deferred`, `Graph` |
-| `internal/terminal` | shared | Package terminal opens sessions in new tabs of the user's terminal emulator (Ghostty, WezTerm, kitty or Rex) and tracks those tabs across orch restarts. | `Launcher` | `AlreadyOpenError`, `Ghostty`, `Kitty`, `Rex`, `Runner`, `Settings`, `Tab`, `TabLauncher`, `TabRef`, `TabSession`, `WezTerm` |
+| `internal/terminal` | shared | Package terminal opens sessions in new tabs of the user's terminal emulator (Ghostty, WezTerm, kitty or Rex) and tracks those tabs across orch restarts. | `Launcher` | `AlreadyOpenError`, `Ghostty`, `Kitty`, `Placement`, `Reported`, `Rex`, `Runner`, `Settings`, `Source`, `Tab`, `TabLauncher`, `TabRef`, `TabSession`, `WezTerm` |
 | `internal/tui` | tui | Package tui is the orch terminal UI: a bubbletea program that shows live agent sessions, the work-stream (project) gallery and its tasks, and the post-office inbox, and lets the user steer work streams by writing their project.yaml files and answer agents' requests. | `AgentUnsummoner`, `Backend`, `ConciergeSummoner`, `InboxStore`, `InteractiveLauncher`, `InteractiveManager`, `ProjectActions`, `TabFocuser`, `WorkspaceResolver` | `APIBackend`, `Feeds`, `FileBackend`, `InboxItem`, `LiveState`, `ProjectView`, `SessionView`, `TaskIntegration`, `TaskOverlap`, `TaskView` |
 | `internal/workspace` | shared | Package workspace provisions and tears down the multi-repo directory each agent runs in, with the wsp CLI behind a small Manager interface. | `GitBacked`, `Manager` | `Repo`, `StubManager`, `WspManager` |
 | `internal/worktree` | shared | Package worktree creates, reuses and removes the per-task git worktrees a project's task agents work in, each on its own task branch cut from the project's shared branch. | — | `Action`, `Manager`, `RepoError`, `RepoResult`, `Result`, `RunFunc`, `Spec`, `Worktree` |
@@ -105,6 +106,7 @@ graph LR
     internal_taskgraph["taskgraph"]
   end
   subgraph grp_tui["tui"]
+    internal_conciergetui["conciergetui"]
     internal_tui["tui"]
   end
   subgraph grp_shared["shared"]
@@ -147,6 +149,7 @@ graph LR
   cmd_orch --> internal_channels_slack_setup
   cmd_orch --> internal_channels_whatsapp
   cmd_orch --> internal_channels_whatsapp_setup
+  cmd_orch --> internal_conciergetui
   cmd_orch --> internal_daemon
   cmd_orch --> internal_hostgit
   cmd_orch --> internal_launchconfig
@@ -201,6 +204,9 @@ graph LR
   internal_channels_whatsapp_setup --> internal_channels
   internal_channels_whatsapp_setup --> internal_channels_whatsapp
   internal_channels_yamledit --> internal_channels
+  internal_conciergetui --> internal_acpclient
+  internal_conciergetui --> internal_api
+  internal_conciergetui --> internal_terminal
   internal_control --> internal_pathlock
   internal_control --> internal_project
   internal_control --> internal_sbx
@@ -290,7 +296,7 @@ graph LR
   classDef daemon fill:#dbe9ff,stroke:#2f6fd6,color:#000
   class internal_acpchat,internal_agent,internal_api,internal_audit,internal_channels,internal_channels_channeltest,internal_channels_signal,internal_channels_signal_setup,internal_channels_slack,internal_channels_slack_setup,internal_channels_whatsapp,internal_channels_whatsapp_bridge,internal_channels_whatsapp_setup,internal_channels_yamledit,internal_daemon,internal_notify,internal_onepassword,internal_postoffice_mcpserver,internal_power,internal_prompts,internal_router,internal_runner,internal_scheduler,internal_service,internal_setup,internal_taskgraph daemon
   classDef tui fill:#e4f6df,stroke:#3c9a2c,color:#000
-  class internal_tui tui
+  class internal_conciergetui,internal_tui tui
   classDef shared fill:#fff1cc,stroke:#c99a06,color:#000
   class internal_acpclient,internal_control,internal_gitsign,internal_hostgit,internal_launchconfig,internal_lifecycle,internal_mcpgateway,internal_pathlock,internal_policy,internal_postoffice,internal_postoffice_tokensync,internal_project,internal_sbx,internal_session,internal_task,internal_terminal,internal_workspace,internal_worktree shared
   classDef wrapper fill:#f3e2fb,stroke:#8e44ad,color:#000
@@ -305,13 +311,13 @@ The same graph as text: each package's internal imports and importers.
 |---|---|---|
 | `cmd/acp-wrapper` | `acpwrapper`, `gitsign`, `hostgit`, `mcpgateway`, `policy` | — |
 | `cmd/op-read` | `onepassword` | — |
-| `cmd/orch` | `agent`, `api`, `audit`, `channels`, `channels/signal`, `channels/signal/setup`, `channels/slack`, `channels/slack/setup`, `channels/whatsapp`, `channels/whatsapp/setup`, `daemon`, `hostgit`, `launchconfig`, `mcpgateway`, `notify`, `onepassword`, `postoffice`, `postoffice/mcpserver`, `postoffice/tokensync`, `power`, `router`, `runner`, `sbx`, `scheduler`, `service`, `session`, `terminal`, `tui`, `workspace` | — |
+| `cmd/orch` | `agent`, `api`, `audit`, `channels`, `channels/signal`, `channels/signal/setup`, `channels/slack`, `channels/slack/setup`, `channels/whatsapp`, `channels/whatsapp/setup`, `conciergetui`, `daemon`, `hostgit`, `launchconfig`, `mcpgateway`, `notify`, `onepassword`, `postoffice`, `postoffice/mcpserver`, `postoffice/tokensync`, `power`, `router`, `runner`, `sbx`, `scheduler`, `service`, `session`, `terminal`, `tui`, `workspace` | — |
 | `cmd/post-office` | `mcpgateway`, `onepassword`, `postoffice`, `postoffice/mcpserver`, `postoffice/tokensync`, `session` | — |
 | `internal/acpchat` | `acpclient`, `session` | `daemon`, `router` |
-| `internal/acpclient` | — | `acpchat`, `acpwrapper`, `daemon`, `tui` |
+| `internal/acpclient` | — | `acpchat`, `acpwrapper`, `conciergetui`, `daemon`, `tui` |
 | `internal/acpwrapper` | `acpclient`, `gitsign`, `lifecycle`, `mcpgateway`, `policy`, `project`, `sbx`, `session`, `task` | `cmd/acp-wrapper` |
 | `internal/agent` | — | `cmd/orch`, `daemon`, `prompts`, `runner`, `terminal` |
-| `internal/api` | — | `cmd/orch`, `daemon`, `tui` |
+| `internal/api` | — | `cmd/orch`, `conciergetui`, `daemon`, `tui` |
 | `internal/audit` | — | `cmd/orch`, `daemon`, `postoffice`, `router`, `runner` |
 | `internal/channels` | `notify` | `cmd/orch`, `channels/channeltest`, `channels/signal`, `channels/signal/setup`, `channels/slack`, `channels/slack/setup`, `channels/whatsapp`, `channels/whatsapp/setup`, `channels/yamledit`, `daemon`, `postoffice`, `router` |
 | `internal/channels/channeltest` | `channels` | — |
@@ -323,6 +329,7 @@ The same graph as text: each package's internal imports and importers.
 | `internal/channels/whatsapp/bridge` | — | `channels/whatsapp` |
 | `internal/channels/whatsapp/setup` | `channels`, `channels/whatsapp` | `cmd/orch` |
 | `internal/channels/yamledit` | `channels` | `channels/signal/setup`, `channels/slack/setup` |
+| `internal/conciergetui` | `acpclient`, `api`, `terminal` | `cmd/orch` |
 | `internal/control` | `pathlock`, `project`, `sbx`, `task`, `taskgraph`, `worktree` | `daemon`, `tui` |
 | `internal/daemon` | `acpchat`, `acpclient`, `agent`, `api`, `audit`, `channels`, `control`, `gitsign`, `hostgit`, `lifecycle`, `mcpgateway`, `notify`, `policy`, `postoffice`, `power`, `project`, `prompts`, `runner`, `sbx`, `scheduler`, `session`, `task`, `taskgraph`, `terminal`, `workspace`, `worktree` | `cmd/orch` |
 | `internal/gitsign` | `hostgit` | `cmd/acp-wrapper`, `acpwrapper`, `daemon`, `runner` |
@@ -349,7 +356,7 @@ The same graph as text: each package's internal imports and importers.
 | `internal/setup` | — | `runner` |
 | `internal/task` | `pathlock`, `policy`, `sbx` | `acpwrapper`, `control`, `daemon`, `postoffice/mcpserver`, `prompts`, `runner`, `taskgraph`, `tui` |
 | `internal/taskgraph` | `project`, `task` | `control`, `daemon`, `tui` |
-| `internal/terminal` | `agent` | `cmd/orch`, `daemon`, `runner`, `tui` |
+| `internal/terminal` | `agent` | `cmd/orch`, `conciergetui`, `daemon`, `runner`, `tui` |
 | `internal/tui` | `acpclient`, `api`, `control`, `policy`, `postoffice`, `project`, `sbx`, `session`, `task`, `taskgraph`, `terminal` | `cmd/orch` |
 | `internal/workspace` | `hostgit` | `cmd/orch`, `daemon`, `runner` |
 | `internal/worktree` | `hostgit` | `control`, `daemon`, `runner` |

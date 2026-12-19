@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -17,8 +18,14 @@ type Ghostty struct {
 	GOOS string
 	// Osascript is the osascript binary (macOS). Defaults to "osascript".
 	Osascript string
-	// Binary is the ghostty binary (non-macOS). Defaults to "ghostty".
+	// Binary is the ghostty binary (non-macOS). Defaults to
+	// $GHOSTTY_BIN_DIR/ghostty when Env has GHOSTTY_BIN_DIR, else "ghostty".
 	Binary string
+	// Env, when non-nil, is the environment of the Ghostty instance to open
+	// tabs in (see ForReported): `ghostty +new-tab` runs with its D-Bus
+	// session bus, and without the variables Env lacks, instead of this
+	// process's. AppleScript (macOS) needs no environment.
+	Env map[string]string
 	// Run executes commands. Defaults to ExecRunner.
 	Run Runner
 }
@@ -76,6 +83,9 @@ func (g *Ghostty) openCommand(tab Tab) (string, []string, error) {
 	bin := g.Binary
 	if bin == "" {
 		bin = "ghostty"
+		if dir := g.Env["GHOSTTY_BIN_DIR"]; dir != "" {
+			bin = filepath.Join(dir, "ghostty")
+		}
 	}
 	args := []string{"+new-tab"}
 	if tab.Dir != "" {
@@ -87,6 +97,7 @@ func (g *Ghostty) openCommand(tab Tab) (string, []string, error) {
 	// -e must come last: everything after it is the command, verbatim.
 	args = append(args, "-e")
 	args = append(args, tab.Command...)
+	bin, args = withEnv(g.Env, reportedEnv["ghostty"], nil, bin, args)
 	return bin, args, nil
 }
 

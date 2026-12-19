@@ -8,7 +8,9 @@ running (see [how-to/background-daemon.md](../how-to/background-daemon.md#attach
 - `:hide` / `:show` / `tp`: [how-to/hide-work-streams.md](../how-to/hide-work-streams.md)
 - `:cleanup`: [how-to/cleanup-and-archive.md](../how-to/cleanup-and-archive.md)
 - `:concierge`: [tutorials/concierge-demo.md](../tutorials/concierge-demo.md)
-- `:session`, `:orch`, `:workspace` terminal tabs: [explanation/terminal-tabs.md](../explanation/terminal-tabs.md)
+- `:session`, `:orch`, `:workspace` terminal tabs, and how an attached TUI
+  reports its terminal so the daemon opens tabs there:
+  [explanation/terminal-tabs.md](../explanation/terminal-tabs.md#which-terminal)
 
 Every command in the `:` menu is chosen by highlighting it with `j`/`k` (or
 the arrow keys) and pressing `enter`. None has a letter shortcut.

@@ -8,10 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/runner"
+	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
 // Concierge launch surface (docs/explanation/concierge.md §5-§6). The concierge agent is
@@ -58,6 +60,12 @@ type conciergeAgent struct {
 	cfg  ConciergeConfig
 	dir  string
 	exec *conciergeExecutor
+
+	mu sync.Mutex
+	// placement is where a launch opens its terminal when the request names
+	// no placement; "" is the terminal's default. Set by
+	// SetConciergePlacement.
+	placement terminal.Placement
 }
 
 // resolveConcierge fixes the concierge directory and rejects an overlap with
@@ -193,6 +201,24 @@ func (d *Daemon) SummonConcierge(ctx context.Context) (s ConciergeSession, exist
 		d.audit.Log("concierge_started", "id", cur.ID)
 	}
 	return cur, !started, nil
+}
+
+// SummonConciergePlaced is SummonConcierge for a summon that names a
+// placement (POST /agents/concierge/summon's body): p, "tab", "panel" or
+// "default" (the terminal's own), becomes the default placement of the
+// concierge's launches first (SetConciergePlacement), so it holds for the
+// session summoned and for the one already running alike; "" keeps the
+// current default. changed reports that the default moved.
+func (d *Daemon) SummonConciergePlaced(ctx context.Context, p string) (s ConciergeSession, existing, changed bool, err error) {
+	if p != "" {
+		prev := d.ConciergePlacement()
+		if err := d.SetConciergePlacement(terminal.Placement(p)); err != nil {
+			return ConciergeSession{}, false, false, err
+		}
+		changed = d.ConciergePlacement() != prev
+	}
+	s, existing, err = d.SummonConcierge(ctx)
+	return s, existing, changed, err
 }
 
 // conciergePlan builds the launch Plan: a scratch working dir, the requests

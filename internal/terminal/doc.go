@@ -11,17 +11,28 @@
 // [Launcher] is the small interface the rest of orch uses ("open a tab titled X
 // running Y", "focus tab X"). [Ghostty], [WezTerm], [Kitty] and [Rex] implement
 // it by shelling out (AppleScript, `wezterm cli`, `kitty @`, `rex window`)
-// through a [Runner], so tests can capture the argv. In Rex a tab is a window of
-// the Rex session orch runs in. [Resolve] picks the implementation: the terminal
-// orch is running in, if [Detect] recognizes it (Rex first, since its
-// terminals may inherit Ghostty's variables); otherwise the `terminal:`
+// through a [Runner], so tests can capture the argv. [Tab.Placement] picks a
+// new tab or a panel (a split to the right of orch's pane, [PlacementPanel]);
+// [ParsePlacement] reads it from flags and YAML. Rex opens a panel by default
+// (`rex split` of orch's block, REX_BLOCK), and a tab as a window of the Rex
+// session orch runs in. The others open tabs by default; WezTerm
+// (`split-pane --right`) and kitty (`launch --location=vsplit`) also open
+// panels, and Ghostty opens a tab either way. [ResolveFrom] picks the implementation and
+// reports which [Source] it came from: first the terminal the attached TUI
+// reported ([Reported], made by [Report] from the TUI's own environment, which
+// [ForReported] turns into a Launcher whose commands run with the TUI's
+// terminal variables, so a headless daemon still targets the TUI's terminal);
+// then the terminal orch is running in, if [Detect] recognizes it (Rex first,
+// since its terminals may inherit Ghostty's variables); then the `terminal:`
 // setting in ~/.config/workingman/settings.yaml ([Settings]); otherwise an
-// error that explains how to set it.
+// error that says no TUI is attached and explains how to set the setting.
+// [Resolve] is ResolveFrom without a TUI source.
 //
 // Every new tab takes focus where the terminal allows it: OpenTab switches to
 // the tab it opened (Ghostty's open script selects it and activates its window,
 // WezTerm follows `spawn` with `activate-pane`, kitty's `launch` focuses by
-// itself, Rex follows `window new` with `window focus`). Ghostty's Linux CLI
+// itself, Rex follows `window new` with `window focus` and a panel's `split`
+// with `block focus`). Ghostty's Linux CLI
 // can't switch tabs. A tab that opened but couldn't take focus is still opened
 // and tracked: OpenTab wraps [ErrNotFocused], and TabLauncher reports it as
 // [TabSession.FocusErr] (which internal/runner audits) instead of failing.
@@ -36,7 +47,12 @@
 // # Key types
 //
 //   - [Launcher] — one terminal emulator: Name, OpenTab, FocusTab.
+//   - [Reported] — a terminal a client detected, with the allowlisted
+//     variables its launcher needs; JSON-tagged for the daemon API.
+//   - [Source] — where [ResolveFrom] found the terminal: "tui", "env" or
+//     "settings".
 //   - [Tab] and [TabRef] — what to open, and how to find an open tab again.
+//   - [Placement] — tab or panel; "" is the terminal's default.
 //   - [TabLauncher] — the agent.Launcher for tab sessions; [TabLauncher.Open]
 //     also reports an already-open tab, and [TabLauncher.Focus] switches to a
 //     session's tab by name.

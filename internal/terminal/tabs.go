@@ -73,10 +73,13 @@ type TabLauncher struct {
 
 // tabState is the <name>.json record.
 type tabState struct {
-	Title    string    `json:"title"`
-	Terminal string    `json:"terminal"`
-	TabID    string    `json:"tab_id,omitempty"`
-	OpenedAt time.Time `json:"opened_at"`
+	Title    string `json:"title"`
+	Terminal string `json:"terminal"`
+	TabID    string `json:"tab_id,omitempty"`
+	// Placement is what the tab was asked to open as (Tab.Placement): ""
+	// for the terminal's default.
+	Placement Placement `json:"placement,omitempty"`
+	OpenedAt  time.Time `json:"opened_at"`
 }
 
 // Launch implements agent.Launcher. A session whose tab is already open is
@@ -96,7 +99,15 @@ func (l *TabLauncher) Launch(ctx context.Context, spec agent.Spec) (agent.Sessio
 // the open, it is reported by the session's FocusErr. When
 // the session's tab is already open it focuses that tab instead and returns its
 // Session together with an *AlreadyOpenError, so the caller can warn the user.
+// It opens with the terminal's default placement; see OpenPlaced.
 func (l *TabLauncher) Open(ctx context.Context, spec agent.Spec) (*TabSession, error) {
+	return l.OpenPlaced(ctx, spec, PlacementDefault)
+}
+
+// OpenPlaced is Open with a placement: a new tab, a panel beside orch's pane,
+// or (PlacementDefault) whichever the terminal defaults to. An already-open
+// tab is focused where it is; placement only applies to a new one.
+func (l *TabLauncher) OpenPlaced(ctx context.Context, spec agent.Spec, placement Placement) (*TabSession, error) {
 	if spec.Name == "" {
 		return nil, fmt.Errorf("terminal: spec.Name is required")
 	}
@@ -131,9 +142,10 @@ func (l *TabLauncher) Open(ctx context.Context, spec agent.Spec) (*TabSession, e
 	pidPath := filepath.Join(dir, fileStem(spec.Name)+".pid")
 	_ = os.Remove(pidPath)
 	id, err := term.OpenTab(ctx, Tab{
-		Title:   title,
-		Dir:     spec.Workspace,
-		Command: wrapCommand(pidPath, l.env(), spec.Command),
+		Title:     title,
+		Dir:       spec.Workspace,
+		Command:   wrapCommand(pidPath, l.env(), spec.Command),
+		Placement: placement,
 	})
 	// A tab that opened but didn't take focus is still open: track it, and
 	// report the failed switch on the session rather than failing the open.
@@ -144,7 +156,7 @@ func (l *TabLauncher) Open(ctx context.Context, spec agent.Spec) (*TabSession, e
 	if err != nil {
 		return nil, err
 	}
-	st := tabState{Title: title, Terminal: term.Name(), TabID: id, OpenedAt: time.Now()}
+	st := tabState{Title: title, Terminal: term.Name(), TabID: id, Placement: placement, OpenedAt: time.Now()}
 	if err := writeState(dir, spec.Name, st); err != nil {
 		return nil, err
 	}

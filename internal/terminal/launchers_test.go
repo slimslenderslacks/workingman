@@ -258,3 +258,75 @@ func TestGhosttyMacOSOpenTabFailureIsActionable(t *testing.T) {
 		t.Errorf("error should be one line: %q", err)
 	}
 }
+
+func TestParsePlacement(t *testing.T) {
+	for in, want := range map[string]Placement{
+		"": PlacementDefault, "default": PlacementDefault, "tab": PlacementTab,
+		"panel": PlacementPanel, " Panel ": PlacementPanel,
+	} {
+		if got, err := ParsePlacement(in); err != nil || got != want {
+			t.Errorf("ParsePlacement(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if _, err := ParsePlacement("split"); err == nil || !strings.Contains(err.Error(), `"split"`) {
+		t.Errorf("ParsePlacement(split): err = %v, want an error naming the value", err)
+	}
+	var p Placement
+	if err := p.UnmarshalText([]byte("tab")); err != nil || p != PlacementTab {
+		t.Errorf("UnmarshalText(tab) = %q, %v", p, err)
+	}
+	if err := p.UnmarshalText([]byte("nope")); err == nil || p != PlacementTab {
+		t.Errorf("UnmarshalText(nope) = %q, %v; want an error and p unchanged", p, err)
+	}
+}
+
+func TestGhosttyPanelOpensTab(t *testing.T) {
+	// Ghostty can't split from the outside: a panel opens as a tab.
+	rec := &recorder{}
+	g := &Ghostty{GOOS: "linux", Run: rec.run}
+	tab := sampleTab
+	tab.Placement = PlacementPanel
+	if _, err := g.OpenTab(context.Background(), tab); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.calls) != 1 || rec.calls[0][1] != "+new-tab" {
+		t.Errorf("calls = %q, want one +new-tab", rec.calls)
+	}
+}
+
+func TestWezTermOpenPanel(t *testing.T) {
+	rec := &recorder{out: []string{"44\n"}}
+	w := &WezTerm{Run: rec.run, Env: map[string]string{"WEZTERM_UNIX_SOCKET": "/run/wez/sock", "WEZTERM_PANE": "3"}}
+	tab := sampleTab
+	tab.Placement = PlacementPanel
+	id, err := w.OpenTab(context.Background(), tab)
+	if err != nil || id != "44" {
+		t.Fatalf("id=%q err=%v", id, err)
+	}
+	// split-pane splits WEZTERM_PANE; no set-tab-title, which would rename
+	// orch's own tab.
+	env := []string{"env", "WEZTERM_UNIX_SOCKET=/run/wez/sock", "WEZTERM_PANE=3", "wezterm", "cli"}
+	want := [][]string{
+		append(append(append([]string{}, env...), "split-pane", "--right", "--cwd", "/ws/widget", "--"), sampleTab.Command...),
+		append(append([]string{}, env...), "activate-pane", "--pane-id", "44"),
+	}
+	if !reflect.DeepEqual(rec.calls, want) {
+		t.Errorf("calls = %q\nwant    %q", rec.calls, want)
+	}
+}
+
+func TestKittyOpenPanel(t *testing.T) {
+	rec := &recorder{out: []string{"8\n"}}
+	k := &Kitty{Run: rec.run, Env: map[string]string{"KITTY_LISTEN_ON": "unix:/tmp/kitty", "KITTY_WINDOW_ID": "3"}}
+	tab := sampleTab
+	tab.Placement = PlacementPanel
+	id, err := k.OpenTab(context.Background(), tab)
+	if err != nil || id != "8" {
+		t.Fatalf("id=%q err=%v", id, err)
+	}
+	want := append([]string{"env", "-u", "KITTY_PID", "KITTY_LISTEN_ON=unix:/tmp/kitty", "KITTY_WINDOW_ID=3", "kitty",
+		"@", "launch", "--type=window", "--location=vsplit", "--next-to", "id:3", "--title", "widget", "--cwd", "/ws/widget"}, sampleTab.Command...)
+	if !reflect.DeepEqual(rec.calls, [][]string{want}) {
+		t.Errorf("calls = %q\nwant    %q", rec.calls, [][]string{want})
+	}
+}

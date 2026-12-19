@@ -105,6 +105,16 @@ Inbox answers, `:session`, …) is an API call. A refused action shows the same
 message the web GUI gives. `:concierge` summons the concierge through
 `POST /agents/concierge/summon` and opens its tab through the relay.
 
+An attached `orch tui` also tells the daemon which terminal it runs in
+(`POST /api/v1/tui-clients`, renewed every 15 s while it is attached). The
+daemon then opens its terminal tabs (`:session`, `:orch`, `:workspace`,
+concierge `ix-` sandboxes, the host wolf) in that terminal, the one of the
+most recently attached TUI, even though a background daemon usually has no
+terminal of its own. With no TUI attached it falls back to its own
+environment, then to `terminal:` in `~/.config/workingman/settings.yaml`.
+If reporting fails, `orch tui` prints a warning when it exits. See
+[explanation/terminal-tabs.md § Which terminal](../explanation/terminal-tabs.md#which-terminal).
+
 ## The API token
 
 Every API request needs the bearer token in `~/.workingman/api/token`. The

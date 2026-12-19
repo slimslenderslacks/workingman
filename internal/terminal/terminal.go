@@ -16,6 +16,61 @@ type Tab struct {
 	Dir string
 	// Command is the argv run in the tab. The tab closes when it exits.
 	Command []string
+	// Placement says whether to open a new tab or a panel beside orch's
+	// pane. The zero value is the terminal's default: a panel in Rex, a tab
+	// elsewhere.
+	Placement Placement
+}
+
+// Placement is where a Launcher opens a terminal: in a new tab, or in a
+// panel (a split) to the right of the pane orch runs in.
+type Placement string
+
+const (
+	// PlacementDefault leaves the choice to the terminal: Rex opens a
+	// panel, the others a tab.
+	PlacementDefault Placement = ""
+	// PlacementTab opens a new tab (a window, in Rex).
+	PlacementTab Placement = "tab"
+	// PlacementPanel splits orch's pane and opens the panel on its right.
+	// Terminals that can't split from the outside (Ghostty) open a tab.
+	PlacementPanel Placement = "panel"
+)
+
+// ParsePlacement parses a placement from a flag or YAML value: "tab",
+// "panel", or "" (and "default") for the terminal's default. Case and
+// surrounding space are ignored.
+func ParsePlacement(s string) (Placement, error) {
+	switch p := Placement(strings.ToLower(strings.TrimSpace(s))); p {
+	case PlacementDefault, PlacementTab, PlacementPanel:
+		return p, nil
+	case "default":
+		return PlacementDefault, nil
+	}
+	return "", fmt.Errorf("invalid terminal placement %q: want %q or %q", s, PlacementTab, PlacementPanel)
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler with ParsePlacement, so
+// a Placement can be read from YAML, JSON or flag.TextVar.
+func (p *Placement) UnmarshalText(b []byte) error {
+	v, err := ParsePlacement(string(b))
+	if err != nil {
+		return err
+	}
+	*p = v
+	return nil
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (p Placement) MarshalText() ([]byte, error) { return []byte(p), nil }
+
+// panel reports whether p asks for a panel, given whether the terminal
+// defaults to one.
+func (p Placement) panel(byDefault bool) bool {
+	if p == PlacementDefault {
+		return byDefault
+	}
+	return p == PlacementPanel
 }
 
 // TabRef identifies an open tab for FocusTab: ID is what OpenTab returned
@@ -29,12 +84,13 @@ type TabRef struct {
 type Launcher interface {
 	// Name is the terminal's settings name ("ghostty", "wezterm", "kitty", "rex").
 	Name() string
-	// OpenTab opens a new tab titled tab.Title running tab.Command, switches
-	// to it where the terminal allows that, and returns the terminal's id for
-	// it ("" when the terminal reports none). When the tab opened but the
+	// OpenTab opens a new tab (or, per tab.Placement, a panel) titled
+	// tab.Title running tab.Command, switches to it where the terminal allows
+	// that, and returns the terminal's id for it ("" when the terminal
+	// reports none). When the tab opened but the
 	// switch failed it returns the id with an error wrapping ErrNotFocused.
 	OpenTab(ctx context.Context, tab Tab) (string, error)
-	// FocusTab brings the referenced tab to the front. It returns an error
+	// FocusTab brings the referenced tab (or panel) to the front. It returns an error
 	// wrapping ErrFocusUnsupported on terminals that cannot switch tabs from
 	// the outside, and ErrTabNotFound when the tab is no longer open.
 	FocusTab(ctx context.Context, ref TabRef) error

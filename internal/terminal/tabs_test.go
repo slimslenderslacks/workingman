@@ -120,6 +120,48 @@ func TestTabLauncherOpensTitledTab(t *testing.T) {
 	}
 }
 
+// OpenPlaced hands the placement to the terminal and records it; Open asks
+// for the terminal's default.
+func TestTabLauncherPassesPlacement(t *testing.T) {
+	term := &fakeTerm{}
+	l := newTabLauncher(t, term)
+	if _, err := l.OpenPlaced(context.Background(), sleepSpec, PlacementTab); err != nil {
+		t.Fatal(err)
+	}
+	if got := term.opened[0].Placement; got != PlacementTab {
+		t.Errorf("tab placement = %q, want tab", got)
+	}
+	st, err := readState(l.StateDir, sleepSpec.Name)
+	if err != nil || st.Placement != PlacementTab {
+		t.Errorf("state = %+v, %v; want placement tab recorded", st, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(l.StateDir, fileStem(sleepSpec.Name)+".json"))
+	if !strings.Contains(string(raw), `"placement":"tab"`) {
+		t.Errorf("state json = %s, want placement", raw)
+	}
+
+	// An open tab is focused where it is; the placement is not re-applied.
+	if _, err := l.OpenPlaced(context.Background(), sleepSpec, PlacementPanel); !errors.As(err, new(*AlreadyOpenError)) {
+		t.Fatalf("err = %v, want AlreadyOpenError", err)
+	}
+	if len(term.opened) != 1 {
+		t.Errorf("opened %d tabs, want 1", len(term.opened))
+	}
+
+	spec := sleepSpec
+	spec.Name = "other"
+	if _, err := l.Open(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if got := term.opened[1].Placement; got != PlacementDefault {
+		t.Errorf("Open placement = %q, want the default", got)
+	}
+	raw, _ = os.ReadFile(filepath.Join(l.StateDir, "other.json"))
+	if strings.Contains(string(raw), "placement") {
+		t.Errorf("default placement should be omitted: %s", raw)
+	}
+}
+
 // A new tab that opened but didn't take focus is still opened and tracked; the
 // failed switch is reported on the session, not as an error.
 func TestTabLauncherNewTabFocusFailureDoesNotFailOpen(t *testing.T) {

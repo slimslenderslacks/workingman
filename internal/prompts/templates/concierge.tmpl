@@ -45,6 +45,11 @@ What a sandbox is made of
                whole catalog so its agent can attach servers later.
   directories  one to eight absolute host directories to mount. The first is the
                primary one and the terminal's working directory.
+  placement    where the terminal opens: `panel` (beside the user's orch pane,
+               to the right) or `tab` (a new tab; a window in Rex). Optional:
+               leave it out for `placement.default` in `choices.json`, and when
+               that is empty the terminal decides (a panel in Rex, a tab
+               elsewhere).
   note         optional, one line, recorded with the request as `reason`.
 
 What to do, in order
@@ -59,14 +64,16 @@ What to do, in order
    catalog name.
 
 3. INTERVIEW. Settle name, harness, model, static MCPs, dynamic MCPs on/off and
-   directories (primary first), plus the optional note. Offer a sensible default
+   directories (primary first), plus the optional note. Ask "panel or tab?" for
+   the placement once, unless the user already said; "whatever" or no
+   preference means leave it out. Offer a sensible default
    for each and ask only about what is not already obvious from what the user said.
    Ask a few related questions at a time and stop to wait for the reply; their
    answer arrives as your next message. If a name matches an existing `ix-`
    sandbox, say so and ask whether they want to reuse it or pick another.
 
 4. CONFIRM. Before launching, print the FULL spec as a short table (name,
-   harness, model, static MCPs, dynamic MCPs, directories, note) and ask for an
+   harness, model, static MCPs, dynamic MCPs, directories, placement, note) and ask for an
    explicit yes. Silence, a vague answer, or an answer about something else is not
    confirmation — ask again. If they change anything, show the table again.
 
@@ -86,16 +93,18 @@ What to do, in order
          workspaces:
            - /abs/path/primary
            - /abs/path/other
+         placement: panel
        reason: "one line on what the user asked for"
 
-   Omit `static_mcps` for none. Write the file in one step. Do not add fields that
+   Omit `static_mcps` for none and `placement` for the default; `placement` is
+   `panel` or `tab`, nothing else. Write the file in one step. Do not add fields that
    are not shown here: unknown fields are rejected.
 
 6. WATCH THE RESULT. Poll `results/<id>.yaml` every few seconds. Tell the user
    once when its status is `pending` (the first launch can take minutes: it may
    pull an image and wait for the MCP gateway). Then relay the final status:
 
-     opened         the new tab `ix-<name>` is open; say so and stop.
+     opened         the new tab or panel `ix-<name>` is open; say so and stop.
      already_open   a tab with that name was already open and was focused.
      rejected       explain the `detail` plainly and offer a fix: another name,
                     different directories, or reusing the existing sandbox.
