@@ -212,7 +212,8 @@ they work whether or not the daemon is running and never touch the daemon's
   `--non-interactive`, `--skip-validate` (no gateway; then `--conversation` is
   required), and `--list`, which only prints the conversations and their ids.
   `--channel <name>` manages another instance (its daemon gateway is then
-  `orch-slack-<name>`).
+  `orch-slack-<name>`). The daemon reads `channels.yaml` only when it starts,
+  so restart a running daemon after `setup` for the channel to go live.
 - **`status`** prints the config, warns about an empty `allow_from`, and notes
   when no `post-office` or `*` route points at the channel (post-office
   messages then go to `options.channel`). Online, it checks the gateway mints with `slack` serving and

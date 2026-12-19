@@ -167,7 +167,7 @@ flags:
 	noRoutes := fset.Bool("no-routes", false, "do not add routes")
 	list := fset.Bool("list", false, "only list your Slack conversations (with their ids) and exit; writes nothing")
 	nonInteractive := fset.Bool("non-interactive", false, "never prompt; use flags/env and what is already configured")
-	skipValidate := fset.Bool("skip-validate", false, "do not contact the gateway (then --conversation and --allow-from are needed for a new channel)")
+	skipValidate := fset.Bool("skip-validate", false, "do not contact the gateway (then --conversation is needed for a new channel; allow_from defaults to it when it is a user id)")
 	if err := fset.Parse(args); err != nil {
 		return 2
 	}
