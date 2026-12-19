@@ -34,7 +34,7 @@ creating it if needed. The tap's README covers setting this up by hand.
 expects.
 
 The catalog, `$(brew --prefix)/etc/standalone-codemode/catalog.yaml`, decides
-which servers exist (`github`, `gmail`, `logseq`, `post-office`, `slack`, …),
+which servers exist (`bacon`, `github`, `gmail`, `logseq`, `post-office`, `slack`, …),
 and standalone-codemode holds all their credentials. Edits apply without a
 restart. Authorize servers that need OAuth on the host with
 `standalone-codemode-gateway authorize <server>`. The service starts at login
@@ -101,11 +101,64 @@ for terminal-tab sandboxes.
   setting.
 - `post-office` can only be given at mint time through `static_mcps`;
   `mcp-add` cannot add it ([messaging.md](messaging.md)).
+- `bacon` gives a task Bacon CI; see [the next section](#4-give-a-task-bacon-ci).
 
 How the gateway is minted, passed in as `MCP_URL`, allowed through the network
 policy, reused and deleted is in
 [explanation/mcp-gateway.md § Order of operations](../explanation/mcp-gateway.md#order-of-operations)
 and [§ Reuse, recreation, cleanup and restarts](../explanation/mcp-gateway.md#reuse-recreation-cleanup-and-restarts).
+
+## 4. Give a task Bacon CI
+
+standalone-codemode's catalog has a `bacon` entry: a stdio server,
+`bacon-mcp`, that the gateway runs on the host. A task that has to trigger
+Bacon, wait for a verdict, read failures and logs, or rerun suites lists it
+in `static_mcps`:
+
+```yaml
+name: fix-ci-on-feature-branch
+description: |
+  Push the fix, trigger Bacon for the new sha on artifact `neutrino`, poll
+  until it finishes, and if it is red read the failing tests and logs and
+  fix them.
+static_mcps: [bacon, github]
+```
+
+`static_mcps` replaces the default set, so list every server the task needs
+(here `github` too). The planning agent is told to add `bacon` to tasks that
+trigger or inspect Bacon CI. Inside the sandbox the `bacon_*` and
+`calcifer_*` tools appear behind `okta-gateway`. The sandbox holds no Bacon
+token and needs no network policy for Aperture or Calcifer: every call
+leaves from the host.
+
+Prerequisites on the gateway host:
+
+- `ocm` installed and logged in: `ocm auth aurm` in a terminal prints a JWT.
+  `bacon-mcp` mints its AuRM token with that command and has no other
+  credential source (no 1Password item, nothing in `gateway.env`). If it
+  fails, run `ocm login` on the host and retry.
+- `bacon-mcp` and `ocm` on the gateway's `PATH`. The Homebrew formula
+  installs `bacon-mcp` next to the gateway, and the service adds
+  `/usr/local/bin` and `~/.local/bin` to its `PATH`. If `ocm` is elsewhere,
+  set `BACON_OCM_PATH` in `gateway.env`.
+- The host on the network (VPN) that reaches Aperture and Calcifer.
+
+The agent can check all of this with the `bacon_auth_status` tool.
+
+The tools follow the workflow Okto (atko-eng/theseus-agent-core) runs:
+`bacon_trigger_build` for a pushed sha, poll `bacon_get_commit` until the
+verdict is `PASSED` or `FAILED` (`NO_RECORD` means a wrong artifact or a
+commit Bacon hasn't seen, never green), then `bacon_list_failures`,
+`bacon_list_logs` and `bacon_get_log` to find out why, `calcifer_list_commits`
+to tell a regression from a red base, and `bacon_rerun_suites` or a new push
+to go again. The full tool list, inputs and verdict rules are in
+standalone-codemode's
+[docs/bacon-mcp.md](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/bacon-mcp.md).
+
+`ocm` runs as the host user, so a task with `bacon` acts with that user's
+Bacon access, including starting builds. For tasks that should only read
+CI, add a second catalog entry that runs `bacon-mcp` with
+`args: [--read-only]` (for example `bacon-ro`) and list that instead.
 
 ## The sandbox image
 
