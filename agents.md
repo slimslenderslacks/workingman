@@ -1377,8 +1377,10 @@ launches (`--concierge-max-per-hour`, default 6), honours the `disabled` kill
 switch and logs to `audit.jsonl`. The checks and request/result formats are in
 [docs/explanation/concierge.md](docs/explanation/concierge.md) §6.
 
-Schedulable sandboxes (design, not implemented yet): an `ix-` sandbox with
-post-office that proposes a cron project to the concierge; see
+Schedulable sandboxes: an `ix-` sandbox launched with `schedulable: true`
+gets post-office and proposes a cron project to the concierge, which
+negotiates it, gets the user's yes and writes a `create_scheduled_project`
+request (result `created`); see
 [docs/explanation/schedulable-sandboxes.md](docs/explanation/schedulable-sandboxes.md).
 
 **Prompt structure (`concierge.tmpl`).** Introduce itself and ask what the user

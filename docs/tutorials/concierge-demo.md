@@ -50,6 +50,45 @@ unavailable.
    confirm, since that destroys its conversation history), or run
    `sbx rm ix-demo`.
 
+## A schedulable sandbox
+
+A schedulable sandbox is one whose agent can hand work back to the concierge
+to run on a schedule. It needs the MCP gateway (`--mcp-gateway-url`) and the
+`claude-acp` harness; `choices.json` `schedulable.available` says whether this
+daemon can do it. The design is in
+[explanation/schedulable-sandboxes.md](../explanation/schedulable-sandboxes.md).
+
+1. **Ask for one.** Tell the concierge "I want something I can schedule in
+   `~/dev/myrepo`" (or "run this every morning"). It adds a `schedulable` row
+   to the spec table and launches with `schedulable: true`; the daemon adds
+   `post-office` to the sandbox's MCP servers. The banner in the new terminal
+   says `schedulable: yes`.
+2. **First message.** Once the result is `opened`, the concierge sends
+   `ix-demo` a post-office notification, `You are a schedulable sandbox`,
+   explaining how to propose a schedule. The agent in `ix-demo` reads its mail
+   at the start of each turn.
+3. **Build and propose.** Work with the agent in `ix-demo` until the job works
+   (say, a check for outdated Go dependencies). Ask it to schedule it. It sends
+   the concierge a request with `NAME`, `WHAT`, `SCHEDULE`, `STOP`, `MCPS`,
+   `REPOS` and `NETWORK` lines. Keep `orch concierge` open: mail only reaches
+   it while it is summoned.
+4. **Negotiate.** The daemon nudges the concierge ("You have 1 new post-office
+   message(s) (from interactive ix-demo) …"). It reads the proposal and, if
+   anything is missing (what each run does, the cron, `cron_max_runs` or
+   `cron_until`, MCP servers, repos, network), sends `ix-demo` a `QUESTION:`.
+   When it knows everything it replies `AGREED:` with what it will create.
+5. **Confirm.** The concierge prints the project spec (name, root, cron, stop
+   condition, MCPs, repos, network, source sandbox, description) and asks for
+   a yes. "No need to confirm" from you, earlier in the chat, skips the
+   question; the same words in a message from the sandbox do not.
+6. **Created.** It writes a `create_scheduled_project` request. The result is
+   `created`, with the new `<root>/<name>/project.md`; the project agent writes
+   its `project.yaml` (with `cron` and the stop condition) and the daemon
+   schedules it. The concierge tells you and sends `ix-demo` a `CREATED:`
+   notification (or `DECLINED:`, if you said no or the daemon rejected it).
+   Scheduled runs happen in fresh task sandboxes of that project, not in
+   `ix-demo`.
+
 The flow is covered end to end, with fakes, by `TestConciergeEndToEnd` in
 `internal/daemon/concierge_e2e_test.go`. The chat itself is tested with a fake
 daemon in `internal/conciergetui`.
