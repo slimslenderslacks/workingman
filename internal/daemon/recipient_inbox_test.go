@@ -37,11 +37,31 @@ func (e *promptEnv) summonConcierge(t *testing.T, prompts int) {
 	}
 }
 
+// startWorkingman writes a running workingman agent session with prompts
+// prompts and tracks it under the workingman agent's session key, as its
+// supervisor does.
+func (e *promptEnv) startWorkingman(t *testing.T, prompts int) {
+	t.Helper()
+	e.d.workingman = &workingmanAgent{}
+	e.writeSession(t, runner.WorkingmanAgentSession, agent.WorkingmanAgent, session.StatusRunning, prompts)
+	e.d.sessionsMu.Lock()
+	defer e.d.sessionsMu.Unlock()
+	e.d.sessions[workingmanSessionKey] = sessionEntry{
+		sess: newStubSession(runner.WorkingmanAgentSession), kind: agent.WorkingmanAgent, startedAt: time.Now(),
+	}
+}
+
 // mail puts a notification for the concierge into the inbox.
 func (e *promptEnv) mail(t *testing.T, from postoffice.Sender, body string) postoffice.Message {
 	t.Helper()
+	return e.mailTo(t, mcpserver.RecipientConcierge, from, body)
+}
+
+// mailTo puts a notification for recipient into the inbox.
+func (e *promptEnv) mailTo(t *testing.T, recipient string, from postoffice.Sender, body string) postoffice.Message {
+	t.Helper()
 	m, err := postoffice.NewMessage(postoffice.Draft{
-		Kind: postoffice.KindNotification, From: from, Recipient: mcpserver.RecipientConcierge, Body: body,
+		Kind: postoffice.KindNotification, From: from, Recipient: recipient, Body: body,
 	}, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -251,13 +271,84 @@ func TestConciergeNudgeDeadSession(t *testing.T) {
 	}
 }
 
-func TestConciergeNudgeText(t *testing.T) {
+// TestWorkingmanNudgeAfterTurn: mail for the workingman agent that arrives
+// during a turn nudges it once that turn ends, under its own audit prefix; the
+// concierge, not summoned, is not nudged.
+func TestWorkingmanNudgeAfterTurn(t *testing.T) {
+	e := newNudgeEnv(t)
+	const id = runner.WorkingmanAgentSession
+	e.startWorkingman(t, 1)
+	e.appendLog(t, id, promptLine(1), answerLine(1), promptLine(2)) // the operator's turn
+	e.start()
+
+	task := postoffice.Sender{Agent: "task", Sandbox: "acp-task-x", Task: "fix-ci"}
+	e.mailTo(t, mcpserver.RecipientWorkingmanAgent, task, "SECRET-BODY")
+	e.waitAudit(t, "workingman_nudge_queued", "target="+id, "new=1", "answered=0", `from="task fix-ci"`)
+	time.Sleep(80 * time.Millisecond)
+	if asks := e.asks(); len(asks) != 0 {
+		t.Fatalf("nudged mid-turn: %q", asks)
+	}
+
+	e.endTurn(t, id, 2)
+	e.waitAudit(t, "workingman_nudge_sent", "target="+id)
+	asks := e.asks()
+	want := "You have 1 new post-office message(s) (from task fix-ci): call next_message"
+	if len(asks) != 1 || !strings.HasPrefix(asks[0], want) {
+		t.Fatalf("asks = %q, want one starting %q", asks, want)
+	}
+	if strings.Contains(e.buf.String(), "SECRET-BODY") || strings.Contains(asks[0], "SECRET-BODY") {
+		t.Errorf("body leaked: audit\n%s\nask %q", e.buf.String(), asks[0])
+	}
+	if n := e.count("concierge_nudge"); n != 0 {
+		t.Errorf("concierge nudged:\n%s", e.buf.String())
+	}
+}
+
+// TestNudgeRecipientsApart: with both recipients live, mail for one nudges
+// only that one, and each one's answered requests are its own.
+func TestNudgeRecipientsApart(t *testing.T) {
+	e := newNudgeEnv(t)
+	e.summonConcierge(t, 1)
+	e.appendLog(t, runner.ConciergeSession, promptLine(1), answerLine(1))
+	e.startWorkingman(t, 1)
+	e.appendLog(t, runner.WorkingmanAgentSession, promptLine(1), answerLine(1))
+	e.start()
+
+	m, err := postoffice.NewMessage(postoffice.Draft{
+		Kind: postoffice.KindRequest, From: postoffice.Sender{Agent: agent.WorkingmanAgent.String(), Sandbox: runner.WorkingmanAgentSandbox},
+		Body: "may I?",
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.po.Put(m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.po.Claim(postoffice.Resolution{ID: m.ID, Outcome: postoffice.OutcomeAnswered, Response: "yes"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.po.Finalize(m.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.waitAudit(t, "workingman_nudge_queued", "target="+runner.WorkingmanAgentSession, "new=0", "answered=1")
+	e.waitAudit(t, "workingman_nudge_sent")
+
+	e.mail(t, ixSender, "one")
+	e.waitAudit(t, "concierge_nudge_queued", "target="+runner.ConciergeSession, "new=1", "answered=0")
+	e.waitAudit(t, "concierge_nudge_sent")
+	time.Sleep(100 * time.Millisecond)
+	if n, w := e.count("concierge_nudge_queued"), e.count("workingman_nudge_queued"); n != 1 || w != 1 {
+		t.Errorf("queued concierge=%d workingman=%d, want 1 each:\n%s", n, w, e.buf.String())
+	}
+}
+
+func TestNudgeText(t *testing.T) {
 	var mail []postoffice.Message
 	for _, s := range []string{"ix-a", "ix-b", "ix-a", "ix-c", "ix-d", "ix-e", "ix-f"} {
 		mail = append(mail, postoffice.Message{From: postoffice.Sender{Agent: postoffice.AgentInteractive, Sandbox: s}})
 	}
 	answered := []postoffice.DoneRecord{{Message: postoffice.Message{Recipient: "ix-a"}}, {Message: postoffice.Message{Recipient: "ix-b"}}}
-	got := conciergeNudgeText(mail, answered)
+	got := nudgeText(mail, answered)
 	want := "You have 7 new post-office message(s) (from interactive ix-a, interactive ix-b, interactive ix-c, interactive ix-d, interactive ix-e, …)" +
 		" and 2 answered requests of yours (to ix-a, ix-b): call next_message with timeout_seconds 0 until it returns empty, check_response for your open requests, handle them, then end your turn."
 	if got != want {

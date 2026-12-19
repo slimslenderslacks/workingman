@@ -82,13 +82,16 @@ type Config struct {
 // receives as it may send to ix- sandboxes (schedulable-sandboxes.md §4.4).
 const RecipientConcierge = "concierge"
 
+// RecipientWorkingmanAgent is the workingman agent's recipient name.
+const RecipientWorkingmanAgent = "workingman-agent"
+
 // DefaultRecipients is the recipient registry (§2.4): the Step-Up agent, the
 // workingman agent and the concierge, each keyed by its name and mapped to
 // its fixed sandbox (runner.StepUpSandbox, runner.WorkingmanAgentSandbox,
 // runner.ConciergeSandbox). ix- sandboxes are recipients too, but dynamic
 // ones (recipientSandbox).
 func DefaultRecipients() map[string]string {
-	return map[string]string{"step-up": "step-up", "workingman-agent": "workingman-agent", RecipientConcierge: "sandbox-concierge"}
+	return map[string]string{"step-up": "step-up", RecipientWorkingmanAgent: "workingman-agent", RecipientConcierge: "sandbox-concierge"}
 }
 
 // Server is the post-office MCP server (§4): the sender tools and the

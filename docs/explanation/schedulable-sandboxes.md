@@ -426,8 +426,10 @@ the minted record lacks post-office; a fake harness with no role hook gets
 
 ## 6. Concierge inbox nudge (task `concierge-inbox-nudge`)
 
-Code: new `internal/daemon/concierge_nudge.go`, plus a small extension of
-`internal/daemon/session_prompt.go`.
+Code: `internal/daemon/recipient_inbox.go`, plus a small extension of
+`internal/daemon/session_prompt.go`. The same watcher now also nudges the
+workingman agent (recipient `workingman-agent`, audit prefix
+`workingman_nudge`); see [concierge.md](concierge.md) §5a.
 
 ### 6.1 What triggers a nudge
 

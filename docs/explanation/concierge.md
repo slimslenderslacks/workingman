@@ -501,8 +501,10 @@ sender: its newest live session identifies it.
 The concierge is also a post-office recipient (`concierge`,
 `mcpserver.RecipientConcierge`, mapped to `sandbox-concierge`), but it is a
 human-driven session: it calls `next_message` only when a turn tells it to.
-The daemon supplies that turn (`internal/daemon/concierge_inbox.go`; contract
-in [schedulable-sandboxes.md](schedulable-sandboxes.md) §6). It watches the
+The daemon supplies that turn (`internal/daemon/recipient_inbox.go`; contract
+in [schedulable-sandboxes.md](schedulable-sandboxes.md) §6). The workingman
+agent, the other human-driven recipient (`workingman-agent`), gets the same
+nudge from the same watcher, with audit prefix `workingman_nudge`. It watches the
 post-office inbox and done records for
 
 - new mail: open messages addressed to `concierge` that it has not received

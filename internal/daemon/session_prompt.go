@@ -78,8 +78,9 @@ import (
 //     check_response / wait_for_response. Expired and cancelled ones are
 //     claimed by post-office.
 //   - Nudges. Besides post-office prompts, a queue holds at most one
-//     daemon-generated turn (sessionNudge; the concierge inbox nudge,
-//     concierge_inbox.go). It is no post-office message: nothing is claimed.
+//     daemon-generated turn (sessionNudge; the concierge's and the workingman
+//     agent's inbox nudges, recipient_inbox.go). It is no post-office
+//     message: nothing is claimed.
 //     It goes after the queued prompts, under the same liveness and idle
 //     rules, its text is computed when it is sent (and it is dropped when
 //     there is nothing left to say), and a session that is not live drops it.
@@ -136,7 +137,7 @@ type sessionPromptState struct {
 	dir    string
 	attach sessionPromptAttachFunc
 	poll   time.Duration
-	// nudgeGap overrides conciergeNudgeMinInterval (<= 0 means the default).
+	// nudgeGap overrides recipientNudgeMinInterval (<= 0 means the default).
 	nudgeGap time.Duration
 	p        *sessionPrompter
 }
@@ -240,7 +241,7 @@ func (d *Daemon) beginSessionPrompts(ctx context.Context) {
 			p.scan()
 		}
 	}()
-	d.beginConciergeInbox(ctx, p)
+	d.beginRecipientInboxes(ctx, p)
 }
 
 // scan rescans the inbox: it takes each new session prompt, and wakes every

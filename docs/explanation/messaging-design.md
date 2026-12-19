@@ -156,6 +156,16 @@ project, task or session id ([schedulable-sandboxes.md](schedulable-sandboxes.md
   **not** go to channels. They do appear in the TUI inbox as read-only rows
   under a "To agents" heading, so the operator can see agent-to-agent traffic
   (open question Q6).
+- Or **`session:<session-id>`**, a prompt for that live ACP session, which
+  the daemon delivers as a new `session/prompt` turn instead of through
+  `next_message`. It must be a request, and only some senders may send it
+  (`MaySendSessionPrompt`: the operator, the wolf, the workingman agent and
+  configured extras). See [session-prompts.md](session-prompts.md).
+
+[schedulable-sandboxes.md §4.4](schedulable-sandboxes.md#44-who-may-send-to-whom)
+has the full table of which sender may reach which recipient.
+[agent-to-agent.md](agent-to-agent.md) lists the agent-to-agent
+interactions built on these recipients today.
 
 ### 2.5 Timeout and expiry
 

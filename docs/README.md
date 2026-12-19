@@ -72,6 +72,7 @@ links to the tutorials, how-tos and explanations for each.
 | [channels.md](explanation/channels.md) | Channel architecture: router, conversation index, post-office delivery, observe mode, robustness and the security model. |
 | [messaging-design.md](explanation/messaging-design.md) | Design of agent messaging: message model, post-office MCP, delivery and fan-out, Slack, the TUI inbox, Step-Up. |
 | [session-prompts.md](explanation/session-prompts.md) | Sending a turn into a live agent session (`session:<id>` recipients): why a post-office recipient and not an inbox file, sender rules, the mid-turn queue and rejection rules, stalled sessions. |
+| [agent-to-agent.md](explanation/agent-to-agent.md) | The agent-to-agent interactions that exist today (Step-Up, concierge ↔ `ix-` sandboxes, the workingman agent, session prompts): who talks to whom, over which tool, and why; how they would map to A2A. |
 | [mcp-gateway.md](explanation/mcp-gateway.md) | How each sandbox reaches MCP servers through its own sub-gateway, and the daemon's own gateway. |
 | [concierge.md](explanation/concierge.md) | Design of the sandbox-concierge helper agent. |
 | [schedulable-sandboxes.md](explanation/schedulable-sandboxes.md) | Design (not implemented yet) of schedulable `ix-` sandboxes that propose a cron project to the concierge over post-office. |

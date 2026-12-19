@@ -133,7 +133,8 @@ answer messages. The sleepy-head agent does not.
 | `list_requests(status?)` | Recovers a lost `request_id`. |
 
 `recipient` is empty (or `operator`) for you, `step-up`, `workingman-agent` (the always-on orch observer; it reads its
-inbox with `next_message` and answers with `reply`), or `concierge` (the
+inbox with `next_message` and answers with `reply`; the daemon gives it a turn
+when mail arrives), or `concierge` (the
 concierge session, sandbox `sandbox-concierge`; it reads its mail the same
 way when it is summoned). The concierge, and only the concierge, may also
 send to an `ix-<name>` sandbox. That works when the sandbox's gateway was
