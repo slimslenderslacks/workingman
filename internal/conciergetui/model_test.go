@@ -3,6 +3,7 @@ package conciergetui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -447,6 +448,65 @@ func TestViewScrolls(t *testing.T) {
 	if n := strings.Count(m.View(), "\n"); n != 7 {
 		t.Errorf("view is %d lines, want 8", n+1)
 	}
+	// The input stays right after the visible tail, the hint below it.
+	rows := strings.Split(m.View(), "\n")
+	if !strings.HasPrefix(rows[len(rows)-2], "› ") || !strings.Contains(rows[len(rows)-1], "more below") {
+		t.Errorf("input not after the tail:\n%s", m.View())
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	if v := m.View(); !strings.Contains(v, "line t") || strings.Contains(v, "more below") {
+		t.Errorf("pgdown:\n%s", v)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	if v := m.View(); strings.Contains(v, "line t") || !strings.Contains(v, "1 more below") {
+		t.Errorf("up:\n%s", v)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if v := m.View(); !strings.Contains(v, "line t") || strings.Contains(v, "more below") {
+		t.Errorf("down:\n%s", v)
+	}
+}
+
+// A transcript shorter than the window is not padded: the input line
+// follows its last line, and the key hint follows the input.
+func TestViewInputFollowsShortTranscript(t *testing.T) {
+	m, _ := attached(t)
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 30})
+	relay(m, api.RelayMessage{T: api.MsgFrame, Offset: 1, Frame: toolCall("c1", "ls", "completed")})
+	m.tr.status("the last message")
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("draft")})
+	rows := strings.Split(m.View(), "\n")
+	if len(rows) >= 30 {
+		t.Errorf("view padded to %d rows:\n%s", len(rows), m.View())
+	}
+	for i, r := range rows {
+		if strings.TrimSpace(r) == "" {
+			t.Errorf("blank row %d:\n%s", i, m.View())
+		}
+	}
+	n := len(rows)
+	if !strings.Contains(rows[n-3], "the last message") || rows[n-2] != "› draft▏" || !strings.Contains(rows[n-1], "enter send") {
+		t.Errorf("input not right after the last message:\n%s", m.View())
+	}
+}
+
+// A transcript taller than the window shows its tail, and the tail, the
+// input and the hint still fit the window.
+func TestViewLongTranscriptFits(t *testing.T) {
+	m, _ := attached(t)
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
+	relay(m, api.RelayMessage{T: api.MsgFrame, Offset: 1, Frame: toolCall("c1", "ls", "completed")})
+	for i := range 50 {
+		m.tr.status(fmt.Sprintf("line %02d", i))
+	}
+	rows := strings.Split(m.View(), "\n")
+	if len(rows) != 10 {
+		t.Errorf("view is %d rows, want 10:\n%s", len(rows), m.View())
+	}
+	n := len(rows)
+	if !strings.Contains(rows[n-3], "line 49") || !strings.HasPrefix(rows[n-2], "› ") || !strings.Contains(rows[n-1], "enter send") {
+		t.Errorf("tail, input and hint:\n%s", m.View())
+	}
 }
 
 // ctrl+t re-summons with the other placement, and the header shows it.
@@ -484,5 +544,135 @@ func TestPlacementToggle(t *testing.T) {
 	m = New(context.Background(), c)
 	if _, cmd := m.Update(ctrlT); cmd != nil {
 		t.Error("ctrl+t before the summon answered")
+	}
+}
+
+const spinUp = "spinning up the concierge in a local sandbox"
+
+// spinnerRow is the index of the view's row holding the spinner, or -1.
+func spinnerRow(m *Model) int {
+	for i, r := range strings.Split(m.View(), "\n") {
+		if strings.Contains(r, spinUp) || strings.Contains(r, "loading the concierge's conversation") {
+			return i
+		}
+	}
+	return -1
+}
+
+// The spinner shows from the start, through attaching, right above the
+// input, and ticks advance its frame; the first agent output clears it.
+func TestSpinnerUntilFirstOutput(t *testing.T) {
+	c := &fakeClient{relay: newFakeRelay()}
+	m := New(context.Background(), c)
+	m.Update(tea.WindowSizeMsg{Width: 200, Height: 10})
+	if m.Init() == nil {
+		t.Fatal("Init does not start the spinner")
+	}
+	if !strings.Contains(m.View(), spinnerFrames[0]+" "+spinUp) {
+		t.Errorf("no spinner while summoning:\n%s", m.View())
+	}
+	_, cmd := m.Update(spinTick{})
+	if cmd == nil || !strings.Contains(m.View(), spinnerFrames[1]+" "+spinUp) {
+		t.Errorf("a tick did not advance the frame:\n%s", m.View())
+	}
+	for range len(spinnerFrames) {
+		m.Update(spinTick{})
+	}
+	if !strings.Contains(m.View(), spinnerFrames[1]+" "+spinUp) {
+		t.Errorf("frames do not cycle:\n%s", m.View())
+	}
+
+	_, cmd = m.Update(summonedMsg{sid: SessionKey})
+	if strings.Contains(m.View(), "introduces itself") {
+		t.Errorf("the summoned status line is still drawn:\n%s", m.View())
+	}
+	if spinnerRow(m) < 0 {
+		t.Errorf("no spinner while attaching:\n%s", m.View())
+	}
+	send(m, exec(cmd)...)
+	relay(m, api.RelayMessage{T: api.MsgLive})
+	rows := strings.Split(m.View(), "\n")
+	if i := spinnerRow(m); i < 0 || i != len(rows)-3 || !strings.HasPrefix(rows[i+1], "› ") {
+		t.Errorf("spinner not right above the input once attached and live:\n%s", m.View())
+	}
+	// It fits the window with the rest.
+	for i := range 20 {
+		m.tr.status(fmt.Sprintf("line %02d", i))
+	}
+	if rows := strings.Split(m.View(), "\n"); len(rows) != 10 || !strings.Contains(rows[len(rows)-4], "line 19") {
+		t.Errorf("view with the spinner is %d rows, want 10:\n%s", len(rows), m.View())
+	}
+
+	relay(m, api.RelayMessage{T: api.MsgFrame, Offset: 1, Frame: chunk("Hi! I'm the concierge.")})
+	if spinnerRow(m) >= 0 || m.spinning {
+		t.Errorf("spinner after the first chunk:\n%s", m.View())
+	}
+	if _, cmd := m.Update(spinTick{}); cmd != nil {
+		t.Error("the spinner keeps ticking once cleared")
+	}
+	if strings.Count(m.View(), "\n") != 9 {
+		t.Errorf("the cleared spinner's row not given back:\n%s", m.View())
+	}
+}
+
+// Any first sign of the agent working clears it: a tool call, a prompt
+// record, or the turn starting.
+func TestSpinnerClearsOnAgentActivity(t *testing.T) {
+	for name, r := range map[string]api.RelayMessage{
+		"tool call": {T: api.MsgFrame, Offset: 1, Frame: toolCall("c1", "ls", "in_progress")},
+		"prompt":    {T: api.MsgFrame, Offset: 1, Frame: promptRecord(t, "Read .orch/instructions.md")},
+		"turn":      {T: api.MsgTurn, State: api.TurnRunning},
+	} {
+		m, _ := attached(t)
+		relay(m, api.RelayMessage{T: api.MsgLive})
+		if !m.spinning {
+			t.Fatalf("%s: spinner cleared by the live marker of a new concierge", name)
+		}
+		relay(m, r)
+		if spinnerRow(m) >= 0 {
+			t.Errorf("%s: spinner still drawn:\n%s", name, m.View())
+		}
+	}
+}
+
+// Joining a running concierge, the spinner says so and clears once its
+// conversation arrives: the replay, or the live marker of an empty one.
+func TestSpinnerJoiningExisting(t *testing.T) {
+	for name, r := range map[string]api.RelayMessage{
+		"replay": {T: api.MsgReplay, Offset: 1, Frame: json.RawMessage(`{"jsonrpc":"2.0","id":1,"result":{}}`)},
+		"live":   {T: api.MsgLive},
+	} {
+		m := New(context.Background(), &fakeClient{relay: newFakeRelay()})
+		_, cmd := m.Update(summonedMsg{sid: SessionKey, existing: true})
+		if !strings.Contains(m.View(), "loading the concierge's conversation") {
+			t.Errorf("%s: no joining spinner:\n%s", name, m.View())
+		}
+		send(m, exec(cmd)...)
+		relay(m, r)
+		if spinnerRow(m) >= 0 {
+			t.Errorf("%s: spinner still drawn:\n%s", name, m.View())
+		}
+	}
+}
+
+// A failed summon or attach, or the session ending, clears it.
+func TestSpinnerClearsOnFailure(t *testing.T) {
+	m := New(context.Background(), &fakeClient{})
+	m.Update(summonedMsg{err: &api.StatusError{Status: http.StatusConflict, Msg: "concierge unavailable"}})
+	if spinnerRow(m) >= 0 {
+		t.Errorf("spinner after a failed summon:\n%s", m.View())
+	}
+
+	m = New(context.Background(), &fakeClient{dialErrs: []error{&api.StatusError{Status: http.StatusConflict, Msg: "session has exited"}}})
+	_, cmd := m.Update(summonedMsg{sid: SessionKey})
+	send(m, exec(cmd)...)
+	if m.Err() == nil || spinnerRow(m) >= 0 {
+		t.Errorf("spinner after a failed attach (err %v):\n%s", m.Err(), m.View())
+	}
+
+	m, _ = attached(t)
+	relay(m, api.RelayMessage{T: api.MsgEnded, Reason: "exited"})
+	if spinnerRow(m) >= 0 {
+		t.Errorf("spinner after the session ended:\n%s", m.View())
 	}
 }
