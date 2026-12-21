@@ -496,8 +496,9 @@ func (m *Model) noteSandboxes(list []Sandbox) {
 	m.sandboxes = seen
 }
 
-// bodyHeight is the transcript's rows: the window less the header, the
-// hint and the input line.
+// bodyHeight is the most transcript rows the view shows: the window less
+// the header, the input line and the hint. A shorter transcript is drawn
+// as it is, not padded, so the input follows its last line.
 func (m *Model) bodyHeight() int {
 	h := m.height
 	if h <= 0 {
@@ -527,7 +528,9 @@ func (m *Model) state() string {
 }
 
 // View draws the header, the transcript's tail (scrolled up by scroll),
-// the key hint and the input line.
+// the input line right after it and the key hint below that. A transcript
+// shorter than the window is not padded: the input sits under its last
+// line rather than at the bottom of the screen.
 func (m *Model) View() string {
 	w := m.width
 	if w <= 0 {
@@ -545,9 +548,6 @@ func (m *Model) View() string {
 	m.scroll = min(m.scroll, max(len(lines)-h, 0))
 	end := len(lines) - m.scroll
 	body := lines[max(end-h, 0):end]
-	for len(body) < h {
-		body = append(body, "")
-	}
 
 	hint := "enter send · ctrl+t tab/panel · ctrl+c/ctrl+d quit · pgup/pgdn scroll"
 	if m.running {
@@ -559,8 +559,10 @@ func (m *Model) View() string {
 
 	var b strings.Builder
 	b.WriteString(head + "\n")
-	b.WriteString(strings.Join(body, "\n") + "\n")
-	b.WriteString(dimStyle.Render(truncate(hint, w)) + "\n")
-	b.WriteString(m.input.view(w))
+	for _, l := range body {
+		b.WriteString(l + "\n")
+	}
+	b.WriteString(m.input.view(w) + "\n")
+	b.WriteString(dimStyle.Render(truncate(hint, w)))
 	return b.String()
 }

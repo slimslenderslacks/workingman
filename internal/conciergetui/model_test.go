@@ -3,6 +3,7 @@ package conciergetui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -446,6 +447,63 @@ func TestViewScrolls(t *testing.T) {
 	}
 	if n := strings.Count(m.View(), "\n"); n != 7 {
 		t.Errorf("view is %d lines, want 8", n+1)
+	}
+	// The input stays right after the visible tail, the hint below it.
+	rows := strings.Split(m.View(), "\n")
+	if !strings.HasPrefix(rows[len(rows)-2], "› ") || !strings.Contains(rows[len(rows)-1], "more below") {
+		t.Errorf("input not after the tail:\n%s", m.View())
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	if v := m.View(); !strings.Contains(v, "line t") || strings.Contains(v, "more below") {
+		t.Errorf("pgdown:\n%s", v)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	if v := m.View(); strings.Contains(v, "line t") || !strings.Contains(v, "1 more below") {
+		t.Errorf("up:\n%s", v)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if v := m.View(); !strings.Contains(v, "line t") || strings.Contains(v, "more below") {
+		t.Errorf("down:\n%s", v)
+	}
+}
+
+// A transcript shorter than the window is not padded: the input line
+// follows its last line, and the key hint follows the input.
+func TestViewInputFollowsShortTranscript(t *testing.T) {
+	m, _ := attached(t)
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 30})
+	m.tr.status("the last message")
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("draft")})
+	rows := strings.Split(m.View(), "\n")
+	if len(rows) >= 30 {
+		t.Errorf("view padded to %d rows:\n%s", len(rows), m.View())
+	}
+	for i, r := range rows {
+		if strings.TrimSpace(r) == "" {
+			t.Errorf("blank row %d:\n%s", i, m.View())
+		}
+	}
+	n := len(rows)
+	if !strings.Contains(rows[n-3], "the last message") || rows[n-2] != "› draft▏" || !strings.Contains(rows[n-1], "enter send") {
+		t.Errorf("input not right after the last message:\n%s", m.View())
+	}
+}
+
+// A transcript taller than the window shows its tail, and the tail, the
+// input and the hint still fit the window.
+func TestViewLongTranscriptFits(t *testing.T) {
+	m, _ := attached(t)
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
+	for i := range 50 {
+		m.tr.status(fmt.Sprintf("line %02d", i))
+	}
+	rows := strings.Split(m.View(), "\n")
+	if len(rows) != 10 {
+		t.Errorf("view is %d rows, want 10:\n%s", len(rows), m.View())
+	}
+	n := len(rows)
+	if !strings.Contains(rows[n-3], "line 49") || !strings.HasPrefix(rows[n-2], "› ") || !strings.Contains(rows[n-1], "enter send") {
+		t.Errorf("tail, input and hint:\n%s", m.View())
 	}
 }
 
