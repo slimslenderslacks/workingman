@@ -7,7 +7,10 @@
 // [Options] placement of the terminals its sandboxes open), attaches to
 // its session relay (GET /sessions/{sid}/acp, mode interactive) and shows a
 // scrolling transcript: what the user typed, the agent's streamed reply, and
-// one short line per tool call or status change. Enter sends the line as a
+// one short line per tool call or status change. Until the agent first shows
+// output (or, joining a concierge already running, its conversation arrives)
+// a spinner line above the input says the concierge is spinning up; a failed
+// summon or attach, or the session ending, clears it too. Enter sends the line as a
 // prompt, Esc or Ctrl-C during a turn cancels it, Ctrl-T flips the placement
 // between tab and panel (summoning again with it) and the header shows it, and
 // Ctrl-C at an idle prompt or Ctrl-D quits. While it runs it reports its terminal to the daemon

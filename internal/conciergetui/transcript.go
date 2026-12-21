@@ -121,6 +121,9 @@ var (
 	headStyle   = lipgloss.NewStyle().Bold(true)
 )
 
+// spinnerFrames are the spin-up spinner's frames, a braille dot cycle.
+var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
 // toolGlyph is a tool kind's leading glyph, as internal/tui's ACP tabs draw
 // it.
 func toolGlyph(kind string) string {

@@ -40,6 +40,8 @@ var (
 	// sandboxPoll is how often the interactive sessions are listed, to
 	// report the concierge's sandboxes opening and closing.
 	sandboxPoll = 2 * time.Second
+	// spinnerTick is how often the spin-up spinner advances a frame.
+	spinnerTick = 100 * time.Millisecond
 )
 
 // Messages the model handles besides keys and window sizes.
@@ -72,6 +74,7 @@ type (
 		err       error
 	}
 	resendMsg    struct{}
+	spinTick     struct{}
 	sandboxTick  struct{}
 	sandboxesMsg struct {
 		list []Sandbox
@@ -118,6 +121,12 @@ type Model struct {
 	// nil before the first listing, which is taken as the baseline.
 	sandboxes map[string]string
 
+	// spinning is set from the start until the agent first shows output
+	// (or, joining a running concierge, its conversation arrives), or the
+	// chat fails or ends; frame is the spinner's frame while it is.
+	spinning bool
+	frame    int
+
 	tr     transcript
 	input  lineInput
 	width  int
@@ -129,14 +138,19 @@ type Model struct {
 // New is the model for a chat with the concierge through c. ctx bounds
 // every request it makes.
 func New(ctx context.Context, c Client) *Model {
-	return &Model{ctx: ctx, client: c, offset: -1, tr: newTranscript()}
+	return &Model{ctx: ctx, client: c, offset: -1, tr: newTranscript(), spinning: true}
 }
 
 // Err is the failure the chat quit on, or nil.
 func (m *Model) Err() error { return m.err }
 
-// Init does nothing: [Run] summons and sends the answer.
-func (m *Model) Init() tea.Cmd { return nil }
+// Init starts the spin-up spinner: [Run] summons and sends the answer.
+func (m *Model) Init() tea.Cmd { return m.tickSpinner() }
+
+// tickSpinner schedules the spinner's next frame.
+func (m *Model) tickSpinner() tea.Cmd {
+	return tea.Tick(spinnerTick, func(time.Time) tea.Msg { return spinTick{} })
+}
 
 // Update handles one message.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -148,14 +162,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.key(msg)
 	case summonedMsg:
 		if msg.err != nil {
-			m.err = summonError(msg.err)
+			m.err, m.spinning = summonError(msg.err), false
 			return m, tea.Quit
 		}
 		m.sid, m.existing, m.phase = msg.sid, msg.existing, phaseAttaching
+		// A new concierge's spin-up is the spinner's to show, and the
+		// header has the session.
 		if msg.existing {
 			m.tr.status("the concierge was already running (" + msg.sid + "); joining its conversation")
-		} else {
-			m.tr.status("concierge summoned (" + msg.sid + "); it introduces itself once its sandbox is up")
 		}
 		return m, tea.Batch(m.dial(), m.listSandboxes())
 	case attachedMsg:
@@ -167,6 +181,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.err != nil {
 			m.err = fmt.Errorf("attaching to the concierge's session %s: %s", m.sid, api.Message(msg.err))
+			m.spinning = false
 			return m, tea.Quit
 		}
 		m.relay, m.phase = msg.relay, phaseReady
@@ -203,6 +218,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.running = true
 		return m, m.prompt(m.pending)
+	case spinTick:
+		if !m.spinning {
+			return m, nil
+		}
+		m.frame++
+		return m, m.tickSpinner()
 	case sandboxTick:
 		return m, m.listSandboxes()
 	case sandboxesMsg:
@@ -382,14 +403,24 @@ func (m *Model) relayMessage(msg relayMsg) tea.Cmd {
 		m.offset = r.Offset
 		if rec, ok := acpclient.ParsePromptRecord(r.Frame); ok {
 			m.tr.recorded(promptText(rec))
+			m.spinning = false
 		} else if ev, ok := acpclient.ParseStreamFrame(r.Frame); ok {
 			m.tr.apply(ev)
+			if ev.Kind == acpclient.EventToolCall || ev.Kind == acpclient.EventStream && ev.Text != "" {
+				m.spinning = false
+			}
+		}
+		if m.existing {
+			m.spinning = false
 		}
 	case api.MsgLive:
 		m.live = true
+		if m.existing {
+			m.spinning = false
+		}
 	case api.MsgTurn:
 		if r.State == api.TurnRunning {
-			m.running, m.pending = true, ""
+			m.running, m.pending, m.spinning = true, "", false
 			break
 		}
 		wasCancelling := m.cancelling
@@ -428,7 +459,7 @@ func (m *Model) reattach(why string) tea.Cmd {
 // ended marks the concierge session over.
 func (m *Model) ended(reason string) tea.Cmd {
 	m.closeRelay()
-	m.phase, m.running, m.cancelling, m.pending = phaseEnded, false, false, ""
+	m.phase, m.running, m.cancelling, m.pending, m.spinning = phaseEnded, false, false, "", false
 	text := "the concierge session has ended"
 	if reason != "" {
 		text += " (" + reason + ")"
@@ -497,14 +528,29 @@ func (m *Model) noteSandboxes(list []Sandbox) {
 }
 
 // bodyHeight is the most transcript rows the view shows: the window less
-// the header, the input line and the hint. A shorter transcript is drawn
-// as it is, not padded, so the input follows its last line.
+// the header, the spinner line while it shows, the input line and the
+// hint. A shorter transcript is drawn as it is, not padded, so the input
+// follows its last line.
 func (m *Model) bodyHeight() int {
 	h := m.height
 	if h <= 0 {
 		h = 24
 	}
+	if m.spinning {
+		h--
+	}
 	return max(h-3, 1)
+}
+
+// spinnerLine is the transient line above the input while the concierge
+// spins up, or its conversation loads.
+func (m *Model) spinnerLine(width int) string {
+	text := "spinning up the concierge in a local sandbox — an agent that can create other agents' sandboxes…"
+	if m.existing {
+		text = "loading the concierge's conversation…"
+	}
+	glyph := spinnerFrames[m.frame%len(spinnerFrames)]
+	return statusStyle.Render(truncate(glyph+" "+text, width))
 }
 
 func (m *Model) state() string {
@@ -528,7 +574,8 @@ func (m *Model) state() string {
 }
 
 // View draws the header, the transcript's tail (scrolled up by scroll),
-// the input line right after it and the key hint below that. A transcript
+// the spinner line while the concierge spins up, the input line right
+// after it and the key hint below that. A transcript
 // shorter than the window is not padded: the input sits under its last
 // line rather than at the bottom of the screen.
 func (m *Model) View() string {
@@ -561,6 +608,9 @@ func (m *Model) View() string {
 	b.WriteString(head + "\n")
 	for _, l := range body {
 		b.WriteString(l + "\n")
+	}
+	if m.spinning {
+		b.WriteString(m.spinnerLine(w) + "\n")
 	}
 	b.WriteString(m.input.view(w) + "\n")
 	b.WriteString(dimStyle.Render(truncate(hint, w)))
