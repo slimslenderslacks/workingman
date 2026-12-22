@@ -88,6 +88,7 @@ Design history: proposals, some partly implemented. Each states its own status.
 | [workingman-gui.md](proposals/workingman-gui.md) | Draft design for a local web GUI next to the TUI, driven by a daemon API. |
 | [research/workingman-gui-survey.md](proposals/research/workingman-gui-survey.md) | Grounding survey of how orch worked when the GUI proposal was written. |
 | [sandbox-provider-design.md](proposals/sandbox-provider-design.md) | Proposal (not implemented) for a sandbox provider interface over sbx. |
+| [agent-extensibility.md](proposals/agent-extensibility.md) | Draft design for new agent images (a harness registry), declared agent kinds, state machine hook points (task gates), and prompts kept outside the codebase so they can be edited live, with versioning and audit. |
 
 ## Research
 
