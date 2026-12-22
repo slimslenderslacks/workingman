@@ -34,7 +34,7 @@ links to the tutorials, how-tos and explanations for each.
 |---|---|
 | [setup.md](how-to/setup.md) | Local setup with `service.sh`, `sbx-create.sh` and `sbx-rm.sh`: prerequisite checks, signing key and the interactive sandbox protocol. |
 | [ssh-signing.md](how-to/ssh-signing.md) | Set up the private ssh-agent for sandbox commit signing and the daemon's host-side push: the 1Password service account, the key's vault, `check-signing.sh`. |
-| [mcp-gateway.md](how-to/mcp-gateway.md) | Run standalone-codemode in the background and point orch at it; choose a sandbox's servers. |
+| [mcp-gateway.md](how-to/mcp-gateway.md) | Start the codemode gateway (maintained in [codemode's docs](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/workingman.md)) and point orch at it; choose a sandbox's servers. |
 | [sandbox-image.md](how-to/sandbox-image.md) | Use the prebuilt sandbox image, the optional acp-kit, and when the workingman agent's sandbox is recreated. |
 | [llm-gateway.md](how-to/llm-gateway.md) | Route agents through the LLM gateway with a global sbx secret; "Self-signed certificate detected"; the TLS preflights and sbx retries. |
 | [custom-ca.md](how-to/custom-ca.md) | Make sandboxes trust a TLS-inspecting VPN's CA: export the root, enable `--extra-ca-certs`, prove it with `check-ca.sh`. |
@@ -71,7 +71,7 @@ links to the tutorials, how-tos and explanations for each.
 | [messaging-design.md](explanation/messaging-design.md) | Design of agent messaging: message model, post-office MCP, delivery and fan-out, Slack, the TUI inbox, Step-Up. |
 | [session-prompts.md](explanation/session-prompts.md) | Sending a turn into a live agent session (`session:<id>` recipients): why a post-office recipient and not an inbox file, sender rules, the mid-turn queue and rejection rules, stalled sessions. |
 | [agent-to-agent.md](explanation/agent-to-agent.md) | The agent-to-agent interactions that exist today (Step-Up, concierge ↔ `ix-` sandboxes, the workingman agent, session prompts): who talks to whom, over which tool, and why; how they would map to A2A. |
-| [mcp-gateway.md](explanation/mcp-gateway.md) | How each sandbox reaches MCP servers through its own sub-gateway, and the daemon's own gateway. |
+| [mcp-gateway.md](explanation/mcp-gateway.md) | How orch mints each sandbox's sub-gateway of codemode, the sandbox image, and the daemon's own gateway. |
 | [schedulable-sandboxes.md](explanation/schedulable-sandboxes.md) | Design (not implemented yet) of schedulable `ix-` sandboxes that propose a cron project to the concierge over post-office. |
 | [sandbox-lifecycle-log.md](explanation/sandbox-lifecycle-log.md) | The `sandbox lifecycle:` daemon.log lines that time each sandbox creation, and how to tabulate them. |
 | [terminal-control.md](explanation/terminal-control.md) | How orch controls the host terminal: why and how sessions that need a TTY open in a new tab or panel (Ghostty, Rex). |

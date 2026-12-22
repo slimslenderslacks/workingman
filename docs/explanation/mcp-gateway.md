@@ -2,10 +2,14 @@
 
 Every sandbox workingman creates reaches MCP servers (github, logseq, gmail,
 …) through **its own sub-gateway** of the host's
-[standalone-codemode](https://github.com/slimslenderslacks/standalone-codemode)
-process. The sandbox gets one URL, `MCP_URL`, and Claude Code inside it sees
+[codemode](https://github.com/slimslenderslacks/standalone-codemode)
+gateway. The sandbox gets one URL, `MCP_URL`, and Claude Code inside it sees
 one MCP server, `okta-gateway`, which exposes only the servers the task asked
 for.
+
+Running codemode itself (install, catalog, secrets, authorizing servers, its
+`/gateways` API) is documented in codemode's repo, in
+[docs/workingman.md](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/workingman.md). This page covers the workingman side.
 
 > **`--static-mcp` is no longer used.** workingman never passes
 > `sbx create --static-mcp` (or any other sbx static-MCP flag) on any path:
@@ -26,7 +30,7 @@ sandboxes).
 ```
  host                                                     sandbox
  ┌──────────────────────────────────────────────┐        ┌───────────────────────────┐
- │ standalone-codemode  (--port 3333)           │        │ claude (ACP)              │
+ │ codemode  (--port 3333)                      │        │ claude (ACP)              │
  │   catalog: github, logseq, gmail, …          │        │   MCP server okta-gateway │
  │   credentials: 1Password, OAuth tokens,      │◀───────│   = $MCP_URL              │
  │   header scripts                             │  HTTP  │                           │
@@ -39,14 +43,12 @@ sandboxes).
  └──────────────────────────────────────────────┘
 ```
 
-- **github, logseq, gmail, etc. are catalog entries** in the `catalog.yaml`
-  that standalone-codemode loads at startup (see its
+- **github, logseq, gmail, etc. are catalog entries** in codemode's
+  `catalog.yaml` (see its
   [catalog reference](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/catalog.md)).
-  standalone-codemode holds all of their credentials: OAuth tokens (github),
-  secret-interpolated headers (`logseq`'s `Bearer ${mcp_http_token}`, read
-  from 1Password), and `header-script` helpers that run on the host (`gmail`'s
-  `/opt/okta-cpe/Scripts/fetch-mcp-headers.sh`). Nothing secret goes into
-  the sandbox. The sandbox only gets an unguessable gateway URL.
+  codemode holds all of their credentials (OAuth tokens, 1Password secrets,
+  host-side header scripts). Nothing secret goes into the sandbox. The
+  sandbox only gets an unguessable gateway URL.
 - **workingman** only decides which catalog names each sandbox gets, mints
   and deletes the sub-gateways, sets the sandbox's network policy, and passes
   `MCP_URL` in.
@@ -104,7 +106,7 @@ status: ready
 attempts: 0
 failure_reason: ""
 blocked_reason: ""
-# Catalog server names on the host's standalone-codemode. They become
+# Catalog server names on the host's codemode. They become
 # POST /gateways {"servers": ["github", "logseq", "gmail"]}. They are NOT
 # passed as sbx --static-mcp flags.
 static_mcps: [github, logseq, gmail]
@@ -126,10 +128,9 @@ all.
 workingman cannot restrict them by itself. `POST /gateways` takes only
 `{"servers": [...], "dynamic": bool}`: there is no per-gateway toolset,
 tool list or header. The tool surface is fixed by the catalog entry, which
-lives in standalone-codemode. The stock `github` entry serves GitHub's
-default toolsets (`context`, `issues`, `pull_requests`, `repos`, `users`),
-which include `create_or_update_file`, `push_files`, `create_branch`,
-`merge_pull_request` and the rest. What workingman provides is the choice
+lives in codemode. The stock `github` entry serves GitHub's default
+toolsets, which include `create_or_update_file`, `push_files`,
+`create_branch`, `merge_pull_request` and the rest. What workingman provides is the choice
 of entry: `orch --review-github-mcp <name>` (or
 `WORKINGMAN_REVIEW_GITHUB_MCP`, `daemon.ReviewGatewayConfig.AgentServer`)
 mints the review agent's gateway over `<name>` instead of `github`. The
@@ -141,61 +142,17 @@ it cannot attach the unrestricted `github` entry once it is pointed at a
 restricted one. `dynamic_addable: false` on `github` is therefore not needed
 for this. It would also stop task and wolf agents from `mcp-add`ing github.
 
-### Proposed catalog change (standalone-codemode, not made here)
+### The restricted `github-review` entry
 
-Add this entry to both `mcp-servers.json` and `mcp-servers-personal.json`,
-after `github`. It is the same OAuth client as `github` and sends the
-remote GitHub MCP server's
-[configuration headers](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md#optional-headers):
-
-```json
-  {
-    "name": "github-review",
-    "url": "https://api.githubcopilot.com/mcp",
-    "client-id": "Iv23lipOrHgdLbPlvbob",
-    "resource": "https://api.githubcopilot.com/mcp/",
-    "scope": ["repo", "gist", "notifications", "workflow", "read:org", "read:user", "user:email", "read"],
-    "header": {
-      "X-MCP-Toolsets": "pull_requests,actions",
-      "X-MCP-Tools": "get_me,list_branches,list_commits,get_commit,search_repositories",
-      "X-MCP-Exclude-Tools": "merge_pull_request,update_pull_request_branch,actions_run_trigger,create_pull_request_with_copilot"
-    },
-    "oauth-authorization-server": {
-      "issuer": "https://github.com/login/oauth",
-      "authorization_endpoint": "https://github.com/login/oauth/authorize",
-      "token_endpoint": "https://github.com/login/oauth/access_token",
-      "code_challenge_methods_supported": ["S256"]
-    }
-  }
-```
-
-- `X-MCP-Toolsets: pull_requests,actions` covers what the agent does:
-  `list_pull_requests`/`search_pull_requests`, `pull_request_read` (every
-  method, including review threads, status and check runs),
-  `create_pull_request`, `add_reply_to_pull_request_comment`,
-  `pull_request_review_write` (`resolve_thread`), and `actions_list`,
-  `actions_get`, `get_job_logs`.
-- `X-MCP-Tools` adds the read tools it needs from other toolsets: whether
-  the branch exists and is ahead of the default branch (`list_branches`,
-  `list_commits`, `get_commit`), and the default branch (`search_repositories`).
-  An unknown name here makes the server refuse to start, so keep this list
-  to tools that exist.
-- `X-MCP-Exclude-Tools` takes precedence over both, so the writes left in
-  those toolsets that touch branches or runs are never served:
-  `merge_pull_request`, `update_pull_request_branch`, `actions_run_trigger`
-  and `create_pull_request_with_copilot`.
-- The `repos` and `git` toolsets are not enabled, so `create_or_update_file`,
-  `delete_file`, `push_files`, `create_branch`, `fork_repository` and
-  `create_repository` are not served.
-
-Catalog credentials are keyed by entry name, so the new entry needs its own:
-copy the 1Password item `mcp/github/client_secret` to
-`mcp/github-review/client_secret`, restart (or reload) the gateway, and run
-`gateway authorize github-review`. Its token is stored at
-`mcp/github-review/global/oauth`. Then start orch with
-`--review-github-mcp github-review`. Until the entry exists, leave the flag
-unset: a name the catalog does not know is dropped at `POST /gateways`, and
-the review agent would get no GitHub server.
+The entry to point `--review-github-mcp` at, `github-review` (the same OAuth
+client as `github`, serving only the pull-request and Actions tools plus a
+few reads, with the branch- and run-writing tools excluded), is proposed in
+codemode's
+[docs/workingman.md § A read-only GitHub entry for the review agent](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/workingman.md#a-read-only-github-entry-for-the-review-agent),
+with the secret to copy and the `authorize` step. Until the entry exists in
+the catalog, leave `--review-github-mcp` unset: a name the catalog does not
+know is dropped at `POST /gateways`, and the review agent would get no
+GitHub server.
 
 ## Order of operations
 
@@ -442,7 +399,7 @@ its session directory.
   not `404`), it was minted on the same base URL, and it has the same server
   list, it is reused. Otherwise the stale one is DELETEd and a new one is
   minted. Because `MCP_URL` is passed per `sbx exec`, a reused sandbox always
-  gets a valid URL. That matters because standalone-codemode keeps
+  gets a valid URL. That matters because codemode keeps
   sub-gateways in memory only and loses them all when it restarts. A gateway
   that can't be reached at all counts as reusable. Minting a new one would
   fail the same way.
@@ -462,7 +419,7 @@ its session directory.
   their exit cleanup.
 
 DELETE failures are only logged. A leaked sub-gateway costs memory in
-standalone-codemode until it restarts.
+codemode until it restarts.
 
 ## Talking MCP to a gateway from Go
 
@@ -512,7 +469,7 @@ Besides the per-sandbox gateways, the orch daemon mints **one gateway of its
 own**, over the `github` server only (static, no dynamics). It uses it for the
 cheap PR fingerprint check that decides whether a watched PR changed and the
 review agent needs to run. The check runs on the host and goes through
-standalone-codemode's github credentials. The daemon doesn't need the `gh`
+codemode's github credentials. The daemon doesn't need the `gh`
 CLI or any local GitHub auth. Code: `internal/daemon/review_gateway.go` (the
 gateway, an `mcpgateway.DaemonGateway` named `review` under key
 `orch-daemon`), `internal/daemon/review_mcp.go` (the tool calls, on an
@@ -530,7 +487,7 @@ gateway, an `mcpgateway.DaemonGateway` named `review` under key
 - **Stale cleanup.** Before minting, the daemon checks for a recorded
   gateway. One is only there if a previous run crashed or couldn't delete
   it. The daemon DELETEs it and drops the record, so gateways don't pile up
-  in standalone-codemode. If the stale gateway is on the current endpoint and
+  in codemode. If the stale gateway is on the current endpoint and
   can't be deleted, creation waits and retries, and the record is kept.
 - **Failure and retry.** A failed creation never stops the daemon. It is
   retried with exponential backoff, 5s doubling up to 5m. A fingerprint call
@@ -538,7 +495,7 @@ gateway, an `mcpgateway.DaemonGateway` named `review` under key
   demand. While no gateway is available, every poll is *unverified* (see
   below).
 - **Gateway gone.** If opening a session on the gateway's URL fails with
-  `ErrSessionLost`, the gateway is gone, usually because standalone-codemode
+  `ErrSessionLost`, the gateway is gone, usually because codemode
   restarted and dropped its in-memory gateways. The daemon invalidates it,
   DELETEs it best-effort, mints a new one and retries the open once.
 - **Shutdown.** The MCP session is closed first. Then the gateway is DELETEd
@@ -662,7 +619,7 @@ reason=unverified` and read the `review_fingerprint_error` and
 
 | orch flag | Environment variable | Meaning |
 |---|---|---|
-| `--mcp-gateway-url` | `WORKINGMAN_MCP_GATEWAY_URL` | Base URL of the host's standalone-codemode, e.g. `http://localhost:3333`. Empty turns the feature off: no gateways, no `MCP_URL`, no extra policy rules. Still no `--static-mcp`. |
+| `--mcp-gateway-url` | `WORKINGMAN_MCP_GATEWAY_URL` | Base URL of the host's codemode, e.g. `http://localhost:3333`. Empty turns the feature off: no gateways, no `MCP_URL`, no extra policy rules. Still no `--static-mcp`. |
 | `--mcp-gateway-servers` | `WORKINGMAN_MCP_GATEWAY_SERVERS` | Comma-separated default server set for sandboxes whose task names no `static_mcps` (and for agents with no task). Empty means those sandboxes get no gateway. |
 | `--review-github-mcp` | `WORKINGMAN_REVIEW_GITHUB_MCP` | Catalog server the review agent's gateway is minted over instead of `github`, e.g. the restricted `github-review` entry described in [Review agent GitHub access](#review-agent-github-access). Empty means `github`. |
 
@@ -670,8 +627,8 @@ The flag wins over the environment variable. orch writes the effective
 values to the audit log as `mcp_gateway_config`.
 
 ```sh
-# host: the gateway, with the full catalog available
-./bin/gateway --port 3333 --catalog catalog.yaml
+# host: the gateway (see codemode's docs/workingman.md)
+brew services start codemode
 
 # host: the orch daemon (attach with ./orch tui)
 ./orch daemon --root ~/orch --acp-image slimslenderslacks/claude-code-acp:0.90.0 \
@@ -691,7 +648,7 @@ Where to look: for ACP sessions, `acp-wrapper.log` next to orch's audit log
 `acp-wrapper: session <id>:` or `mcpgateway:`). For terminal-tab and `:session` sandboxes, the audit log
 (`mcp_gateway_failed`).
 
-- **Gateway not answering yet.** standalone-codemode listens only after
+- **Gateway not answering yet.** codemode listens only after
   attaching its whole catalog, so right after a restart it refuses
   connections. acp-wrapper (and `:session`) wait for `GET /healthz` for up to
   `--mcp-gateway-wait` (2m), logging `gateway … not ready …; waiting` and
@@ -702,11 +659,13 @@ Where to look: for ACP sessions, `acp-wrapper.log` next to orch's audit log
   orch.
 - **Gateway up, but a server missing.** Each requested server the new
   gateway is not serving is logged as `WARNING gateway <id> does not provide
-  <server>: <state>, <n> tools[: why]`: `needs_auth` (run `gateway authorize
-  <server>` on the host), `deferred` / `reconnecting` (the remote is
+  <server>: <state>, <n> tools[: why]`: `needs_auth` (run `codemode-gateway
+  authorize <server>` on the host), `deferred` / `reconnecting` (the remote is
   unreachable; the gateway keeps retrying), `failed` (attach errored), or
   `connected, 0 tools`. A missing dynamic is reported the same way. The agent
-  still starts with the gateway it got.
+  still starts with the gateway it got. What each state means on the
+  gateway's side, and how to fix it, is in codemode's
+  [troubleshooting](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/workingman.md#troubleshooting).
 - **Not sbx's MCP support.** MCP servers never reach a sandbox through
   `sbx mcp`; `sbx mcp ls` / `sbx mcp add` / `sbx mcp auth` are not part of
   this setup.
@@ -714,15 +673,16 @@ Where to look: for ACP sessions, `acp-wrapper.log` next to orch's audit log
 - **Unknown server name → `400`.** The log shows
   `WARNING mcpgateway: unknown catalog server(s): <names>; creating the
   gateway over <rest> only`. Fix the task's `static_mcps` (or
-  `--mcp-gateway-servers`), or add the entry to standalone-codemode's catalog
-  and restart it. If every name is unknown, the sandbox gets no gateway. To
+  `--mcp-gateway-servers`), or add the entry to codemode's catalog (it is
+  watched; no restart needed). If every name is unknown, the sandbox gets no gateway. To
   check a name by hand:
   `curl -sX POST localhost:3333/gateways -d '{"servers":["gmail"]}'`.
 - **Gateway not running.** The log shows `POST http://localhost:3333/gateways:
   … connection refused` and `WARNING no MCP gateway for sandbox …`. Start
-  standalone-codemode on the port in `--mcp-gateway-url`. You don't need to
+  codemode (`brew services start codemode`) on the port in
+  `--mcp-gateway-url`. You don't need to
   recreate anything: the next launch of that sandbox mints a gateway and
-  passes a new `MCP_URL`. If standalone-codemode restarted, every recorded
+  passes a new `MCP_URL`. If codemode restarted, every recorded
   gateway is gone (`GET /gateways/<id>` returns `404`), and each sandbox gets
   a new one on its next launch.
 - **Network policy blocks the gateway.** Inside the sandbox, a request to
@@ -753,8 +713,8 @@ Where to look: for ACP sessions, `acp-wrapper.log` next to orch's audit log
   `review gateway:` / `review MCP:` lines, and in the audit log for
   `review_gateway_create_error`, `review_mcp_session_error` and
   `review_mcp_tool_error`. If github shows up in `gaps` on
-  `review_gateway_created`, it isn't authorized: run `gateway authorize
-  github` on the host. The daemon keeps retrying with backoff, and reviews
+  `review_gateway_created`, it isn't authorized: run `codemode-gateway
+  authorize github` on the host. The daemon keeps retrying with backoff, and reviews
   still run in the meantime (the polls are unverified). See
   [the daemon's own gateway](#the-daemons-own-gateway-pr-fingerprint-check).
 - **A tool from another server shows up, or one is missing.** The gateway
