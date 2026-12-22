@@ -28,27 +28,28 @@ An agent named "the wolf" is summoned anytime the overall system appears to be s
   per-task git worktrees of a multi-repo `wsp` workspace, and the commit
   agent serializes integration. Within a project, any number of tasks can work on the same set of repos. The daemon has it's own merge queue when re-integrating parallel commits into the base feature branch.
 - **TUI and web GUI**: work-stream gallery, task table, live ACP session tabs
-  you can type to, and a local web GUI (`orch gui`).
+  you can type to, and a local web GUI (`orch gui-login`).
 - **Post-office Inbox**: agents send you notifications and ask questions; you
   answer in the TUI, or on **WhatsApp, Signal or Slack** channels. The Step-Up
   agent handles requests for more sandbox access, with your approval.
 - **Workingman agent**: an always-on assistant that answers questions about
   the orch state, and changes it when asked, from the TUI or your phone. The wolf is summoned when something goes wrong.  The **Workingman** agent can answer your questions about how your project is progressing.
 - **MCP gateway**: each sandbox reaches MCP servers (github, gmail, …) through
-  its own sub-gateway of standalone-codemode, which keeps the credentials out
+  its own sub-gateway of
+  [codemode](https://github.com/slimslenderslacks/standalone-codemode), which keeps the credentials out
   of the sandbox, and keeps us from even allowing an agent within a sandbox to configure itself to use MCPs.  MCP workloads are manasged _outside_ agent sandboxes.
 - **Concierge**: a helper agent that builds interactive sandboxes in
   new terminal tabs (`orch concierge` / `:concierge`). Since we never run an agent on the _host_ machine, the concierge can help you get access to a sandboxed agent with access to project resources.
 - Runs as a **launchd service** (`brew services start workingman`); attach
-  with `orch tui` or `orch gui`.
+  with `orch tui` or `orch gui-login`.
 
 ## Quick start
 
 ### Prerequisites
 
 Install the command-line dependencies with Homebrew: `wsp` (multi-repo
-workspaces), standalone-codemode (the MCP gateway, run in the background with
-`brew services`), Docker Sandboxes `sbx`, the GitHub CLI `gh`, and `curl` and
+workspaces), [codemode](https://github.com/slimslenderslacks/standalone-codemode)
+(the MCP gateway, run in the background with `brew services`), Docker Sandboxes `sbx`, the GitHub CLI `gh`, and `curl` and
 `jq` for the setup scripts:
 
 ```sh
@@ -60,32 +61,35 @@ brew tap slimslenderslacks/tap
 brew tap jganoff/tap
 brew install \
   docker/tap/sbx \
-  slimslenderslacks/tap/standalone-codemode \
+  slimslenderslacks/tap/codemode \
   slimslenderslacks/tap/workingman \
   jganoff/tap/wsp 
 
 # this requires that you're signed to the op cli
 eval "$(op signin)"                            # or just "op signin" if you're using 1password desktop cli integration
-standalone-codemode-setup --vault workingman   # setup local MCP gateway for sandboxes - secrets stored in 1p vault called workigman
+codemode-setup --vault workingman              # setup local MCP gateway for sandboxes - secrets stored in 1p vault called workingman
+brew services start codemode                   # start the MCP gateway (codemode-setup does not start it)
 
 # setup sandbox runtime
 sbx login                       # will require a free docker login
-# needs op vault addresses for commit signing keys (this is a signing key only!! not for auth)
-orch setup --ssh-key-ref 'op://workingman/SSH github/private key?ssh-format=openssh' \
-           --ssh-atko-key-ref 'op://workingman/SSH github atko/private key?ssh-format=openssh'
+# needs the op vault address of the commit signing key (this is a signing key only!! not for auth)
+orch setup --ssh-key-ref 'op://workingman/SSH github/private key?ssh-format=openssh'
 brew services start workingman  # start the daemon watching ~/orch
 ```
 
-`standalone-codemode-setup`, run with `op` signed in as you, creates a
-1Password service account with access to the `workingman` vault, stores
-its token in your login keychain (service `workingman:service_account`,
-account your user), and starts the gateway with `brew services`; see
-[docs/how-to/mcp-gateway.md](docs/how-to/mcp-gateway.md). `orch setup` then
-uses that service account to copy the post-office token into the vault as
-`mcp/post-office/post_office_token`, where the gateway reads it; re-run it
-any time to bring the two back in sync. The `--ssh-key-ref` and
-`--ssh-atko-key-ref` references are recorded in `~/.workingman/daemon.yaml`
-and kept on later runs without the flags; on a personal laptop the key is
+`codemode-setup`, run with `op` signed in as you, creates a 1Password
+service account with access to the `workingman` vault and stores its token
+in your login keychain (service `workingman:service_account`, account your
+user). It does not start the gateway: `brew services start codemode` does
+that, and keeps it running in the background (it listens on port 3333,
+where `workingman-service` expects it). See
+[docs/how-to/mcp-gateway.md](docs/how-to/mcp-gateway.md) and codemode's
+[workingman guide](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/workingman.md).
+`orch setup` then uses that service account to copy the post-office token
+into the vault as `mcp/post-office/post_office_token`, where the gateway
+reads it; re-run it any time to bring the two back in sync. The
+`--ssh-key-ref` reference is recorded in `~/.workingman/daemon.yaml` and
+kept on later runs without the flag; on a personal laptop the key is
 usually in `workingman-personal`
 ([docs/how-to/setup.md § daemon.yaml](docs/how-to/setup.md#daemonyaml)).
 
@@ -114,42 +118,20 @@ You also need:
   Default sandbox images are pulled from Docker Hub on first use, so there is nothing to install on
   the host for the agent itself 
   ([details](docs/explanation/mcp-gateway.md#loading-the-image)).
-  Then give the sandboxes model access. Workingman works with different
-  inference gateways: pick one of the two setups below. acp-wrapper decides at
-  launch: if `sbx secret ls --json` lists a custom secret targeting
-  `llm.es.atko.services`, agents go through that gateway; otherwise they go to
-  `api.anthropic.com` directly with whatever Anthropic credential sbx holds.
+  Then give the sandboxes model access with a Claude Code personal
+  account. Store your Anthropic credential with sbx so that it is injected
+  into every sandbox and never written inside one. Keep it global: sbx
+  deletes a sandbox-scoped secret with its sandbox:
 
-  1. **Claude Code personal account (the default).** Create no gateway
-     secret. Store your Anthropic credential with sbx so that it is injected
-     into every sandbox and never written inside one. Keep it global, for the
-     same reason as below:
+  ```sh
+  sbx secret set -g anthropic    # prompts for your key
+  ```
 
-     ```sh
-     sbx secret set -g anthropic    # prompts for your key
-     ```
-
-     Without a stored key, Claude Code in a sandbox can instead sign in with
-     `/login` (OAuth to your Claude subscription), but that is interactive and
-     tied to that sandbox, so it suits the concierge better than unattended
-     agents. See Docker's
-     [Claude Code sandbox docs](https://docs.docker.com/ai/sandboxes/agents/claude-code/).
-  2. **Inference gateway (`llm.es.atko.services`).** Put the initial **ocm**
-     secret in place. This is the global custom secret for the LLM gateway,
-     and agents won't reach the model through ocm until it exists:
-
-     ```sh
-     sbx policy allow network llm.es.atko.services
-     sbx secret set-custom \
-       --host llm.es.atko.services \
-       --env ANTHROPIC_AUTH_TOKEN \
-       --command '/usr/local/bin/ocm auth litellm --site llm.es.atko.services --key-type all' \
-       --refresh 10m
-     sbx secret ls --json | jq '.custom_secrets[] | select(.targets | index("llm.es.atko.services")) | .scope'   # → "global"
-     ```
-
-     Keep it global: sbx deletes a sandbox-scoped secret with its sandbox. See
-     [docs/how-to/llm-gateway.md](docs/how-to/llm-gateway.md).
+  Without a stored key, Claude Code in a sandbox can instead sign in with
+  `/login` (OAuth to your Claude subscription), but that is interactive and
+  tied to that sandbox, so it suits the concierge better than unattended
+  agents. See Docker's
+  [Claude Code sandbox docs](https://docs.docker.com/ai/sandboxes/agents/claude-code/).
 - A terminal orch can open tabs in: [Ghostty](https://ghostty.org), WezTerm,
   kitty or [Rex](https://www.superlogical.com/rex/docs/what-is-rex). Otherwise
   set `terminal:` in `~/.config/workingman/settings.yaml`
@@ -171,11 +153,11 @@ watching `~/orch`:
 
 ```sh
 # authorize the github MCP
-standalone-codemode-gateway authorize github
-standalone-codemode-gateway status
+codemode-gateway authorize github
+codemode-gateway status
 
 orch tui                                    # attach a TUI
-orch gui                                    # open the web GUI in your default browser
+orch gui-login                              # open the web GUI, logged in, in your default browser
 
 mkdir -p ~/orch/my-feature
 # EITHER
@@ -219,18 +201,28 @@ of a terminal. See [agents.md](docs/reference/agents.md) and
 
 ## Documentation
 
+New to orch? Start with [the core concepts](docs/explanation/concepts.md):
+projects, tasks, worktrees and sandboxes, and why they help plan coding work.
+
 All docs are indexed in [docs/README.md](docs/README.md), organised with
 [Diataxis](https://diataxis.fr):
 
 - [Tutorials](docs/README.md#tutorials): learning by doing, starting with
-  [your first project](docs/tutorials/first-project.md).
-- [How-to guides](docs/README.md#how-to-guides): setup, running the daemon in
-  the background, the MCP and LLM gateways, signing, channels, messaging,
-  recurring projects, cleanup.
-- [Reference](docs/README.md#reference): `project.yaml`, TUI keys, setup
-  scripts, channels config, the state snapshot, the
+  [your first project](docs/tutorials/first-project.md), then the concierge
+  demo and a messaging smoke test.
+- [How-to guides](docs/README.md#how-to-guides): setup, running as a
+  service, the MCP gateway (with codemode's own setup in
+  [its repo](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/workingman.md)),
+  ssh signing, the sandbox image, custom CAs, messaging, and the
+  [channels](docs/how-to/channels.md) (Signal, WhatsApp, Slack).
+- [Reference](docs/README.md#reference): `project.yaml`, the
+  [per-agent reference](docs/reference/agents.md), setup scripts, channels
+  config, observability, the state snapshot, wolf notifications, the
   [package index](docs/reference/packages.md).
-- [Explanation](docs/README.md#explanation): the state machine, parallel
-  worktrees, the MCP gateway, channels and messaging design.
+- [Explanation](docs/README.md#explanation): the core concepts, the state
+  machine, parallel worktrees, the MCP gateway, channels and messaging
+  design, terminal control, the ssh-agent and custom CA designs.
 
-The guide for agents working on this repo is [agents.md](docs/reference/agents.md).
+Design history is kept in [proposals](docs/README.md#proposals) and
+[research](docs/README.md#research). The guide for agents working on this
+repo is [agents.md](docs/reference/agents.md).
