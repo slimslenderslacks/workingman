@@ -151,7 +151,7 @@ still open.
 - `⌛ [req r1t8w] Expired — the agent stopped waiting`
 
 The chat that answered gets no note. A channel that implements the optional
-`channels.Resolver` interface ([Slack](../how-to/channels.md#slack): a thread reply plus a reaction) is
+`channels.Resolver` interface ([Slack](../how-to/channels/slack-mcp.md): a thread reply plus a reaction) is
 resolved through it instead of a plain reply. Notifications get no closing
 note. Once every note is sent, the record is marked `closed_notified`, and it
 is removed 30 days later.

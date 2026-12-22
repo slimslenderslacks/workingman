@@ -159,7 +159,7 @@ The intake and seed paths repeat the request where they tell the planner to
 write `depends_on`, and a re-plan that deletes a task removes its
 `depends_on_reasons` entries along with its `depends_on` ones. The reasons are
 informational: scheduling reads only `depends_on`, and the TUI shows the
-reason on the edge of the [Tasks pane tree](../reference/tui.md#tasks-pane-dependency-tree).
+reason on the edge of the Tasks pane tree.
 A task file without the map is valid, and one naming a task that is not in
 `depends_on` is kept as written.
 
@@ -479,7 +479,7 @@ session** — `acp-wrapper --persistent` in its own `<work-stream>-wolf` sandbox
 — rather than a host terminal tab, so the TUI, the daemon and messaging channels
 can share its conversation; `orch daemon --wolf-host` keeps the old host wolf, opened
 in a new terminal tab titled after the project. See
-`agents.md` §5 for the trade-offs (what the sandboxed wolf can't see) and the
+[agents.md §5](../reference/agents.md#5-wolf-agent) for the trade-offs (what the sandboxed wolf can't see) and the
 full lifecycle. The session-end edge in this diagram is therefore defined by the
 wrapper, not by a tab closing: the ACP wolf's session ends — firing the
 `onEnd` → `revisitProject` callback — once the project has stayed out of

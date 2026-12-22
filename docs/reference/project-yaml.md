@@ -3,7 +3,7 @@
 Each directory under a watched `--root` that holds a `project.yaml` is a
 project. The fully commented schemas are
 [`examples/project.yaml`](../../examples/project.yaml) and
-[`examples/tasks/*.yaml`](../../examples/tasks/). The status transitions are
+[`examples/tasks/*.yaml`](../../examples/tasks). The status transitions are
 in [explanation/state-machine.md](../explanation/state-machine.md).
 
 ```
@@ -51,7 +51,7 @@ updated_by: agent
 
 | Field | Meaning |
 |---|---|
-| `cron:` | Standard 5-field cron schedule. See [how-to/recurring-projects.md](../how-to/recurring-projects.md). |
+| `cron:` | Standard 5-field cron schedule. See [state-machine.md § the cron-driven recurring cycle](../explanation/state-machine.md#idle-and-the-cron-driven-recurring-cycle). |
 | `cron_until:` | RFC3339 timestamp: an absolute deadline for the schedule. |
 | `cron_max_runs:` | Cycle limit: how many firings that actually started a cycle the schedule gets. |
 | `cron_runs:` | Daemon-owned count of cycles started so far. |
@@ -96,8 +96,7 @@ this definition, used none of its runs.
 | `archive:` | *result*: the cleanup succeeded and the daemon's push of every repo that was ahead landed; the daemon archives right after | the daemon, after its push succeeds |
 | `hide:` | display only: keep the work stream out of the TUI gallery (default `false`) | `:hide` / `:show` (as `updated_by: daemon`) |
 
-See [how-to/cleanup-and-archive.md](../how-to/cleanup-and-archive.md) and
-[how-to/hide-work-streams.md](../how-to/hide-work-streams.md).
+See [state-machine.md § the cleanup / archive side-flow](../explanation/state-machine.md#3-the-cleanup--archive-side-flow-orthogonal-to-status).
 
 ## `updated_by`
 
@@ -109,7 +108,7 @@ commands write `updated_by: agent`, so the daemon acts on them.
 
 | Field | Meaning |
 |---|---|
-| `depends_on_reasons:` | Optional map from each `depends_on` name to a few-word reason for the edge (`add-healthz-handler: wires the new handler`), written by the planning agent. The [Tasks pane tree](tui.md#tasks-pane-dependency-tree) shows it on the edge. Informational only: scheduling reads `depends_on`, which stays a plain list of names. |
+| `depends_on_reasons:` | Optional map from each `depends_on` name to a few-word reason for the edge (`add-healthz-handler: wires the new handler`), written by the planning agent. The TUI's Tasks pane tree shows it on the edge. Informational only: scheduling reads `depends_on`, which stays a plain list of names. |
 | `model:` | Requested model: `default` (claude picks), an alias like `opus`, or a full id. |
 | `resolved_model:` | The concrete model the session reported, recorded by acp-wrapper, e.g. `claude-opus-5-5`. |
 | `harness:` | Requested agent harness. Empty means `claude-acp` (claude over ACP on the `--acp-image` template), the only one today. |

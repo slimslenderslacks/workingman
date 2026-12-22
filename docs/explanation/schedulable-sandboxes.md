@@ -1,7 +1,7 @@
 # Schedulable sandboxes
 
 Design for **schedulable** interactive sandboxes created through the
-concierge ([concierge.md](concierge.md)). A schedulable sandbox is an ordinary
+concierge ([concierge.md](../research/concierge.md)). A schedulable sandbox is an ordinary
 `ix-<name>` sandbox whose agent can talk to the concierge through post-office.
 Once the user and that agent have built something that could usefully run on
 its own, the agent sends the concierge a description of what it does and how
@@ -429,7 +429,7 @@ the minted record lacks post-office; a fake harness with no role hook gets
 Code: `internal/daemon/recipient_inbox.go`, plus a small extension of
 `internal/daemon/session_prompt.go`. The same watcher now also nudges the
 workingman agent (recipient `workingman-agent`, audit prefix
-`workingman_nudge`); see [concierge.md](concierge.md) §5a.
+`workingman_nudge`); see [concierge.md](../research/concierge.md) §5a.
 
 ### 6.1 What triggers a nudge
 

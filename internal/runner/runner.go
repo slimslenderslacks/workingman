@@ -717,7 +717,7 @@ type Runner struct {
 
 // ConciergeSandbox is the sbx sandbox name — and ConciergeSession the ACP
 // session id — of the sandbox-concierge agent. There is at most one,
-// independent of any project path. See docs/explanation/concierge.md.
+// independent of any project path. See docs/research/concierge.md.
 const (
 	ConciergeSandbox = "sandbox-concierge"
 	ConciergeSession = "sandbox-concierge"

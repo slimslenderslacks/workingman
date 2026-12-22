@@ -56,8 +56,7 @@ orch daemon --root ~/orch --audit-log ~/orch/audit.log
 ```
 
 and attach with `orch tui` from another terminal. Repeat `--root` for multiple
-trees ([how-to/background-daemon.md](../how-to/background-daemon.md) has the
-details). Watch the audit log in another shell:
+trees. Watch the audit log in another shell:
 
 ```sh
 tail -f ~/orch/audit.log
@@ -178,9 +177,8 @@ their tabs.
 
 ## Next steps
 
-- Clean up and archive the finished project:
-  [how-to/cleanup-and-archive.md](../how-to/cleanup-and-archive.md).
-- Make it a recurring work stream:
-  [how-to/recurring-projects.md](../how-to/recurring-projects.md).
-- Find your way around the TUI: [reference/tui.md](../reference/tui.md).
+- How a finished project is cleaned up and archived:
+  [explanation/state-machine.md § 3](../explanation/state-machine.md#3-the-cleanup--archive-side-flow-orthogonal-to-status).
+- Make it a recurring work stream with `cron:`:
+  [reference/project-yaml.md § Schedule fields](../reference/project-yaml.md#schedule-fields).
 - Find out where the logs are: [reference/observability.md](../reference/observability.md).

@@ -180,7 +180,7 @@ Optional fields are omitted when empty.
 | `interactive` | only the wolf waits for a human; it is an ACP session too unless `--wolf-host`, in which case it has a `tab_name` and no `sandbox_name` |
 | `source` | `"daemon"` or `"disk"` |
 | `sandbox_name` | the `sbx` sandbox (ACP sessions) |
-| `tab_name` | session name of the terminal tab a non-ACP session runs in (see `docs/explanation/terminal-tabs.md`) |
+| `tab_name` | session name of the terminal tab a non-ACP session runs in (see `docs/explanation/terminal-control.md`) |
 | `acp` | ACP-backed sessions: `{session_id, session_dir, socket_path, status}`; `socket_path` is `<session_dir>/agent.sock`, `status` is from `session.json` |
 | `stalled` | true while the daemon holds the session open after its opening turn ended in an auth/API error (expired token, `Authentication required`, API 5xx, overloaded, rate limit), waiting for another client to send a resume turn. Always false in an offline snapshot. See [Stalled sessions](#stalled-sessions) |
 | `stalled_reason` | stalled sessions: the error's category, `auth`, `rate_limit`, `overloaded` or `api_error` |
@@ -315,7 +315,7 @@ sandboxes). The daemon resolves each time it opens or focuses a tab, in order:
 the terminal reported by the most recently attached, still-connected TUI
 (`POST /api/v1/tui-clients`), the daemon's own environment, then `terminal:`
 in `~/.config/workingman/settings.yaml` (see
-[terminal-tabs.md § Which terminal](../explanation/terminal-tabs.md#which-terminal)).
+[terminal-control.md § Which terminal](../explanation/terminal-control.md#which-terminal)).
 Each resolution is also an
 audit event: `terminal_resolved` (`terminal`, `source`) or
 `terminal_resolve_failed` (`err`). The `daemon_start` line's `terminal_env` is

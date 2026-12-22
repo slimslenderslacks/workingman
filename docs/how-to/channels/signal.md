@@ -1,12 +1,12 @@
 # Signal channel
 
 The `signal` channel puts the same two-way conversation as the
-[WhatsApp channel](channels.md) on Signal: the daemon messages the owner when a
+[WhatsApp channel](../channels.md) on Signal: the daemon messages the owner when a
 wolf starts or ends, a *reply* to a wolf message goes to that wolf, and anything
 else goes to the always-on **workingman agent**. Routing, topics, commands
 (`/help /status /wolf /agent /who`), permission prompts, the router's timeouts
 and the audit log are the channel-independent machinery described in
-[channels.md](channels.md); this page covers what is specific to Signal and how
+[channels.md](../channels.md); this page covers what is specific to Signal and how
 to bind agents to it.
 
 It mirrors hermes-agent's Signal adapter (`gateway/platforms/signal.py`,
@@ -153,7 +153,7 @@ the daemon's own messages **to** the owner. `orch signal setup` writes both.
      only needed for messages it starts itself.
    - Change the topics with `--route-topics wolf,workingman,"*"` or skip routes
      with `--no-routes`. A `*` route also receives topic-less notifications; see
-     [Routes and topics](../reference/channels-config.md#routes-and-topics).
+     [Routes and topics](../../reference/channels-config.md#routes-and-topics).
 
 6. **Verify.**
 
@@ -243,7 +243,7 @@ routes:
 | `routes[]` | `{topic, channel, chat}`; `chat` is an E.164 number, a UUID, or `group:<groupId>` |
 
 The `notify:` and `router:` blocks are shared with every channel; see the
-[configuration reference](../reference/channels-config.md#configuration-reference).
+[configuration reference](../../reference/channels-config.md#configuration-reference).
 
 Group ids are the base64 ids signal-cli reports (`signal-cli -a <number>
 listGroups`). Setup takes them with `--groups --group-allow-from <id>[,<id>…]`.
@@ -271,7 +271,7 @@ echo back and are not treated as the owner typing.
   quoted message's timestamp. The channel returns that timestamp as the id of
   everything it sends, so a swipe-reply to a `🐺 wolf is running…` message maps
   straight back through the conversation index to that wolf (rule 3 of
-  [Routing rules](../reference/channels-config.md#routing-rules)). The channel in turn quotes the
+  [Routing rules](../../reference/channels-config.md#routing-rules)). The channel in turn quotes the
   message it answers in direct chats (not in groups).
 - **Topics** are shown as a `[topic] ` prefix, as on WhatsApp.
 - **Formatting.** Markdown (`**bold**`, `*italic*`, `` `code` ``, `~~strike~~`,
@@ -312,7 +312,7 @@ echo back and are not treated as the owner typing.
   (`+15557654321` becomes `***4321`; groups keep their `group:` prefix). Every
   reply the router sends still passes through `audit.Redact`.
 - The read-only agent sandboxes, permission-by-chat, and secrets handling of
-  [channels.md](../explanation/channels.md#security-model) apply unchanged.
+  [channels.md](../../explanation/channels.md#security-model) apply unchanged.
 
 ## Troubleshooting
 
@@ -332,7 +332,7 @@ echo back and are not treated as the owner typing.
 | Duplicate messages | two signal-cli instances (or a second linked device running the same bot) on the same account |
 | Rate-limit warnings (`signal: rate limited`) | Signal throttled sends; the channel waits and retries once, then reports a send error |
 | Replying to the wolf message is treated as a plain message | the reply was made in a group (not quoted), or to a message the daemon did not send; reply to the `🐺` message itself |
-| Workingman agent "starting up" / never answers | see the [channels.md troubleshooting](channels.md#troubleshooting): it needs `--acp-image` (and, to reach it from Signal, an enabled inbound channel) |
+| Workingman agent "starting up" / never answers | see the [channels.md troubleshooting](../channels.md#troubleshooting): it needs `--acp-image` (and, to reach it from Signal, an enabled inbound channel) |
 
 Logs: the audit log (`channel_*`, `router_*`, `wolf_*` events) and `channels.log`
 beside it. signal-cli's own log is the place for registration, rate-limit and

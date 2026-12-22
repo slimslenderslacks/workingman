@@ -81,5 +81,5 @@
 // Used by internal/daemon, which calls Start, UsesACP, StartFailure,
 // SessionLogPath, ResolveSessionsRoot and ACPSandboxNameFor, and routes the
 // TUI's `:session`/`:orch`/`:workspace` requests to LaunchInteractive. cmd/orch builds the
-// Runner and hands it to the daemon. See agents.md and docs/explanation/terminal-tabs.md.
+// Runner and hands it to the daemon. See docs/reference/agents.md and docs/explanation/terminal-control.md.
 package runner

@@ -84,7 +84,7 @@ func (w *workingmanAgent) signalEnded() {
 
 // WithWorkingmanAgent makes the daemon run the workingman agent: a persistent
 // assistant in its own sandbox that answers questions about the orch state and,
-// on request, edits the orch roots (see agents.md §8). It is started when Run begins, relaunched with
+// on request, edits the orch roots (see docs/reference/agents.md §8). It is started when Run begins, relaunched with
 // exponential backoff whenever it exits, and stopped on shutdown. A failing
 // launch is audit-logged and retried; it never delays or blocks project
 // dispatch. Needs a runner with an ACP launcher — without one it is skipped and

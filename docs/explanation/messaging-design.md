@@ -13,8 +13,10 @@ This document turns the project brief and three research notes into one plan:
   spec, Claude Code, the Go SDKs, the tool surface, hosting and identity.
 - [research/orch-integration.md](../research/orch-integration.md): where each
   piece lands in orch, with `file:line` references.
-- [research/slack-mcp.md](../research/slack-mcp.md): what the Slack MCP behind
-  the standalone-codemode gateway can and cannot do.
+- research/slack-mcp.md: what the Slack MCP behind the standalone-codemode
+  gateway can and cannot do. What is still true of it is now in
+  [how-to/channels/slack-mcp.md § How the channel uses the Slack MCP](../how-to/channels/slack-mcp.md#how-the-channel-uses-the-slack-mcp);
+  the full note is in git history.
 
 Where this document makes a decision, it gives the reason in one line and
 links to the research for detail. Code references are relative to the
@@ -877,7 +879,8 @@ verbatim.
 
 ### 6.1 What we can rely on
 
-From slack-mcp.md:
+From the Slack MCP research (see
+[how-to/channels/slack-mcp.md](../how-to/channels/slack-mcp.md#how-the-channel-uses-the-slack-mcp)):
 
 - `slack_send_message` posts (top level or `thread_ts` reply) and is the only
   tool with structured output, including the `ts`.
@@ -955,7 +958,7 @@ watched request, which is fine for a handful of open requests.
 
 The **parser** for the detailed text format lives in
 `internal/channels/slack/parse.go`, with golden-file tests built from the
-samples in slack-mcp.md §3.
+samples captured in the Slack MCP research.
 
 **Access policy.** Because every message appears to come from the operator,
 `allow_from` (Slack user ids) is checked but in practice admits only the
@@ -1013,11 +1016,11 @@ the daemon's poll skips the test post (`[orch slack test]` prefix). The
 `yaml.Node` editor moved to `internal/channels/yamledit`, shared with `orch
 signal setup`. Run live on the DM-to-self: `setup --list`, `setup`, `status`
 and a `test` round trip (post, thread reply, ✅) all passed. Usage and the
-smoke test: [channels.md § Slack](../how-to/channels.md#slack).
+smoke test: [channels/slack-mcp.md](../how-to/channels/slack-mcp.md).
 
 ### 6.7 Slack decisions for the human
 
-These come from slack-mcp.md §6. The plan works with the defaults; each one
+These come from the open questions of the Slack MCP research. The plan works with the defaults; each one
 changes how useful Slack is.
 
 1. **Slack will probably not notify you.** Posts are made as you, and Slack

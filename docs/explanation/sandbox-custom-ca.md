@@ -571,7 +571,7 @@ note that the sample `corporate-ca.cer` is DER, the wrong root and expired.
 
 ## 8. Doc updates in the follow-up tasks
 
-- `docs/explanation/sandbox-provider-design.md` §2.1 table: add a row
+- `docs/proposals/sandbox-provider-design.md` §2.1 table: add a row
   `sbx exec <n> -- sh -c <ExtraCAScript> sh <b64>` (Who: `acpwrapper.createSandbox`,
   `acpwrapper.ensureSandbox` reuse, `runner.DefaultSandboxCreator`,
   `runner.ensureSessionSandbox`, `sbx-create.sh`, `check-ca.sh`; only when

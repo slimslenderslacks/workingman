@@ -595,7 +595,7 @@ agent lands on the project branch (`commits:` in the task file).
    `runner.go:1054-1150`); this is the sandbox's own interactive claude, not
    ACP, and nothing removes these sandboxes. `:orch` / `:workspace` open a host
    `bash`. Tabs are driven by `terminal.TabLauncher` (Ghostty, WezTerm, kitty;
-   `docs/explanation/terminal-tabs.md`) and tracked in `~/.workingman/tabs/`. Enter on a
+   `docs/explanation/terminal-control.md`) and tracked in `~/.workingman/tabs/`. Enter on a
    non-ACP row focuses its tab (`tui/tab_attach.go:47-61`).
 4. **Manual.** `sbx-create.sh` / `sbx-rm.sh`; `sbx exec -it <sandbox> bash`
    gives a shell next to an ACP agent but does not join the conversation.

@@ -153,7 +153,7 @@ You also need:
 - A terminal orch can open tabs in: [Ghostty](https://ghostty.org), WezTerm,
   kitty or [Rex](https://www.superlogical.com/rex/docs/what-is-rex). Otherwise
   set `terminal:` in `~/.config/workingman/settings.yaml`
-  ([details](docs/explanation/terminal-tabs.md)).
+  ([details](docs/explanation/terminal-control.md)).
 - Optional: a custom CA on a TLS-inspecting VPN
   ([docs/how-to/custom-ca.md](docs/how-to/custom-ca.md)), and messaging
   channels ([docs/how-to/channels.md](docs/how-to/channels.md)).
@@ -196,8 +196,8 @@ workingman` says whether it is running.
 The service's output, and what post-office and the daemon print, goes to
 `$(brew --prefix)/var/log/workingman/workingman.log`; the daemon's own log is
 `~/orch/daemon.log`. `orch tui` attaches to the one running daemon with no
-flags; see [docs/how-to/background-daemon.md](docs/how-to/background-daemon.md)
-for `--api`, the file-based TUI and running `orch daemon` by hand.
+flags; see [docs/how-to/run-as-service.md](docs/how-to/run-as-service.md)
+for the service and running `orch daemon` by hand.
 
 The full walkthrough is in
 [docs/tutorials/first-project.md](docs/tutorials/first-project.md).
@@ -213,7 +213,7 @@ checkout. To try a change against the real service, `task daemon-restart`
 `brew upgrade` or `brew reinstall workingman`). Alternatively, stop the brew
 service and run `./service.sh` (the other scripts also run under their `.sh`
 names), which rebuilds the binaries and runs the service in the foreground
-of a terminal. See [agents.md](agents.md) and
+of a terminal. See [agents.md](docs/reference/agents.md) and
 `task --list` for the rest; releases are covered in
 [docs/how-to/release.md](docs/how-to/release.md).
 
@@ -233,4 +233,4 @@ All docs are indexed in [docs/README.md](docs/README.md), organised with
 - [Explanation](docs/README.md#explanation): the state machine, parallel
   worktrees, the MCP gateway, channels and messaging design.
 
-The guide for agents working on this repo is [agents.md](agents.md).
+The guide for agents working on this repo is [agents.md](docs/reference/agents.md).

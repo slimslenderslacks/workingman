@@ -84,7 +84,7 @@
 // each refresh). j/k and ctrl+f/ctrl+b scroll, n/p step to the next/previous
 // task, "y" copies the raw YAML (the Tasks pane's own "y" copies the path),
 // "e" opens the file in $EDITOR (else $PAGER, else less) through
-// tea.ExecProcess, and esc or enter close it. See docs/reference/tui.md.
+// tea.ExecProcess, and esc or enter close it.
 //
 // Enter on the Work streams pane opens the same viewer on the selected
 // project's project.yaml (project_viewer.go), with the same keys: its formatted
@@ -297,7 +297,5 @@
 // internal/acpclient and internal/sbx for ACP sessions, internal/postoffice
 // for the inbox, internal/terminal
 // for tab focus and for detecting the terminal it reports to the daemon. Used only by
-// cmd/orch. See docs/explanation/terminal-tabs.md and docs/reference/state-snapshot.md;
-// docs/research/tui-survey.md is the original design survey and is now partly out of
-// date.
+// cmd/orch. See docs/explanation/terminal-control.md and docs/reference/state-snapshot.md.
 package tui

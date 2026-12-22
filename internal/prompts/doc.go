@@ -45,5 +45,5 @@
 // Uses internal/agent for Kind and internal/sbx for the sandbox-name budget.
 // Used only by internal/runner, which fills a Data from its Plan and passes the
 // rendered text to setup.Apply. The behavior each template asks for is described
-// in agents.md.
+// in docs/reference/agents.md.
 package prompts

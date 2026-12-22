@@ -381,7 +381,7 @@ func sessionUUID(workStream string) string {
 
 // conciergeSandboxPrefix starts the name of every sandbox, and tab, the
 // concierge opens, so they can never collide with a `:session`, task or
-// agent sandbox (docs/explanation/concierge.md §6.4).
+// agent sandbox (docs/research/concierge.md §6.4).
 const conciergeSandboxPrefix = "ix-"
 
 var (

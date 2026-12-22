@@ -79,8 +79,8 @@ whatsapp_verify_token: a-long-random-string
 | `…options.access.groups`, `group_allow_from`, `require_mention`, `mention_patterns`, `free_response_chats` | group chats (bridge only; the Cloud API serves direct chats) |
 | `…options.access.deny_reply`, `deny_reply_interval` | optional reply to a denied sender, rate-limited per sender |
 | `…options.access.self_ids`, `reply_prefix`, `forward_owner_messages` | self-chat / owner-message handling (bridge) |
-| `…options.bridge.*` | Baileys bridge supervision: see [whatsapp-bridge.md](../how-to/whatsapp-bridge.md) |
-| Signal: `…options.http_url`, `account`, `plain_text`, `access.allow_from` / `note_to_self` / `groups` / `group_allow_from` / `allow_all`; `credentials.account` | see [signal.md](../how-to/signal.md#configuration) |
+| `…options.bridge.*` | Baileys bridge supervision: see [whatsapp-bridge.md](../how-to/channels/whatsapp-bridge.md) |
+| Signal: `…options.http_url`, `account`, `plain_text`, `access.allow_from` / `note_to_self` / `groups` / `group_allow_from` / `allow_all`; `credentials.account` | see [signal.md](../how-to/channels/signal.md#configuration) |
 | `routes[]` | `{topic, channel, chat}`, plus `notify: false` on a `post-office` route to keep notifications off it; see below. Post-office messages need no route: they reach every open channel |
 | `notify.wolf_start_interval` | rate limit for wolf-start messages |
 | `router.*` | inbound router timeouts and queue |
@@ -250,7 +250,7 @@ nothing else reaches an agent.
 ### Signal parity with hermes-agent
 
 How Signal differs from WhatsApp is tabulated in
-[how-to/signal.md § Differences from WhatsApp](../how-to/signal.md#differences-from-whatsapp).
+[how-to/channels/signal.md § Differences from WhatsApp](../how-to/channels/signal.md#differences-from-whatsapp).
 
 ✅ supported · ➖ partly · ❌ not supported
 

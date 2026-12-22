@@ -1408,8 +1408,7 @@ TUI changes become cheap once the API exists, and each is optional:
    demand" a first-class setup. *Implemented* in
    [#35](https://github.com/slimslenderslacks/workingman/issues/35):
    `orch tui` attaches to the one running daemon it finds (or `--api`), and
-   `orch daemon` runs the daemon alone in the background
-   ([how-to/background-daemon.md](../how-to/background-daemon.md)).
+   `orch daemon` runs the daemon alone in the background.
 4. **`:gui` command.** It mints a one-time login code and opens the browser on
    the selected project (`/projects/{id}`).
 5. **Same rules, one enforcement point.** Preconditions (`review` only on
@@ -2900,12 +2899,12 @@ now.
   [agents map](workingman-gui/agents-map.svg),
   [secondary views](workingman-gui/secondary-views.svg).
 - Existing docs: [README](../../README.md) (daemon, TUI keys, `:` commands),
-  [agents.md](../../agents.md) (agent roles, headless priming),
+  [agents.md](../reference/agents.md) (agent roles, headless priming),
   [state-machine.md](../explanation/state-machine.md),
   [state-snapshot.md](../reference/state-snapshot.md) (the snapshot schema the read API
   extends), [parallel-task-worktrees.md](../explanation/parallel-task-worktrees.md) (commit
   queue and integration), [mcp-gateway.md](../explanation/mcp-gateway.md),
   [messaging.md](../how-to/messaging.md) and
   [messaging-design.md](../explanation/messaging-design.md) (post-office, inbox, step-up),
-  [channels.md](../how-to/channels.md), [terminal-tabs.md](../explanation/terminal-tabs.md),
+  [channels.md](../how-to/channels.md), [terminal-control.md](../explanation/terminal-control.md),
   [packages.md](../reference/packages.md) (package map).

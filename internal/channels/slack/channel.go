@@ -52,8 +52,8 @@ const (
 
 // headerRetries are the waits before each retry of a call the host header
 // script rejected: it fails before the request leaves the gateway, so even a
-// send is safe to retry (docs/research/slack-mcp.md §3). Five tries in all,
-// within the senders' 20s timeout.
+// send is safe to retry (docs/how-to/channels/slack-mcp.md, "How the channel
+// uses the Slack MCP"). Five tries in all, within the senders' 20s timeout.
 var headerRetries = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 4 * time.Second}
 
 // Caller is what the channel needs of an MCP session: tool calls and the

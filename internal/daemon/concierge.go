@@ -16,7 +16,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/terminal"
 )
 
-// Concierge launch surface (docs/explanation/concierge.md §5-§6). The concierge agent is
+// Concierge launch surface (docs/research/concierge.md §5-§6). The concierge agent is
 // sandboxed, so it reaches the daemon through files: it reads
 // info/choices.json and writes requests/<id>.yaml; the executor
 // (concierge_exec.go) validates a request, calls OpenConciergeSandbox and
@@ -133,7 +133,7 @@ func pathWithin(p, dir string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// Summoning (docs/explanation/concierge.md §4.2).
+// Summoning (docs/research/concierge.md §4.2).
 const (
 	// ConciergeSummonMarker is the create-only file `orch concierge` drops in
 	// the concierge directory; the executor consumes it and summons the agent.

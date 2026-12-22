@@ -10,7 +10,7 @@ network route.
 This page covers how to set it up and use it. The design, with the reasons
 for each choice, is [messaging-design.md](../explanation/messaging-design.md). The channel
 details are in [channels.md](channels.md), and the agents in
-[agents.md](../../agents.md).
+[agents.md](../reference/agents.md).
 
 Contents: [How it fits together](#how-it-fits-together) ·
 [Set up post-office](#set-up-post-office) ·
@@ -270,7 +270,7 @@ Then restart the daemon so it picks up the channel. Two things to know:
   in Slack can take that long to reach the agent.
 
 Everything else (Signal, WhatsApp, routes, the router's commands, security)
-is in [channels.md](channels.md): [Slack](channels.md#slack) and
+is in [channels.md](channels.md): [Slack](channels/slack-mcp.md) and
 [Post-office messages](../explanation/channels.md#post-office-messages).
 
 ## Step-Up

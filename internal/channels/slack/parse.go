@@ -10,10 +10,11 @@ import (
 )
 
 // The Slack MCP's read tools answer in a "detailed" text format, not JSON
-// (docs/research/slack-mcp.md §3). It is the remote server's presentation
-// layer, not a contract, so the parser is lenient about whitespace and
-// reports a non-empty response it could find no "Message TS:" in as
-// Malformed, for the caller to log loudly and fall back on.
+// (docs/how-to/channels/slack-mcp.md, "How the channel uses the Slack MCP").
+// It is the remote server's presentation layer, not a contract, so the
+// parser is lenient about whitespace and reports a non-empty response it
+// could find no "Message TS:" in as Malformed, for the caller to log loudly
+// and fall back on.
 //
 // read_channel:
 //

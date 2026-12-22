@@ -167,7 +167,7 @@ func poke(c chan struct{}) {
 	}
 }
 
-// WithStepUpAgent makes the daemon run the Step-Up agent (see agents.md §9):
+// WithStepUpAgent makes the daemon run the Step-Up agent (see docs/reference/agents.md §9):
 // started when Run begins, relaunched with exponential backoff whenever it
 // exits, prompted whenever post-office holds work for it, and stopped on
 // shutdown. Needs a runner with an ACP launcher — without one it is skipped and
