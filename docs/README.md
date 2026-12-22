@@ -63,7 +63,7 @@ links to the tutorials, how-tos and explanations for each.
 
 | Doc | What it covers |
 |---|---|
-| [concepts.md](explanation/concepts.md) | The core concepts: sandboxed agent workloads on one ACP data plane, projects and their worktrees, planning and tasks, the agents that move work between them, and why this helps plan coding work. Start here. |
+| [concepts.md](explanation/concepts.md) | The core concepts: a project is files, the daemon watches them and launches sandboxed agents that write back; agent capabilities and how agents ask for more; the ACP data plane, projects and their worktrees, planning and tasks, the agents that move work between them, and why this helps plan coding work. Start here. |
 | [design.md](explanation/design.md) | The original spec for the orchestrator daemon. Background; the implementation has moved past it in places. |
 | [state-machine.md](explanation/state-machine.md) | The project and task status machines the daemon actually drives, plus cleanup/archive and `stopped`. |
 | [parallel-task-worktrees.md](explanation/parallel-task-worktrees.md) | Running a project's tasks in parallel in per-task git worktrees, with the commit agent serializing integration. |

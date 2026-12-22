@@ -1,26 +1,13 @@
 # Concepts: sandboxed workloads, projects, worktrees and tasks
 
-workingman (`orch`) is a tool for spinning up agent workloads. It takes a
-free-form request ("add a `/healthz` endpoint and a probe for it"), breaks it
-into small pieces of work, and runs each piece as its own **workload**: one
-agent, with one job, in one sandbox. The results come back as reviewed
-commits on a branch.
-
-The concepts build on each other, and this page introduces them in that
-order:
-
-1. **sandboxes**: every workload runs in one, on a single local data plane;
-2. **ACP sessions**: because of that, every running workload can be watched
-   and steered the same way;
-3. **worktrees** and **projects**: agent workloads share code through git
-   worktrees that a project manages;
-4. **planning** and **tasks**: a planning agent turns the project's goals
-   into tasks, and the daemon turns each task into a workload with the
-   capabilities it needs.
-
-The daemon (`internal/daemon`) watches the files and decides which workload
-runs next. The agents do the thinking and the code work. Each one writes its
-result back to a YAML file, which the daemon reads to decide the next step.
+workingman (`orch`) is a daemon that puts work into **sandboxed agent
+workloads**. You describe a goal ("add a `/healthz` endpoint and a probe for
+it"); agents plan it, do it and integrate it, each one in a sandbox of its
+own, with only the skills, tools and model its piece of the work calls for.
+The point is to let agents help you build workloads that are both safe (each
+one can touch only what it was given) and effective (each one is given what
+it needs, and can ask for more). The results come back as reviewed commits on
+a branch.
 
 This page explains the model and why it is built this way. For the exact
 fields, flags and transitions, follow the links: the
@@ -32,45 +19,164 @@ end, start with the [first-project tutorial](../tutorials/first-project.md).
 
 ## The picture
 
-```mermaid
-flowchart LR
-    human([human]) -- "project.md /<br/>intake/*.md" --> P
+![A project is a set of files. The workingman daemon watches them and launches agents through acp-wrapper; each agent runs in its own sbx sandbox and writes its work back to the files, which the daemon sees.](concepts-daemon-loop.svg)
 
-    subgraph control["control dir (&lt;root&gt;/&lt;project&gt;/)"]
-        P["project.yaml<br/>goals, repos, branch, status"]
-        T["tasks/*.yaml<br/>depends_on, touches/areas,<br/>static_mcps, policies, status"]
-    end
+*Diagram: [`concepts-daemon-loop.svg`](concepts-daemon-loop.svg)*
 
-    subgraph plane["local data plane: sbx sandboxes, one acp-wrapper each<br/>(~/.workingman/sessions/&lt;id&gt;/agent.sock)"]
-        PA["project agent"]
-        PL["planning agent"]
-        TA["task agent: task-a"]
-        TB["task agent: task-b"]
-        CA["commit agent"]
-        WO["wolf"]
-    end
+Read it as a loop:
 
-    subgraph ws["wsp workspace ~/dev/workspaces/&lt;branch&gt;/"]
-        S["shared checkout<br/>on the project branch"]
-        W1[".worktrees/task-a/<br/>branch wm/&lt;branch&gt;/task-a"]
-        W2[".worktrees/task-b/<br/>branch wm/&lt;branch&gt;/task-b"]
-    end
+1. **A project is a set of files.** A control dir with `project.md` /
+   `project.yaml`, `tasks/*.yaml` and `intake/`, plus a git workspace and one
+   worktree per running task. Ultimately it is just a file system: the
+   project's goals, plan, progress and code are all in it, and nothing else
+   holds a project's state.
+2. **The daemon watches those files** (`internal/daemon/watcher.go`:
+   fsnotify on every project directory, backed by polls for the events it
+   could miss) and decides what should run next.
+3. **The daemon's only way to move a project is to launch an agent.** In ACP
+   mode each launch is an `acp-wrapper` process (`cmd/acp-wrapper`), the
+   control plane for agent workloads: it creates the sandbox, starts the
+   agent's ACP client inside it, and gives everyone else one socket to watch
+   and steer it by.
+4. **Agents, each in its own sandbox, write back to the files.** A planner
+   writes task files, a task agent writes code in its worktree and sets its
+   task's `status`, a commit agent integrates the branch. The daemon sees
+   those changes, and the loop goes round again.
 
-    P <--> PA
-    P --> PL
-    S -. "read the source" .-> PL
-    PL --> T
-    T -- "daemon dispatch" --> TA
-    T -- "daemon dispatch" --> TB
-    TA --> W1
-    TB --> W2
-    W1 -- "rebase + ff-only" --> CA
-    W2 -- "rebase + ff-only" --> CA
-    CA --> S
-    S -- "daemon pushes<br/>(review / archive)" --> remote[(GitHub)]
-    P -. "blocked" .-> WO
-    obs([TUI / web GUI /<br/>session prompts]) -. "observe and steer over ACP" .-> plane
-```
+The daemon does write a little itself, but only bookkeeping: it seeds
+`project.yaml` from `project.md`, stamps `created_at`, marks a task `running`
+when it dispatches it, cuts and removes worktrees, and pushes the shared
+branch from the host. It never writes a project's goals, a plan or code.
+Those come only from agents (and from humans, who edit the same files).
+
+## The architecture: the daemon watches, agents work
+
+> **Key idea: the daemon watches projects and launches agents. Agents get
+> read-write access to the project and work toward its goals.**
+
+Each launched agent is given read-write mounts on the part of the project it
+works on: the control dir for the project and planning agents, the task's own
+worktree and its task file for a task agent, the shared workspace for the
+commit agent ([The agents that move work](#the-agents-that-move-work)).
+Everything it achieves, it achieves by changing those files.
+
+What an agent is *allowed* to do is decided by the daemon, up front, at
+launch. Every agent gets the capabilities it **should** need and no more:
+
+- the **image** and **harness** its sandbox is created from, and the
+  **model** (`harness:`, `model:`; the defaults come from `--acp-image`);
+- the **MCP servers** on its per-sandbox gateway (`static_mcps:`, or the
+  daemon's default set, `Runner.MCPServersFor`), with credentials kept on the
+  host ([mcp-gateway.md](mcp-gateway.md));
+- the **network and filesystem policies** applied to its sandbox
+  (`policies:`, `internal/policy`);
+- its **mounts** and its **prompt** (`.orch/instructions.md` and
+  `.orch/context.yaml`, rendered from `internal/prompts/templates/`).
+
+For a task, these come from its task file, so the planner chooses them when it
+writes the plan ([Planning](#planning-from-goals-to-task-workloads)).
+
+If an agent needs more than it was given, it has to **ask**:
+
+- **Step-Up.** An agent whose gateway has `post-office` sends a
+  `send_request` to `step-up`. The Step-Up agent judges the request, asks the
+  operator to approve it, and only then does the daemon apply the change, for
+  example a network allow rule for that one sandbox
+  ([messaging.md § Step-Up](../how-to/messaging.md#step-up)).
+- **The operator.** The same post-office tools reach the human, as a
+  notification or as a question with options. When an MCP gateway is
+  configured, every lifecycle agent gets `post-office` appended to its
+  gateway so it can escalate
+  (`runner.EscalationKinds`, the shared `escalation.tmpl` block).
+- **`mcp-add`.** Task, wolf and concierge agents get a *dynamic* gateway by
+  default (`Runner.MCPGatewayDynamic`), which also serves `mcp-find` and
+  `mcp-add` over the host's catalog, so they can attach a server they were
+  not given. `--mcp-gateway-static` turns that off. `post-office` is the
+  exception: it cannot be added this way, and is granted only at launch
+  ([agent-to-agent.md](agent-to-agent.md#the-building-blocks)).
+
+### Different agents, different ways to create work
+
+The daemon itself has no opinion about *how* a goal is met. It only routes
+file changes to agents. So what a project does depends on which agents the
+daemon knows how to launch, and on how each of them requests and **creates**
+work. Today the set is fixed in code (`agent.Kind` in `internal/agent`, one
+template each in `internal/prompts/templates/`), and several of them create
+work rather than do it:
+
+- the **project** agent turns a `project.md` description into goals and
+  resources in `project.yaml`;
+- the **planning** agent turns goals and `intake/` requests into
+  `tasks/*.yaml`;
+- the **review** agent turns unresolved PR comments and failed checks into
+  new tasks;
+- the **workingman** agent, on a human's request over a messaging channel,
+  writes `project.md` and intake files to start or extend projects;
+- the **concierge** can create a scheduled project, which it does by
+  composing a `project.md`;
+- the **wolf** and **sleepy-head** unblock or catch up projects with a human.
+
+The [agents reference](../reference/agents.md) documents each kind, and the
+post-office recipients that other agents can ask (`step-up`,
+`workingman-agent`, `concierge`) are registered in `mcpserver.DefaultRecipients`.
+
+### A project can start as one file
+
+A project can start as a single `project.md`: free-form prose describing the
+goals and the resources (repositories, services) to use. When the daemon sees
+`<root>/<name>/project.md` with no `project.yaml` beside it, it writes a seed
+`project.yaml` holding only `description:`, the trimmed text of the file
+(`handleProjectSeed`, `internal/daemon/dispatch.go`). The project's name is
+the directory's name. A seed with no `status:` is *unpopulated*
+(`Project.Unpopulated()`), so the daemon launches the project agent, which
+fills in `repos`, `branch` and the rest and sets `status: ready`, or blocks
+with a question if the description is not enough. This is a one-time
+bootstrap: once `project.yaml` exists, later edits to `project.md` are
+ignored, and further requests go into `intake/`
+([Projects](#projects)).
+
+### Not so different from other agents, except for the sandboxes
+
+Seen from far enough away this is how most agent systems work: a loop that
+looks at the state of the work, picks a next step, and hands it to a model
+with some tools. The difference is that here every agent in the swarm runs in
+its **own sandbox, with very different capabilities**: different mounts,
+MCP servers, network routes, images and models. The agents need not even
+share a harness. Today a task can run Claude Code (the default,
+`claude-acp`) or OpenAI Codex (`harness: codex-acp`), side by side in the
+same project (`internal/task/task.go`, `acp-wrapper --agent`). What the
+daemon needs from a harness is an image whose entrypoint speaks the Agent
+Client Protocol, so other harnesses (pi, or an agent coded with LangChain)
+could fill the same slot as a new `acp-wrapper` agent; none ships today.
+
+Because they share no process and no harness, the agents communicate through
+the project itself and a few narrow channels:
+
+- **project files**: task files, `project.yaml`, intake requests and their
+  outcomes ([state machines](state-machine.md));
+- **shared git branches**: every task integrates its commits onto the
+  project branch through the commit agent, so later tasks build on them
+  ([parallel-task-worktrees.md](parallel-task-worktrees.md));
+- **post-office messages**: durable requests and notifications between an
+  agent and the operator, Step-Up, the workingman agent or the concierge
+  ([agent-to-agent.md](agent-to-agent.md),
+  [messaging-design.md](messaging-design.md));
+- **ACP session prompts**: a post-office request to `session:<id>` that the
+  daemon delivers as a new turn in a running session
+  ([session-prompts.md](session-prompts.md)).
+
+These are the patterns found useful so far for discovering effective ways of
+working; the rest of this page describes the pieces they are built on, in
+order:
+
+1. **sandboxes**: every workload runs in one, on a single local data plane;
+2. **ACP sessions**: because of that, every running workload can be watched
+   and steered the same way;
+3. **worktrees** and **projects**: agent workloads share code through git
+   worktrees that a project manages;
+4. **planning** and **tasks**: a planning agent turns the project's goals
+   into tasks, and the daemon turns each task into a workload with the
+   capabilities it needs.
 
 ## Workloads run in sandboxes
 
@@ -310,9 +416,10 @@ agent run and one review:
   the project blocks
   ([task status](state-machine.md#2-task-status)).
 
-This page was written by one such task. Its file, with `depends_on: []` and
-`touches: [workingman/docs/explanation/concepts.md]`, let it run beside the
-other documentation tasks of the same project.
+This page was written by such tasks. The latest one's file, with
+`depends_on: []` and `touches: [workingman/docs/explanation/concepts.md,
+workingman/docs/explanation/*.svg]`, let it run beside the other
+documentation tasks of the same project.
 
 ## The agents that move work
 
