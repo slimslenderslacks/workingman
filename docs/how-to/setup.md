@@ -80,13 +80,13 @@ stops it and `brew services restart workingman` restarts it
 ([run-as-service.md](run-as-service.md)). It runs in the foreground and owns
 post-office, the private ssh-agent and `orch daemon`, which it runs with
 `--api=loopback`: attach with `orch tui`, and the web GUI is served on
-`127.0.0.1:7078` (open it with `orch gui`). In a checkout, run `./service.sh`
+`127.0.0.1:7078` (open it with `orch gui-login`). In a checkout, run `./service.sh`
 in a terminal instead; it rebuilds the binaries first and Ctrl-C stops it.
 Its arguments are passed to
 `orch daemon` after the defaults, and the last value of a flag wins: `./service.sh
 --api=unix` serves the API on `~/.workingman/api.sock` instead (no web GUI; `--api=off`
 would leave nothing able to attach), and `./service.sh --api-listen 127.0.0.1:0` picks a free port
-(recorded in `~/.workingman/api.json`, where `orch gui` finds it). Repeatable
+(recorded in `~/.workingman/api.json`, where `orch gui-login` finds it). Repeatable
 flags such as `--root` add to the defaults rather than replace them.
 `workingman-service --check-agent` reads daemon.yaml, loads the keys into a
 private agent, prints its status, tears it down and does not start orch.

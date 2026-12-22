@@ -62,7 +62,7 @@ orch daemon --root ~/orch --acp-image <image>
   [channels/slack-mcp.md](channels/slack-mcp.md).
 
 Channels work the same whether or not a TUI (`orch tui`) or the web GUI
-(`orch gui`) is attached: the daemon sends every new agent session its opening
+(`orch gui-login`) is attached: the daemon sends every new agent session its opening
 prompt itself. For the workingman agent the router does it (it creates the ACP
 session and sends the standard "read `.orch/instructions.md`…" opening prompt
 before the first question); wolves and the other ACP sessions are primed by the

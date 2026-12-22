@@ -121,7 +121,7 @@ their defaults):
 
 ### orch flags passed by service.sh
 
-service.sh runs `orch daemon` (the TUI attaches with `orch tui`, the web GUI with `orch gui`) with:
+service.sh runs `orch daemon` (the TUI attaches with `orch tui`, the web GUI with `orch gui-login`) with:
 
 | Flag | Value |
 | --- | --- |

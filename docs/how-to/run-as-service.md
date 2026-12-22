@@ -23,7 +23,7 @@ daemon needs, for as long as it runs:
    1Password with op-read ([ssh-signing.md](ssh-signing.md));
 4. the one-time **setup**: sandboxd restarted bound to that agent,
    `workingman-check-signing --yes`, a wait for the MCP gateway;
-5. **`orch daemon`**, with the API on loopback, so `orch tui` and `orch gui`
+5. **`orch daemon`**, with the API on loopback, so `orch tui` and `orch gui-login`
    attach with no flags.
 
 Everything it prints, and what post-office and the daemon print, goes to

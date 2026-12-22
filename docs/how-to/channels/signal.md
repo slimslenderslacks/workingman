@@ -172,7 +172,7 @@ the daemon's own messages **to** the owner. `orch signal setup` writes both.
    is set and an inbound channel (WhatsApp or Signal) is enabled:
 
    ```sh
-   orch daemon --root ~/orch --acp-image <image>   # then attach with `orch tui` or `orch gui`
+   orch daemon --root ~/orch --acp-image <image>   # then attach with `orch tui` or `orch gui-login`
    ```
 
 8. **Talk to it.** From the owner's Signal app send `/status` (answered by the

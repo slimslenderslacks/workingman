@@ -38,7 +38,7 @@
   shown in every mode. See
   [how-to/messaging.md](../how-to/messaging.md#the-tui-inbox).
 - **Web GUI**: `service.sh` runs the daemon with `--api=loopback`, which serves
-  the GUI on `127.0.0.1:7078`. Open it with `orch gui`
+  the GUI on `127.0.0.1:7078`. Open it with `orch gui-login`
   ([how-to/setup.md § service.sh](../how-to/setup.md#servicesh)).
 
 ## Files the daemon writes
@@ -71,4 +71,4 @@ Under `~/.workingman/`:
 | `post-office/` | post-office's store and bearer `token` |
 | `concierge/` | the concierge's `summon` marker, requests and results |
 | `channels.yaml`, `secrets.yaml` | channel configuration ([channels-config.md](channels-config.md)) |
-| `api.json` | where the daemon API / web GUI listens (`orch gui` reads it) |
+| `api.json` | where the daemon API / web GUI listens (`orch gui-login` reads it) |

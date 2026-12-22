@@ -345,7 +345,7 @@
       a.classList.toggle("active", path === "/" + a.dataset.route || path.startsWith("/" + a.dataset.route + "/"));
     }
     if (path !== "/login" && !wm.session) {
-      main.append(h("p", { class: "notice" }, "Not logged in. Run ", h("code", {}, "orch gui"), " to open a logged-in window."));
+      main.append(h("p", { class: "notice" }, "Not logged in. Run ", h("code", {}, "orch gui-login"), " to open a logged-in window."));
       return;
     }
     for (const s of screens) {
@@ -406,7 +406,7 @@
     history.replaceState(null, "", "/login");
     if (!code) {
       if (wm.session) return navigate(dest, true);
-      main.append(h("p", { class: "notice" }, "Run ", h("code", {}, "orch gui"), " to log in. Login links work once and expire after a minute."));
+      main.append(h("p", { class: "notice" }, "Run ", h("code", {}, "orch gui-login"), " to log in. Login links work once and expire after a minute."));
       return;
     }
     main.append(h("p", { class: "muted" }, "Logging in…"));
@@ -414,7 +414,7 @@
       setSession(await wm.api.login(code));
     } catch (e) {
       main.replaceChildren(
-        h("p", { class: "notice error" }, "Login failed: ", e.message || String(e), ". Run ", h("code", {}, "orch gui"), " again.")
+        h("p", { class: "notice error" }, "Login failed: ", e.message || String(e), ". Run ", h("code", {}, "orch gui-login"), " again.")
       );
       return;
     }

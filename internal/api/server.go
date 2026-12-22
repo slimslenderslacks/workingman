@@ -398,7 +398,7 @@ func (s *Server) guard(port string, api, web http.Handler) http.Handler {
 		a, ok := s.authenticate(r)
 		if !ok {
 			h.Set("WWW-Authenticate", `Bearer realm="workingman"`)
-			writeError(w, http.StatusUnauthorized, CodeUnauthorized, "missing or wrong bearer token or session; see `orch api token` or `orch gui`")
+			writeError(w, http.StatusUnauthorized, CodeUnauthorized, "missing or wrong bearer token or session; see `orch api token` or `orch gui-login`")
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {

@@ -43,7 +43,7 @@ as you like, or open the web GUI:
 
 ```sh
 orch tui
-orch gui
+orch gui-login
 ```
 
 Quitting the TUI leaves the daemon running.

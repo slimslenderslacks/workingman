@@ -62,7 +62,7 @@ is not that split: `Runner.UsesACP(kind)` is the single place that answers
     with an `AcpLauncher` (production always is). The wrapper creates the
     sandbox (from the `--acp-image` image), execs the ACP client, and serves
     `<SessionsRoot>/<id>/agent.sock` for the daemon and its clients (`orch tui`,
-    `orch gui`, through the daemon's session relay) to stream. There is no
+    `orch gui-login`, through the daemon's session relay) to stream. There is no
     terminal tab to switch to for these. The wrapper is launched
     `--exit-when-empty`: it ends when the last client disconnects, normally
     the daemon's primer (`internal/daemon/priming.go`) once the one prompt's

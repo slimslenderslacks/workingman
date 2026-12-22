@@ -6,7 +6,7 @@
 # It is the Homebrew formula's service (`brew services start workingman`
 # runs it under launchd with KeepAlive), and in a source checkout you run it
 # in a terminal (`./service.sh`, Ctrl-C to stop). Either way, attach with
-# `orch tui` (or `orch gui`). In order, it:
+# `orch tui` (or `orch gui-login`). In order, it:
 #
 #   1. replaces a workingman that is already running: stops the brew service
 #      (unless this is it), another service.sh (~/.workingman/service.pid), and
