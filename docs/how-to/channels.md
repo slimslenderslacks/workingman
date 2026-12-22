@@ -58,7 +58,7 @@ orch daemon --root ~/orch --acp-image <image>
   no secrets file; it needs a running signal-cli daemon): see
   [channels/signal.md](channels/signal.md).
 - **Slack:** `orch slack setup` / `status` / `test` (no token at all; it needs
-  the host's standalone-codemode gateway with the `slack` server): see
+  the host's codemode gateway with the `slack` server): see
   [channels/slack-mcp.md](channels/slack-mcp.md).
 
 Channels work the same whether or not a TUI (`orch tui`) or the web GUI

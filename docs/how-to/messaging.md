@@ -34,7 +34,7 @@ Contents: [How it fits together](#how-it-fits-together) ·
 
 - **post-office** is a small MCP server (`cmd/post-office`) that runs on its
   own, not inside orch, so it keeps serving while orch restarts. Agents reach
-  it only through their sandbox's standalone-codemode sub-gateway.
+  it only through their sandbox's codemode sub-gateway.
 - Every message is a **file** under `~/.workingman/post-office/`. A dropped
   connection or a restarted agent never loses a request.
 - The **TUI** reads those files directly, so the inbox works with or without
@@ -62,7 +62,7 @@ same `brew services` job as the daemon. In a source checkout, `./service.sh`
 in a terminal does the same ([run-as-service.md](run-as-service.md)).
 
 `post-office setup` (and `orch setup`, which runs it) copies the token into
-the standalone-codemode vault (`--vault`, default `$OP_VAULT`, else
+the codemode vault (`--vault`, default `$OP_VAULT`, else
 `workingman`) as the secret `mcp/post-office/post_office_token`; `--no-vault`
 skips that. The gateway's `post-office` catalog entry
 (in `mcp-servers.json` and `mcp-servers-personal.json`) sends it as
@@ -252,7 +252,7 @@ waiting`. On Slack this is a thread reply plus a reaction on the request
 (✅, ⌛ or 🚫), because the Slack MCP cannot edit messages. A later reply in a
 closed thread gets `This request is already closed (answered via tui).`
 
-**Slack** runs through the Slack MCP behind the standalone-codemode gateway
+**Slack** runs through the Slack MCP behind the codemode gateway
 (work setup only), in your **DM-to-self** by default:
 
 ```sh

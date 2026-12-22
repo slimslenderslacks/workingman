@@ -174,7 +174,7 @@ What a sandbox can reach is decided per task:
   and the control dir (so it can write its task file back). It never mounts
   the shared checkout.
 - **MCP sub-gateways.** The sandbox gets no credentials. It gets one URL,
-  `MCP_URL`, for a sub-gateway that the host's standalone-codemode mints just
+  `MCP_URL`, for a sub-gateway that the host's codemode mints just
   for that sandbox. The sub-gateway exposes only the catalog servers in the
   task's `static_mcps` (or the daemon's default set), plus `post-office` so
   the agent can escalate. Tokens stay on the host
@@ -264,7 +264,7 @@ a restart.
 **Least privilege and reproducible environments.** Each agent runs from a
 pinned image, in a fresh sandbox, with only the mounts, MCP servers and
 network routes its task declared. Credentials stay on the host (in
-standalone-codemode and the daemon's ssh agent), and pushing happens only on
+codemode and the daemon's ssh agent), and pushing happens only on
 the host. A plan therefore says not just *what* each step does but *what it
 is allowed to touch*, and a task that needs more must ask for it.
 

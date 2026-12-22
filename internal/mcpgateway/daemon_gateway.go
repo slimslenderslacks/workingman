@@ -22,7 +22,7 @@ import (
 //     logged and retried with exponential backoff; it never stops the caller.
 //   - URL hands the gateway to callers, trying a creation on demand once the
 //     backoff window has passed. Invalidate drops a gateway a caller found
-//     gone (e.g. standalone-codemode restarted) so a fresh one is minted.
+//     gone (e.g. codemode restarted) so a fresh one is minted.
 //   - Close DELETEs the gateway and removes its record.
 //
 // Configure it with a struct literal and use it through a pointer; zero
@@ -33,7 +33,7 @@ type DaemonGateway struct {
 	Key string
 	// Servers are the only catalog servers the gateway is minted over.
 	Servers []string
-	// BaseURL is the standalone-codemode root, e.g. http://localhost:3333.
+	// BaseURL is the codemode root, e.g. http://localhost:3333.
 	BaseURL string
 	// Store keeps the gateway record. Use a directory of its own, not the
 	// per-sandbox gateways directory: acp-wrapper's Sweep releases every
@@ -49,7 +49,7 @@ type DaemonGateway struct {
 	Logf func(format string, args ...any)
 	// Clock defaults to time.Now.
 	Clock func() time.Time
-	// ClientFor returns the API client for a standalone-codemode root (a
+	// ClientFor returns the API client for a codemode root (a
 	// stale record may name a different root than BaseURL). Defaults to
 	// Client{BaseURL: base}.
 	ClientFor func(baseURL string) GatewayAPI

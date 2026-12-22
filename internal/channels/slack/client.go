@@ -51,7 +51,7 @@ const dialAttempts = 3
 var dialRetry = 2 * time.Second
 
 // Dial mints a temporary static sub-gateway over the slack catalog server on
-// the standalone-codemode root gatewayURL and opens a session on it. The
+// the codemode root gatewayURL and opens a session on it. The
 // gateway is not the daemon's (that one is recorded under GatewayKey and
 // left alone); Close deletes it. A gateway minted with the slack server not
 // serving is replaced (up to dialAttempts in all); the last one is returned
@@ -93,7 +93,7 @@ func Dial(ctx context.Context, gatewayURL string) (*Client, error) {
 }
 
 // rebase moves a gateway URL on the loopback onto the host of base when base
-// is not on the loopback: standalone-codemode answers with its own
+// is not on the loopback: codemode answers with its own
 // localhost URL, which a caller that reached it by another name (a sandbox
 // using host.docker.internal) cannot use.
 func rebase(gwURL, base string) string {

@@ -93,7 +93,7 @@ func realKeychainExport(name string) ([]byte, error) {
 var errNoKeychain = errors.New("no macOS keychain on this platform")
 
 // vaultOpenFn returns the 1Password vault named name, authenticated as the
-// standalone-codemode service account; tests replace it.
+// codemode service account; tests replace it.
 type vaultOpenFn func(ctx context.Context, name string) (tokensync.Secrets, error)
 
 // setupDeps are setupMain's outside world.

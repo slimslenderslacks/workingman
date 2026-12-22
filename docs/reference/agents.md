@@ -1427,7 +1427,7 @@ such as `step-up`. Without it, those tools do not exist for the agent.
   (review, archive, project, planning, task, commit, wolf, concierge), whose
   prompts tell them to escalate through it, and for the workingman agent, which
   receives mail through it. No-op when no gateway URL is configured.
-- **The catalog entry** (standalone-codemode `mcp-servers.json` and
+- **The catalog entry** (codemode `mcp-servers.json` and
   `mcp-servers-personal.json`): `url: http://127.0.0.1:7077/mcp`,
   `Authorization: Bearer ${post_office_token}` (the secret
   `mcp/post-office/post_office_token`, from `post-office setup --print`) and
@@ -1440,7 +1440,7 @@ such as `step-up`. Without it, those tools do not exist for the agent.
      depth;
   2. the actual check, in post-office: every request carries the calling
      sub-gateway's id (`X-Codemode-Gateway-Id`, injected by
-     standalone-codemode), and post-office looks it up in
+     codemode), and post-office looks it up in
      `~/.workingman/gateways/<sandbox>.json`. `Record.Servers` is what the
      gateway was **minted** with, which `mcp-add` never changes. A record
      without `post-office` gets `post-office is not enabled for this sandbox
@@ -1456,7 +1456,7 @@ such as `step-up`. Without it, those tools do not exist for the agent.
   `static_mcps: [post-office]` calls `send_notification` through its gateway
   and is attributed correctly; a task without it gets nothing through its
   gateway, and is refused even after post-office is attached to its dynamic
-  gateway as `mcp-add` would. standalone-codemode's
+  gateway as `mcp-add` would. codemode's
   `TestGatewayIDAndDynamicAddableE2E` covers the header and the `mcp-add`
   refusal on the real gateway, and `TestSampleCatalogLoads` pins the entry in
   both catalogs.
@@ -1482,7 +1482,7 @@ such as `step-up`. Without it, those tools do not exist for the agent.
   executor checks it (design §8.4). Other callers do not see these tools or
   `in_reply_to` once post-office knows who they are, and are refused if they
   call them. A gateway that lists tools before workingman saved its record
-  (standalone-codemode attaches post-office during `POST /gateways` and keeps
+  (codemode attaches post-office during `POST /gateways` and keeps
   that list) sees them all; see design §4.5.
 - **Session prompts (`session:<session-id>` recipients).** Besides `operator`
   and the registered recipients, `recipient` may be `session:<session-id>`: a

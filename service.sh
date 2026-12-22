@@ -386,7 +386,7 @@ export ACP_IMAGE="${ACP_IMAGE-slimslenderslacks/claude-code-acp:0.90.0}"
 ACP_KIT="${ACP_KIT-}"
 
 # Route every sandbox's MCP traffic through its own sub-gateway on the host's
-# standalone-codemode gateway (see "MCP gateway" in README.md). Without a URL
+# codemode gateway (see "MCP gateway" in README.md). Without a URL
 # orch sets no MCP_URL, so claude-acp-client keeps the stock `mcp-gateway` MCP server
 # instead of `okta-gateway`. The servers are the default set for a task with
 # no static_mcps, and the workingman agent's starting set; wolf, task and
@@ -411,7 +411,7 @@ if [ -n "$WORKINGMAN_MCP_GATEWAY_URL" ]; then
   waited=0
   until curl -fsS -m 3 -o /dev/null "$gw_health" 2>/dev/null; do
     if [ "$waited" -eq 0 ]; then
-      log "waiting up to ${gw_wait}s for the MCP gateway at $gw_health (start standalone-codemode's bin/gateway)..." >&2
+      log "waiting up to ${gw_wait}s for the MCP gateway at $gw_health (start it with: brew services start codemode)..." >&2
     fi
     if [ "$waited" -ge "$gw_wait" ]; then
       log "warning: MCP gateway still not answering at $gw_health after ${gw_wait}s;" >&2

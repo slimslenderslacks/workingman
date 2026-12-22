@@ -248,8 +248,8 @@ reference, never the token or the key.
   otherwise, on macOS,
   `security find-generic-password -a jim.clark -s workingman:service_account -w`
   (service, account and keychain overridable with `OP_SA_KEYCHAIN_SERVICE`,
-  `OP_SA_KEYCHAIN_ACCOUNT`, `OP_SA_KEYCHAIN`). standalone-codemode's gateway
-  reads the same item, and `standalone-codemode-setup` stores it. To seed it
+  `OP_SA_KEYCHAIN_ACCOUNT`, `OP_SA_KEYCHAIN`). codemode's gateway
+  reads the same item, and `codemode-setup` stores it. To seed it
   by hand, copy the token to the clipboard and run (`-U` replaces an existing item):
 
   ```sh

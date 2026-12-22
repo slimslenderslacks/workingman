@@ -6,7 +6,7 @@ workingman agent, from Slack. It is one of the transports in
 Signal and WhatsApp.
 
 It has no Slack app or token of its own: it talks to the **Slack MCP** behind
-the host's standalone-codemode gateway (`internal/channels/slack`; design:
+the host's codemode gateway (`internal/channels/slack`; design:
 [messaging-design.md §6](../../explanation/messaging-design.md#6-slack-channel)).
 The channel mints its own static sub-gateway over the `slack` catalog server
 (record `~/.workingman/gateways/daemon/orch-slack.json`, deleted on shutdown)
@@ -217,7 +217,7 @@ another conversation.
 
 | Symptom | Likely cause / fix |
 |---|---|
-| `orch slack setup` / `status` cannot mint a gateway, or the slack server has 0 tools | standalone-codemode not running at `gateway_url`, the catalog has no `slack` (work setup only), or its backend failed to attach (re-run after a minute) |
+| `orch slack setup` / `status` cannot mint a gateway, or the slack server has 0 tools | codemode not running at `gateway_url`, the catalog has no `slack` (work setup only), or its backend failed to attach (re-run after a minute) |
 | Requests are posted but answers are ignored | the answer was not a **thread** reply, its author is not in `allow_from` (`channels.log`: `dropped message from a sender not in allow_from`), or the request is older than `watch_ttl`; `orch slack status` shows the watch list |
 | `channels.log` says the read_channel text could not be parsed | the Slack MCP changed its text format; the channel keeps answering requests by reading each watched thread, but fresh top-level messages are not picked up until the text parses again |
 | `header script failed` errors in `channels.log` | expected occasionally and retried; if every call fails, the host header script itself is broken (run it by hand) |

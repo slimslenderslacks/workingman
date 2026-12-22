@@ -24,7 +24,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/task"
 )
 
-// fakeCodemode stands in for standalone-codemode's /gateways API over a
+// fakeCodemode stands in for codemode's /gateways API over a
 // catalog of github and post-office. Each sub-gateway at /gateways/{id}
 // forwards MCP to post-office the way the real gateway does for an attached
 // backend: with the catalog entry's bearer token and X-Codemode-Gateway-Id

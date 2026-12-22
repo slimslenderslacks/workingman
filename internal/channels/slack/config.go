@@ -19,7 +19,7 @@ import (
 const Type = "slack"
 
 const (
-	// DefaultGatewayURL is the standalone-codemode root the daemon mints its
+	// DefaultGatewayURL is the codemode root the daemon mints its
 	// Slack sub-gateway on.
 	DefaultGatewayURL = "http://localhost:3333"
 	// DefaultPollInterval is how often the channel reads Slack for replies.

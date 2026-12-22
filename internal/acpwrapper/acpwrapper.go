@@ -190,7 +190,7 @@ type Config struct {
 	// serves; codex-acp-client only applies it with the gateway on.
 	Model string
 
-	// MCPGateway mints this sandbox's per-sandbox standalone-codemode
+	// MCPGateway mints this sandbox's per-sandbox codemode
 	// gateway (POST /gateways), records it in its Store, and releases it
 	// (DELETE /gateways/{id}) when the sandbox is removed. Its zero value
 	// (no BaseURL) disables the gateway: no MCP_URL, no extra policy rules.
@@ -1136,7 +1136,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 
-	// A configured MCP gateway that is not answering yet (standalone-codemode
+	// A configured MCP gateway that is not answering yet (codemode
 	// listens only after attaching its whole catalog) must not leave the agent
 	// without MCP_URL for its whole life: wait for it, and fail the launch if
 	// it never comes up, so the daemon retries (and eventually blocks with

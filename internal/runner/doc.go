@@ -30,7 +30,7 @@
 //     opens it with Launcher (terminal.TabLauncher).
 //
 // MCP gateway: when Runner.MCPGatewayURL is set, every sandbox gets its own
-// sub-gateway of the host's standalone-codemode gateway (internal/mcpgateway)
+// sub-gateway of the host's codemode gateway (internal/mcpgateway)
 // over [Runner.MCPServersFor] — the plan's StaticMCPs (a task's static_mcps)
 // when it has any, else Runner.MCPGatewayServers, plus [PostOfficeMCP] for the
 // ephemeral kinds in [EscalationKinds] (review, archive, project, planning,

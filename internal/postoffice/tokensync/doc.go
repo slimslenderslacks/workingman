@@ -1,5 +1,5 @@
 // Package tokensync keeps the post-office bearer token in the
-// standalone-codemode vault in step with the copy on disk
+// codemode vault in step with the copy on disk
 // (~/.workingman/post-office/token), so the gateway's post-office catalog
 // entry, which sends ${post_office_token}, holds the token post-office checks.
 //

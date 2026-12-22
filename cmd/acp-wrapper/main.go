@@ -196,7 +196,7 @@ func main() {
 	model := fs.String("model", "", "model for the agent: for claude an alias like opus/sonnet/haiku or a full model id, set as ANTHROPIC_MODEL inside the sandbox (default: claude's own default); for codex a model id the LLM gateway serves, set as CODEX_MODEL (default: codex-acp-client's)")
 	var workspaces workspacesFlag
 	fs.Var(&workspaces, "workspace", "host path to mount into the sandbox; the first is the ACP client cwd and must be writable; a trailing :ro mounts a path read-only (repeatable, at least one required)")
-	mcpGatewayURL := fs.String("mcp-gateway-url", "", "base URL of the host's standalone-codemode gateway (e.g. http://localhost:3333). When set with at least one --mcp-server, the wrapper POSTs /gateways to mint a per-sandbox gateway, sets MCP_URL to it inside the sandbox, allows the gateway's port in the sandbox network policy, and DELETEs the gateway when the sandbox is removed")
+	mcpGatewayURL := fs.String("mcp-gateway-url", "", "base URL of the host's codemode gateway (e.g. http://localhost:3333). When set with at least one --mcp-server, the wrapper POSTs /gateways to mint a per-sandbox gateway, sets MCP_URL to it inside the sandbox, allows the gateway's port in the sandbox network policy, and DELETEs the gateway when the sandbox is removed")
 	var mcpServers namesFlag
 	fs.Var(&mcpServers, "mcp-server", "catalog server name to request from the per-sandbox MCP gateway (repeatable)")
 	mcpDynamic := fs.Bool("mcp-dynamic", false, "ask for a dynamic per-sandbox MCP gateway: it also serves mcp-find and mcp-add over the whole catalog, so the agent can find and attach servers beyond --mcp-server")

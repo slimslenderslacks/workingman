@@ -2,7 +2,7 @@
 # sbx-create.sh --name <sandbox> [options] [workspace...]
 #
 # Creates a sandbox wired to its own MCP sub-gateway on the host's
-# standalone-codemode gateway, the same way workingman does:
+# codemode gateway, the same way workingman does:
 #
 #   1. POST <gateway>/gateways {"servers":[...],"dynamic":true}
 #      (default: github; dynamic adds mcp-find/mcp-add over the whole catalog)

@@ -10,7 +10,7 @@ import (
 )
 
 // The daemon's own MCP gateway: a static sub-gateway of the host's
-// standalone-codemode gateway over ONLY the github server, used by the PR
+// codemode gateway over ONLY the github server, used by the PR
 // fingerprint check (no `gh`, no local GitHub auth). It is an
 // mcpgateway.DaemonGateway recorded under a fixed key, which owns the mint,
 // record, re-mint-on-loss and delete lifecycle:
@@ -20,7 +20,7 @@ import (
 //     retried with exponential backoff; it never stops the daemon.
 //   - URL hands the gateway to callers, trying a creation on demand once the
 //     backoff window has passed. Invalidate drops a gateway a caller found
-//     gone (e.g. standalone-codemode restarted) so a fresh one is minted.
+//     gone (e.g. codemode restarted) so a fresh one is minted.
 //   - shutdown DELETEs the gateway and removes its record.
 //
 // Audit events are review_gateway_*; daemon.log lines start "review gateway:".
@@ -37,7 +37,7 @@ const (
 
 // ReviewGatewayConfig configures the daemon's github-only MCP gateway.
 type ReviewGatewayConfig struct {
-	// BaseURL is the standalone-codemode root, e.g. http://localhost:3333
+	// BaseURL is the codemode root, e.g. http://localhost:3333
 	// (cmd/orch's --mcp-gateway-url). Empty disables the gateway.
 	BaseURL string
 	// StateDir is the mcpgateway.Store directory for the gateway record. Use a

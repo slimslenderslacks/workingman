@@ -1,5 +1,5 @@
 // Package slack is the Slack channel: a channels.Channel that talks to Slack
-// through the Slack MCP behind the host's standalone-codemode gateway.
+// through the Slack MCP behind the host's codemode gateway.
 //
 // Role: daemon
 //

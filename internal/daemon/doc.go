@@ -275,7 +275,7 @@
 //     [WithWorkingmanAgent], [WithStepUpAgent], [WithSessionIdleTimeout],
 //     [WithReviewGateway], [WithStallGrace], [WithSessionPromptSenders],
 //     [WithAPI].
-//   - [ReviewGatewayConfig] — the standalone-codemode root and record
+//   - [ReviewGatewayConfig] — the codemode root and record
 //     directory ([ReviewGatewayStateDir]) for the daemon's github-only
 //     gateway, given to [WithReviewGateway].
 //   - [ChannelSender] — interface for sending to a channel topic;

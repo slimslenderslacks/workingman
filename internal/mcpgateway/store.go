@@ -18,7 +18,7 @@ import (
 type Record struct {
 	// Sandbox is the sbx sandbox name the gateway was minted for.
 	Sandbox string `json:"sandbox"`
-	// BaseURL is the standalone-codemode root the gateway was created on.
+	// BaseURL is the codemode root the gateway was created on.
 	BaseURL string `json:"base_url"`
 	// ID and URL are POST /gateways' answer (URL as the host reaches it).
 	ID  string `json:"id"`

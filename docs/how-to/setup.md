@@ -16,7 +16,7 @@ macOS keychain when the VPN's root CA is there ([custom-ca.md](custom-ca.md)), t
 orch API token (as `orch api token`) and the post-office token (as `post-office setup`).
 It then copies the post-office token into the 1Password vault the MCP gateway uses
 (`--vault`, default `$OP_VAULT`, else `workingman`) as `mcp/post-office/post_office_token`,
-authenticating as the service account `standalone-codemode-setup` created
+authenticating as the service account `codemode-setup` created
 ([mcp-gateway.md](mcp-gateway.md)). Its `vault` line says what happened: `copied` (the
 vault had no token), `in sync` (nothing written), or `updated, restarted post-office`
 (the vault held a different token, e.g. after `post-office setup --rotate`, so it is
@@ -112,7 +112,7 @@ The full signing-key setup is in [ssh-signing.md](ssh-signing.md).
     * two identities: the default key (`ORCH_SSH_KEY_REF`, required) and the atko key for the atko\* orgs (`ORCH_SSH_ATKO_KEY_REF`, optional; without it atko\* repos cannot be signed). Each is loaded by `op-read "<ref>" | ssh-add -`: op-read resolves the op:// reference with the 1Password Go SDK as a service account (no `op` CLI, no signin). Their public halves go to `default.pub` / `atko.pub` beside the socket ([setup-scripts.md](../reference/setup-scripts.md#agent-identities-and-public-key-files))
     * sandboxes sign with the identity for the repo's org. The daemon pushes and clones non-atko repos through this agent, pinned to `default.pub`, so the default key must be authorised on GitHub for those repos
     * atko\* repos are pushed and cloned with `/usr/local/bin/ocm handler ssh` (`--ssh-ocm-bin`), never the agent, so ocm must be installed and logged in on the host. There is no fallback either way; see [ssh-agent.md](../explanation/ssh-agent.md#which-credential-a-host-push--clone-uses)
-    * the service account token is `OP_SERVICE_ACCOUNT_TOKEN`, else the macOS keychain; `standalone-codemode-setup` stores it, or seed it with `printf 'add-generic-password -U -a jim.clark -s workingman:service_account -w %s\n' "$(pbpaste)" | security -i` (token on the clipboard)
+    * the service account token is `OP_SERVICE_ACCOUNT_TOKEN`, else the macOS keychain; `codemode-setup` stores it, or seed it with `printf 'add-generic-password -U -a jim.clark -s workingman:service_account -w %s\n' "$(pbpaste)" | security -i` (token on the clipboard)
     * the key item must be in a shared vault granted to the service account (service accounts cannot read Personal)
 
 ## sbx-create.sh
@@ -139,7 +139,7 @@ If any step fails, the gateway is DELETEd. The gateway is
 A sandbox only sees the servers its own sub-gateway was created over. If it
 shows `<server>-authorize` for a server that `gateway authorize` reports as
 authorized, check that the sandbox's gateway includes that server (and, since
-standalone-codemode keeps gateways in memory only, that it was created after
+codemode keeps gateways in memory only, that it was created after
 the gateway's last restart); otherwise recreate it with `workingman-sbx-rm` +
 `workingman-sbx-create`.
 

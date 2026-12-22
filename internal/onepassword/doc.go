@@ -1,5 +1,5 @@
 // Package onepassword reads secrets from 1Password, and writes
-// standalone-codemode secrets to it, through the 1Password Go SDK
+// codemode secrets to it, through the 1Password Go SDK
 // (github.com/1password/onepassword-sdk-go), authenticated as a service
 // account, so nothing in workingman needs the `op` CLI, `op signin` or a
 // biometric unlock.
@@ -42,8 +42,8 @@
 // jim.clark.keychain-db), append its name after the token in the printf
 // format and set OP_SA_KEYCHAIN=jim.clark.keychain-db.
 //
-// This is the same lookup standalone-codemode's internal/opsdk does, so one
-// keychain item serves both.
+// This is the same lookup codemode's internal/opsdk (in the
+// standalone-codemode repo) does, so one keychain item serves both.
 //
 // # Reading a secret
 //
@@ -55,12 +55,12 @@
 // account sees only the vaults it was granted — never a "Personal" vault — so
 // the referenced item must live in a shared vault the account can read.
 //
-// # standalone-codemode secrets in a vault
+// # codemode secrets in a vault
 //
-// [Vault] gets and sets a secret by its standalone-codemode key, a logical
+// [Vault] gets and sets a secret by its codemode key, a logical
 // path such as [PostOfficeTokenKey] (mcp/post-office/post_office_token: a
 // catalog entry's ${post_office_token} placeholder for server post-office is
-// key mcp/{server}/{name}). It lays items out exactly as standalone-codemode's
+// key mcp/{server}/{name}). It lays items out exactly as codemode's
 // internal/opstore does, so the gateway reads what Vault writes:
 //
 //   - one item per key, in the vault, whose title is the key verbatim;
@@ -81,9 +81,9 @@
 // (retrying once if the item changed since it was read), or writes nothing
 // when it already matches, reporting which as a [Change].
 //
-// The vault is [VaultName]: OP_VAULT when set (standalone-codemode's
+// The vault is [VaultName]: OP_VAULT when set (codemode's
 // gateway.env sets it), else [DefaultVault], "workingman", the vault
-// `standalone-codemode-setup` uses without --vault. The service account needs
+// `codemode-setup` uses without --vault. The service account needs
 // read and write access to it. Errors name the vault and key, never the
 // secret; an SDK error that echoes the value has it redacted.
 //

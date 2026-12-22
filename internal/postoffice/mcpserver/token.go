@@ -14,7 +14,7 @@ import (
 )
 
 // TokenFile is the bearer token's file name in the store root
-// (~/.workingman/post-office/token, 0600). The standalone-codemode catalog
+// (~/.workingman/post-office/token, 0600). The codemode catalog
 // entry sends it as `Authorization: Bearer ${post_office_token}` (§4.1).
 const TokenFile = "token"
 

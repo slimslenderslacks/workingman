@@ -195,7 +195,7 @@ TUI and CLI write to the store directly) and is not limited by this rule.
 Every caller that is a recipient sees the full tool list and `in_reply_to`.
 That now includes the concierge and every ix- caller identified under §4.3.
 The rule in `senderTools` for callers that cannot be identified yet
-(standalone-codemode lists tools during `POST /gateways`, before the record
+(codemode lists tools during `POST /gateways`, before the record
 is saved) is unchanged.
 
 ### 4.5 Unchanged behaviour worth knowing
