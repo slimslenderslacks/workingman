@@ -29,11 +29,11 @@ var interactiveKinds = []agent.Kind{
 
 func escalationText(t *testing.T) string {
 	t.Helper()
-	var sb strings.Builder
-	if err := tmpls.ExecuteTemplate(&sb, "escalation", Data{}); err != nil {
+	out, err := defaultStore.current().execute("escalation", Data{})
+	if err != nil {
 		t.Fatalf("execute escalation: %v", err)
 	}
-	return sb.String()
+	return out
 }
 
 func TestEphemeralAgentsEscalate(t *testing.T) {

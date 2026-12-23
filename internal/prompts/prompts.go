@@ -1,15 +1,12 @@
 package prompts
 
 import (
-	"bytes"
-	"fmt"
 	"path/filepath"
 	"text/template"
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/sbx"
 	"github.com/slimslenderslacks/work/internal/task"
-	defaults "github.com/slimslenderslacks/work/prompts"
 )
 
 // Data is the shared template input. Per-Kind templates use only the fields
@@ -226,19 +223,13 @@ var tmplFuncs = template.FuncMap{
 	"join":       filepath.Join,
 }
 
-var tmpls = template.Must(template.New("").Funcs(tmplFuncs).ParseFS(defaults.FS, "*.tmpl"))
-
-// Render returns the instruction text for the given Kind.
+// Render returns the instruction text for the given Kind, rendered from the
+// default store (the embedded templates). [Store.Render] returns the versions
+// and sources as well.
 func Render(kind agent.Kind, data Data) (string, error) {
-	name := kind.String() + ".tmpl"
-	t := tmpls.Lookup(name)
-	if t == nil {
-		return "", fmt.Errorf("prompts: no template for kind %q (looked for %s)", kind, name)
+	r, err := defaultStore.Render(kind, data)
+	if err != nil {
+		return "", err
 	}
-	data.Kind = kind
-	var buf bytes.Buffer
-	if err := t.Execute(&buf, data); err != nil {
-		return "", fmt.Errorf("prompts: render %s: %w", name, err)
-	}
-	return buf.String(), nil
+	return r.Text, nil
 }

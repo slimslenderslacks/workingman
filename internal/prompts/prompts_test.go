@@ -635,22 +635,11 @@ func TestRenderWorkingmanWithoutSnapshot(t *testing.T) {
 	}
 }
 
-func sleepyHeadData() Data {
-	return Data{
-		Workspace: "/ws",
-		BehindProjects: []BehindProject{
-			{Name: "nightly", ProjectPath: "/orch/nightly/project.yaml", Cron: "0 2 * * *", LastFired: "2026-11-01 02:00", MissedCount: 5, MostRecent: "2026-11-06 02:00", Status: "idle"},
-			{Name: "weekly", ProjectPath: "/orch/weekly/project.yaml", Cron: "0 9 * * 1", MissedCount: 1, MostRecent: "2026-11-02 09:00", Status: "blocked"},
-		},
-		ReplanInstruction: "run `orch replan <project-path>` once",
-	}
-}
-
 // TestRenderSleepyHead checks the behind projects and the launcher-supplied
 // replan instruction are substituted, and that the prompt keeps its
 // confirm-first, one-replan-per-project contract.
 func TestRenderSleepyHead(t *testing.T) {
-	out, err := Render(agent.SleepyHeadAgent, sleepyHeadData())
+	out, err := Render(agent.SleepyHeadAgent, SleepyHeadData())
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -831,19 +820,11 @@ func TestRenderPlanningNoIntakeNoBackReference(t *testing.T) {
 	}
 }
 
-func conciergeData() Data {
-	return Data{
-		Workspace:      "/scratch/concierge-agent",
-		ConciergeDir:   "/state/concierge",
-		ConciergeRoots: []string{"/Users/me/dev", "/Users/me/wsp"},
-	}
-}
-
 // TestRenderConcierge checks the paths are substituted and that the prompt
 // keeps its interview-then-confirm-then-request contract, with its waiver,
 // and its delete flow.
 func TestRenderConcierge(t *testing.T) {
-	out, err := Render(agent.ConciergeAgent, conciergeData())
+	out, err := Render(agent.ConciergeAgent, ConciergeData())
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -900,7 +881,7 @@ func TestRenderConcierge(t *testing.T) {
 // introduce the concierge to ix-<name>, read mail on a nudge, negotiate every
 // field, confirm with the user, create the project and report the result.
 func TestRenderConciergeSchedulable(t *testing.T) {
-	out, err := Render(agent.ConciergeAgent, conciergeData())
+	out, err := Render(agent.ConciergeAgent, ConciergeData())
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}

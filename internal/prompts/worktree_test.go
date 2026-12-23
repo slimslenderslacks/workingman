@@ -7,20 +7,8 @@ import (
 	"github.com/slimslenderslacks/work/internal/agent"
 )
 
-func worktreeData() Data {
-	return Data{
-		Workspace:    "/ws/.worktrees/api",
-		Branch:       "feat/x",
-		TaskPath:     "/orch/p/tasks/api.yaml",
-		TaskName:     "api",
-		TaskWorktree: "/ws/.worktrees/api",
-		TaskBranch:   "wm/feat/x/api",
-		TaskBase:     []RepoCommit{{Repo: "gateway", Hash: "abc123"}},
-	}
-}
-
 func TestRenderTaskWorktreeFirstAttempt(t *testing.T) {
-	out, err := Render(agent.TaskAgent, worktreeData())
+	out, err := Render(agent.TaskAgent, WorktreeData())
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -40,7 +28,7 @@ func TestRenderTaskWorktreeFirstAttempt(t *testing.T) {
 // A retry runs in the worktree the failed attempt left, dirty or not, and the
 // prompt has to say so: what may be there, how to look, how to undo it.
 func TestRenderTaskWorktreeRetryBlock(t *testing.T) {
-	d := worktreeData()
+	d := WorktreeData()
 	d.Attempt = 1
 	out, err := Render(agent.TaskAgent, d)
 	if err != nil {
@@ -63,7 +51,7 @@ func TestRenderTaskWorktreeRetryBlock(t *testing.T) {
 }
 
 func TestRenderTaskWorktreeResumedBlock(t *testing.T) {
-	d := worktreeData()
+	d := WorktreeData()
 	d.Resumed = true
 	out, err := Render(agent.TaskAgent, d)
 	if err != nil {
@@ -89,7 +77,7 @@ func TestRenderTaskLegacyUnchanged(t *testing.T) {
 }
 
 func TestRenderCommitWorktree(t *testing.T) {
-	d := worktreeData()
+	d := WorktreeData()
 	d.Workspace = "/ws"
 	out, err := Render(agent.CommitAgent, d)
 	if err != nil {
@@ -132,7 +120,7 @@ func TestRenderCommitWorktree(t *testing.T) {
 // The build check paragraph appears only when the project sets verify:, and a
 // docs-only task is told to skip it.
 func TestRenderCommitWorktreeBuildCheck(t *testing.T) {
-	d := worktreeData()
+	d := WorktreeData()
 	d.Workspace = "/ws"
 	none, err := Render(agent.CommitAgent, d)
 	if err != nil {
@@ -164,7 +152,7 @@ func TestRenderCommitWorktreeBuildCheck(t *testing.T) {
 // A conflict re-run is told what conflicted, what landed, and to rebase its
 // own branch onto the shared branch.
 func TestRenderTaskConflictReRun(t *testing.T) {
-	d := worktreeData()
+	d := WorktreeData()
 	d.Attempt = 1
 	d.Integration = &IntegrationReport{Result: "conflict", Repo: "gateway", Files: []string{"api/handler.go"}, Landed: []string{"auth"}}
 	out, err := Render(agent.TaskAgent, d)
@@ -185,7 +173,7 @@ func TestRenderTaskConflictReRun(t *testing.T) {
 	if !strings.Contains(out, "build check\nthen failed") || !strings.Contains(out, "undefined: Foo") {
 		t.Errorf("verify re-run prompt missing the failure:\n%s", out)
 	}
-	plain, _ := Render(agent.TaskAgent, worktreeData())
+	plain, _ := Render(agent.TaskAgent, WorktreeData())
 	if strings.Contains(plain, "re-run") {
 		t.Errorf("an ordinary run must not carry the re-run block:\n%s", plain)
 	}

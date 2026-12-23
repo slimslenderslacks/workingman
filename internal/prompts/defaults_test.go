@@ -25,7 +25,7 @@ func TestDefaultsHaveEveryKind(t *testing.T) {
 		if _, err := fs.Stat(defaults.FS, file); err != nil {
 			t.Errorf("embedded defaults have no %s: %v", file, err)
 		}
-		if tmpls.Lookup(file) == nil {
+		if defaultStore.current().root.Lookup(file) == nil {
 			t.Errorf("parsed templates have no %s", file)
 		}
 	}

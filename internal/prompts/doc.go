@@ -15,9 +15,14 @@
 // files to touch, when to exit), and context.yaml holds the role-specific data.
 //
 // The default templates live in the top-level prompts/ directory, a one-file
-// package that embeds them with go:embed as defaults.FS; they are parsed
-// once at init. A bad template therefore panics at startup, not at launch
-// time. There is one template per [agent.Kind], named after
+// package that embeds them with go:embed as defaults.FS. A [Store] holds the
+// parsed set built from a list of layers (today only the embedded one,
+// [EmbeddedLayer]); before each render it stats its inputs and rebuilds and
+// validates the set when one changed, keeping the last good set if the
+// rebuild fails (docs/proposals/agent-extensibility.md X.3). Validation
+// executes every kind template against every [Fixture] of its kind. [Render]
+// and [Schedulable] use [DefaultStore], built from the embedded layer at init,
+// so a bad default template panics at startup, not at launch time. There is one template per [agent.Kind], named after
 // [agent.Kind.String]. Templates can call a few helpers, most importantly
 // nameBudget (sbx.NameBudget), which gives the task-name length limit for a
 // work stream so that prompts never hardcode it.
@@ -42,6 +47,10 @@
 //     kind reads each one.
 //   - [Render] — renders the template for a Kind, or returns an error when the
 //     Kind has none.
+//   - [Store] and [Rendered] — [Store.Render] also returns the render's
+//     template_version (sha256 over the sources of the templates it can
+//     reach), rendered_sha and per-template sources (docs/proposals/agent-extensibility.md X.4).
+//   - [Fixtures] — the per-kind Data values the tests and validation render.
 //
 // # Collaborators
 //
