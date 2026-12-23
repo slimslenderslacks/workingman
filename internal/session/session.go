@@ -90,6 +90,15 @@ type Session struct {
 	Harness  string `json:"harness,omitempty"`
 	Template string `json:"template,omitempty"`
 
+	// PromptVersion is the short template version of the instructions the
+	// session was sent (prompts.Rendered.ShortVersion): written by the runner
+	// at launch and, once prompts reload mid-session, updated to the version
+	// delivered — what was sent, not what the agent confirmed
+	// (docs/proposals/agent-extensibility.md X.3, X.4). Write keeps it when a
+	// writer leaves it empty, so acp-wrapper's own rewrites, which know nothing
+	// of prompts, do not drop it.
+	PromptVersion string `json:"prompt_version,omitempty"`
+
 	// LogPath, when set, is the file the wrapper appends the raw ACP stream to.
 	// A reconnecting TUI can replay it to rebuild scrollback the live socket no
 	// longer carries (the socket only resumes the stream from "now").
@@ -209,13 +218,18 @@ func (s Store) SocketPath(id string) string { return filepath.Join(s.Dir(id), So
 // renames it into place, so a concurrent reader never sees a partial file. If
 // sess.SocketPath is empty it is defaulted to the store's socket path; if
 // CreatedAt is zero the caller is responsible for stamping it (Write does not
-// invent timestamps).
+// invent timestamps). An empty PromptVersion keeps the one already on disk.
 func (s Store) Write(sess Session) error {
 	if err := validID(sess.ID); err != nil {
 		return err
 	}
 	if sess.SocketPath == "" {
 		sess.SocketPath = s.SocketPath(sess.ID)
+	}
+	if sess.PromptVersion == "" {
+		if prev, err := readFile(s.Path(sess.ID)); err == nil {
+			sess.PromptVersion = prev.PromptVersion
+		}
 	}
 
 	dir := s.Dir(sess.ID)

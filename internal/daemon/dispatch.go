@@ -863,12 +863,31 @@ func (d *Daemon) startSessionTrace(tr *lifecycle.Trace, key string, plan runner.
 		)
 		return false, err
 	}
+	d.logPromptRendered(sess.Name(), plan, cfg.Prompt)
 	if !d.trackConfiguredSession(key, sess, plan.Kind, plan.TaskName, cfg, onEnd) {
 		_ = sess.Close()
 		return false, nil
 	}
 	tr.Mark("session_tracked")
 	return true, nil
+}
+
+// logPromptRendered logs the prompt_rendered audit event of one launch: the
+// versions and sources of the instructions.md the runner rendered for it
+// (docs/proposals/agent-extensibility.md X.4).
+func (d *Daemon) logPromptRendered(sessionID string, plan runner.Plan, p runner.SessionPrompt) {
+	if p.TemplateVersion == "" {
+		return
+	}
+	d.audit.Log("prompt_rendered",
+		"kind", plan.Kind.String(),
+		"session", sessionID,
+		"project", plan.ProjectPath,
+		"task", plan.TaskName,
+		"template_version", p.TemplateVersion,
+		"rendered_sha", p.RenderedSHA,
+		"sources", strings.Join(p.Sources, ","),
+	)
 }
 
 // handleTask logs every task-file change as a `task_file_updated` audit

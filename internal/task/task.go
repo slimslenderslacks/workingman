@@ -277,6 +277,13 @@ type Task struct {
 	// stock template). Written by the acp-wrapper once the sandbox exists.
 	ResolvedHarness string `yaml:"resolved_harness,omitempty"`
 
+	// ResolvedPrompt is the short template version of the instructions the
+	// task's agent was launched with (prompts.ShortVersion). Written by the
+	// daemon at dispatch, in the same update as status: running, so the file
+	// shows which prompt each attempt ran under
+	// (docs/proposals/agent-extensibility.md X.4).
+	ResolvedPrompt string `yaml:"resolved_prompt,omitempty"`
+
 	// Source records the external signal this task exists to address, set by the
 	// review agent when it turns a PR review comment or a failed check into a
 	// task. It lets a later review poll correlate a live PR signal with a task it

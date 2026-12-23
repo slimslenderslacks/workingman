@@ -326,3 +326,23 @@ func TestSchedulableFromStore(t *testing.T) {
 		t.Errorf("Schedulable = %q, %v", out, err)
 	}
 }
+
+func TestStoreVersionMatchesRender(t *testing.T) {
+	s := DefaultStore()
+	for _, kind := range []agent.Kind{agent.TaskAgent, agent.CommitAgent} {
+		v, err := s.Version(kind)
+		if err != nil {
+			t.Fatalf("Version(%s): %v", kind, err)
+		}
+		r, err := s.Render(kind, Data{})
+		if err != nil {
+			t.Fatalf("Render(%s): %v", kind, err)
+		}
+		if v != r.TemplateVersion {
+			t.Errorf("Version(%s) = %s, render recorded %s", kind, v, r.TemplateVersion)
+		}
+	}
+	if _, err := s.Version(agent.Kind(-1)); err == nil {
+		t.Error("Version of an unknown kind: want an error")
+	}
+}

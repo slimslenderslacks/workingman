@@ -546,6 +546,11 @@ type Runner struct {
 	Audit      *audit.Logger
 	Command    CommandBuilder // defaults to DefaultCommandBuilder when nil
 
+	// Prompts is the template store each launch renders its instructions.md
+	// from; nil means prompts.DefaultStore, the embedded defaults
+	// (docs/proposals/agent-extensibility.md X.3).
+	Prompts *prompts.Store
+
 	// Sandbox, when non-nil, is called before each non-project agent launch
 	// to ensure a sandbox exists; the launch command is then wrapped with
 	// `sbx exec -it <name>` so claude runs inside it. Leave nil to skip
@@ -771,8 +776,8 @@ func (r *Runner) Start(ctx context.Context, p Plan) (agent.Session, error) {
 
 // StartConfigured is Start that also reports the launched session's
 // SessionConfig — the harness, model, mounts and MCP gateway it was actually
-// set up with — so the daemon can surface them alongside the session. The
-// config is the zero value for a session that runs on the host.
+// set up with, and the prompt it was sent — so the daemon can surface them
+// alongside the session. A session that runs on the host has only the prompt.
 //
 // The launch is timed as a lifecycle trace (internal/lifecycle): ctx's, or a
 // new one. A failed launch, or one that runs no acp-wrapper, ends it here; an
@@ -930,11 +935,12 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		BehindProjects:          p.BehindProjects,
 		ReplanInstruction:       p.ReplanInstruction,
 	}
-	instructions, err := prompts.Render(p.Kind, data)
+	rendered, err := r.prompts().Render(p.Kind, data)
 	if err != nil {
 		span.End(err)
 		return nil, cfg, err
 	}
+	prompt := sessionPrompt(rendered)
 
 	ctxFile := setup.Context{
 		Kind:                    p.Kind.String(),
@@ -974,8 +980,9 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		StepUpDir:               p.Observe.StepUpDir,
 		ConciergeDir:            p.Observe.ConciergeDir,
 		ConciergeRoots:          p.Observe.ConciergeRoots,
+		Prompt:                  setupPrompt(rendered),
 	}
-	if err := setup.Apply(workingDir, ctxFile, instructions, p.Skills); err != nil {
+	if err := setup.Apply(workingDir, ctxFile, rendered.Text, p.Skills); err != nil {
 		span.End(err)
 		return nil, cfg, err
 	}
@@ -990,7 +997,12 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 	// terminal-tab path below; so does the wolf when WolfOnHost is set (see
 	// UsesACP).
 	if useACP {
-		return r.startACP(ctx, p, workingDir, planningWorktree)
+		sess, cfg, err := r.startACP(ctx, p, workingDir, planningWorktree, prompt.Version)
+		if err != nil {
+			return nil, cfg, err
+		}
+		cfg.Prompt = prompt
+		return sess, cfg, nil
 	}
 
 	build := r.Command
@@ -1071,7 +1083,50 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 			"workspace", workingDir,
 		)
 	}
+	cfg.Prompt = prompt
 	return sess, cfg, nil
+}
+
+// prompts is the store launches render from: r.Prompts, else the package
+// default.
+func (r *Runner) prompts() *prompts.Store {
+	if r.Prompts != nil {
+		return r.Prompts
+	}
+	return prompts.DefaultStore()
+}
+
+// PromptVersion is the short template version a launch of kind would render
+// under now — what the daemon records as a task's resolved_prompt before the
+// launch itself renders. Empty when the store has no template for kind.
+func (r *Runner) PromptVersion(kind agent.Kind) string {
+	v, err := r.prompts().Version(kind)
+	if err != nil {
+		return ""
+	}
+	return prompts.ShortVersion(v)
+}
+
+// sessionPrompt is the SessionPrompt of one render.
+func sessionPrompt(r prompts.Rendered) SessionPrompt {
+	sp := SessionPrompt{
+		Version:         r.ShortVersion(),
+		TemplateVersion: r.TemplateVersion,
+		RenderedSHA:     r.RenderedSHA,
+	}
+	for _, src := range r.Sources {
+		sp.Sources = append(sp.Sources, src.Template+":"+src.Source)
+	}
+	return sp
+}
+
+// setupPrompt is the prompt: block of .orch/context.yaml for one render.
+func setupPrompt(r prompts.Rendered) *setup.Prompt {
+	out := &setup.Prompt{Version: r.ShortVersion()}
+	for _, src := range r.Sources {
+		out.Sources = append(out.Sources, setup.PromptSource{Template: src.Template, Source: src.Source})
+	}
+	return out
 }
 
 // InteractiveSpec describes an ad-hoc interactive sandbox session opened on the
@@ -1448,7 +1503,7 @@ func (r *Runner) setupInteractive(ctx context.Context, spec InteractiveSpec, h H
 //
 // Unlike the terminal-tab path, this does NOT call r.Sandbox or wrap the command in
 // `sbx exec` — the wrapper owns sandbox creation end-to-end.
-func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorktree string) (agent.Session, SessionConfig, error) {
+func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorktree, promptVersion string) (agent.Session, SessionConfig, error) {
 	tr := lifecycle.From(ctx)
 	sandboxName := ACPSandboxNameFor(p.Kind, p.ProjectPath, p.TaskName)
 	tr.SetSandbox(sandboxName)
@@ -1477,20 +1532,21 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 	store := session.Store{Root: sessionsRoot}
 	now := time.Now()
 	rec := session.Session{
-		ID:          sessionID,
-		SandboxName: sandboxName,
-		Status:      session.StatusStarting,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-		SocketPath:  store.SocketPath(sessionID),
-		Workspaces:  workspaces,
-		Kit:         h.Kit,
-		Harness:     h.Name,
-		Template:    h.Template(),
-		ProjectPath: p.ProjectPath,
-		TaskPath:    p.TaskPath,
-		Kind:        p.Kind.String(),
-		Persistent:  p.Persistent,
+		ID:            sessionID,
+		SandboxName:   sandboxName,
+		Status:        session.StatusStarting,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		SocketPath:    store.SocketPath(sessionID),
+		Workspaces:    workspaces,
+		Kit:           h.Kit,
+		Harness:       h.Name,
+		Template:      h.Template(),
+		ProjectPath:   p.ProjectPath,
+		TaskPath:      p.TaskPath,
+		Kind:          p.Kind.String(),
+		Persistent:    p.Persistent,
+		PromptVersion: promptVersion,
 	}
 	span := tr.Begin("session_record")
 	err = store.Write(rec)
@@ -1530,8 +1586,8 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 }
 
 // SessionConfig is how a launched agent session was set up, as the TUI's
-// sessions pane shows it. The zero value describes a session that runs on the
-// host (no sandbox): it has no harness, mounts or MCP gateway.
+// sessions pane shows it. A session that runs on the host (no sandbox) has no
+// harness, mounts or MCP gateway: only its Prompt is set.
 type SessionConfig struct {
 	// Harness is the sbx template the session's sandbox was created from —
 	// what acp-wrapper records as a task's resolved_harness (see
@@ -1548,6 +1604,23 @@ type SessionConfig struct {
 	// are empty/false when the session has no gateway.
 	MCPs       []string
 	MCPDynamic bool
+	// Prompt is the instructions the session was launched with. Unlike the
+	// fields above it is set for a host session too.
+	Prompt SessionPrompt
+}
+
+// SessionPrompt is the version and audit trail of a session's rendered
+// instructions.md (docs/proposals/agent-extensibility.md X.4).
+type SessionPrompt struct {
+	// Version is the short template version (prompts.ShortVersion), the form
+	// session.json, the task file, the snapshot and the API show.
+	Version string
+	// TemplateVersion is the full template version and RenderedSHA the
+	// sha256 of the rendered text.
+	TemplateVersion string
+	RenderedSHA     string
+	// Sources are the reachable templates, each "<template>:<source>".
+	Sources []string
 }
 
 // ACPSessionConfig is the SessionConfig of an ACP session launched (or, for a

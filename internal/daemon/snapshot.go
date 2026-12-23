@@ -392,6 +392,10 @@ type SessionSnapshot struct {
 	// Source is "daemon" (live tracking) or "disk" (ACP session.json).
 	Source      string `json:"source"`
 	SandboxName string `json:"sandbox_name,omitempty"`
+	// PromptVersion is the short template version of the instructions the
+	// session was sent: from the launch for a live session, from session.json
+	// for a disk-sourced one (docs/proposals/agent-extensibility.md X.4).
+	PromptVersion string `json:"prompt_version,omitempty"`
 	// TabName is the terminal-tab session name for non-ACP sessions (the
 	// --wolf-host wolf, the legacy no-ACP path).
 	TabName string `json:"tab_name,omitempty"`
@@ -812,11 +816,12 @@ func diskSessions(root string, skip map[string]bool) []SessionSnapshot {
 			continue
 		}
 		s := SessionSnapshot{
-			Kind:        rec.Kind,
-			ProjectPath: rec.ProjectPath,
-			StartedAt:   rec.CreatedAt.UTC(),
-			Source:      "disk",
-			SandboxName: rec.SandboxName,
+			Kind:          rec.Kind,
+			ProjectPath:   rec.ProjectPath,
+			StartedAt:     rec.CreatedAt.UTC(),
+			Source:        "disk",
+			SandboxName:   rec.SandboxName,
+			PromptVersion: rec.PromptVersion,
 			ACP: &ACPInfo{
 				SessionID:  rec.ID,
 				SessionDir: store.Dir(rec.ID),

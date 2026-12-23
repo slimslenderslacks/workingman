@@ -316,6 +316,7 @@ func (d *Daemon) reconciledConfig(rec session.Session, kind agent.Kind) runner.S
 	if rec.Template != "" {
 		cfg.Harness = rec.Template
 	}
+	cfg.Prompt.Version = rec.PromptVersion
 	return cfg
 }
 

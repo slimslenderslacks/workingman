@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/prompts"
@@ -491,7 +492,7 @@ func (d *Daemon) decidePass(projectPath string, fallback *project.Project, o pas
 		d.tokenMu.Unlock()
 		if d.runner != nil {
 			for _, t := range adm.Admit {
-				if d.markTaskRunning(t) {
+				if d.markTaskRunning(t, d.runner.PromptVersion(agent.TaskAgent)) {
 					l.tasks = append(l.tasks, t)
 					continue
 				}

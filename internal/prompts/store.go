@@ -214,6 +214,18 @@ func (s *Store) Render(kind agent.Kind, data Data) (Rendered, error) {
 	}, nil
 }
 
+// Version is the template version a render of kind would record now, without
+// rendering: it depends only on the templates, not on the data. The daemon
+// uses it to write a task's resolved_prompt before the launch renders.
+func (s *Store) Version(kind agent.Kind) (string, error) {
+	name := kind.String() + ".tmpl"
+	v, ok := s.current().versions[name]
+	if !ok {
+		return "", fmt.Errorf("prompts: no template for kind %q (looked for %s)", kind, name)
+	}
+	return v.version, nil
+}
+
 // Schedulable renders the schedulable sandbox prompt from the store's
 // current set (see the package-level [Schedulable]).
 func (s *Store) Schedulable(data SchedulableData) (string, error) {

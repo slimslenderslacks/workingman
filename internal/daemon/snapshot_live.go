@@ -393,14 +393,15 @@ func (d *Daemon) liveSessionSnapshots() []SessionSnapshot {
 			projectPath, workStream = "", ""
 		}
 		s := SessionSnapshot{
-			Key:         key,
-			Kind:        entry.kind.String(),
-			WorkStream:  workStream,
-			ProjectPath: projectPath,
-			Task:        entry.taskName,
-			StartedAt:   entry.startedAt.UTC(),
-			Interactive: entry.kind.Interactive(),
-			Source:      "daemon",
+			Key:           key,
+			Kind:          entry.kind.String(),
+			WorkStream:    workStream,
+			ProjectPath:   projectPath,
+			Task:          entry.taskName,
+			StartedAt:     entry.startedAt.UTC(),
+			Interactive:   entry.kind.Interactive(),
+			Source:        "daemon",
+			PromptVersion: entry.config.Prompt.Version,
 		}
 		if d.runner != nil && d.runner.UsesACP(entry.kind) {
 			id := entry.sess.Name()

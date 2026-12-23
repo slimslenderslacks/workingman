@@ -312,13 +312,21 @@ func (d *Daemon) finishCommittedTask(projectPath string, p *project.Project, t *
 // launch that then fails can undo exactly its own write (releaseRunningTask). A
 // save failure is logged, not fatal: the launch proceeds and the task simply
 // shows ready, as it always used to.
-func (d *Daemon) markTaskRunning(t *task.Task) bool {
+//
+// prompt, when not empty, is the short version of the prompt the task's agent
+// is about to be launched with; it is written as resolved_prompt in the same
+// update (docs/proposals/agent-extensibility.md X.4). A push task, which runs
+// no agent, passes "".
+func (d *Daemon) markTaskRunning(t *task.Task, prompt string) bool {
 	marked := false
 	err := task.Update(t.Path, func(cur *task.Task) bool {
 		if cur.Status != task.StatusReady {
 			return false
 		}
 		cur.Status = task.StatusRunning
+		if prompt != "" {
+			cur.ResolvedPrompt = prompt
+		}
 		marked = true
 		return true
 	})
@@ -328,6 +336,9 @@ func (d *Daemon) markTaskRunning(t *task.Task) bool {
 	}
 	if marked {
 		t.Status = task.StatusRunning
+		if prompt != "" {
+			t.ResolvedPrompt = prompt
+		}
 		d.audit.Log("task_running", "task", t.Name)
 	}
 	return marked

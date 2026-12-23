@@ -72,6 +72,10 @@ type SessionInfo struct {
 	Mounts     []string
 	MCPs       []string
 	MCPDynamic bool
+	// PromptVersion is the short template version of the instructions the
+	// session was launched with (runner.SessionPrompt.Version); empty when
+	// unknown.
+	PromptVersion string
 }
 
 // ListSessions returns a snapshot of every session the daemon is currently
@@ -92,19 +96,20 @@ func (d *Daemon) ListSessions() []SessionInfo {
 			project = entry.kind.String()
 		}
 		info := SessionInfo{
-			ID:          key,
-			AgentName:   entry.kind.String(),
-			Project:     project,
-			TabName:     entry.sess.Name(),
-			Status:      SessionStatusRunning,
-			StartedAt:   entry.startedAt,
-			TaskName:    entry.taskName,
-			Interactive: entry.kind.Interactive(),
-			Harness:     entry.config.Harness,
-			Model:       entry.config.Model,
-			Mounts:      slices.Clone(entry.config.Mounts),
-			MCPs:        slices.Clone(entry.config.MCPs),
-			MCPDynamic:  entry.config.MCPDynamic,
+			ID:            key,
+			AgentName:     entry.kind.String(),
+			Project:       project,
+			TabName:       entry.sess.Name(),
+			Status:        SessionStatusRunning,
+			StartedAt:     entry.startedAt,
+			TaskName:      entry.taskName,
+			Interactive:   entry.kind.Interactive(),
+			Harness:       entry.config.Harness,
+			Model:         entry.config.Model,
+			Mounts:        slices.Clone(entry.config.Mounts),
+			MCPs:          slices.Clone(entry.config.MCPs),
+			MCPDynamic:    entry.config.MCPDynamic,
+			PromptVersion: entry.config.Prompt.Version,
 		}
 		if d.runner != nil && d.runner.UsesACP(entry.kind) {
 			info.SandboxName = runner.ACPSandboxNameFor(entry.kind, key, entry.taskName)

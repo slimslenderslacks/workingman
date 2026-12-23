@@ -86,6 +86,9 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 		} else if ss.TabName != "" {
 			line += "  tab=" + ss.TabName
 		}
+		if ss.PromptVersion != "" {
+			line += "  prompt=" + ss.PromptVersion
+		}
 		if ss.Stalled {
 			line += "  STALLED(" + orDash(ss.StalledReason)
 			if ss.StalledAt != nil {

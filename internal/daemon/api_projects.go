@@ -373,6 +373,7 @@ type TaskCapabilities struct {
 	ResolvedModel   string          `json:"resolved_model,omitempty"`
 	Harness         string          `json:"harness"`
 	ResolvedHarness string          `json:"resolved_harness,omitempty"`
+	ResolvedPrompt  string          `json:"resolved_prompt,omitempty"`
 	StaticMCPs      []string        `json:"static_mcps"`
 	Policies        []APIPolicyRule `json:"policies"`
 	SaveSandbox     bool            `json:"save_sandbox"`
@@ -520,6 +521,7 @@ func (m *apiModel) task(p *ProjectSnapshot, ts TaskSnapshot) TaskResource {
 				ResolvedModel:   tf.ResolvedModel,
 				Harness:         tf.Harness,
 				ResolvedHarness: tf.ResolvedHarness,
+				ResolvedPrompt:  tf.ResolvedPrompt,
 				StaticMCPs:      cloneOrEmpty(tf.StaticMCPs),
 				Policies:        []APIPolicyRule{},
 				SaveSandbox:     tf.SaveSandbox,

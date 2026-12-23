@@ -11,6 +11,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/project"
+	"github.com/slimslenderslacks/work/internal/prompts"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/task"
 	"github.com/slimslenderslacks/work/internal/workspace"
@@ -21,6 +22,14 @@ import (
 // path.
 func runRunningDaemon(t *testing.T, launcher agent.Launcher, cmd string, seed *task.Task) (*safeBuf, string) {
 	t.Helper()
+	_, buf, taskPath := runRunningDaemonPrompts(t, launcher, cmd, seed, nil)
+	return buf, taskPath
+}
+
+// runRunningDaemonPrompts is runRunningDaemon whose runner renders from store
+// (nil: the embedded defaults), also returning the daemon.
+func runRunningDaemonPrompts(t *testing.T, launcher agent.Launcher, cmd string, seed *task.Task, store *prompts.Store) (*Daemon, *safeBuf, string) {
+	t.Helper()
 	root := t.TempDir()
 	buf := &safeBuf{}
 	a := audit.New(buf)
@@ -29,6 +38,7 @@ func runRunningDaemon(t *testing.T, launcher agent.Launcher, cmd string, seed *t
 		Launcher:   launcher,
 		Audit:      a,
 		Command:    func(_ agent.Kind, _ string) []string { return []string{"sh", "-c", cmd} },
+		Prompts:    store,
 	}
 	d, err := newDaemon(t, []string{root}, a, WithRunner(r))
 	if err != nil {
@@ -56,7 +66,7 @@ func runRunningDaemon(t *testing.T, launcher agent.Launcher, cmd string, seed *t
 	}, project.WriterAgent); err != nil {
 		t.Fatalf("SaveAs: %v", err)
 	}
-	return buf, taskPath
+	return d, buf, taskPath
 }
 
 func mustLoadTask(t *testing.T, path string) *task.Task {
@@ -162,7 +172,7 @@ func TestMarkTaskRunningOnlyMovesReady(t *testing.T) {
 	path := filepath.Join(root, "done.yaml")
 	mustSaveTask(t, path, &task.Task{Name: "done", Status: task.StatusSuccess})
 	stale := &task.Task{Name: "done", Status: task.StatusReady, Path: path}
-	if d.markTaskRunning(stale) {
+	if d.markTaskRunning(stale, "") {
 		t.Error("markTaskRunning reported a write for a non-ready task")
 	}
 	if got := mustLoadTask(t, path); got.Status != task.StatusSuccess {

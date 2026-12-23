@@ -243,7 +243,7 @@ func (d *Daemon) startPushTask(projectPath string, p *project.Project, t *task.T
 		release() // shutting down: the task stays ready for the next daemon
 		return
 	}
-	d.markTaskRunning(t)
+	d.markTaskRunning(t, "")
 	repo := ""
 	if t.Source != nil {
 		repo = t.Source.Repo
