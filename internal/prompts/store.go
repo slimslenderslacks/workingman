@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
-	"os"
-	"path/filepath"
 	"runtime/debug"
 	"sort"
 	"strings"
@@ -19,7 +17,6 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/agent"
-	defaults "github.com/slimslenderslacks/work/prompts"
 )
 
 // OrchVersion is the version recorded in the source of an embedded template,
@@ -35,54 +32,20 @@ func buildVersion() string {
 	return "dev"
 }
 
-// partialsGlob matches the partials of a layer: extra {{define}} blocks parsed
-// after every layer's top-level templates, so they reach every template
-// (docs/proposals/agent-extensibility.md X.1, X.2).
-const partialsGlob = "partials/*.tmpl"
-
-// Layer is one source of template files: the embedded defaults, or a host
-// prompt directory laid out like the top-level prompts/ package.
-type Layer struct {
-	// Name labels the layer in logs and errors: "embedded", or the directory.
-	Name string
-	// Dir is the host directory the layer reads; empty for the embedded layer.
-	Dir    string
-	fsys   fs.FS
-	source func(file string) string
-}
-
-// EmbeddedLayer is the shipped defaults, defaults.FS. Its templates' source is
-// embedded@<OrchVersion>.
-func EmbeddedLayer() Layer {
-	return Layer{
-		Name:   "embedded",
-		fsys:   defaults.FS,
-		source: func(string) string { return "embedded@" + OrchVersion },
-	}
-}
-
-// DirLayer reads templates from the host directory dir. A template's source
-// is its path, <dir>/<file>. A missing directory is an empty layer.
-func DirLayer(dir string) Layer {
-	return Layer{
-		Name:   dir,
-		Dir:    dir,
-		fsys:   os.DirFS(dir),
-		source: func(file string) string { return filepath.Join(dir, filepath.FromSlash(file)) },
-	}
-}
-
 // Store holds the template set built from its layers (highest priority
 // first, the embedded layer last) and keeps it current: before each render it
 // stats every input and rebuilds and validates the set when one changed. If a
 // rebuild fails, the store keeps rendering from the last set that built and
-// validated (docs/proposals/agent-extensibility.md X.3). A Store is safe for
-// concurrent use.
+// validated, unless it is strict (docs/proposals/agent-extensibility.md X.3).
+// A Store is safe for concurrent use.
 type Store struct {
-	// Logf reports prompt_set_invalid and validation warnings (nil: log.Printf).
+	// Logf reports prompt_set_invalid, prompt_contract_warning and validation
+	// warnings (nil: log.Printf).
 	Logf func(format string, args ...any)
 
-	layers []Layer
+	layers    []Layer
+	strict    bool
+	onInvalid func(InvalidSet)
 
 	mu   sync.Mutex
 	good *set
@@ -92,37 +55,80 @@ type Store struct {
 	// bad is the fingerprint of the newest inputs that failed to build, so
 	// the same failure is reported once rather than on every render.
 	bad string
+	// err is why the current inputs do not build; a strict store fails its
+	// renders with it.
+	err error
 }
 
-// NewStore builds a store over layers, highest priority first. It fails if
-// the set cannot be built and validated; when only an override layer is bad,
-// it reports that and starts from the lowest layer (the embedded defaults)
-// alone, the last known good of a store that has not built yet. Under go test
-// it refuses a directory layer outside the temp dir (see [NewTestStore]).
+// Options configure a store beyond its layers.
+type Options struct {
+	// Logf is the store's Logf, set before the first build so that startup
+	// reports reach it too.
+	Logf func(format string, args ...any)
+	// Strict turns falling back into failing: NewStoreWithOptions fails when
+	// an override layer is bad, and a render fails while the inputs do not
+	// build, instead of using the last good set (--prompts-strict).
+	Strict bool
+	// OnInvalid is called, with the store's lock held, once for each bad
+	// fingerprint or read error, after it is logged: the hook for
+	// the daemon's operator notification. It must not call back into the
+	// store.
+	OnInvalid func(InvalidSet)
+}
+
+// InvalidSet is one prompt_set_invalid report.
+type InvalidSet struct {
+	// Fingerprint is the fingerprint of the inputs that failed; empty when
+	// they could not be read.
+	Fingerprint string
+	// File is the source of the file at fault ("<dir>/task.tmpl"), when the
+	// error names one.
+	File string
+	Err  error
+	// Startup is set when the store had no good set yet: it then starts from
+	// the lowest layer alone, or fails if strict.
+	Startup bool
+}
+
+// NewStore builds a lenient store over layers, highest priority first (see
+// [NewStoreWithOptions]).
 func NewStore(layers ...Layer) (*Store, error) {
+	return NewStoreWithOptions(Options{}, layers...)
+}
+
+// NewStoreWithOptions builds a store over layers, highest priority first. It
+// fails if the set cannot be built and validated; when only an override layer
+// is bad, it reports that and, unless opts.Strict, starts from the lowest
+// layer (the embedded defaults) alone, the last known good of a store that has
+// not built yet. Under go test it refuses a directory layer outside the temp
+// dir (see [NewTestStore]).
+func NewStoreWithOptions(opts Options, layers ...Layer) (*Store, error) {
 	if len(layers) == 0 {
 		return nil, errors.New("prompts: a store needs at least one layer")
 	}
 	if err := checkTestLayers(layers); err != nil {
 		return nil, err
 	}
-	s := &Store{layers: layers}
+	s := &Store{Logf: opts.Logf, layers: layers, strict: opts.Strict, onInvalid: opts.OnInvalid}
 	in, stat, err := load(layers)
-	if err != nil {
-		return nil, err
-	}
-	s.stat = stat
-	good, err := build(layers, in)
+	var good *set
 	if err == nil {
-		s.adopt(good)
-		return s, nil
+		s.stat = stat
+		if good, err = build(layers, in); err == nil {
+			s.adopt(good)
+			return s, nil
+		}
+		s.bad = fingerprint(in)
 	}
 	if len(layers) == 1 {
 		return nil, err
 	}
-	s.bad = fingerprint(in)
-	s.logf("prompt_set_invalid fingerprint=%s error=%q (starting from the %s layer only)", ShortVersion(s.bad), err, layers[len(layers)-1].Name)
 	base := layers[len(layers)-1:]
+	if s.strict {
+		s.invalid(InvalidSet{Fingerprint: s.bad, Err: err, Startup: true}, "the store is strict")
+		return nil, err
+	}
+	s.invalid(InvalidSet{Fingerprint: s.bad, Err: err, Startup: true}, "starting from the "+base[0].Name+" layer only")
 	bin, _, berr := load(base)
 	if berr != nil {
 		return nil, berr
@@ -130,6 +136,7 @@ func NewStore(layers ...Layer) (*Store, error) {
 	if good, berr = build(base, bin); berr != nil {
 		return nil, errors.Join(err, berr)
 	}
+	s.err = err
 	s.adopt(good)
 	return s, nil
 }
@@ -183,7 +190,10 @@ func ShortVersion(v string) string {
 
 // Render renders the template for kind from the store's current set.
 func (s *Store) Render(kind agent.Kind, data Data) (Rendered, error) {
-	set := s.current()
+	set, err := s.use()
+	if err != nil {
+		return Rendered{}, err
+	}
 	name := kind.String() + ".tmpl"
 	v, ok := set.versions[name]
 	if !ok {
@@ -207,47 +217,108 @@ func (s *Store) Render(kind agent.Kind, data Data) (Rendered, error) {
 // Schedulable renders the schedulable sandbox prompt from the store's
 // current set (see the package-level [Schedulable]).
 func (s *Store) Schedulable(data SchedulableData) (string, error) {
-	return s.current().execute("schedulable.tmpl", data)
+	set, err := s.use()
+	if err != nil {
+		return "", err
+	}
+	return set.execute("schedulable.tmpl", data)
 }
 
-// current refreshes the set if an input changed and returns the set to render
-// from.
-func (s *Store) current() *set {
+// Config is the merged prompts.yaml of the current set's layers: the reload
+// policy overrides and contract-lint severities (see [Config]). A strict store
+// whose inputs do not build returns the last good set's.
+func (s *Store) Config() Config {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.refresh()
-	return s.good
+	return s.good.config.clone()
+}
+
+// ContractWarnings are the current set's prompt_contract_warning findings:
+// required fields a kind's template cannot reach.
+func (s *Store) ContractWarnings() []ContractWarning {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refresh()
+	return append([]ContractWarning(nil), s.good.contract...)
+}
+
+// current refreshes the set if an input changed and returns the last good set.
+func (s *Store) current() *set {
+	set, _ := s.use()
+	return set
+}
+
+// use is current for a render: a strict store fails it while its inputs do
+// not build.
+func (s *Store) use() (*set, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refresh()
+	if s.strict && s.err != nil {
+		return s.good, fmt.Errorf("prompts: the prompt set is invalid (strict): %w", s.err)
+	}
+	return s.good, nil
 }
 
 // refresh is the stat pass. It reads and hashes the inputs only when a path,
 // size or mtime changed, and rebuilds only when their content did. A failed
-// rebuild keeps the last good set. Called with s.mu held.
+// rebuild keeps the last good set and records the error. Called with s.mu
+// held.
 func (s *Store) refresh() {
 	in, stat, err := scan(s.layers)
+	if err == nil && stat == s.stat {
+		return
+	}
+	if err == nil {
+		err = read(s.layers, in)
+	}
 	if err != nil {
-		s.logf("prompt_set_invalid error=%q (keeping the last good set)", err)
-		return
-	}
-	if stat == s.stat {
-		return
-	}
-	if err := read(s.layers, in); err != nil {
-		s.logf("prompt_set_invalid error=%q (keeping the last good set)", err)
+		if s.err == nil || s.err.Error() != err.Error() {
+			s.invalid(InvalidSet{Err: err}, "keeping the last good set")
+		}
+		s.err = err
 		return
 	}
 	s.stat = stat
 	fp := fingerprint(in)
-	if fp == s.good.fingerprint || fp == s.bad {
+	if fp == s.good.fingerprint {
+		s.err = nil
+		return
+	}
+	if fp == s.bad {
 		return
 	}
 	next, err := build(s.layers, in)
 	if err != nil {
 		s.bad = fp
-		s.logf("prompt_set_invalid fingerprint=%s error=%q (keeping the last good set)", ShortVersion(fp), err)
+		s.err = err
+		s.invalid(InvalidSet{Fingerprint: fp, Err: err}, "keeping the last good set")
 		return
 	}
 	s.bad = ""
+	s.err = nil
 	s.adopt(next)
+}
+
+// invalid reports a set that failed: logs prompt_set_invalid and calls the
+// OnInvalid hook.
+func (s *Store) invalid(ev InvalidSet, outcome string) {
+	var fe *fileError
+	if errors.As(ev.Err, &fe) {
+		ev.File = fe.file
+	}
+	msg := ""
+	if ev.Fingerprint != "" {
+		msg += " fingerprint=" + ShortVersion(ev.Fingerprint)
+	}
+	if ev.File != "" {
+		msg += fmt.Sprintf(" file=%q", ev.File)
+	}
+	s.logf("prompt_set_invalid%s error=%q (%s)", msg, ev.Err, outcome)
+	if s.onInvalid != nil {
+		s.onInvalid(ev)
+	}
 }
 
 // adopt makes next the good set and reports its warnings.
@@ -255,6 +326,9 @@ func (s *Store) adopt(next *set) {
 	s.good = next
 	for _, w := range next.warnings {
 		s.logf("prompt_set_warning fingerprint=%s %s", ShortVersion(next.fingerprint), w)
+	}
+	for _, w := range next.contract {
+		s.logf("prompt_contract_warning fingerprint=%s %s", ShortVersion(next.fingerprint), w)
 	}
 }
 
@@ -266,11 +340,25 @@ func (s *Store) logf(format string, args ...any) {
 	log.Printf(format, args...)
 }
 
-// input is one template file of one layer.
+// fileError is a build error caused by one file, whose source it records for
+// the prompt_set_invalid report.
+type fileError struct {
+	file string
+	err  error
+}
+
+func (e *fileError) Error() string { return e.err.Error() }
+func (e *fileError) Unwrap() error { return e.err }
+
+// input is one template file, or the prompts.yaml, of one layer.
 type input struct {
 	layer   int // index into the layers, 0 = highest priority
 	name    string
 	partial bool
+	config  bool // the layer's prompts.yaml
+	// git is the layer's git state when scanned, so a commit that leaves
+	// the file alone still changes the fingerprint and refreshes its source.
+	git     string
 	size    int64
 	mtime   time.Time
 	content []byte
@@ -283,7 +371,9 @@ func scan(layers []Layer) ([]*input, string, error) {
 	var in []*input
 	var key strings.Builder
 	for i, l := range layers {
-		for _, pattern := range []string{"*.tmpl", partialsGlob} {
+		git := l.state()
+		fmt.Fprintf(&key, "%d\x00git\x00%s\n", i, git)
+		for _, pattern := range []string{"*.tmpl", partialsGlob, ConfigFile} {
 			names, err := fs.Glob(l.fsys, pattern)
 			if err != nil {
 				return nil, "", fmt.Errorf("prompts: %s: %w", l.Name, err)
@@ -298,7 +388,8 @@ func scan(layers []Layer) ([]*input, string, error) {
 					continue
 				}
 				fmt.Fprintf(&key, "%d\x00%s\x00%d\x00%d\n", i, name, fi.Size(), fi.ModTime().UnixNano())
-				in = append(in, &input{layer: i, name: name, partial: pattern == partialsGlob, size: fi.Size(), mtime: fi.ModTime()})
+				in = append(in, &input{layer: i, name: name, partial: pattern == partialsGlob, config: pattern == ConfigFile,
+					git: git, size: fi.Size(), mtime: fi.ModTime()})
 			}
 		}
 	}
@@ -327,12 +418,12 @@ func load(layers []Layer) ([]*input, string, error) {
 	return in, stat, err
 }
 
-// fingerprint is the sha256 over every input's layer, path, size, mtime and
-// content hash.
+// fingerprint is the sha256 over every input's layer, path, size, mtime,
+// content hash and layer git state.
 func fingerprint(in []*input) string {
 	h := sha256.New()
 	for _, f := range in {
-		fmt.Fprintf(h, "%d\x00%s\x00%d\x00%d\x00%x\n", f.layer, f.name, f.size, f.mtime.UnixNano(), f.sum)
+		fmt.Fprintf(h, "%d\x00%s\x00%d\x00%d\x00%x\x00%s\n", f.layer, f.name, f.size, f.mtime.UnixNano(), f.sum, f.git)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -343,7 +434,12 @@ type set struct {
 	fingerprint string
 	// versions holds each top-level template's version and sources, by file.
 	versions map[string]version
+	// sources maps each template name to the source of the file whose
+	// definition is in effect.
+	sources  map[string]string
+	config   Config
 	warnings []string
+	contract []ContractWarning
 }
 
 type version struct {
@@ -359,8 +455,9 @@ type file struct {
 
 // build parses the inputs into one set, lowest layer first so that a higher
 // layer's file replaces the definitions of a lower one, then the partials
-// (docs/proposals/agent-extensibility.md X.2); computes every top-level
-// template's version; and validates the set.
+// (docs/proposals/agent-extensibility.md X.2); merges the layers'
+// prompts.yaml; computes every top-level template's version; and validates
+// and contract-lints the set (X.5).
 func build(layers []Layer, in []*input) (*set, error) {
 	ordered := append([]*input(nil), in...)
 	sort.SliceStable(ordered, func(i, j int) bool {
@@ -374,15 +471,28 @@ func build(layers []Layer, in []*input) (*set, error) {
 	// defs maps each template name to the file whose definition is in effect.
 	defs := map[string]*file{}
 	var partials []*file
+	var cfg Config
+	var cfgWarnings []string
 	for _, in := range ordered {
 		l := layers[in.layer]
 		f := &file{input: in, source: l.source(in.name)}
+		if in.config {
+			c, warnings, err := parseConfig(in.content)
+			if err != nil {
+				return nil, &fileError{file: f.source, err: fmt.Errorf("prompts: %s: %w", f.source, err)}
+			}
+			for _, w := range warnings {
+				cfgWarnings = append(cfgWarnings, fmt.Sprintf("file=%q %s", f.source, w))
+			}
+			cfg = cfg.merge(c)
+			continue
+		}
 		alone, err := template.New(in.name).Funcs(tmplFuncs).Parse(string(in.content))
 		if err != nil {
-			return nil, fmt.Errorf("prompts: %s: %w", f.source, err)
+			return nil, &fileError{file: f.source, err: fmt.Errorf("prompts: %s: %w", f.source, err)}
 		}
 		if _, err := root.New(in.name).Parse(string(in.content)); err != nil {
-			return nil, fmt.Errorf("prompts: %s: %w", f.source, err)
+			return nil, &fileError{file: f.source, err: fmt.Errorf("prompts: %s: %w", f.source, err)}
 		}
 		for _, t := range alone.Templates() {
 			// An empty redefinition does not replace an existing body.
@@ -395,8 +505,9 @@ func build(layers []Layer, in []*input) (*set, error) {
 			partials = append(partials, f)
 		}
 	}
-	s := &set{root: root, fingerprint: fingerprint(in), versions: map[string]version{}}
+	s := &set{root: root, fingerprint: fingerprint(in), versions: map[string]version{}, sources: map[string]string{}, config: cfg}
 	for name, f := range defs {
+		s.sources[name] = f.source
 		if f.partial || name != f.name {
 			continue
 		}
@@ -406,7 +517,12 @@ func build(layers []Layer, in []*input) (*set, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.warnings = warnings
+	contract, err := lintContract(root, s.sources, cfg)
+	if err != nil {
+		return nil, err
+	}
+	s.warnings = append(cfgWarnings, warnings...)
+	s.contract = contract
 	return s, nil
 }
 

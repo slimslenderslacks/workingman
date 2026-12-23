@@ -3,6 +3,7 @@ package prompts
 import (
 	"errors"
 	"fmt"
+	"text/template"
 
 	"github.com/slimslenderslacks/work/internal/agent"
 )
@@ -35,7 +36,14 @@ func validate(s *set) ([]string, error) {
 	check := func(name, fixture string, data any) {
 		out, err := s.execute(name, data)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("fixture %s: %w", fixture, err))
+			// Blame the template the error happened in, which may be one
+			// name calls.
+			src := s.sources[name]
+			var ee template.ExecError
+			if errors.As(err, &ee) && s.sources[ee.Name] != "" {
+				src = s.sources[ee.Name]
+			}
+			errs = append(errs, &fileError{file: src, err: fmt.Errorf("fixture %s: %w", fixture, err)})
 			return
 		}
 		if len(out) > MaxPromptSize {
@@ -45,7 +53,7 @@ func validate(s *set) ([]string, error) {
 	for _, k := range Kinds() {
 		name := k.String() + ".tmpl"
 		if s.root.Lookup(name) == nil {
-			errs = append(errs, fmt.Errorf("prompts: no template for kind %q (looked for %s)", k, name))
+			errs = append(errs, &fileError{file: name, err: fmt.Errorf("prompts: no template for kind %q (looked for %s)", k, name)})
 			continue
 		}
 		fixtures := Fixtures(k)
