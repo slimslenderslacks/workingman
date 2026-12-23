@@ -77,39 +77,6 @@ orch setup --ssh-key-ref 'op://workingman/SSH github/private key?ssh-format=open
 brew services start workingman  # start the daemon watching ~/orch
 ```
 
-`codemode-setup`, run with `op` signed in as you, creates a 1Password
-service account with access to the `workingman` vault and stores its token
-in your login keychain (service `workingman:service_account`, account your
-user). It does not start the gateway: `brew services start codemode` does
-that, and keeps it running in the background (it listens on port 3333,
-where `workingman-service` expects it). See
-[docs/how-to/mcp-gateway.md](docs/how-to/mcp-gateway.md) and codemode's
-[workingman guide](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/workingman.md).
-`orch setup` then uses that service account to copy the post-office token
-into the vault as `mcp/post-office/post_office_token`, where the gateway
-reads it; re-run it any time to bring the two back in sync. The
-`--ssh-key-ref` reference is recorded in `~/.workingman/daemon.yaml` and
-kept on later runs without the flag; on a personal laptop the key is
-usually in `workingman-personal`
-([docs/how-to/setup.md § daemon.yaml](docs/how-to/setup.md#daemonyaml)).
-
-`brew services start workingman` runs `workingman-service` under launchd, at
-login and again whenever it exits. It loads the signing keys from 1Password
-into a private ssh-agent (commits are signed with it inside the sandboxes,
-and the daemon pushes with it from the host; the key never enters a sandbox
-or touches disk), restarts the `sbx` daemon bound to that agent, starts
-post-office and runs `orch daemon`. See
-[docs/how-to/run-as-service.md](docs/how-to/run-as-service.md) and, for the
-keys, [docs/how-to/ssh-signing.md](docs/how-to/ssh-signing.md).
-
-The `workingman` formula installs the `orch`, `acp-wrapper`, `op-read` and `post-office`
-binaries and the scripts as `workingman-service` (the brew service),
-`workingman-check-signing`, `workingman-check-ca`, `workingman-sbx-create`
-and `workingman-sbx-rm`
-([docs/reference/setup-scripts.md](docs/reference/setup-scripts.md#installed-command-names)).
-Example project and task files are in `$(brew --prefix)/share/workingman/examples`.
-`brew info workingman` repeats these steps.
-
 You also need:
 
 - **Docker Sandboxes (`sbx`)**: its daemon running (`sbx daemon start -d`;
