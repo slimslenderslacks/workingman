@@ -23,9 +23,13 @@ needs a code change and a rebuild of `orch`:
 instructions come from template files on disk that can be edited while the
 daemon runs. The next launch of that kind picks up the edit. A persistent
 session (the workingman agent, Step-Up, the concierge, the wolf) can be told
-to re-read its instructions without being restarted. The embedded templates
-stay in the binary as the fallback and as the test fixtures. Every launch
-records which prompt version it ran with.
+to re-read its instructions without being restarted. The default templates
+move out of `internal/` to a top-level `prompts/` directory of the repo, so
+it is obvious that they are the defaults. They are still embedded in the
+binary as the fallback and as the test fixtures. Every launch records which
+prompt version it ran with. Only a user on the host edits prompts: they are
+never exposed to agents, and there are no per-project prompts (see
+[Q. Decisions](#q-decisions-and-open-questions)).
 
 **What each section covers.**
 
@@ -47,10 +51,15 @@ records which prompt version it ran with.
   against hook points and a configurable pipeline, recommends hook points, and
   lists the invariants any change has to keep.
 - **[A. Alternatives considered](#a-alternatives-considered)**,
-  **[R. Risks](#r-risks)**, **[Q. Open questions](#q-open-questions)** and
+  **[R. Risks](#r-risks)**,
+  **[Q. Decisions and open questions](#q-decisions-and-open-questions)** (the
+  operator's answers to the draft's open questions, future work, and what is
+  still open) and
   **[P. Phased implementation plan](#p-phased-implementation-plan)**.
 
-**Grounding.** The code references were read against `ea2c42f`. Line numbers
+**Grounding.** The code references were read against `ea2c42f`, and the
+retry, integration and embed references added with the decisions in
+[Q](#q-decisions-and-open-questions) against `7e1bd18`. Line numbers
 drift, so treat the function names next to them as the stable anchor.
 
 ## Contents
@@ -86,7 +95,10 @@ drift, so treat the function names next to them as the stable anchor.
   - [M.4 Invariants a hook must keep](#m4-invariants-a-hook-must-keep)
 - [A. Alternatives considered](#a-alternatives-considered)
 - [R. Risks](#r-risks)
-- [Q. Open questions](#q-open-questions)
+- [Q. Decisions and open questions](#q-decisions-and-open-questions)
+  - [Q.1 Decisions](#q1-decisions)
+  - [Q.2 Future work](#q2-future-work)
+  - [Q.3 Still open](#q3-still-open)
 - [P. Phased implementation plan](#p-phased-implementation-plan)
 - [References](#references)
 
@@ -227,8 +239,51 @@ points.
 
 ### X.1 Where prompts live
 
-A **prompt directory** holds template files laid out exactly like
-`internal/prompts/templates/`:
+**The defaults live at the top of the repo.** The embedded templates move
+from `internal/prompts/templates/` to a top-level `prompts/` directory, next
+to `cmd/`, `docs/` and `internal/`. Anyone browsing the repo then sees at once
+that these are the defaults an override replaces, and the directory has the
+same layout as an override directory:
+
+```
+prompts/                 # repo root: the shipped defaults
+  embed.go               # package prompts: //go:embed *.tmpl
+  task.tmpl
+  planning.tmpl
+  escalation.tmpl
+  schedulable.tmpl
+  ...                    # one file per kind, as in internal/prompts/templates/ today
+  README.md              # "these are the defaults; override them with --prompts-dir"
+```
+
+- **How the embed works.** A `//go:embed` pattern may only name files in or
+  below the directory of the Go file that declares it; it cannot reach
+  `../../prompts`. So `internal/prompts/prompts.go:15` cannot keep embedding
+  the templates once they move. Instead `prompts/` becomes a tiny Go package
+  of its own, `github.com/slimslenderslacks/work/prompts` (the module path in
+  `go.mod`). Its one Go file, `prompts/embed.go`, declares
+  `//go:embed *.tmpl` and exports `var FS embed.FS`, and nothing else. (The
+  defaults have no `partials/`: the `{{block}}` hooks of [X.2](#x2-lookup-and-override-order)
+  are empty blocks inside the kind templates, and `go:embed` refuses a
+  pattern that matches an empty directory.) `internal/prompts` imports it
+  (aliased, for example
+  `defaults "github.com/slimslenderslacks/work/prompts"`) and builds its
+  embedded layer from `defaults.FS` where it reads `templatesFS` today. The
+  package has no logic and no imports beyond `embed`, so it cannot create an
+  import cycle, and `internal/prompts` stays the only package that parses or
+  renders templates. The `*.tmpl` pattern skips `embed.go` and the README.
+- **The fallback is still the binary.** Because `defaults.FS` is compiled in,
+  an installed `orch` never reads `prompts/` from disk. The directory is the
+  source of the embedded layer, not a runtime layer.
+- **Editing the defaults live, in a checkout.** A developer working on the
+  defaults can run `orch daemon --prompts-dir ./prompts` from the repo root.
+  The checkout is then an ordinary override layer ([X.2](#x2-lookup-and-override-order))
+  that happens to hold the same files, so an edit is picked up at the next
+  launch without a rebuild, and committing it updates the embedded default
+  for the next build.
+
+**Overrides.** A **prompt directory** holds template files named as in
+`prompts/`, plus optional partials and settings:
 
 ```
 ~/.config/workingman/prompts/
@@ -251,19 +306,29 @@ A **prompt directory** holds template files laid out exactly like
   The daemon never pulls or commits. It reads whatever is checked out and
   records the commit it saw ([X.4](#x4-versioning-and-audit)). Updating
   prompts with `git pull` is a live edit like any other.
-- **Not in a project's control dir.** See [X.8](#x8-security): the control
-  dir is mounted read-write into planning and wolf sandboxes, and the
-  workingman agent edits the roots on request. An agent must not be able to
-  rewrite the prompt of the next agent. Per-project overrides are an
-  [open question](#q-open-questions).
+- **Host only.** Prompt directories are host paths that only a user on the
+  host edits. They are never mounted into a sandbox, and no agent, including
+  the workingman agent, gets a way to write or propose prompts
+  ([X.8](#x8-security)).
+- **No per-project prompts.** Prompts are global to the daemon: there is no
+  per-project override layer and no per-project selection of a prompt set.
+  In particular prompts never live in a project's control dir, which is
+  mounted read-write into planning and wolf sandboxes and which the
+  workingman agent edits on request. Per-project prompts are
+  [future work](#q2-future-work).
 
 ### X.2 Lookup and override order
 
 Lookup is **per template name**, highest priority first:
 
 1. Each `--prompts-dir`, in the order given (so a personal dir can sit above a
-   team prompts repo).
-2. The embedded defaults (`go:embed`, unchanged).
+   team prompts repo, or a checkout's `./prompts` above both while a default
+   is being edited).
+2. The embedded defaults: the top-level `prompts/` directory as compiled in
+   through `defaults.FS` ([X.1](#x1-where-prompts-live)).
+
+There is no project layer between the two: the same set applies to every
+project the daemon runs.
 
 A template is replaced as a whole file. Partial overrides work through
 `{{define}}` blocks, because every template is parsed into one
@@ -350,9 +415,23 @@ profile, [K.1](#k1-step-one-built-in-kinds-as-profiles), overridable in
   tracks. For a session adopted after a restart (`reconcileSessions`), it
   rebuilds the `Data` as a relaunch would. If that is not possible, it falls
   back to `next-launch` and logs `prompt_reload_skipped`.
+- **No confirmation from the agent.** A reload does not wait for the agent
+  to acknowledge it or echo back the version it now follows. The daemon
+  rewrites the file, delivers the turn (or the versioned per-turn prompt) and
+  records the new version. `prompt_version` in `session.json`
+  ([X.4](#x4-versioning-and-audit)) therefore records what was *sent* to the
+  session, and that is the intended meaning: the delivery path is the one the
+  daemon controls and can audit. An agent that ignores the reload turn is the
+  same failure as an agent that ignores any other instruction.
 - **The operator can force it.** `orch prompts reload [--kind k] [--session
   id]` applies a kind's policy now. `--policy restart` overrides the policy for
   one call.
+- **The opening prompt and `StepUpPrompt` stay in Go.** They are short
+  protocol pointers (`OpeningPrompt`, `runner.go:292`; `StepUpPrompt`,
+  `step_up.go:86`), not templates, and are not overridable. An override that
+  dropped "Read .orch/instructions.md" would break every agent for little
+  gain. The only change to them is the prompt version added to `StepUpPrompt`
+  and the workingman driver's per-turn prompt above.
 
 ### X.4 Versioning and audit
 
@@ -378,7 +457,8 @@ Where they are recorded:
 - **`.orch/context.yaml`:** a `prompt:` block (`version`, `sources`), so
   the agent, and the wolf inspecting a failed task's workspace, can see what
   it was told.
-- **`session.json`:** `prompt_version`, updated on reload, so the snapshot,
+- **`session.json`:** `prompt_version`, updated on reload (the version sent,
+  not one the agent confirmed, see [X.3](#x3-reload-semantics)), so the snapshot,
   the API and the TUI's session view can show it next to the harness and model
   (`runner.SessionConfig` already carries `Harness` and `Model`).
 - **Task file:** `resolved_prompt: <short version>`, written by the daemon at
@@ -389,9 +469,11 @@ Where they are recorded:
   under `~/.workingman/prompt-history/<version>/` (content-addressed, small,
   never rewritten). Any session can then be traced back to the exact
   template text, even after the override file is edited again or the prompts
-  repo is rebased. `orch prompts show <version>` prints it. Garbage
-  collection: keep every version that a live task file, session or audit
-  window refers to (an [open question](#q-open-questions) for how long).
+  repo is rebased. `orch prompts show <version>` prints it. **Every version is
+  kept.** There is no garbage collection: a version is a few dozen small files
+  and is stored once however many launches use it. Pruning (for example,
+  versions no task file, session or archived project refers to after N days)
+  can be added later if the directory grows ([future work](#q2-future-work)).
 
 ### X.5 Template data contract and validation
 
@@ -416,9 +498,9 @@ made explicit:
    per-kind fixture `Data` values the tests use. These cover the first plan,
    a re-plan, intake, a retry, an integration re-run and a sandboxed wolf.
    The `prompts_test.go` and golden cases become exported fixtures in
-   `prompts/fixtures.go`. text/template already fails on an unknown field of a
-   struct. Running every branch-relevant fixture catches `{{.TaksPath}}`
-   typos in branches a single render would miss. Templates execute with
+   `internal/prompts/fixtures.go`. text/template already fails on an
+   unknown field of a struct. Running every branch-relevant fixture catches
+   `{{.TaksPath}}` typos in branches a single render would miss. Templates execute with
    `Option("missingkey=error")` for map data (`Extra`).
 3. **Lint for contract fields (warn by default).** Some fields are how the
    daemon and an agent agree on the protocol. A task prompt that never names
@@ -457,13 +539,23 @@ a fixture, and `show` work offline.
 
 - **The embedded set stays the test subject.** `prompts.Render` keeps its
   signature and renders from a package default store that holds **only the
-  embedded layer**. The daemon builds its own store with its `--prompts-dir`
+  embedded layer**, built from `defaults.FS` (the top-level `prompts/`
+  package, [X.1](#x1-where-prompts-live)). The tests stay in
+  `internal/prompts` and keep their `testdata/*.golden` files there: they test
+  the renderer and pin the defaults it renders, wherever the template files
+  sit. The move itself is checked by a test that the embedded layer holds a
+  template for every `agent.Kind` plus `escalation` and `schedulable`, so a
+  template that was not moved fails CI. The daemon builds its own store with its `--prompts-dir`
   layers and hands it to the runner (`Runner.Prompts`). No test reads
   `~/.config` or `WORKINGMAN_PROMPTS_DIR`: the env var is read only in
   `cmd/orch` flag parsing, never in `internal/prompts`. A test helper fails the
   test if a store with a non-temp layer is built under `go test`.
-- **The existing substring and golden tests are unchanged.** They still pin
-  the shipped defaults, which is what `docs/reference/agents.md` documents.
+- **The existing substring and golden tests are unchanged** apart from
+  reading `defaults.FS`. They still pin the shipped defaults in `prompts/`,
+  which is what `docs/reference/agents.md` documents.
+- **Edits to `prompts/` are checked like code.** A change to a default
+  template runs the same `go test ./internal/prompts/...` as before, and
+  `orch prompts check --dir ./prompts` gives the same answer offline.
 - **New tests cover the loader:** layer order; per-name replacement;
   partials and `{{block}}` hooks; last known good after a bad edit; startup
   with a bad layer (lenient and strict); fingerprint-driven rebuild; version
@@ -490,10 +582,15 @@ and network routes. So:
   same agent. The daemon always re-renders from the store and never reads
   `instructions.md` back as input. The API's session view reads it only for
   display (`api_sessions.go:508`).
-- **The workingman agent does not edit prompts in phase 1.** A later
-  "propose a prompt change" flow could have it write a candidate to a
-  staging dir that a human promotes with `orch prompts promote`. That is an
-  [open question](#q-open-questions).
+- **Only a user on the host edits prompts.** Prompts are not exposed to any
+  workingman agent: no prompt dir is mounted, no MCP tool or API endpoint
+  writes one, and there is no staging dir or `orch prompts promote` flow. The
+  `orch prompts` commands that change state (`export`, `reload`) run on the
+  host. A flow where the workingman agent proposes a change for a human to
+  promote is [future work](#q2-future-work).
+- **No per-project layer.** Because there are no per-project prompts
+  ([X.1](#x1-where-prompts-live)), nothing a project's agents can write ever
+  becomes part of a prompt.
 - **Audit is the backstop.** Every launch records the version and source, so
   an unexpected behaviour can be traced to the exact text.
 
@@ -550,17 +647,25 @@ Precedence, first match wins:
    human. The commit agent keeps inheriting it, so `verify:` runs on the same
    tool chain.
 2. **Project `harness:`** (new, in `project.yaml`): the default for that
-   project's task and commit agents, for example `harness: claude-acp-java`
-   for a Java monorepo. Planning and the wolf also use it when they read
-   source (they mount the wsp worktree), so they can run `mvn -q dependency:tree`
-   while they plan or diagnose. That is opt-in per kind: the profile field
-   `harness_from_project: true` ([K.1](#k1-step-one-built-in-kinds-as-profiles)).
+   project's agents, for example `harness: claude-acp-java` for a Java
+   monorepo. Task and commit agents use it, and so do **planning and the
+   wolf, by default**: they read source (they mount the wsp worktree), so in
+   the project's image they can run `mvn -q dependency:tree` while they plan
+   or diagnose. In the kind profile this is `Harness: from-project`
+   ([K.1](#k1-step-one-built-in-kinds-as-profiles)) for the task, commit,
+   planning and wolf kinds. The cost is start-up time: planning in a 2 GB
+   JDK image is slower to start than in the base image, which a prewarmed
+   image ([I.4](#i4-prewarm-checks-and-recreation)) mostly hides. A wolf on
+   the host path (`UsesACP` false, `runner.go:737`) has no image, so the
+   project harness does not apply to it. Review and archive keep the daemon
+   default: they read PR signals and the control dir, not build output.
 3. **Kind profile `harness:`**: for a declared kind that always needs a
    specific image (a `security-review` kind with scanners baked in).
 4. **The daemon default** (`claude-acp`).
 
 Persistent daemon-owned agents (workingman, Step-Up, concierge, sleepy-head)
-ignore 1 and 2, because they have no project.
+ignore 1 and 2, because they have no project. Planning and the wolf ignore 1:
+they are not running a task.
 
 **The planner picks per task.** `planning.tmpl:358` stops saying "the only one
 available today". Instead `prompts.Data` gains `Harnesses []HarnessInfo`
@@ -587,8 +692,14 @@ was created from. The new fields are display only: the snapshot's
 
 ### I.3 Building and publishing images
 
-workingman should **not** build images. It consumes them as it consumes
-`--acp-image` today. What it provides is a documented contract and a check:
+workingman does **not** build, publish or own images. Tool chain images,
+including any shared Java/Node/Python set, are maintained by a process
+outside workingman (acp-kit, which already owns the base image and its
+`IMAGE_VERSION`, or another repo's CI) and are **registered** with workingman
+as entries in the harness registry ([I.1](#i1-the-harness-registry)). It
+consumes them as it consumes `--acp-image` today. What workingman provides is
+a documented contract for those images, the registry entry that names them,
+and a check:
 
 - **Derive from the ACP base image.** A tool chain image is
   `FROM slimslenderslacks/claude-code-acp:<IMAGE_VERSION>` plus the tool
@@ -606,10 +717,15 @@ workingman should **not** build images. It consumes them as it consumes
   so a rebuilt image **must get a new tag**. Re-pushing a tag leaves old
   sandboxes and caches on the old image. The registry check warns about
   mutable tags such as `latest`.
-- **A sample set in acp-kit, not here.** If there should be shared
-  Java/Node/Python images, acp-kit is the right home, because it already owns
-  the base image and its `IMAGE_VERSION`. That is an
-  [open question](#q-open-questions) for that repo.
+- **Shared images are registered, not built here.** Shared tool chain
+  images are a good idea, but their Dockerfiles, CI, tags and update cadence
+  belong to the external process that maintains them. Registering one is
+  adding an entry to `harnesses.yaml` (name, `agent`, `image`, `description`,
+  `tools`). A new image version is a new tag and an edit of that entry, which
+  the registry picks up without a daemon restart. workingman has no `orch
+  harness build` or push step. How an external process registers its
+  entries (hand edits, or a drop-in file it writes) is
+  [still open](#q3-still-open).
 
 ### I.4 Prewarm, checks and recreation
 
@@ -679,12 +795,11 @@ limited to shapes the daemon already knows how to run safely:
 ```yaml
 # ~/.config/workingman/agents/security-review.yaml
 name: security-review
-shape: task-gate              # task-gate | project-hook (M.2); helper is later
+shape: task-gate              # task-gate | project-hook (M.2)
 description: Review the task's diff for secrets, injection and unsafe deps.
 prompt: security-review       # template name, looked up like any prompt (X.2)
 harness: claude-acp-scanners  # optional (I.2)
 workdir: task-worktree        # must be one the shape allows
-access: read-only             # read-only | read-write (task worktree only)
 mcp:
   servers: [post-office]
   dynamic: false
@@ -694,9 +809,13 @@ extra:                        # free-form data the template sees as .Extra
 ```
 
 - **Shapes fix the dangerous parts.** A `task-gate` runs on one task's
-  worktree, in its own sandbox named `{stream}-{task}-{kind}`, with the orch
-  dir mounted for writing its result, and with no route to `github.com` (like
-  the commit agent). A `project-hook` runs in the control dir with the source
+  worktree, mounted **read-only** (sbx's `:ro`, `ReadOnlySuffix`,
+  `runner.go:2507`), in its own sandbox named `{stream}-{task}-{kind}`, with
+  the orch dir mounted for writing its result, and with no route to
+  `github.com` (like the commit agent). There is no `access:` field: a gate
+  can never commit to, or otherwise change, the task branch. Its findings
+  reach the task through the next attempt's prompt instead
+  ([M.3](#m3-the-task-gate-in-detail)). A `project-hook` runs in the control dir with the source
   worktree mounted read-only, like planning. A declared kind cannot ask for
   the observe mounts (snapshot, audit, sessions), the roots, the backup root,
   the step-up or concierge dirs, or `--persistent`. Those stay built-in only.
@@ -711,10 +830,11 @@ extra:                        # free-form data the template sees as .Extra
   pipeline ([M.2](#m2-recommended-named-hook-points)) but missing or invalid
   blocks the project with that reason. It is never silently skipped, because a
   silently skipped security gate is worse than a blocked project.
-- **Interactive helpers are later.** A persistent, human-driven helper like
-  the concierge needs its own request directory, its own executor and its own
-  summon path (`internal/daemon/concierge.go`). That is not data. Making it
-  declarable is deferred ([Q](#q-open-questions)).
+- **Interactive helpers are out of scope.** A persistent, human-driven helper
+  like the concierge needs its own request directory, its own executor and its
+  own summon path (`internal/daemon/concierge.go`). That is not data, and no
+  `helper` shape is being built. Declarable concierge-like helpers are
+  [future work](#q2-future-work).
 
 ### K.3 Identity, sessions and restart adoption
 
@@ -744,14 +864,18 @@ extra:                        # free-form data the template sees as .Extra
 | Option | What it means | Verdict |
 |---|---|---|
 | **New statuses** | For example a task status `reviewing` between `success` and `committed`, or a project status `verifying`. | **No.** `Status.UnmarshalYAML` rejects unknown values (`task.go:160`, `status.go:65`), and every consumer in [S.4](#s4-the-status-machines) switches on the enums. A declared status would have to be understood by `taskgraph.Ready` and `Queued`, the scheduler's in-flight count, the reaper, `control` preconditions, the TUI, the snapshot schema and the planner and wolf prompts. `idle` replaced `done` and `reviewing` precisely to get state *out* of the enum. |
-| **Configurable pipeline (DSL)** | `project.yaml` (or a global file) declares states and transitions, and the daemon interprets them. | **Not now.** The transitions carry invariants that live in Go and are subtle: only the commit agent integrates, only the daemon pushes, the retry budget, the dispatch-time `running` write, restart adoption, the reaper's stage completion, `stopped` and `cleanup` overriding everything. A DSL would have to express all of them, or quietly allow breaking them. |
+| **Configurable pipeline (DSL)** | `project.yaml` declares states and transitions, and the daemon interprets them. | **Not now.** The transitions carry invariants that live in Go and are subtle: only the commit agent integrates, only the daemon pushes, the retry budget, the dispatch-time `running` write, restart adoption, the reaper's stage completion, `stopped` and `cleanup` overriding everything. A DSL would have to express all of them, or quietly allow breaking them. |
 | **Named hook points** | A fixed set of places in the existing machine where declared kinds may run. Their outcome maps onto transitions that already exist. Progress is recorded in **data on the task or project file**, not in the status. | **Recommended** ([M.2](#m2-recommended-named-hook-points)). This follows the `idle` + `review: true` precedent. |
 
 ### M.2 Recommended: named hook points
 
-A project opts in with a `pipeline:` block. A global default can live in
-`~/.config/workingman/pipeline.yaml`. The project block replaces it, and
-`pipeline: {}` turns hooks off for one project.
+A project opts in with a `pipeline:` block in its `project.yaml`. **Hooks are
+per project only.** There is no global `pipeline.yaml` and no daemon-wide
+default, so a gate never runs on a project that did not ask for it, and
+everything that shapes a project's lifecycle is in that project's own file.
+No `pipeline:` block (or `pipeline: {}`) means no hooks. A site that wants the
+same gates everywhere lists them in each project; the planner and the wolf
+can copy the block when they create or repair a project.
 
 ```yaml
 # project.yaml
@@ -765,7 +889,7 @@ pipeline:
 
 | Hook | Shape | Runs when | Outcomes and the existing transition each maps to |
 |---|---|---|---|
-| `task_gates` | `task-gate` | `afterTaskSession` sees `success`. Gates run in order, one at a time per task, before the task joins the commit queue. | **pass**: next gate, then the commit queue. **fail**: the same path as a failed integration (`Integration` report, I4). The task goes back to `ready` with the gate's findings in `failure_reason` and one attempt spent. **block**: the project blocks with the gate's reason, and the wolf takes it. |
+| `task_gates` | `task-gate` | `afterTaskSession` sees `success`. Gates run in order, one at a time per task, before the task joins the commit queue. | **pass**: next gate, then the commit queue. **fail**: the task's normal retry (`resetForRetry`): back to `ready` with one attempt spent. The gate's findings are kept on the task file and rendered into the next attempt's prompt, the way a conflict re-run gets its `integration:` block (I4, [M.3](#m3-the-task-gate-in-detail)). **block**: the project blocks with the gate's reason, and the wolf takes it. |
 | `after_plan` | `project-hook` | `afterPlanningSession` saw a productive plan (`working`), before `dispatchNextTask`. | **pass**: dispatch. **revise**: the planner is relaunched with the critique (as `ProjectChanges`-style input). Bounded by `backoffPlanning`'s retry count. **block**: the project blocks. |
 | `after_integrate` | `project-hook` | Later. After `afterCommitSession` stamps `committed`. | Informational only (a release-notes or docs agent). It cannot fail the task, because the work is already on the branch. |
 | `before_idle` | `project-hook` | Later. When `AllCommitted()`, before `transitionProjectComplete`. | **pass**: idle. **fail**: new ready tasks, the same as the review agent's "turn feedback into tasks". |
@@ -793,6 +917,11 @@ the most risk, so here it is in full:
       result: running
   ```
 
+  A failed gate's entry also carries its `summary` (one line) and `findings`
+  (the gate's report, capped like `integration.output`, the tail of a build
+  check's output, `task.go:349`). They are what the next attempt is told
+  (see "Feedback into retries" below).
+
 - **`taskgraph.Queued` admits a `success` task only when its gates are all
   `pass`.** The commit queue therefore stays FIFO by `succeeded_at` among
   gated-through tasks. A task held at a gate does not block the queue head.
@@ -802,18 +931,66 @@ the most risk, so here it is in full:
   (`releaseToken` happens when the last gate ends, not at task end), so
   `max_parallel_tasks` still bounds the number of sandboxes. It counts as "in
   flight" exactly as a `success` task waiting for the queue does today.
+- **Gates are read-only.** The task worktree is mounted `:ro` into the gate's
+  sandbox ([K.2](#k2-step-two-declared-kinds)), and the gate has no route to
+  `github.com`. A gate cannot commit to the task branch, amend it or leave
+  files in the worktree. That keeps the order the daemon relies on today:
+  `afterTaskSession` calls `restampBase` (`worktree.go:278`) and
+  `stampSucceeded` (`dispatch_lifecycle.go:155`) when the task agent reports
+  `success`, so by the time a gate runs, the branch, its `base:` and its
+  place in the commit queue are fixed. A gate that wants a change (a
+  formatter's diff, a missing test) says so in its findings, and the task
+  agent makes the change on its next attempt.
 - **The result is written to a result file** (`.GateResultPath`, under the
   orch dir), not to the task file. The daemon reads it in the gate's end
   callback and writes `gates:` itself. This keeps the rule that agents don't
   write fields the daemon owns, and a gate cannot flip `status`. A gate whose
   session ends with no result file is a **fail**, the same as a task agent
   that ends at `running`.
-- **Retries.** A gate fail sends the task back to `ready`, with the findings
-  in `failure_reason` and in the task prompt (a new `GateFindings` field,
-  rendered like `Integration`). That spends an attempt against
-  `task.MaxAttempts`. A gate that fails because its own sandbox broke
-  (`waitErr != nil`) does not spend the task's attempt. It retries the gate
-  once, then blocks. On re-run, `gates:` resets to `pending`.
+- **Feedback into retries.** How a failed task is retried today decides how
+  a gate's result reaches the next attempt:
+  - `afterTaskSession` (`dispatch_lifecycle.go:45`) sends a `failed` task to
+    `handleTaskFailure` → `resetForRetry` (line 113), which bumps `attempts`,
+    sets `status: ready` and **clears `failure_reason`** before the retry is
+    dispatched. So `failure_reason` does not reach the next attempt's prompt.
+    It survives only when the budget (`task.MaxAttempts`, 3, `task.go:35`)
+    is spent, when `resetForRetry` appends it to the project's block reason
+    for the wolf.
+  - What does reach a re-run is the `integration:` block. On a conflict or a
+    failed build check, `requeueConflict` (`integration.go:290`) resets the task
+    to `ready` the same way and also clears `succeeded_at`, but keeps
+    `integration:`. `prepareTaskWorktree` copies it into the plan
+    (`plan.Integration`, `worktree.go:154`), the runner turns it into
+    `prompts.Data.Integration` (`promptIntegration`, `runner.go:2438`), and
+    `task.tmpl`'s `{{with .Integration}}` block tells the agent what failed.
+    `finishWorktreeTask` clears it once the task is committed
+    (`worktree.go:390`).
+
+  A gate fail follows the `integration:` pattern. The gate's end callback
+  writes the failed entry's `result: fail`, `summary` and `findings` into
+  `gates:`, sets `failure_reason` to `gate <kind> failed: <summary>` (so a
+  spent budget blocks the project with a reason that names the gate), clears
+  `succeeded_at` (the task leaves the commit queue, as in
+  `requeueConflict`), and then calls `handleTaskFailure` (`resetForRetry`
+  plus a scheduling pass that prefers this task). That spends one attempt
+  against `task.MaxAttempts`, sets `ready`, clears `failure_reason` as today,
+  and leaves `gates:` alone. On the next launch the plan copies the failed
+  entries into a new `prompts.Data.GateFindings`, and `task.tmpl` renders
+  them in a `{{with .GateFindings}}` block next to the `Integration` one:
+  "This run is a re-run: gate `security-review` failed your last attempt.
+  Its findings: … Address them, commit, and report success again." The retry
+  runs in the same worktree (`handleTaskFailure`'s W6 rule), so the agent
+  fixes the findings on top of its own commits.
+- **Gates re-run after the retry.** When the retried task agent reports
+  `success` again, every `gates:` entry resets to `pending` (dropping its
+  findings) and the gates run again from the first, because the branch has
+  changed under all of them. `finishWorktreeTask` keeps the final `gates:`
+  record (all `pass`, with the prompt version each ran) after commit, as the
+  audit of what verified the task, but drops any `summary` and `findings`.
+- **Infrastructure failures.** A gate that fails because its own sandbox
+  broke (`waitErr != nil`) is not a verdict on the task. It does not spend
+  the task's attempt and produces no findings. It retries the gate once,
+  then blocks.
 - **Restart.** A `gates:` entry at `running` with no adopted session is
   reset to `pending` by `releaseOrphanedTasks`'s sibling. Gates are idempotent
   reviewers, so they are re-run.
@@ -833,7 +1010,8 @@ Any hook, now or later, must keep these:
 1. Only the commit agent integrates and only the daemon pushes
    ([state-machine.md, push tasks](../explanation/state-machine.md#push-tasks-the-daemon-publishes)).
    No hook shape gets a `github.com` route or write access to the shared
-   workspace.
+   workspace, and a task gate does not get write access to the task
+   worktree either: it cannot commit to the task branch.
 2. Task lifecycle is decided in session-end callbacks, never on fsnotify of
    task files (`handleTask` stays observation-only).
 3. The daemon writes `running` at dispatch, and every path that frees a task
@@ -844,7 +1022,14 @@ Any hook, now or later, must keep these:
 6. The retry budget is the task's. Hooks don't get a second, hidden one,
    except the one infrastructure retry for a gate described in
    [M.3](#m3-the-task-gate-in-detail).
-7. A restart either adopts a hook session with its callback or resets the
+7. A hook changes a task only through daemon-written fields, and its
+   feedback reaches the task agent only through the next attempt's prompt.
+   The gate's result file is read by the daemon, which writes `gates:`; the
+   retry goes through `resetForRetry` like any other failure; the findings
+   reach the agent as `GateFindings`, kept on the task file the way
+   `integration:` is kept for a conflict re-run, because `failure_reason` is
+   cleared before a retry.
+8. A restart either adopts a hook session with its callback or resets the
    hook's state so it re-runs.
 
 ## A. Alternatives considered
@@ -854,12 +1039,21 @@ Any hook, now or later, must keep these:
   toolchain and a rebuild for a wording change. It cannot update a persistent
   session's prompt. It fails the live-update requirement.
 - **Prompts per project, in the control dir.** This is convenient and fits
-  "files are the source of truth". It is rejected for phase 1 because the
-  control dir is writable from inside the planning, wolf and workingman
-  sandboxes ([X.8](#x8-security)): an agent could rewrite the next agent's
-  prompt. A per-project *selection* of a named prompt set from the prompt dir
-  (`prompts: java-house-style`) gets most of the value without that hole
-  ([Q](#q-open-questions)).
+  "files are the source of truth". It is rejected because the control dir is
+  writable from inside the planning, wolf and workingman sandboxes
+  ([X.8](#x8-security)): an agent could rewrite the next agent's prompt. A
+  per-project *selection* of a named prompt set from the prompt dir
+  (`prompts: java-house-style`) would avoid that hole, but per-project
+  prompts of either kind are not needed now and are left as
+  [future work](#q2-future-work).
+- **Keep the defaults in `internal/prompts/templates/`.** This needs no new
+  package. It is rejected because the defaults are what every override is
+  read against, and a top-level `prompts/` makes that visible
+  ([X.1](#x1-where-prompts-live)). The cost is one Go file in `prompts/` to
+  hold the `go:embed`.
+- **Let agents propose prompt edits** (a staging dir and `orch prompts
+  promote`). Rejected for now: prompts are host-only ([X.8](#x8-security)).
+  It is [future work](#q2-future-work).
 - **Agents fetch their prompt at run time** (a prompts MCP server, or a
   mounted prompts dir the agent reads). This gives live updates mid turn for
   free. It is rejected because the agent decides when and whether to read, so
@@ -884,6 +1078,19 @@ Any hook, now or later, must keep these:
 - **One fat image with every tool chain.** This is the simplest option. But it
   is slow to pull, every sandbox pays for every tool chain, and one tool
   chain's update forces a rebuild of all of them.
+- **workingman builds and publishes the tool chain images** (an `orch harness
+  build`). Rejected: images are maintained by an external process and only
+  registered with workingman ([I.3](#i3-building-and-publishing-images)), as
+  the base image already is.
+- **A global `pipeline.yaml`.** It would save repeating the same gates in
+  every project, but it would make a project's lifecycle depend on a file
+  outside it. Hooks are per project only ([M.2](#m2-recommended-named-hook-points)).
+- **Read-write gates** (a formatter or a test-writer gate that commits to the
+  task branch). Rejected: a gate's commit would land after `restampBase` and
+  `stampSucceeded` have fixed the branch, its `base:` and its queue place,
+  and after the task agent has reported success on different content. A gate
+  reports findings instead, and the task's own retry applies them
+  ([M.3](#m3-the-task-gate-in-detail)).
 - **New statuses or a pipeline DSL.** See [M.1](#m1-options).
 
 ## R. Risks
@@ -894,46 +1101,73 @@ Any hook, now or later, must keep these:
 | Overrides drift from upstream fixes (a fix in the embedded `task.tmpl` never reaches a forked override). | The `based-on` header and `orch prompts diff`; `{{block}}` hooks so most sites never fork a whole template; the startup log lists active overrides. |
 | `docs/reference/agents.md` and the docs describe behaviour an override changed. | The docs describe the defaults and say so. The snapshot and TUI show "custom prompt" on sessions not running an embedded version. |
 | A mid-session reload confuses a persistent agent. | Reload only between turns; an explicit version in the reload turn; `pin` for the wolf; `restart` available. |
-| Prompt injection through a writable prompt location. | Prompt dirs are never mounted into sandboxes, and there is no per-project override layer ([X.8](#x8-security)). |
-| A tool chain image breaks the ACP entrypoint or okta-gateway. | Derive from the base image; `orch harness check`; the existing acp-wrapper preflights; `kit: none` by default. |
+| A persistent agent ignores a reload, and `prompt_version` says it is on a version it never read. | Accepted: `prompt_version` is defined as the version sent, not confirmed ([X.3](#x3-reload-semantics)). The rewritten `instructions.md` and the versioned per-turn prompt make a re-read likely, and `restart` gives a guaranteed clean start. |
+| Prompt injection through a writable prompt location. | Prompt dirs are host-only and never mounted into sandboxes; no agent can write or propose prompts; there is no per-project override layer ([X.8](#x8-security)). |
+| A file is left in, or added to, the old `internal/prompts/templates/` after the move to `prompts/`. | The test that the embedded layer has a template for every kind ([X.7](#x7-how-tests-keep-working)); the old directory is deleted in the same change. |
+| Planning and the wolf start slower in a large project image. | Prewarm every registry image ([I.4](#i4-prewarm-checks-and-recreation)); a project that does not need its tool chain to plan simply sets no `harness:`. |
+| A tool chain image breaks the ACP entrypoint or okta-gateway. | The external maintainer derives from the base image; `orch harness check` before and after registering; the existing acp-wrapper preflights; `kit: none` by default. |
 | Mutable image tags leave sandboxes on stale images. | Registry warning; tag convention; the `harnessRecord` image check already recreates mismatched sandboxes. |
 | Gates add latency and sandboxes to every task. | Opt-in per project; one gate at a time per task within the task's token; `max_parallel_tasks` still bounds the total. |
-| A gate's fail/retry loop burns the attempt budget on a flaky gate. | The infrastructure failure retry does not spend attempts; findings reach the task agent's prompt, so a retry can address them; the wolf sees gate history. |
+| A gate's fail/retry loop burns the attempt budget on a flaky gate. | The infrastructure failure retry does not spend attempts; findings reach the task agent's prompt (`GateFindings`), so a retry can address them; a spent budget blocks with `failure_reason` naming the gate, and the wolf sees gate history. |
 | The profile refactor regresses a built-in kind. | It is done first with no behaviour change, pinned by the existing runner argv and mount tests, one kind per change. |
 
-## Q. Open questions
+## Q. Decisions and open questions
 
-1. **Per-project prompts.** Should a project be able to *select* a named prompt
-   set (`prompts: <set>` resolving to `<prompts-dir>/sets/<set>/`), and is
-   that enough? Or is a real per-project override needed, which would need a
-   location outside every agent-writable mount?
-2. **Who may edit prompts?** Only humans on the host, or can the workingman
-   agent propose changes into a staging dir for `orch prompts promote`?
-3. **Prompt history retention.** Keep every version forever (it is small), or
-   prune versions no live task, session or archived project refers to after N
-   days?
-4. **Should the opening prompt and `StepUpPrompt` become templates too?**
-   They are short protocol pointers. Externalising them adds risk (an
-   override that drops "Read .orch/instructions.md" breaks every agent) for
-   little gain. The proposal keeps them in Go, with the reload version added
-   to `StepUpPrompt`.
-5. **Do mid-session reloads need the agent to confirm?** For example, a reply
-   echoing the version it now follows, recorded in `session.json`. Without
-   that, `prompt_version` records what was *sent*, not what the agent read.
-6. **Shared tool chain images:** should a Java/Node/Python set live in
-   acp-kit next to the base image, and who maintains it?
-7. **Project `harness:` for planning and the wolf.** Should they follow the
-   project's harness by default, or only when asked? Planning in a 2 GB JDK
-   image is slower to start.
-8. **Declared interactive helpers.** Is there demand for a declarable
-   concierge-like helper? It would need a generic request/result directory
-   protocol and executor.
-9. **Gate access.** Can a `task-gate` ever be read-write, for example a
-   formatter or a test-writer that commits to the task branch? If so, its
-   changes have to land before `base:` is re-stamped and before the commit
-   agent's diff. That interacts with `restampBase` and the integration report.
-10. **Global pipeline default.** Is a global `pipeline.yaml` wanted, or should
-    hooks be strictly per project to keep surprises local?
+The draft of this proposal ended with ten open questions. The operator has
+answered them and added one decision of their own (row 2, where the default
+prompts live). The answers are folded into the sections above. This
+section records each decision and where it changed the design, lists what
+was deferred, and keeps the questions that are still open.
+
+### Q.1 Decisions
+
+| # | Question | Decision | Where it changed the design |
+|---|---|---|---|
+| 1 | Per-project prompts: a per-project prompt set or override? | **Not needed for now.** No per-project overrides and no prompt sets; prompts are global to the daemon. | [X.1](#x1-where-prompts-live), [X.2](#x2-lookup-and-override-order), [X.8](#x8-security), [A](#a-alternatives-considered); [future work](#q2-future-work). |
+| 2 | Where do the default prompts live? (not in the draft) | **In a top-level `prompts/` directory** of the repo, outside `internal/`, so they are visibly the defaults. A one-file Go package there holds the `go:embed`, and `internal/prompts` imports it. | [Summary](#summary), [X.1](#x1-where-prompts-live), [X.2](#x2-lookup-and-override-order), [X.7](#x7-how-tests-keep-working), [P.0](#p0-groundwork-prompt-store-and-versions-no-user-visible-change). |
+| 3 | Who may edit prompts? | **Only a user on the host.** Prompts are not exposed to workingman agents: no staging dir, no `orch prompts promote`. | [X.1](#x1-where-prompts-live), [X.8](#x8-security), [A](#a-alternatives-considered); [future work](#q2-future-work). |
+| 4 | Prompt history retention? | **Keep every version.** Pruning can be added later. | [X.4](#x4-versioning-and-audit); [future work](#q2-future-work). |
+| 5 | Should the opening prompt and `StepUpPrompt` become templates? | **No, they stay in Go.** Only the version is added to `StepUpPrompt`. | [X.3](#x3-reload-semantics). |
+| 6 | Do mid-session reloads need the agent to confirm? | **No.** No echo-back of the version; `prompt_version` records what was sent. | [X.3](#x3-reload-semantics), [X.4](#x4-versioning-and-audit), [R](#r-risks). |
+| 7 | Do planning and the wolf follow the project's `harness:`? | **Yes, by default.** | [I.2](#i2-how-a-project-task-or-kind-picks-a-harness), [R](#r-risks), [P.3](#p3-harness-registry). |
+| 8 | Shared tool chain images: in acp-kit, and who maintains them? | **A good idea, but maintained by an external process** and registered with workingman in the harness registry. workingman does not build or own them. | [I.3](#i3-building-and-publishing-images), [A](#a-alternatives-considered), [R](#r-risks), [P.3](#p3-harness-registry). |
+| 9 | Declared interactive (concierge-like) helpers? | **Not being built now.** Out of scope. | [K.2](#k2-step-two-declared-kinds); [future work](#q2-future-work). |
+| 10 | A global `pipeline.yaml`? | **No. Hooks are per project only.** | [M.1](#m1-options), [M.2](#m2-recommended-named-hook-points), [A](#a-alternatives-considered). |
+| 11 | Can a task gate be read-write (commit to the task branch)? | **No, gates stay read-only.** They produce results that the daemon feeds back into the task's retries as context for the next attempt. | [K.2](#k2-step-two-declared-kinds), [M.2](#m2-recommended-named-hook-points), [M.3](#m3-the-task-gate-in-detail), [M.4](#m4-invariants-a-hook-must-keep), [A](#a-alternatives-considered), [P.5](#p5-declared-kinds-and-task-gates). |
+
+### Q.2 Future work
+
+None of these is planned. Each is compatible with the design above and can
+be added later without undoing it:
+
+- **Per-project prompts.** Either a per-project selection of a named prompt
+  set (`prompts: <set>` resolving to `<prompts-dir>/sets/<set>/`), or a real
+  per-project override layer. Either way the location must be outside every
+  agent-writable mount ([X.8](#x8-security)).
+- **Agent-proposed prompt changes.** The workingman agent writes a candidate
+  into a staging dir, and a user on the host reviews and promotes it with
+  `orch prompts promote`.
+- **Prompt history pruning**, for example versions that no task file,
+  session or archived project refers to after N days.
+- **Declared interactive helpers.** A `helper` shape for concierge-like
+  agents, which needs a generic request/result directory protocol and
+  executor.
+- **Registry entries with `setup:` commands** for small tool chain additions
+  at sandbox start ([A](#a-alternatives-considered)).
+
+### Q.3 Still open
+
+1. **How an external process registers its images.** Hand edits of
+   `~/.config/workingman/harnesses.yaml` are enough to start. An image
+   pipeline that publishes new tags often may want to write its own entries
+   instead, for example a drop-in `harnesses.d/<name>.yaml` that the registry
+   loader merges (and that a file may still not use to redefine a built-in
+   name). Which of the two, and whether a drop-in file needs any signing or
+   ownership check, depends on how that external process runs.
+2. **Repeated identical gate failures.** A gate that fails a retry with the
+   same findings as the attempt before has probably found something the task
+   agent cannot fix. Should the daemon block the project at that point,
+   rather than spend the task's last attempt?
 
 ## P. Phased implementation plan
 
@@ -941,10 +1175,21 @@ Each phase can ship on its own and leaves the system working.
 
 ### P.0 Groundwork: prompt store and versions (no user-visible change)
 
+- **Move the defaults.** `git mv internal/prompts/templates/*.tmpl
+  prompts/` at the repo root, add `prompts/embed.go` (package `prompts`,
+  `//go:embed *.tmpl`, `var FS embed.FS`) and `prompts/README.md`, and
+  replace `templatesFS` in `internal/prompts/prompts.go` with the imported
+  `defaults.FS`. The old `templates/` directory is deleted. Rendered output
+  is byte-identical, so the golden files do not change. Docs that point at
+  `internal/prompts/templates/` (`docs/reference/agents.md`,
+  `docs/explanation/state-machine.md`, `parallel-task-worktrees.md`,
+  `session-prompts.md`, `schedulable-sandboxes.md`, `messaging-design.md`,
+  `concepts.md`, and the research notes) are updated to `prompts/`.
 - `internal/prompts`: a `Store` type (layers, fingerprint, build, validate,
   last known good) with the embedded layer only. `Render` uses a package
   default store. Version hashing over reachable templates. Exported fixtures
-  (`fixtures.go`) and the "every embedded template validates" test.
+  (`internal/prompts/fixtures.go`), the "every embedded template validates"
+  test and the "every kind has a default template" test.
 - `internal/runner`: `Runner.Prompts` (defaults to the package store).
   `context.yaml` gets a `prompt:` block.
 - `internal/daemon`: the `prompt_rendered` audit event; `resolved_prompt` in
@@ -958,14 +1203,16 @@ Each phase can ship on its own and leaves the system working.
 - `internal/prompts`: directory layers, `partials/`, `{{block}}` hooks added
   to the embedded templates, the contract lint, `prompts.yaml`.
 - `cmd/orch prompts`: `export`, `check`, `which`, `diff`, `render`, `show`.
-- Prompt history store under `~/.workingman/prompt-history/`.
+- Prompt history store under `~/.workingman/prompt-history/`, keeping every
+  version (no pruning).
 - Notifications for `prompt_set_invalid`.
 - Docs: a how-to, `docs/how-to/custom-prompts.md`, and a note in `docs/reference/agents.md`
   that it describes the defaults.
 
 ### P.2 Mid-session reload for persistent agents
 
-- Reload policies on the built-in kinds (a small table until P.4 lands).
+- Reload policies on the built-in kinds (a small table until P.4 lands). No
+  agent confirmation: `prompt_version` is the version sent.
 - The daemon keeps each persistent session's `prompts.Data`. On a version
   change it rewrites `instructions.md` and queues the reload turn through the
   session-prompt delivery code. `StepUpPrompt` and the workingman driver carry
@@ -977,12 +1224,15 @@ Each phase can ship on its own and leaves the system working.
 
 - `internal/runner`: a `Registry` in place of the `resolveHarness` switch;
   built-ins from flags; `harnesses.yaml` with last known good.
-- `project.yaml` `harness:`; the precedence in [I.2](#i2-how-a-project-task-or-kind-picks-a-harness);
+- `project.yaml` `harness:`; the precedence in [I.2](#i2-how-a-project-task-or-kind-picks-a-harness),
+  with planning and the ACP wolf following the project harness by default;
   validation in `taskgraph.Load`, `control.EditTask` and the API.
 - The planning prompt gets `Harnesses` and `ProjectHarness`; `choices.json`
   lists registry entries.
 - Prewarm all entries; `orch harness ls|check`.
-- Docs: `docs/how-to/toolchain-image.md`; `project-yaml.md`'s `harness:` row.
+- Docs: `docs/how-to/toolchain-image.md` (the image contract for the
+  external maintainer, and how to register an image); `project-yaml.md`'s
+  `harness:` row. No image build or publish tooling in workingman.
 
 ### P.4 Kind profiles (refactor, no behaviour change)
 
@@ -994,24 +1244,28 @@ Each phase can ship on its own and leaves the system working.
 
 - The `agents/*.yaml` loader with the `task-gate` shape; dynamic kinds in
   `ParseKind` and `reconcileSessions`.
-- `pipeline.task_gates`; the `gates:` task-file block; the `taskgraph.Queued`
-  filter; the gate launch and end callback; `GateFindings` in the task
-  prompt; wolf and planner prompt updates; TUI and snapshot fields.
+- `pipeline.task_gates` in `project.yaml` only (no global default); the
+  `gates:` task-file block with `summary` and `findings`; the
+  `taskgraph.Queued` filter; the gate launch (task worktree mounted `:ro`)
+  and end callback, which routes a fail through `handleTaskFailure`;
+  `GateFindings` in `prompts.Data` and a `{{with .GateFindings}}` block in
+  `task.tmpl`; wolf and planner prompt updates; TUI and snapshot fields.
 - Docs: `state-machine.md` gains a gates section; a how-to for writing a gate.
 
 ### P.6 Project hooks and later work
 
 - `after_plan` with the `project-hook` shape; then `before_idle` and
   `after_integrate`.
-- Revisit the open questions: per-project prompt sets, declared interactive
+- Then, if wanted, the [future work](#q2-future-work): per-project prompts,
+  agent-proposed prompt changes, history pruning, declared interactive
   helpers, and registry entries with `setup:` commands.
 
 | Phase | User-visible result | Main packages |
 |---|---|---|
-| P.0 | Prompt version in audit, task file, session and snapshot | prompts, runner, daemon, session |
+| P.0 | Defaults in top-level `prompts/`; prompt version in audit, task file, session and snapshot | prompts, runner, daemon, session |
 | P.1 | Edit `~/.config/workingman/prompts/*.tmpl`; next launch uses it | prompts, cmd/orch |
 | P.2 | Persistent agents pick up edits without a restart | daemon, prompts |
-| P.3 | Java/Node/Python images per project or task | runner, project, task, taskgraph, control, daemon (concierge) |
+| P.3 | Externally built Java/Node/Python images, registered and chosen per project or task | runner, project, task, taskgraph, control, daemon (concierge) |
 | P.4 | None (refactor) | agent, runner, daemon |
 | P.5 | Declared gate agents between success and integration | agent, daemon, task, taskgraph, prompts, tui |
 | P.6 | Plan critics and pre-idle hooks | daemon, prompts |
