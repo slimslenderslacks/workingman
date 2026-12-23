@@ -141,6 +141,9 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 		if pr.Parallelism != "" && pr.TaskTotal > pr.TaskCounts["committed"] {
 			p("    parallelism: %s\n", pr.Parallelism)
 		}
+		if len(pr.TaskGates) > 0 {
+			p("    task gates: %s\n", strings.Join(pr.TaskGates, ", "))
+		}
 		if len(pr.CommitQueue) > 0 {
 			p("    queue: %s\n", queueLine(pr))
 		}
@@ -162,6 +165,9 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 				}
 				if in := t.Integration; in != nil {
 					extra += " integration=" + integrationText(in)
+				}
+				if len(t.Gates) > 0 {
+					extra += " gates=" + gatesText(t.Gates)
 				}
 				if t.FailureReason != "" {
 					extra += " failure=" + oneLine(t.FailureReason)
@@ -315,6 +321,22 @@ func integrationText(in *IntegrationSnapshot) string {
 		return in.Result
 	}
 	return in.Result + "(" + strings.Join(detail, " ") + ")"
+}
+
+// gatesText is a task's gates: block in one token-ish string, in run order:
+// "security-review:pass@d4e5f6a1b2c3,test-coverage:fail(no tests)".
+func gatesText(gs []GateSnapshot) string {
+	parts := make([]string, len(gs))
+	for i, g := range gs {
+		parts[i] = g.Kind + ":" + g.Result
+		if g.Prompt != "" {
+			parts[i] += "@" + g.Prompt
+		}
+		if s := oneLine(g.Summary); s != "" {
+			parts[i] += "(" + s + ")"
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 func orDash(s string) string {

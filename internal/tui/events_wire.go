@@ -116,6 +116,14 @@ type wireTask struct {
 		Files    []string `json:"files"`
 		Attempts int      `json:"attempts"`
 	} `json:"integration"`
+	Gates []struct {
+		Kind     string     `json:"kind"`
+		Result   string     `json:"result"`
+		Prompt   string     `json:"prompt"`
+		At       *time.Time `json:"at"`
+		Summary  string     `json:"summary"`
+		Findings string     `json:"findings"`
+	} `json:"gates"`
 	Output struct {
 		Summary string `json:"summary"`
 		Commits []struct {

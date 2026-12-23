@@ -380,6 +380,13 @@ func taskViewOf(t *wireTask, live *wireLive) TaskView {
 	if in := t.Integration; in != nil {
 		v.Integration = &TaskIntegration{Result: in.Result, Repo: in.Repo, Files: slices.Clone(in.Files), Attempts: in.Attempts}
 	}
+	for _, g := range t.Gates {
+		tg := TaskGate{Kind: g.Kind, Result: g.Result, Prompt: g.Prompt, Summary: g.Summary, Findings: g.Findings}
+		if g.At != nil {
+			tg.At = *g.At
+		}
+		v.Gates = append(v.Gates, tg)
+	}
 	if live != nil && live.Deferred != nil {
 		for _, d := range live.Deferred.OverlapDetail {
 			if d.Task == t.Name {

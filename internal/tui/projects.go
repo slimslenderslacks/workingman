@@ -182,6 +182,10 @@ type TaskView struct {
 	// Integration is the task file's report of its latest failed attempt to
 	// land on the shared branch; nil when there is none.
 	Integration *TaskIntegration
+	// Gates mirrors the task file's `gates:` block: where the task stands at
+	// each of its project's task gates, in run order
+	// (docs/proposals/agent-extensibility.md M.3). Nil when it has none.
+	Gates []TaskGate
 	// Exclusive is task.Task.Exclusive: the task declares no independence
 	// hints, so it never runs beside another task.
 	Exclusive bool
@@ -249,6 +253,39 @@ type TaskIntegration struct {
 	Repo     string
 	Files    []string
 	Attempts int
+}
+
+// TaskGate is one entry of a task's `gates:` block: the gate kind, its
+// result (pending, running, pass, fail or block), the prompt version it ran
+// with, when the result was recorded, and a failed gate's summary and
+// findings.
+type TaskGate struct {
+	Kind     string
+	Result   string
+	Prompt   string
+	At       time.Time
+	Summary  string
+	Findings string
+}
+
+func (a TaskGate) equal(b TaskGate) bool {
+	return a.Kind == b.Kind && a.Result == b.Result && a.Prompt == b.Prompt && a.At.Equal(b.At) &&
+		a.Summary == b.Summary && a.Findings == b.Findings
+}
+
+// taskGates is TaskView.Gates for a task file's gates.
+func taskGates(gs []task.Gate) []TaskGate {
+	if len(gs) == 0 {
+		return nil
+	}
+	out := make([]TaskGate, len(gs))
+	for i, g := range gs {
+		out[i] = TaskGate{Kind: g.Kind, Result: string(g.Result), Prompt: g.Prompt, Summary: g.Summary, Findings: g.Findings}
+		if g.At != nil {
+			out[i].At = *g.At
+		}
+	}
+	return out
 }
 
 func (a *TaskIntegration) equal(b *TaskIntegration) bool {
@@ -393,7 +430,7 @@ func loadProjectView(path string) (ProjectView, bool) {
 			LoadErr:    err.Error(),
 		}, true
 	}
-	counts, tasks, queue := tasksFor(filepath.Join(filepath.Dir(path), "tasks"))
+	counts, tasks, queue := tasksFor(filepath.Join(filepath.Dir(path), "tasks"), pr.TaskGates()...)
 	var createdAt time.Time
 	if pr.CreatedAt != nil {
 		createdAt = *pr.CreatedAt
@@ -454,7 +491,11 @@ func parallelismNote(configured int, tasks []TaskView) string {
 // independently, skip any that fail to parse (a half-written file on disk), and
 // give an unnamed seed a display name from its filename stem so it shows up
 // immediately as a pending row. Mirrors ScanProjects' per-file resilience.
-func tasksFor(tasksDir string) (map[task.Status]int, []TaskView, []string) {
+//
+// gates are the project's task gates (project.TaskGates): a success task
+// joins the commit queue only once it has passed them all, as in
+// taskgraph.Queued.
+func tasksFor(tasksDir string, gates ...string) (map[task.Status]int, []TaskView, []string) {
 	counts := map[task.Status]int{}
 	entries, err := os.ReadDir(tasksDir)
 	if err != nil {
@@ -532,6 +573,7 @@ func tasksFor(tasksDir string) (map[task.Status]int, []TaskView, []string) {
 		if in := t.Integration; in != nil {
 			v.Integration = &TaskIntegration{Result: in.Result, Repo: in.Repo, Files: append([]string(nil), in.Files...), Attempts: in.Attempts}
 		}
+		v.Gates = taskGates(t.Gates)
 	}
 	if len(tasks) == 0 {
 		return counts, nil, nil
@@ -540,7 +582,7 @@ func tasksFor(tasksDir string) (map[task.Status]int, []TaskView, []string) {
 	// and tasks are still index-aligned here, before the sort.
 	var queue []string
 	pos := map[string]int{}
-	for i, t := range taskgraph.Queued(loaded) {
+	for i, t := range taskgraph.Queued(loaded, gates...) {
 		queue = append(queue, t.Name)
 		pos[t.Name] = i + 1
 	}
@@ -841,7 +883,7 @@ func taskViewEqual(a, b TaskView) bool {
 		!slices.Equal(a.CreatedFiles, b.CreatedFiles) ||
 		(a.Touches == nil) != (b.Touches == nil) || !slices.Equal(a.Touches, b.Touches) ||
 		!slices.Equal(a.Areas, b.Areas) || !maps.Equal(a.DependsOnReasons, b.DependsOnReasons) ||
-		!slices.Equal(a.DeferredBehind, b.DeferredBehind) {
+		!slices.Equal(a.DeferredBehind, b.DeferredBehind) || !slices.EqualFunc(a.Gates, b.Gates, TaskGate.equal) {
 		return false
 	}
 	if len(a.StaticMCPs) != len(b.StaticMCPs) {

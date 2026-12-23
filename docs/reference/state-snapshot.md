@@ -72,8 +72,11 @@ orch status [--json] [--root DIR]... [--audit-log FILE] [--sessions-root DIR]
 - `--json` prints the same document as the state file; otherwise a readable
   summary. The text adds, per project, a `tasks:` line that names the running
   tasks and splits `success` into `integrating` and `queued`, a `queue:` line,
-  `verify checks:` counts, and per task its queue position, `waiting_on`,
-  integration report and (until it is committed) worktree.
+  `verify checks:` counts, a `task gates:` line for a project that declares
+  them, and per task its queue position, `waiting_on`, integration report,
+  gates (`gates=security-review:pass@d4e5f6a1b2c3,test-coverage:fail(no
+  tests)`: kind, result, `@` the prompt version it ran with, and a failed
+  gate's summary) and (until it is committed) worktree.
 
 ## Schema (version 1)
 
@@ -128,7 +131,8 @@ Optional fields are omitted when empty.
 | `task_total` | sum of `task_counts` |
 | `max_parallel_tasks` | effective task limit (`max_parallel_tasks`, default 5). Always present |
 | `parallelism` | human-readable note on why tasks may not run in parallel (`taskgraph.ParallelismNote`): `"max_parallel_tasks=5 (default)"` (plus the exclusive-task note below when it applies), `"max_parallel_tasks=1: tasks run one at a time"` when set explicitly to 1, or, above 1, how many unfinished tasks are exclusive (`"max_parallel_tasks=3: every pending task is exclusive (no usable touches/areas hints), so they run one at a time"`). Display only; omitted when `project.yaml` doesn't load |
-| `commit_queue` | names of the tasks waiting to be integrated onto the shared branch, head first: every non-push task at `success`, plus every push task at `ready` whose deps are all committed, ordered by `succeeded_at` (unstamped first, then name). Derived from the task files, so offline snapshots have it too. Always present (`[]` when empty) |
+| `commit_queue` | names of the tasks waiting to be integrated onto the shared branch, head first: every non-push task at `success` that has passed all of `task_gates`, plus every push task at `ready` whose deps are all committed, ordered by `succeeded_at` (unstamped first, then name). Derived from the task files, so offline snapshots have it too. Always present (`[]` when empty) |
+| `task_gates` | `pipeline.task_gates` from `project.yaml`, blanks and repeats dropped: the gate kinds a `success` task must pass, in run order, before it joins `commit_queue` ([agent-extensibility.md M.3](../proposals/agent-extensibility.md#m3-the-task-gate-in-detail)). Omitted when the project declares none |
 | `verify_checks` | `{run, failed, skipped}`: the pre-integration build check (`verify:`) since the daemon started. `run` counts every check that ran, `failed` those of them that failed, `skipped` integrations that skipped it (fast path or docs-only). Daemon snapshots only, and only for a project that sets `verify:` |
 | `tasks[]` | one per task, sorted by name, below. A not-yet-named planning seed appears under its filename stem |
 | `updated_at` | mtime of `project.yaml` |
@@ -138,7 +142,7 @@ Optional fields are omitted when empty.
 
 | field | notes |
 |---|---|
-| `name`, `status`, `attempts` | as in the task file. `success` means queued for integration, not done |
+| `name`, `status`, `attempts` | as in the task file. `success` means queued for integration (or held at a task gate first), not done |
 | `failure_reason`, `blocked_reason` | as in the task file |
 | `depends_on` | always present (`[]` when none) |
 | `touches`, `areas` | the planner's independence hints, as on disk. `touches` is omitted when absent and `[]` when it declares that it touches nothing |
@@ -150,6 +154,7 @@ Optional fields are omitted when empty.
 | `queue_position` | 1-based position in `commit_queue`; omitted when not queued |
 | `waiting_on` | dependencies at `success`: finished, not integrated yet, so this task cannot start. Omitted when empty |
 | `integration` | `{result, repo, files, attempts, landed}`: the latest failed attempt to land the task. `result` is `conflict`, `verify_failed`, `error` or `partial`; `files` are the conflicting paths; `attempts` the commit-agent retries; `landed` the tasks integrated since the task's `base`. A `ready` task with `integration` set is a conflict re-run |
+| `gates` | `[{kind, result, prompt, at, summary}]`: the task's `gates:` block, in run order. `result` is `pending`, `running`, `pass`, `fail` or `block`; `prompt` the `template_version` the gate ran with; `at` when the result was recorded; `summary` a failed or blocking gate's one-line reason. A `success` task with a gate not at `pass` is held out of the queue; a `ready` task with a `fail` entry is re-running after that gate failed it. The gate's `findings` stay in the task file (the API's task view carries them). Omitted when the task has none |
 
 ### `projects[].live` (daemon snapshots only)
 
