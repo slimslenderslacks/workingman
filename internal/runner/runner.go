@@ -809,69 +809,31 @@ func (r *Runner) StartConfigured(ctx context.Context, p Plan) (agent.Session, Se
 func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, SessionConfig, error) {
 	var cfg SessionConfig
 	tr := lifecycle.From(ctx)
-	if p.Kind == agent.WorkingmanAgent {
-		// It only makes sense as a persistent ACP session in a sandbox of its
-		// own: the legacy terminal-tab path has no read-only mounts, so refusing is the
-		// safe answer rather than silently launching it with write access.
-		if !r.UsesACP(p.Kind) {
-			return nil, cfg, fmt.Errorf("runner: the workingman agent needs an ACP launcher (--acp-image)")
-		}
-		if p.SessionName == "" {
-			p.SessionName = WorkingmanAgentSession
-		}
-		p.Persistent = true
-		if p.WorkingDir != "" {
-			if err := os.MkdirAll(p.WorkingDir, 0o755); err != nil {
-				return nil, cfg, fmt.Errorf("runner: workingman scratch dir: %w", err)
-			}
-		}
+	prof := p.Kind.Profile()
+	if prof.RequiresACP && !r.UsesACP(p.Kind) {
+		// The workingman, Step-Up and concierge agents only make sense as
+		// persistent ACP sessions in sandboxes of their own: their read-only
+		// mounts, request dirs and gateways only exist on the ACP path, so
+		// refusing is the safe answer rather than silently launching one with
+		// write access, or unable to do its job.
+		return nil, cfg, fmt.Errorf("runner: the %s agent needs an ACP launcher (--acp-image)", p.Kind)
 	}
-	if p.Kind == agent.StepUpAgent {
-		// Same reasoning as the workingman agent: its mounts and its static
-		// post-office gateway only exist on the ACP path.
-		if !r.UsesACP(p.Kind) {
-			return nil, cfg, fmt.Errorf("runner: the step-up agent needs an ACP launcher (--acp-image)")
-		}
+	if prof.Session != "" && r.UsesACP(p.Kind) {
+		// A daemon-owned singleton: one persistent session under a fixed name.
+		// Sleepy-head is conversational like the wolf: the wrapper must outlive
+		// the TUI watcher that drives the opening prompt, since the agent then
+		// waits for the user's answer. Each one's .orch/ handoff lives in a
+		// scratch dir of its own.
 		if p.SessionName == "" {
-			p.SessionName = StepUpSession
+			p.SessionName = prof.Session
 		}
 		if len(p.StaticMCPs) == 0 {
-			p.StaticMCPs = StepUpMCPs
+			p.StaticMCPs = slices.Clone(prof.MCP.Servers)
 		}
-		p.Persistent = true
-		if p.WorkingDir != "" {
+		p.Persistent = prof.Persistent
+		if prof.Workdir == agent.WorkdirScratch && p.WorkingDir != "" {
 			if err := os.MkdirAll(p.WorkingDir, 0o755); err != nil {
-				return nil, cfg, fmt.Errorf("runner: step-up scratch dir: %w", err)
-			}
-		}
-	}
-	if p.Kind == agent.ConciergeAgent {
-		// Its request/result mounts and its server-less dynamic gateway only
-		// exist on the ACP path, and without them it could not launch anything.
-		if !r.UsesACP(p.Kind) {
-			return nil, cfg, fmt.Errorf("runner: the concierge agent needs an ACP launcher (--acp-image)")
-		}
-		if p.SessionName == "" {
-			p.SessionName = ConciergeSession
-		}
-		p.Persistent = true
-		if p.WorkingDir != "" {
-			if err := os.MkdirAll(p.WorkingDir, 0o755); err != nil {
-				return nil, cfg, fmt.Errorf("runner: concierge scratch dir: %w", err)
-			}
-		}
-	}
-	if p.Kind == agent.SleepyHeadAgent && r.UsesACP(p.Kind) {
-		// Conversational like the wolf: the wrapper must outlive the TUI watcher
-		// that drives the opening prompt, since the agent then waits for the
-		// user's answer. Its .orch/ handoff lives in a scratch dir of its own.
-		if p.SessionName == "" {
-			p.SessionName = SleepyHeadSession
-		}
-		p.Persistent = true
-		if p.WorkingDir != "" {
-			if err := os.MkdirAll(p.WorkingDir, 0o755); err != nil {
-				return nil, cfg, fmt.Errorf("runner: sleepy-head scratch dir: %w", err)
+				return nil, cfg, fmt.Errorf("runner: %s scratch dir: %w", p.Kind, err)
 			}
 		}
 	}
@@ -947,7 +909,7 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		Resumed:                 p.Resumed,
 		Verify:                  p.Verify,
 		DocsOnly:                p.DocsOnly,
-		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.ConciergeAgent),
+		Sandboxed:               useACP && p.Kind.Profile().Interactive,
 		Roots:                   p.Observe.Roots,
 		SnapshotFile:            p.Observe.SnapshotFile,
 		AuditLog:                p.Observe.AuditLog,
@@ -1110,7 +1072,7 @@ func (r *Runner) PromptData(p Plan, workingDir, worktree string) prompts.Data {
 		GateFindings:            PromptGates(p.GateFindings),
 		Verify:                  p.Verify,
 		DocsOnly:                p.DocsOnly,
-		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.ConciergeAgent),
+		Sandboxed:               useACP && p.Kind.Profile().Interactive,
 		Roots:                   p.Observe.Roots,
 		SnapshotFile:            p.Observe.SnapshotFile,
 		AuditLog:                p.Observe.AuditLog,
@@ -1560,7 +1522,7 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 	}
 	sessionID := acpSessionID(p)
 	workspaces := sandboxWorkspaces(p, workingDir, planningWorktree)
-	if p.Kind == agent.WorkingmanAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.StepUpAgent || p.Kind == agent.ConciergeAgent {
+	if p.Kind.Profile().Mounts.Has(agent.MountObserve) {
 		workspaces = workingmanWorkspaces(workingDir, p.WritableMounts, p.ReadOnlyMounts)
 	}
 	if err := r.checkPromptMounts(workspaces); err != nil {
@@ -1826,8 +1788,8 @@ func (r *Runner) signingArgs(repos []gitsign.Repo) []string {
 // kind has none and signs with the default identity.
 func signingRepos(p Plan, workingDir, planningWorktree string) []gitsign.Repo {
 	var shared string
-	switch p.Kind {
-	case agent.TaskAgent:
+	switch p.Kind.Profile().Signing {
+	case agent.SigningTaskWorkspace:
 		shared = workingDir
 		if p.TaskWorktree != "" {
 			// <shared>/.worktrees/<task> (worktree.DirName).
@@ -1837,9 +1799,9 @@ func signingRepos(p Plan, workingDir, planningWorktree string) []gitsign.Repo {
 			}
 			shared = filepath.Dir(parent)
 		}
-	case agent.CommitAgent, agent.ArchiveAgent:
+	case agent.SigningWorkspace:
 		shared = workingDir
-	case agent.PlanningAgent, agent.WolfAgent:
+	case agent.SigningSourceWorktree:
 		shared = planningWorktree
 	}
 	if shared == "" {
@@ -1904,13 +1866,14 @@ func (r *Runner) acpWrapperCommand(h Harness, sessionID, sandboxName, sessionsRo
 	if ca := strings.TrimSpace(r.ExtraCACerts); ca != "" {
 		args = append(args, "--extra-ca-certs", ca)
 	}
+	prof := kindProfile(kind)
 	if persistent {
 		// Conversational session (the wolf): survive client disconnects — the TUI
 		// and channels come and go — and end on the conditions below instead.
 		args = append(args, "--persistent")
 		// The unblock end condition is blocked-project specific, so only the wolf
 		// gets it (and only with a project file to watch).
-		if kind == agent.WolfAgent.String() && projectPath != "" {
+		if prof.EndOn.UnblockGrace && projectPath != "" {
 			if g := durationOrDefault(r.PersistentUnblockGrace, DefaultUnblockGrace); g > 0 {
 				args = append(args, "--unblock-grace", g.String())
 			}
@@ -1918,7 +1881,7 @@ func (r *Runner) acpWrapperCommand(h Harness, sessionID, sandboxName, sessionsRo
 		// The workingman and Step-Up agents are always-on by design — they sit
 		// idle for as long as nobody asks them anything — so they never get an
 		// idle end condition.
-		if kind != agent.WorkingmanAgent.String() && kind != agent.StepUpAgent.String() {
+		if !prof.EndOn.AlwaysOn {
 			if t := durationOrDefault(r.PersistentIdleTimeout, DefaultPersistentIdleTimeout); t > 0 {
 				args = append(args, "--idle-timeout", t.String())
 			}
@@ -1970,7 +1933,7 @@ func (r *Runner) acpWrapperCommand(h Harness, sessionID, sandboxName, sessionsRo
 	// default servers it still gets a dynamic gateway rather than none,
 	// unless --mcp-gateway-static forbids that.
 	withGateway, mcpServers, mcpDynamic := r.acpGateway(kind, mcpServers, mcpDynamic)
-	if withGateway && (kind == agent.WorkingmanAgent.String() || kind == agent.StepUpAgent.String()) {
+	if withGateway && prof.MCP.RequireOktaGateway {
 		args = append(args, "--require-okta-gateway")
 	}
 	if withGateway {
@@ -2003,7 +1966,7 @@ func (r *Runner) acpGateway(kind string, mcpServers []string, mcpDynamic bool) (
 		return false, nil, false
 	}
 	if len(mcpServers) == 0 {
-		if (kind != agent.WorkingmanAgent.String() && kind != agent.ConciergeAgent.String()) || r.MCPGatewayStatic {
+		if !kindProfile(kind).MCP.DynamicFallback || r.MCPGatewayStatic {
 			return false, nil, false
 		}
 		mcpDynamic = true
@@ -2024,11 +1987,11 @@ func (r *Runner) MCPGatewayDynamic(kind agent.Kind) bool {
 	if r.MCPGatewayStatic {
 		return false
 	}
-	if kind == agent.WorkingmanAgent {
-		return !r.WorkingmanAgentMCPStatic
+	if kind == agent.WorkingmanAgent && r.WorkingmanAgentMCPStatic {
+		return false
 	}
 	// The concierge needs mcp-find to browse the live catalog for the user.
-	return kind == agent.WolfAgent || kind == agent.TaskAgent || kind == agent.ConciergeAgent
+	return kind.Profile().MCP.Dynamic
 }
 
 // The ephemeral agent kinds in EscalationKinds additionally always get
@@ -2042,7 +2005,7 @@ func (r *Runner) MCPServersFor(p Plan) []string {
 	if len(names) == 0 {
 		names = nonBlank(r.MCPGatewayServers)
 	}
-	if strings.TrimSpace(r.MCPGatewayURL) != "" && (escalates(p.Kind) || p.Kind == agent.WorkingmanAgent) && !slices.Contains(names, PostOfficeMCP) {
+	if strings.TrimSpace(r.MCPGatewayURL) != "" && p.Kind.Profile().MCP.PostOffice && !slices.Contains(names, PostOfficeMCP) {
 		names = append(slices.Clone(names), PostOfficeMCP)
 	}
 	return names
@@ -2054,12 +2017,28 @@ const PostOfficeMCP = "post-office"
 // EscalationKinds are the ephemeral agent kinds whose prompts tell them to
 // message the human through post-office, and so whose gateway must include it.
 // The concierge is interactive but keeps its dynamic gateway (mcp-find) on top.
-var EscalationKinds = []agent.Kind{
-	agent.ReviewAgent, agent.ArchiveAgent, agent.ProjectAgent, agent.PlanningAgent,
-	agent.TaskAgent, agent.CommitAgent, agent.WolfAgent, agent.ConciergeAgent,
+// They are the kinds whose profile MCP.Escalates is set, in iota order.
+var EscalationKinds = escalationKinds()
+
+func escalationKinds() []agent.Kind {
+	var out []agent.Kind
+	for _, k := range agent.Kinds() {
+		if k.Profile().MCP.Escalates {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
-func escalates(k agent.Kind) bool { return slices.Contains(EscalationKinds, k) }
+// kindProfile is the profile of the kind named kind; the zero profile for a
+// name that is not a kind.
+func kindProfile(kind string) agent.Profile {
+	k, ok := agent.ParseKind(kind)
+	if !ok {
+		return agent.Profile{}
+	}
+	return k.Profile()
+}
 
 func nonBlank(in []string) []string {
 	var out []string
@@ -2181,7 +2160,7 @@ func (r *Runner) resolveWorkingDir(ctx context.Context, p Plan) (string, error) 
 	if p.WorkingDir != "" {
 		return p.WorkingDir, nil
 	}
-	if p.Kind == agent.TaskAgent && p.TaskWorktree != "" {
+	if p.Kind.Profile().Workdir == agent.WorkdirTaskWorktree && p.TaskWorktree != "" {
 		// The daemon provisioned the shared workspace and cut this worktree
 		// from it before the launch (W4); the agent works only in the worktree.
 		return p.TaskWorktree, nil
@@ -2283,7 +2262,8 @@ func (r *Runner) InteractiveTabOpen(name string) (open, known bool) {
 	return l.IsOpen(name), true
 }
 
-// SandboxNameFor derives the sbx sandbox name for a given launch:
+// SandboxNameFor derives the sbx sandbox name for a given launch from the
+// kind's profile Sandbox pattern:
 //
 //   - Project agent → "<work-stream>-project" where work-stream is the
 //     basename of the project's control dir. The project agent is autonomous
@@ -2333,33 +2313,27 @@ func SandboxNameFor(kind agent.Kind, projectPath, taskName string) string {
 	if projectPath == "" {
 		return ""
 	}
-	base := filepath.Base(filepath.Dir(projectPath))
-	var name string
-	switch kind {
-	case agent.ProjectAgent:
-		name = base + "-project"
-	case agent.PlanningAgent:
-		name = base
-	case agent.TaskAgent:
-		if taskName == "" {
-			return ""
-		}
-		name = base + "-" + taskName
-	case agent.CommitAgent:
-		if taskName == "" {
-			return ""
-		}
-		name = base + "-" + taskName + "-commit"
-	case agent.ArchiveAgent:
-		name = base + "-archive"
-	case agent.ReviewAgent:
-		// The review agent runs in the control dir (like planning) and reaches
-		// GitHub through the github MCP; it gets its own sandbox so its MCP set
-		// (github) and network policy don't collide with any other agent's.
-		name = base + "-review"
-	default:
+	prof := kind.Profile()
+	if prof.SandboxACPOnly {
 		return ""
 	}
+	return expandSandboxName(prof.Sandbox, projectPath, taskName)
+}
+
+// expandSandboxName fills a profile's sandbox name pattern in: "{stream}"
+// with the work stream of projectPath and "{task}" with taskName. A pattern
+// with neither is returned as is. "" when the pattern is empty or needs a
+// value that is missing.
+func expandSandboxName(pattern, projectPath, taskName string) string {
+	stream, task := strings.Contains(pattern, "{stream}"), strings.Contains(pattern, "{task}")
+	if !stream && !task {
+		return pattern
+	}
+	if (stream && projectPath == "") || (task && taskName == "") {
+		return ""
+	}
+	name := strings.ReplaceAll(pattern, "{stream}", filepath.Base(filepath.Dir(projectPath)))
+	name = strings.ReplaceAll(name, "{task}", taskName)
 	return sbx.SanitizeName(name)
 }
 
@@ -2385,30 +2359,7 @@ func durationOrDefault(v, def time.Duration) time.Duration {
 // sandbox. Use this one wherever the session is known to be ACP-backed (see
 // Runner.UsesACP).
 func ACPSandboxNameFor(kind agent.Kind, projectPath, taskName string) string {
-	if kind == agent.WorkingmanAgent {
-		// Project-independent: there is one workingman agent for the whole daemon.
-		return WorkingmanAgentSandbox
-	}
-	if kind == agent.SleepyHeadAgent {
-		// Project-independent too: one sleepy-head covers every behind project.
-		return SleepyHeadSandbox
-	}
-	if kind == agent.StepUpAgent {
-		// One Step-Up agent serves every sandbox.
-		return StepUpSandbox
-	}
-	if kind == agent.ConciergeAgent {
-		// One concierge builds every interactive sandbox.
-		return ConciergeSandbox
-	}
-	if kind == agent.WolfAgent {
-		if projectPath == "" {
-			return ""
-		}
-		name := filepath.Base(filepath.Dir(projectPath)) + "-wolf"
-		return sbx.SanitizeName(name)
-	}
-	return SandboxNameFor(kind, projectPath, taskName)
+	return expandSandboxName(kind.Profile().Sandbox, projectPath, taskName)
 }
 
 // resolveWolfWorktree provisions (idempotently) the wsp worktree an ACP wolf
@@ -2435,7 +2386,7 @@ func (r *Runner) resolveWolfWorktree(ctx context.Context, p Plan) string {
 
 // sandboxWorkspaces returns the host paths to mount into the sandbox. The
 // first element is the primary workspace claude `cd`s into; the rest are
-// extra mounts.
+// extra mounts, as the kind's profile Mounts list them.
 //
 // Task/commit agents need TWO mounts: the worktree (where the code lives
 // and where the agent does `git` work) and the project's orch dir (which
@@ -2462,44 +2413,43 @@ func (r *Runner) resolveWolfWorktree(ctx context.Context, p Plan) string {
 // trying to clone from GitHub (the sandbox has no auth and prior runs got
 // stuck thrashing on auth failures). Empty falls back to one mount.
 func sandboxWorkspaces(p Plan, workingDir, planningWorktree string) []string {
-	switch p.Kind {
-	case agent.TaskAgent, agent.CommitAgent, agent.ArchiveAgent:
-		out := []string{workingDir}
-		if p.Kind == agent.TaskAgent && p.TaskWorktree != "" {
-			for _, m := range p.WorktreeMounts {
-				if m != "" && m != workingDir {
-					out = append(out, m)
-				}
+	mounts := p.Kind.Profile().Mounts
+	out := []string{workingDir}
+	if mounts.Has(agent.MountWorktreeDeps) && p.TaskWorktree != "" {
+		for _, m := range p.WorktreeMounts {
+			if m != "" && m != workingDir {
+				out = append(out, m)
 			}
 		}
+	}
+	if mounts.Has(agent.MountOrchDir) {
 		orchDir := filepath.Dir(p.ProjectPath)
 		if orchDir != "" && orchDir != workingDir {
 			out = append(out, orchDir)
 		}
-		if p.Kind == agent.ArchiveAgent {
-			// The archive agent also writes the backup root (<root>.backup/).
-			for _, m := range p.WritableMounts {
-				if m != "" && !slices.Contains(out, m) {
-					out = append(out, m)
-				}
+	}
+	if mounts.Has(agent.MountWritable) {
+		// The archive agent also writes the backup root (<root>.backup/).
+		for _, m := range p.WritableMounts {
+			if m != "" && !slices.Contains(out, m) {
+				out = append(out, m)
 			}
 		}
-		return out
-	case agent.PlanningAgent, agent.WolfAgent:
-		// The wolf, like planning, runs in the control dir and optionally mounts
-		// the project's source worktree as a second workspace (see
+	}
+	if mounts.Has(agent.MountSourceWorktree) {
+		// The wolf, like planning, runs in the control dir and optionally
+		// mounts the project's source worktree as a second workspace (see
 		// resolveWolfWorktree). The control dir already holds project.yaml,
-		// tasks/ and the blocked-session record, so it needs no extra orch mount.
-		out := []string{workingDir}
+		// tasks/ and the blocked-session record, so it needs no extra orch
+		// mount.
 		if planningWorktree != "" && planningWorktree != workingDir {
 			out = append(out, planningWorktree)
 		}
-		if p.Kind == agent.WolfAgent {
-			out = appendReadOnlyMounts(out, p.ReadOnlyMounts)
-		}
-		return out
 	}
-	return []string{workingDir}
+	if mounts.Has(agent.MountReadOnly) {
+		out = appendReadOnlyMounts(out, p.ReadOnlyMounts)
+	}
+	return out
 }
 
 // promptCommits converts task commits into the prompts package's shape.
