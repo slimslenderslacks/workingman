@@ -54,6 +54,7 @@ links to the tutorials, how-tos and explanations for each.
 | [observability.md](reference/observability.md) | Audit and other logs, terminal and ACP session tabs, the workingman agent, files the daemon writes. |
 | [agents.md](reference/agents.md) | The per-agent reference: one section per agent kind (kind, template, trigger, workspace/session, reads/writes, prompt structure, lifecycle), with links to the docs for each. |
 | [packages.md](reference/packages.md) | Generated index of every `internal/` package: role, synopsis, exported types, import graph. Read it first to find your way around the code. |
+| [prompt-data.md](reference/prompt-data.md) | Generated reference for the prompt template data contract: every `prompts.Data` field and the kinds that read it, the template helpers, the `{{block}}` hook names, `DataVersion`. |
 | [setup-scripts.md](reference/setup-scripts.md) | Environment variables and flags of `service.sh`, `acp-wrapper` and `sbx-create.sh`. |
 | [channels-config.md](reference/channels-config.md) | `channels.yaml` keys, routes and topics, routing rules and chat commands, audit events, limits, WhatsApp backends and hermes-agent parity tables. |
 | [state-snapshot.md](reference/state-snapshot.md) | The daemon state snapshot (`--state-file`, `orch status`): schema version 1, session keys, audit events. |

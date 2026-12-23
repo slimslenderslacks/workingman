@@ -87,7 +87,10 @@ starts:
 
 - `.orch/context.yaml` — the structured data (paths, branch, task, blocked
   reason, etc.) from `prompts.Data`/`setup.Context`.
-- `.orch/instructions.md` — the rendered `prompts/<kind>.tmpl`.
+- `.orch/instructions.md` — the rendered `prompts/<kind>.tmpl`. The data a
+  template can read (every `prompts.Data` field and the kinds that read it),
+  the helpers it can call and the `{{block}}` hook names are in the generated
+  [prompt-data.md](prompt-data.md).
 
 The seven lifecycle templates also pull in one shared snippet,
 `prompts/escalation.tmpl` (`{{template "escalation" .}}`): if the agent

@@ -126,15 +126,16 @@ tasks:
       - ./check-ca.sh {{.CLI_ARGS}}
 
   docs:
-    desc: Regenerate docs/reference/packages.md from the internal packages' doc.go comments
+    desc: Regenerate docs/reference/packages.md and prompt-data.md from the Go comments
     cmds:
       - go run ./internal/tools/pkgdoc
+      - go generate ./internal/prompts
 
   docs:check:
-    desc: Fail if docs/reference/packages.md is out of date with the package comments
+    desc: Fail if docs/reference/packages.md or prompt-data.md is out of date with the Go comments
     cmds:
       - task: docs
-      - git diff --exit-code -- docs/reference/packages.md
+      - git diff --exit-code -- docs/reference/packages.md docs/reference/prompt-data.md
 
   clean:
     desc: Remove built binaries and dist/
