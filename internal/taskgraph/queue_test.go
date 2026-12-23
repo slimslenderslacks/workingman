@@ -54,3 +54,41 @@ func TestWaitingOnIntegration(t *testing.T) {
 		t.Errorf("no deps: %v", got)
 	}
 }
+
+// With task gates configured, a success task joins the queue only once every
+// gate is at pass; a held task does not block the head, and the passed tasks
+// keep their succeeded_at order. Without gates the queue ignores gates:.
+func TestQueuedGates(t *testing.T) {
+	passed := []task.Gate{{Kind: "a", Result: task.GatePass}, {Kind: "b", Result: task.GatePass}}
+	tasks := []*task.Task{
+		{Name: "held-head", Status: task.StatusSuccess, SucceededAt: at(1), Gates: []task.Gate{{Kind: "a", Result: task.GatePass}, {Kind: "b", Result: task.GateRunning}}},
+		{Name: "no-block", Status: task.StatusSuccess, SucceededAt: at(2)},
+		{Name: "failed-gate", Status: task.StatusSuccess, SucceededAt: at(3), Gates: []task.Gate{{Kind: "a", Result: task.GateFail}}},
+		{Name: "later", Status: task.StatusSuccess, SucceededAt: at(5), Gates: passed},
+		{Name: "earlier", Status: task.StatusSuccess, SucceededAt: at(4), Gates: passed},
+		{Name: "push", Status: task.StatusReady, Source: &task.Source{Kind: task.SourceKindPush}},
+		{Name: "not-success", Status: task.StatusRunning, Gates: passed},
+	}
+	if got, want := names(Queued(tasks, "a", "b")), []string{"push", "earlier", "later"}; !equal(got, want) {
+		t.Errorf("gated Queued = %v, want %v", got, want)
+	}
+	if got, want := names(Queued(tasks, "a")), []string{"push", "held-head", "earlier", "later"}; !equal(got, want) {
+		t.Errorf("Queued(a) = %v, want %v", got, want)
+	}
+	want := []string{"push", "held-head", "no-block", "failed-gate", "earlier", "later"}
+	if got := names(Queued(tasks)); !equal(got, want) {
+		t.Errorf("ungated Queued = %v, want %v", got, want)
+	}
+}
+
+func equal(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

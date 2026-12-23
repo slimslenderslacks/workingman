@@ -16,11 +16,19 @@ import (
 // with no `succeeded_at` (a legacy file, or one a human set to success by
 // hand) sorts before every stamped one, and name breaks ties.
 //
+// gates are the project's task gates (project.TaskGates,
+// docs/proposals/agent-extensibility.md M.3). A `success` task is admitted
+// only once every one of them is at pass on the task (task.GatesPassed); a
+// task still held at a gate is left out, so it never blocks the head and the
+// queue stays FIFO by `succeeded_at` among the tasks that got through. With no
+// gates (a project without a pipeline) the queue is exactly as before. Gates
+// do not apply to push tasks, which have no task-agent phase to verify.
+//
 // Membership is derived from the task files alone, so the queue is the same
 // whether it is read by the daemon, a snapshot built offline or the TUI. It
 // takes a plain slice rather than a Graph so lenient readers that load task
 // files one by one can use it too.
-func Queued(tasks []*task.Task) []*task.Task {
+func Queued(tasks []*task.Task, gates ...string) []*task.Task {
 	status := make(map[string]task.Status, len(tasks))
 	for _, t := range tasks {
 		status[t.Name] = t.Status
@@ -28,7 +36,7 @@ func Queued(tasks []*task.Task) []*task.Task {
 	var out []*task.Task
 	for _, t := range tasks {
 		switch {
-		case t.Status == task.StatusSuccess && !t.IsPushTask():
+		case t.Status == task.StatusSuccess && !t.IsPushTask() && t.GatesPassed(gates):
 		case t.Status == task.StatusReady && t.IsPushTask() && depsAt(t, status, task.StatusCommitted):
 		default:
 			continue
@@ -68,7 +76,7 @@ func WaitingOnIntegration(t *task.Task, tasks []*task.Task) []string {
 }
 
 // Queued is the package-level Queued over the graph's tasks.
-func (g *Graph) Queued() []*task.Task { return Queued(g.Tasks()) }
+func (g *Graph) Queued(gates ...string) []*task.Task { return Queued(g.Tasks(), gates...) }
 
 func depsAt(t *task.Task, status map[string]task.Status, want task.Status) bool {
 	for _, dep := range t.DependsOn {
