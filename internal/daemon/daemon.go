@@ -297,6 +297,9 @@ type Daemon struct {
 	// sessionPrompts delivers post-office prompts addressed to a session
 	// (session_prompt.go).
 	sessionPrompts sessionPromptState
+	// promptReload applies a changed prompt to the live persistent sessions
+	// (prompt_reload.go).
+	promptReload promptReloadState
 
 	// reviewGW is the daemon's own github-only MCP gateway for the PR
 	// fingerprint check; nil unless WithReviewGateway. See review_gateway.go.
@@ -580,6 +583,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.beginInboxNotify(ctx)
 	d.beginSessionPrompts(ctx)
 	d.beginPrompts(ctx)
+	d.beginPromptReload(ctx)
 	// Off the startup path: minting can take a while (or fail and back off),
 	// and nothing but the PR fingerprint check needs it.
 	d.startReviewGateway(ctx)

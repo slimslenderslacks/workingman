@@ -10,6 +10,7 @@ import (
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/project"
+	"github.com/slimslenderslacks/work/internal/prompts"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/sbx"
 	"github.com/slimslenderslacks/work/internal/session"
@@ -317,7 +318,36 @@ func (d *Daemon) reconciledConfig(rec session.Session, kind agent.Kind) runner.S
 		cfg.Harness = rec.Template
 	}
 	cfg.Prompt.Version = rec.PromptVersion
+	cfg.Prompt.Data = d.reconciledPromptData(rec, kind)
 	return cfg
+}
+
+// reconciledPromptData rebuilds the template data of an adopted persistent
+// session as a relaunch would, so that a prompt reload can re-render it
+// (docs/proposals/agent-extensibility.md X.3); nil when it cannot, and the
+// reload then falls back to next-launch (prompt_reload_skipped). Only the
+// kinds whose plan depends on the daemon's configuration alone are rebuilt:
+// a sleepy-head's depends on the schedules that were behind when it
+// launched, and the wolf pins. A session whose working dir is not the plan's
+// was launched under another configuration and is not rebuilt either.
+func (d *Daemon) reconciledPromptData(rec session.Session, kind agent.Kind) *prompts.Data {
+	var plan runner.Plan
+	var err error
+	switch {
+	case kind == agent.WorkingmanAgent && d.workingman != nil:
+		plan, err = d.workingmanPlan()
+	case kind == agent.StepUpAgent && d.stepUp != nil:
+		plan, err = d.stepUpPlan()
+	case kind == agent.ConciergeAgent && d.concierge != nil:
+		plan, err = d.conciergePlan()
+	default:
+		return nil
+	}
+	if err != nil || plan.WorkingDir == "" || (len(rec.Workspaces) > 0 && rec.Workspaces[0] != plan.WorkingDir) {
+		return nil
+	}
+	data := d.runner.PromptData(plan, plan.WorkingDir, "")
+	return &data
 }
 
 // reconciledSandboxProbe reports whether the named sbx sandbox still exists.

@@ -81,13 +81,27 @@ const (
 	stepUpDiscoverTimeout = 20 * time.Second
 )
 
-// StepUpPrompt is the turn the driver sends. It is self-contained, so it also
-// serves as the opening prompt of a session nobody else has prompted.
+// StepUpPrompt is the turn the driver sends when the session's prompt
+// version is unknown. It is self-contained, so it also serves as the opening
+// prompt of a session nobody else has prompted.
 const StepUpPrompt = "Read .orch/instructions.md and .orch/context.yaml if you have not yet in this conversation. " +
-	"Then serve your post-office inbox as they describe: take every waiting message with next_message " +
+	stepUpPromptServe
+
+const stepUpPromptServe = "Then serve your post-office inbox as they describe: take every waiting message with next_message " +
 	"(timeout_seconds: 0) until it returns status: empty, check your pending approval requests with " +
 	"check_response, read the results of your change requests, reply where you can, and end your turn. " +
 	"You will be prompted again when there is more."
+
+// StepUpPromptFor is the turn the driver sends to a session last sent prompt
+// version (docs/proposals/agent-extensibility.md X.3): it carries the
+// version, so a reload costs no extra turn and the agent re-reads
+// instructions.md on its next real one.
+func StepUpPromptFor(version string) string {
+	if version == "" {
+		return StepUpPrompt
+	}
+	return promptVersionLine(version) + " Read .orch/context.yaml if you have not yet. " + stepUpPromptServe
+}
 
 // StepUpAgentConfig tunes WithStepUpAgent. The zero value is the production
 // configuration.
@@ -564,7 +578,7 @@ func (d *Daemon) driveStepUpSession(ctx context.Context, store *postoffice.Store
 					"unreceived", strconv.Itoa(len(w.unreceived)),
 					"held", strconv.Itoa(len(w.held)))
 				tctx, cancel := context.WithTimeout(ctx, turnTimeout)
-				_, err := conv.Ask(tctx, StepUpPrompt)
+				_, err := conv.Ask(tctx, StepUpPromptFor(d.sessionPromptVersion(stepUpSessionKey)))
 				cancel()
 				switch {
 				case errors.Is(err, acpchat.ErrSessionGone), errors.Is(err, acpchat.ErrClosed):

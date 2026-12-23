@@ -232,7 +232,7 @@ func TestStepUpDriverPromptsOnNewMessages(t *testing.T) {
 
 	m1 := h.put(t)
 	eventually(t, "first prompt", func() bool { return h.conv.count() == 1 })
-	if h.conv.prompts[0] != StepUpPrompt {
+	if want := StepUpPromptFor(h.d.sessionPromptVersion(stepUpSessionKey)); h.conv.prompts[0] != want {
 		t.Errorf("prompt = %q", h.conv.prompts[0])
 	}
 	// The agent took it during the turn; that alone is no reason to prompt again.

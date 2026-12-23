@@ -60,6 +60,9 @@ type nudgeRecipient struct {
 	event string
 	// session returns the live session's id and start time, or false.
 	session func() (id string, startedAt time.Time, ok bool)
+	// preamble, when set, opens each nudge: the workingman agent's prompt
+	// version line (prompt_reload.go).
+	preamble func() string
 }
 
 // recipientInboxes are the recipients of d that get nudges: the concierge,
@@ -82,6 +85,7 @@ func (d *Daemon) recipientInboxes() []nudgeRecipient {
 				s, ok := d.WorkingmanAgentSession()
 				return s.ID, s.StartedAt, ok
 			},
+			preamble: d.workingmanNudgePreamble,
 		})
 	}
 	return out
@@ -274,7 +278,11 @@ func (c *recipientInbox) text() (string, bool) {
 		c.told[r.ID] = true
 	}
 	c.lastSent = now
-	return nudgeText(mail.unreceived, answered), true
+	text := nudgeText(mail.unreceived, answered)
+	if c.preamble != nil {
+		text = c.preamble() + text
+	}
+	return text, true
 }
 
 // nudgeText renders the nudge; see schedulable-sandboxes.md §6.3.

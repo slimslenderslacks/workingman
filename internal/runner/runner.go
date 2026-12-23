@@ -905,63 +905,15 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 	span.End(nil)
 	span = tr.Begin("instructions_write")
 	useACP := r.UsesACP(p.Kind)
-	harnesses, projectHarness := r.planningHarnesses(p, useACP)
 
-	data := prompts.Data{
-		Kind:                    p.Kind,
-		Workspace:               workingDir,
-		Branch:                  p.Branch,
-		ProjectPath:             p.ProjectPath,
-		ProjectName:             projectNameFromPath(p.ProjectPath),
-		TasksDir:                p.TasksDir,
-		TaskPath:                p.TaskPath,
-		TaskName:                p.TaskName,
-		FailedTasks:             p.FailedTasks,
-		BlockedReason:           p.BlockedReason,
-		GatedTasks:              p.GatedTasks,
-		InFlightTasks:           p.InFlightTasks,
-		UnintegratedTasks:       p.UnintegratedTasks,
-		BlockedSessionPath:      p.BlockedSessionPath,
-		BlockedSessionSummary:   p.BlockedSessionSummary,
-		BlockedSessionAttempted: p.BlockedSessionAttempted,
-		Replan:                  p.Replan,
-		IntakeFiles:             p.IntakeFiles,
-		ProjectChanges:          p.ProjectChanges,
-		Worktree:                planningWorktree,
-		MaxParallelTasks:        p.MaxParallelTasks,
-		Repos:                   promptRepos(p.Repos),
-		Harnesses:               harnesses,
-		TaskGates:               p.TaskGates,
-		ProjectHarness:          projectHarness,
-		HasTouches:              p.Touches != nil,
-		Touches:                 derefTouches(p.Touches),
-		Areas:                   p.Areas,
-		TaskWorktree:            p.TaskWorktree,
-		TaskBranch:              p.TaskBranch,
-		TaskBase:                promptCommits(p.TaskBase),
-		Attempt:                 p.Attempt,
-		Resumed:                 p.Resumed,
-		Integration:             promptIntegration(p.Integration),
-		GateFindings:            PromptGates(p.GateFindings),
-		Verify:                  p.Verify,
-		DocsOnly:                p.DocsOnly,
-		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.ConciergeAgent),
-		Roots:                   p.Observe.Roots,
-		SnapshotFile:            p.Observe.SnapshotFile,
-		AuditLog:                p.Observe.AuditLog,
-		SessionsRoot:            p.Observe.SessionsRoot,
-		StepUpDir:               p.Observe.StepUpDir,
-		ConciergeDir:            p.Observe.ConciergeDir,
-		ConciergeRoots:          p.Observe.ConciergeRoots,
-		BehindProjects:          p.BehindProjects,
-		ReplanInstruction:       p.ReplanInstruction,
-	}
+	data := r.PromptData(p, workingDir, planningWorktree)
 	rendered, err := r.prompts().Render(p.Kind, data)
 	if err != nil {
 		span.End(err)
 		return nil, cfg, err
 	}
 	prompt := sessionPrompt(rendered)
+	prompt.Data = &data
 
 	ctxFile := setup.Context{
 		Kind:                    p.Kind.String(),
@@ -973,6 +925,7 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		TaskName:                p.TaskName,
 		FailedTasks:             p.FailedTasks,
 		BlockedReason:           p.BlockedReason,
+		GatedTasks:              p.GatedTasks,
 		InFlightTasks:           setupInFlight(p.InFlightTasks),
 		UnintegratedTasks:       setupUnintegrated(p.UnintegratedTasks),
 		BlockedSessionPath:      p.BlockedSessionPath,
@@ -984,8 +937,8 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		Worktree:                planningWorktree,
 		MaxParallelTasks:        p.MaxParallelTasks,
 		Repos:                   setupRepos(p.Kind, p.Repos),
-		Harnesses:               setupHarnesses(harnesses),
-		ProjectHarness:          projectHarness,
+		Harnesses:               setupHarnesses(data.Harnesses),
+		ProjectHarness:          data.ProjectHarness,
 		Touches:                 p.Touches,
 		Areas:                   p.Areas,
 		TaskWorktree:            p.TaskWorktree,
@@ -1113,6 +1066,63 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 	return sess, cfg, nil
 }
 
+// PromptData is the template data a launch of p renders its instructions.md
+// from, given the working dir and the planning or wolf worktree the launch
+// resolved. The daemon uses it to rebuild an adopted session's data as a
+// relaunch would (docs/proposals/agent-extensibility.md X.3).
+func (r *Runner) PromptData(p Plan, workingDir, worktree string) prompts.Data {
+	useACP := r.UsesACP(p.Kind)
+	harnesses, projectHarness := r.planningHarnesses(p, useACP)
+	return prompts.Data{
+		Kind:                    p.Kind,
+		Workspace:               workingDir,
+		Branch:                  p.Branch,
+		ProjectPath:             p.ProjectPath,
+		ProjectName:             projectNameFromPath(p.ProjectPath),
+		TasksDir:                p.TasksDir,
+		TaskPath:                p.TaskPath,
+		TaskName:                p.TaskName,
+		FailedTasks:             p.FailedTasks,
+		BlockedReason:           p.BlockedReason,
+		InFlightTasks:           p.InFlightTasks,
+		UnintegratedTasks:       p.UnintegratedTasks,
+		BlockedSessionPath:      p.BlockedSessionPath,
+		BlockedSessionSummary:   p.BlockedSessionSummary,
+		BlockedSessionAttempted: p.BlockedSessionAttempted,
+		Replan:                  p.Replan,
+		IntakeFiles:             p.IntakeFiles,
+		ProjectChanges:          p.ProjectChanges,
+		Worktree:                worktree,
+		MaxParallelTasks:        p.MaxParallelTasks,
+		Repos:                   promptRepos(p.Repos),
+		Harnesses:               harnesses,
+		TaskGates:               p.TaskGates,
+		ProjectHarness:          projectHarness,
+		HasTouches:              p.Touches != nil,
+		Touches:                 derefTouches(p.Touches),
+		Areas:                   p.Areas,
+		TaskWorktree:            p.TaskWorktree,
+		TaskBranch:              p.TaskBranch,
+		TaskBase:                promptCommits(p.TaskBase),
+		Attempt:                 p.Attempt,
+		Resumed:                 p.Resumed,
+		Integration:             promptIntegration(p.Integration),
+		GateFindings:            PromptGates(p.GateFindings),
+		Verify:                  p.Verify,
+		DocsOnly:                p.DocsOnly,
+		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.ConciergeAgent),
+		Roots:                   p.Observe.Roots,
+		SnapshotFile:            p.Observe.SnapshotFile,
+		AuditLog:                p.Observe.AuditLog,
+		SessionsRoot:            p.Observe.SessionsRoot,
+		StepUpDir:               p.Observe.StepUpDir,
+		ConciergeDir:            p.Observe.ConciergeDir,
+		ConciergeRoots:          p.Observe.ConciergeRoots,
+		BehindProjects:          p.BehindProjects,
+		ReplanInstruction:       p.ReplanInstruction,
+	}
+}
+
 // prompts is the store launches render from: r.Prompts, else the package
 // default.
 func (r *Runner) prompts() *prompts.Store {
@@ -1145,6 +1155,9 @@ func sessionPrompt(r prompts.Rendered) SessionPrompt {
 	}
 	return sp
 }
+
+// NewSessionPrompt is the SessionPrompt of one render, without its Data.
+func NewSessionPrompt(r prompts.Rendered) SessionPrompt { return sessionPrompt(r) }
 
 // setupPrompt is the prompt: block of .orch/context.yaml for one render.
 func setupPrompt(r prompts.Rendered) *setup.Prompt {
@@ -1650,6 +1663,10 @@ type SessionPrompt struct {
 	RenderedSHA     string
 	// Sources are the reachable templates, each "<template>:<source>".
 	Sources []string
+	// Data is the template data the session was rendered with, which a
+	// mid-session reload re-renders with; nil when it is not known (an
+	// adopted session whose launch cannot be rebuilt).
+	Data *prompts.Data
 }
 
 // ACPSessionConfig is the SessionConfig of an ACP session launched (or, for a

@@ -84,6 +84,11 @@ import (
 //     It goes after the queued prompts, under the same liveness and idle
 //     rules, its text is computed when it is sent (and it is dropped when
 //     there is nothing left to say), and a session that is not live drops it.
+//   - Reloads. A queue also holds at most one prompt reload
+//     (prompt_reload.go): the daemon's "your instructions changed" turn, or
+//     the close of a session whose reload policy is restart. It goes after
+//     the queued prompts and before the nudge, under the same rules; a newer
+//     reload replaces one still waiting.
 //   - Audit. session_prompt_queued when a prompt is accepted for delivery,
 //     session_prompt_injected sender=<display> target=<session-id> msg=<id>
 //     when it is sent, session_prompt_rejected ... reason=<why>,
@@ -170,9 +175,10 @@ type sessionPrompter struct {
 // one nudge, drained by its own worker goroutine, which exists while the
 // queue is non-empty.
 type sessionPromptQueue struct {
-	msgs  []postoffice.Message
-	nudge *sessionNudge
-	wake  chan struct{}
+	msgs   []postoffice.Message
+	reload *sessionNudge
+	nudge  *sessionNudge
+	wake   chan struct{}
 }
 
 // sessionNudge is a daemon-generated turn for a session: see "Nudges" at the
@@ -187,6 +193,11 @@ type sessionNudge struct {
 	// notBefore holds the nudge back until then, even when the session is
 	// idle.
 	notBefore time.Time
+	// atIdle, when set, is run at the session's next idle point instead of
+	// a turn: a restart's close.
+	atIdle func()
+	// meta is the turn's _meta; nil means sessionNudgeMeta.
+	meta map[string]any
 }
 
 // Nudge drop reasons, as audited.
@@ -328,6 +339,16 @@ func (p *sessionPrompter) nudge(id string, n sessionNudge) bool {
 	return true
 }
 
+// reload queues n as session id's prompt reload, replacing one still
+// waiting: only the newest reload is worth sending.
+func (p *sessionPrompter) reload(id string, n sessionNudge) {
+	p.mu.Lock()
+	q, running := p.queueLocked(id)
+	q.reload = &n
+	p.mu.Unlock()
+	p.run(id, q, running)
+}
+
 // queueLocked returns id's queue, creating it; running reports that it
 // existed, so it has a worker. p.mu is held.
 func (p *sessionPrompter) queueLocked(id string) (q *sessionPromptQueue, running bool) {
@@ -435,13 +456,13 @@ func (p *sessionPrompter) drain(id string, q *sessionPromptQueue) {
 	ticker := time.NewTicker(p.poll)
 	defer ticker.Stop()
 	for {
-		m, n, ok := w.head()
+		m, n, slot, ok := w.head()
 		if !ok {
 			return
 		}
 		var ready, done bool
 		if n != nil {
-			ready, done = w.stepNudge(*n)
+			ready, done = w.stepNudge(n, slot)
 		} else {
 			ready, done = w.step(m)
 		}
@@ -476,19 +497,22 @@ type promptWorker struct {
 	log     *turnLog
 }
 
-// head returns the first queued prompt or, when there is none, the nudge
-// (n non-nil), or removes the empty queue.
-func (w *promptWorker) head() (m postoffice.Message, n *sessionNudge, ok bool) {
+// head returns the first queued prompt or, when there is none, the reload
+// or else the nudge (n non-nil, slot the queue field holding it), or removes
+// the empty queue.
+func (w *promptWorker) head() (m postoffice.Message, n *sessionNudge, slot **sessionNudge, ok bool) {
 	w.p.mu.Lock()
 	defer w.p.mu.Unlock()
 	switch {
 	case len(w.q.msgs) > 0:
-		return w.q.msgs[0], nil, true
+		return w.q.msgs[0], nil, nil, true
+	case w.q.reload != nil:
+		return postoffice.Message{}, w.q.reload, &w.q.reload, true
 	case w.q.nudge != nil:
-		return postoffice.Message{}, w.q.nudge, true
+		return postoffice.Message{}, w.q.nudge, &w.q.nudge, true
 	}
 	delete(w.p.queues, w.id)
-	return postoffice.Message{}, nil, false
+	return postoffice.Message{}, nil, nil, false
 }
 
 func (w *promptWorker) pop() {
@@ -536,8 +560,9 @@ func (w *promptWorker) step(m postoffice.Message) (ready, done bool) {
 	return true, false
 }
 
-// stepNudge is step for the queue's nudge, once no prompt is ahead of it.
-func (w *promptWorker) stepNudge(n sessionNudge) (ready, done bool) {
+// stepNudge is step for the queue's reload or nudge, held in slot, once no
+// prompt is ahead of it.
+func (w *promptWorker) stepNudge(n *sessionNudge, slot **sessionNudge) (ready, done bool) {
 	p := w.p
 	if ok, done := w.await(); !ok {
 		return false, done
@@ -547,9 +572,19 @@ func (w *promptWorker) stepNudge(n sessionNudge) (ready, done bool) {
 	}
 	// Taken off the queue before its text is computed: whatever a later
 	// nudge call is for, either this text sees it or that call queues anew.
+	// A newer one queued meanwhile stays for the next round.
 	p.mu.Lock()
-	w.q.nudge = nil
+	if *slot != n {
+		p.mu.Unlock()
+		return true, false
+	}
+	*slot = nil
 	p.mu.Unlock()
+	if n.atIdle != nil {
+		p.d.audit.Log(n.event+"_sent", "target", w.id)
+		n.atIdle()
+		return true, false
+	}
 	text, ok := n.text()
 	if !ok {
 		p.d.audit.Log(n.event+"_dropped", "target", w.id, "reason", nudgeNothingNew)
@@ -559,7 +594,11 @@ func (w *promptWorker) stepNudge(n sessionNudge) (ready, done bool) {
 		p.d.audit.Log(n.event+"_error", "target", w.id, "err", err.Error())
 	}
 	p.d.audit.Log(n.event+"_sent", "target", w.id)
-	stopping, err := w.turn(text, sessionNudgeMeta())
+	meta := n.meta
+	if meta == nil {
+		meta = sessionNudgeMeta()
+	}
+	stopping, err := w.turn(text, meta)
 	if stopping {
 		return false, true
 	}
@@ -635,16 +674,18 @@ func (w *promptWorker) closed(m postoffice.Message) bool {
 	return true
 }
 
-// rejectAll rejects every queued prompt, and drops the nudge: the session is
-// not live.
+// rejectAll rejects every queued prompt, and drops the reload and the
+// nudge: the session is not live.
 func (w *promptWorker) rejectAll() {
 	w.p.mu.Lock()
-	msgs, n := w.q.msgs, w.q.nudge
-	w.q.msgs, w.q.nudge = nil, nil
+	msgs, r, n := w.q.msgs, w.q.reload, w.q.nudge
+	w.q.msgs, w.q.reload, w.q.nudge = nil, nil, nil
 	delete(w.p.queues, w.id)
 	w.p.mu.Unlock()
-	if n != nil {
-		w.p.d.audit.Log(n.event+"_dropped", "target", w.id, "reason", nudgeNotLive)
+	for _, n := range []*sessionNudge{r, n} {
+		if n != nil {
+			w.p.d.audit.Log(n.event+"_dropped", "target", w.id, "reason", nudgeNotLive)
+		}
 	}
 	for _, m := range msgs {
 		if _, claimed, _ := w.p.store.Claimed(m.ID); claimed {

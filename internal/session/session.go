@@ -337,6 +337,32 @@ func (s Store) CompareAndSwapPromptCount(id string, old, new int) (bool, error) 
 	return true, nil
 }
 
+// SetPromptVersion records version as the session's PromptVersion: the
+// prompt a mid-session reload sent it (docs/proposals/agent-extensibility.md
+// X.3). It takes the lock CompareAndSwapPromptCount takes, so neither loses
+// the other's write. A missing session is reported as there.
+func (s Store) SetPromptVersion(id, version string) error {
+	if err := validID(id); err != nil {
+		return err
+	}
+	unlock, err := s.lock(id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	rec, err := readFile(s.Path(id))
+	if err != nil {
+		return err
+	}
+	if rec.PromptVersion == version {
+		return nil
+	}
+	rec.PromptVersion = version
+	rec.UpdatedAt = time.Now()
+	return s.Write(rec)
+}
+
 // ClaimOpeningPrompt takes the right to send a session's opening prompt by
 // moving PromptCount from 0 to 1. It reports false when someone else already
 // took it (or the session was prompted before), in which case the caller must

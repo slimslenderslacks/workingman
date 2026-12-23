@@ -429,3 +429,15 @@ func (d *Daemon) beginWorkingmanAgent(ctx context.Context) {
 		"mcp_dynamic", strconv.FormatBool(d.runner.MCPGatewayDynamic(agent.WorkingmanAgent)))
 	go d.superviseWorkingmanAgent(ctx)
 }
+
+// workingmanNudgePreamble opens each nudge the daemon gives the workingman
+// agent with the prompt version it was last sent, so a reload needs no extra
+// turn (docs/proposals/agent-extensibility.md X.3). Empty when the version is
+// unknown.
+func (d *Daemon) workingmanNudgePreamble() string {
+	v := d.sessionPromptVersion(workingmanSessionKey)
+	if v == "" {
+		return ""
+	}
+	return promptVersionLine(v) + " "
+}

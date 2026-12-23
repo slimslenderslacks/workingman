@@ -291,6 +291,7 @@ func (d *Daemon) watchPrompts(ctx context.Context, w *fsnotify.Watcher) {
 			fire = nil
 			// Config runs the stat pass, rebuilding when an input changed.
 			d.prompts.store.Config()
+			d.pokePromptReload()
 		case err, ok := <-w.Errors:
 			if !ok {
 				return
