@@ -185,4 +185,5 @@ by the daemon. Valid: `ready`, `running`, `success`, `failed`,
 `blocked`, `committed`. For *your* exit: use `committed` on success. Do not
 invent values like `done` or `merged`.{{end}}
 
+{{block "commit-extra" .}}{{end -}}
 {{template "escalation" .}}

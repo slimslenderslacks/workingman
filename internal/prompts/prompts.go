@@ -223,6 +223,40 @@ var tmplFuncs = template.FuncMap{
 	"join":       filepath.Join,
 }
 
+// hookKinds are the kinds whose template has a hook block, in the order
+// [HookNames] lists them.
+var hookKinds = []agent.Kind{
+	agent.ProjectAgent,
+	agent.PlanningAgent,
+	agent.TaskAgent,
+	agent.WolfAgent,
+	agent.CommitAgent,
+	agent.ArchiveAgent,
+	agent.ReviewAgent,
+	agent.WorkingmanAgent,
+	agent.SleepyHeadAgent,
+	agent.StepUpAgent,
+	agent.ConciergeAgent,
+}
+
+// HookName is the name of the empty {{block}} hook in kind's template,
+// "<kind>-extra" (docs/proposals/agent-extensibility.md X.2). A partial that
+// defines it ({{define "task-extra"}}...{{end}}) adds site guidance to that
+// kind's prompt without forking the whole template. The hook sits on a line
+// of its own between two paragraphs, so the defined text starts a line and
+// should end with a blank line; left undefined it renders nothing.
+func HookName(kind agent.Kind) string { return kind.String() + "-extra" }
+
+// HookNames lists every hook block the default templates define, for docs
+// and tooling.
+func HookNames() []string {
+	names := make([]string, len(hookKinds))
+	for i, k := range hookKinds {
+		names[i] = HookName(k)
+	}
+	return names
+}
+
 // Render returns the instruction text for the given Kind, rendered from the
 // default store (the embedded templates). [Store.Render] returns the versions
 // and sources as well.

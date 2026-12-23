@@ -35,6 +35,11 @@
 // rather than fail silently. The interactive helpers (workingman, sleepy-head,
 // step-up, concierge) do not include it.
 //
+// Each kind template also has one empty hook block, {{block "<kind>-extra" .}}
+// (for the task agent, just before its exit instructions). A partial that
+// defines the block adds site guidance there; undefined, it renders nothing,
+// so the default prompts are unchanged. [HookNames] lists them.
+//
 // One template is not an agent kind's instructions: prompts/schedulable.tmpl,
 // rendered by [Schedulable], is the system prompt a schedulable concierge
 // sandbox's claude is started with (`--append-system-prompt`,

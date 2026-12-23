@@ -113,4 +113,5 @@ or `blocked` when you had to escalate. Do not invent values like `active` or
 
 You are in workspace: {{.Workspace}}
 
+{{block "project-extra" .}}{{end -}}
 {{template "escalation" .}}
