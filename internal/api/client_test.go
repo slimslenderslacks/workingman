@@ -176,9 +176,10 @@ func TestClientWriteErrors(t *testing.T) {
 }
 
 func TestTaskPatchMarshalRoundTrip(t *testing.T) {
-	desc, deps, touches := "d", []string{"a"}, []string{"x/**"}
+	desc, deps, touches, harness := "d", []string{"a"}, []string{"x/**"}, "claude-acp-java"
 	for _, p := range []TaskPatch{
 		{Description: &desc},
+		{Harness: &harness},
 		{DependsOn: &deps, TouchesSet: true, Touches: &touches},
 		{TouchesSet: true},
 	} {
@@ -197,6 +198,11 @@ func TestTaskPatchMarshalRoundTrip(t *testing.T) {
 	}
 	if b, _ := json.Marshal(TaskPatch{TouchesSet: true}); string(b) != `{"touches":null}` {
 		t.Errorf("touches null = %s", b)
+	}
+	// "harness": null clears the harness, like "".
+	var cleared TaskPatch
+	if err := json.Unmarshal([]byte(`{"harness":null}`), &cleared); err != nil || cleared.Harness == nil || *cleared.Harness != "" || cleared.Empty() {
+		t.Errorf("harness null = %+v, %v", cleared, err)
 	}
 }
 

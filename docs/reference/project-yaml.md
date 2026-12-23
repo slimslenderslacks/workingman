@@ -44,8 +44,38 @@ replan: true           # optional; daemon-owned "re-plan the existing tasks" req
 cleanup: true          # optional; "please run the archive agent" (set by :cleanup)
 archive: true          # optional; "the cleanup finished" (set by the daemon)
 hide: true             # optional; display only — keep this project out of the TUI gallery
+harness: claude-acp-java  # optional; the project's default agent harness
 updated_by: agent
 ```
+
+## `harness:`
+
+| Field | Meaning |
+|---|---|
+| `harness:` | Optional. The agent harness (a name in the daemon's harness registry: `claude-acp`, `codex-acp` or a `harnesses.yaml` entry, see `orch harness ls`) the project's agents launch under when nothing more specific picks one. Empty means the daemon default, `claude-acp`. |
+
+Precedence, first match wins
+([agent-extensibility I.2](../proposals/agent-extensibility.md#i2-how-a-project-task-or-kind-picks-a-harness)):
+the task's `harness:`, then the project's `harness:`, then the kind's (none
+yet), then the daemon default `claude-acp`.
+
+- **Task and commit agents** use the task's harness, else the project's. The
+  commit agent always runs in the same harness as its task, so `verify:`
+  builds on the task's tool chain.
+- **Planning and the wolf** use the project's harness (they ignore task
+  harnesses). A wolf on the host path (`--wolf-host`) has no image and is
+  unaffected; a wolf summoned while the project harness is unknown starts on
+  the default so it can fix the name (`wolf_harness_default`).
+- **Review, archive, the project agent** and the daemon's persistent agents
+  (workingman, Step-Up, concierge, sleepy-head) keep the daemon default.
+
+Names are checked against the registry before anything launches. An unknown
+project `harness:` blocks the project at planning (`planning_harness_error`).
+An unknown task `harness:` (or an unknown project harness that a
+not-yet-committed task without one would inherit) blocks the project when the
+task graph is loaded, before any worktree is cut (`taskgraph_harness_error`).
+The task edit (`PATCH /projects/{id}/tasks/{name}` with `harness`) refuses an
+unknown name with a 400.
 
 ## Schedule fields
 
@@ -111,7 +141,7 @@ commands write `updated_by: agent`, so the daemon acts on them.
 | `depends_on_reasons:` | Optional map from each `depends_on` name to a few-word reason for the edge (`add-healthz-handler: wires the new handler`), written by the planning agent. The TUI's Tasks pane tree shows it on the edge. Informational only: scheduling reads `depends_on`, which stays a plain list of names. |
 | `model:` | Requested model: `default` (claude picks), an alias like `opus`, or a full id. |
 | `resolved_model:` | The concrete model the session reported, recorded by acp-wrapper, e.g. `claude-opus-5-5`. |
-| `harness:` | Requested agent harness. Empty means `claude-acp` (claude over ACP on the `--acp-image` template), the only one today. |
+| `harness:` | Requested agent harness, a name in the daemon's harness registry. Empty means the project's `harness:`, else `claude-acp` (claude over ACP on the `--acp-image` template); see [`harness:`](#harness). |
 | `resolved_harness:` | The sbx template the sandbox was created from (the `-t` image, or `claude` for the stock template). |
 | `resolved_prompt:` | The short template version of the instructions the task's agent was launched with, written by the daemon with `status: running` ([agent-extensibility X.4](../proposals/agent-extensibility.md#x4-versioning-and-audit)). |
 | `static_mcps:` | Catalog server names for the sandbox's MCP gateway ([how-to/mcp-gateway.md](../how-to/mcp-gateway.md#3-choose-which-servers-a-sandbox-gets)). List `bacon` for a task that triggers or inspects Bacon CI; it needs `ocm` logged in on the gateway host ([how-to/mcp-gateway.md § 4](../how-to/mcp-gateway.md#4-give-a-task-bacon-ci)). |

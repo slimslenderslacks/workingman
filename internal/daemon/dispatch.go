@@ -405,6 +405,11 @@ func (d *Daemon) launchPlanningAgent(projectPath string, p *project.Project) {
 		d.audit.Log("planning_wait_main_slot", "path", projectPath, "holder", holder, "replan", fmt.Sprintf("%t", p.Replan))
 		return
 	}
+	if why := d.projectHarnessProblem(p); why != "" {
+		d.audit.Log("planning_harness_error", "path", projectPath, "err", why)
+		d.transitionProjectBlocked(projectPath, p, why)
+		return
+	}
 	root := filepath.Dir(projectPath)
 	// A fresh scan at launch time rather than anything tracked in memory, so it
 	// survives a daemon restart between an intake file landing and the launch —
@@ -432,6 +437,7 @@ func (d *Daemon) launchPlanningAgent(projectPath string, p *project.Project) {
 		IntakeFiles:      intake,
 		ProjectChanges:   projectChanges,
 		MaxParallelTasks: d.plannerParallelism(p),
+		Harness:          planningHarness(p),
 	}
 	if len(intake) > 0 {
 		d.audit.Log("planning_intake", "path", projectPath, "status", string(p.Status), "files", fmt.Sprintf("%d", len(intake)))
@@ -1281,7 +1287,7 @@ func (d *Daemon) loadTaskGraph(projectPath string, p *project.Project) (*taskgra
 	root := filepath.Dir(projectPath)
 	tasksDir := filepath.Join(root, "tasks")
 
-	g, err := taskgraph.Load(tasksDir)
+	g, err := taskgraph.Load(tasksDir, taskgraph.WithHarnesses(d.knownHarness))
 	if err != nil {
 		d.audit.Log("taskgraph_error", "path", projectPath, "err", err.Error())
 		if d.deferToPlanner(projectPath, "taskgraph_error") {
@@ -1292,6 +1298,16 @@ func (d *Daemon) loadTaskGraph(projectPath string, p *project.Project) (*taskgra
 	}
 	for _, w := range g.Warnings() {
 		d.audit.Log("taskgraph_repair", "path", projectPath, "warning", w)
+	}
+	// An unknown harness would fail the launch after the task's worktree is
+	// cut; block now, with the reason, instead (agent-extensibility.md I.2).
+	if why := d.harnessBlockReason(p, g); why != "" {
+		d.audit.Log("taskgraph_harness_error", "path", projectPath, "err", why)
+		if d.deferToPlanner(projectPath, "taskgraph_harness_error") {
+			return nil, false
+		}
+		d.transitionProjectBlocked(projectPath, p, why)
+		return nil, false
 	}
 	return g, true
 }
@@ -1338,7 +1354,7 @@ func (d *Daemon) launchTaskAgent(projectPath string, p *project.Project, t *task
 		Policies:    t.Policies,
 		SaveSandbox: t.SaveSandbox,
 		Model:       t.Model,
-		Harness:     t.Harness,
+		Harness:     taskHarness(p, t),
 		Touches:     t.Touches,
 		Areas:       t.Areas,
 	}

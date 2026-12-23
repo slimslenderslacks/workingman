@@ -108,7 +108,8 @@ Optional fields are omitted when empty.
 | `state` | `"running"` or `"stopped"` |
 | `pid`, `started_at` | the daemon process |
 | `workspace_manager` | `--workspace-manager` (`wsp`/`stub`) |
-| `acp_kit`, `acp_image`, `acp_wrapper`, `sessions_root` | the matching flags (resolved sessions root) |
+| `acp_kit`, `acp_wrapper`, `sessions_root` | the matching flags (resolved sessions root) |
+| `acp_image` | the harness registry entries that have an image, in registry order: `[{"name": "claude-acp", "agent": "claude", "image": "<--acp-image>"}, {"name": "codex-acp", …}, …]`, plus `kit` when set. Display only; a session's `resolved_harness` is what it ran under. A daemon from before the registry wrote a single image string, which readers take as the `claude-acp` entry |
 | `audit_log`, `state_file` | absolute paths |
 | `roots` | the `--root` list |
 

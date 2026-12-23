@@ -311,6 +311,15 @@ type Project struct {
 	// to rerun and is reported by Warnings. Read it through
 	// EffectiveConflictResolution.
 	ConflictResolution string `yaml:"conflict_resolution,omitempty"`
+	// Harness names the agent harness (an entry of the daemon's harness
+	// registry, e.g. a tool chain image for a Java monorepo) the project's
+	// agents launch under when nothing more specific picks one
+	// (docs/proposals/agent-extensibility.md I.2): the task and commit agents
+	// of a task with no `harness:` of its own, the planning agent, and the
+	// wolf when it runs in a sandbox. Review, archive and the daemon's
+	// persistent agents keep the daemon default. Empty means the daemon
+	// default (claude-acp). An unknown name blocks the project at planning.
+	Harness string `yaml:"harness,omitempty"`
 	// Pipeline declares the project's hooks: the declared agent kinds that run
 	// at fixed points of the task and project lifecycle
 	// (docs/proposals/agent-extensibility.md M.2). Hooks are per project only;

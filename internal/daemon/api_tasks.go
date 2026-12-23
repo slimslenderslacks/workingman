@@ -161,7 +161,8 @@ func (s apiSource) EditTask(_ context.Context, w api.WriteRequest, id, name stri
 		return api.WriteResult{}, err
 	}
 	var before string
-	e := control.TaskEdit{Description: patch.Description, DependsOn: patch.DependsOn, SetTouches: patch.TouchesSet, Touches: patch.Touches, Areas: patch.Areas}
+	e := control.TaskEdit{Description: patch.Description, DependsOn: patch.DependsOn, SetTouches: patch.TouchesSet, Touches: patch.Touches, Areas: patch.Areas,
+		Harness: patch.Harness, CheckHarness: s.d.knownHarness}
 	noop, err := control.EditTask(ts.path, e, taskCheck(w, name, &before))
 	if err != nil {
 		return api.WriteResult{}, s.taskErr(id, name, err)
@@ -178,6 +179,9 @@ func (s apiSource) EditTask(_ context.Context, w api.WriteRequest, id, name stri
 	}
 	if patch.Areas != nil {
 		fields["areas"] = *patch.Areas
+	}
+	if patch.Harness != nil {
+		fields["harness"] = strings.TrimSpace(*patch.Harness)
 	}
 	res := TaskActionResult{Noop: noop, Write: WriteInfo{Path: ts.path, Fields: fields}, Expect: []string{"task.updated"}}
 	return s.taskWritten(id, name, before, res)

@@ -15,6 +15,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/daemon"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/sbx"
+	"github.com/slimslenderslacks/work/internal/task"
 )
 
 // harnessUsage is what `orch harness` and `orch harness -h` print.
@@ -104,7 +105,7 @@ func (o *harnessFlags) runner(stderr io.Writer) (*runner.Runner, error) {
 		if snap, err := daemon.ReadSnapshot(path); err == nil && snap.Daemon != nil {
 			d := snap.Daemon
 			if !o.set["acp-image"] {
-				o.acpImage = d.AcpImage
+				o.acpImage = d.AcpImage.Image(task.HarnessDefault)
 			}
 			if !o.set["acp-kit"] {
 				o.acpKit = d.AcpKit

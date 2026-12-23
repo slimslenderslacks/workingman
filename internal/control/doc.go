@@ -46,10 +46,11 @@
 // working project, or status working with blocked_reason cleared on one
 // blocked by that task alone ([RetryUnblocks]); a block that covers more is
 // refused for the wolf. [SaveSandbox] sets save_sandbox. [EditTask] applies a
-// merge-patch of description, depends_on, touches and areas, only on a ready,
-// failed or blocked task, and loads the task graph with the edit in place
-// (taskgraph.Load) first: an edit that would leave it unloadable, or give the
-// task a hint the scheduler cannot read, is refused with [ErrGraph].
+// merge-patch of description, depends_on, touches, areas and harness, only on
+// a ready, failed or blocked task, and loads the task graph with the edit in
+// place (taskgraph.Load) first: an edit that would leave it unloadable, or
+// give the task a hint the scheduler cannot read, is refused with [ErrGraph];
+// a harness the daemon's registry does not know, with [ErrInvalid].
 //
 // A refused action returns an error whose text is meant for the user (the TUI
 // shows it on its status line) and leaves the file untouched. The project-file

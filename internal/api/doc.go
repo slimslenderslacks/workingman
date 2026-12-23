@@ -88,8 +88,9 @@
 // §A.4.4, POST /projects/{id}/tasks/{name}/actions/{action} for retry
 // (If-Match required) and save-sandbox, and PATCH
 // /projects/{id}/tasks/{name}, a merge-patch of description, depends_on,
-// touches and areas only ([TaskPatch]; If-Match required, 422 when the edit
-// would break the task graph); the host tabs of §A.4.6, open-session and
+// touches, areas and harness only ([TaskPatch]; If-Match required, 422 when
+// the edit would break the task graph, 400 for an unknown harness); the host
+// tabs of §A.4.6, open-session and
 // open-shell ({"where": "orch"|"workspace"}) on a project and on a task,
 // which open a tab in the terminal the daemon resolves (an attached TUI's,
 // see /tui-clients below) and write nothing; and the

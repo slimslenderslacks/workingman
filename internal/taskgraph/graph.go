@@ -30,7 +30,37 @@ type Graph struct {
 	// each task's transitive dependents (countDependents).
 	effective  map[string]*task.Task
 	dependents map[string]int
+
+	harnessErrs []HarnessError // unknown task harnesses, by task name
 }
+
+// Option adjusts Load.
+type Option func(*loadOptions)
+
+type loadOptions struct {
+	checkHarness func(name string) error
+}
+
+// WithHarnesses makes Load check each task's `harness:` with check (the
+// daemon's harness registry): a task whose harness check refuses is loaded
+// as is, reported in Warnings and listed by HarnessErrors. A blank harness is
+// not checked. Without it Load does not look at harnesses.
+func WithHarnesses(check func(name string) error) Option {
+	return func(o *loadOptions) { o.checkHarness = check }
+}
+
+// HarnessError is a task whose `harness:` the registry does not know.
+type HarnessError struct {
+	Task    *task.Task
+	Harness string
+	Err     error
+}
+
+// HarnessErrors lists the tasks whose harness WithHarnesses refused, sorted
+// by task name. Empty when Load had no harness check or every harness is
+// known. The task is still in the graph: whether an unknown harness matters
+// (a committed task will never launch again) is the caller's call.
+func (g *Graph) HarnessErrors() []HarnessError { return g.harnessErrs }
 
 // Dir returns the directory the Graph was loaded from.
 func (g *Graph) Dir() string { return g.dir }
@@ -66,7 +96,14 @@ func (g *Graph) Warnings() []string { return g.warnings }
 // seed (see the tui package's queueTaskForPlanning) rather than a malformed
 // task — it's skipped from the graph entirely so it neither errors nor
 // occupies a slot until the planning agent gives it a real name.
-func Load(dir string) (*Graph, error) {
+//
+// With WithHarnesses each task's harness is checked as well; an unknown one
+// is a per-task warning (HarnessErrors), not a load error.
+func Load(dir string, opts ...Option) (*Graph, error) {
+	var o loadOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	g := &Graph{
 		dir:   dir,
 		tasks: map[string]*task.Task{},
@@ -161,9 +198,27 @@ func Load(dir string) (*Graph, error) {
 	if err := g.validate(); err != nil {
 		return nil, err
 	}
+	if o.checkHarness != nil {
+		g.checkHarnesses(o.checkHarness)
+	}
 	g.effectiveHints()
 	g.countDependents()
 	return g, nil
+}
+
+// checkHarnesses records, in name order, every task whose harness check
+// refuses, as a HarnessError and a warning.
+func (g *Graph) checkHarnesses(check func(string) error) {
+	for _, t := range g.Tasks() {
+		h := strings.TrimSpace(t.Harness)
+		if h == "" {
+			continue
+		}
+		if err := check(h); err != nil {
+			g.harnessErrs = append(g.harnessErrs, HarnessError{Task: t, Harness: h, Err: err})
+			g.warnings = append(g.warnings, fmt.Sprintf("taskgraph: task %q has an unknown harness: %v", t.Name, err))
+		}
+	}
 }
 
 // dedupeName returns name, or name-2 / name-3 / ... — the first candidate

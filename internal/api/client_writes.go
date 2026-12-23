@@ -163,5 +163,8 @@ func (p TaskPatch) MarshalJSON() ([]byte, error) {
 	if p.Areas != nil {
 		m["areas"] = *p.Areas
 	}
+	if p.Harness != nil {
+		m["harness"] = *p.Harness
+	}
 	return json.Marshal(m)
 }

@@ -1,6 +1,7 @@
 package taskgraph
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -444,5 +445,50 @@ func TestLandingHoldsDependents(t *testing.T) {
 	g, _ = Load(dir)
 	if g.Landing("b").AllCommitted() {
 		t.Error("AllCommitted while b lands")
+	}
+}
+
+// WithHarnesses reports a task with an unknown harness as a per-task warning
+// and a HarnessError, and still loads it; without it harnesses are not read.
+func TestLoadWithHarnesses(t *testing.T) {
+	dir := tasksDir(t)
+	for _, tk := range []*task.Task{
+		{Name: "a", Status: task.StatusReady, Harness: "claude-acp-java"},
+		{Name: "b", Status: task.StatusReady, Harness: "nope"},
+		{Name: "c", Status: task.StatusReady},
+	} {
+		if err := task.Save(filepath.Join(dir, tk.Name+".yaml"), tk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var checked []string
+	check := func(name string) error {
+		checked = append(checked, name)
+		if name == "nope" {
+			return errors.New(`unknown harness "nope"`)
+		}
+		return nil
+	}
+	g, err := Load(dir, WithHarnesses(check))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if strings.Join(checked, ",") != "claude-acp-java,nope" {
+		t.Errorf("checked %v, want the two non-blank harnesses", checked)
+	}
+	errs := g.HarnessErrors()
+	if len(errs) != 1 || errs[0].Task.Name != "b" || errs[0].Harness != "nope" {
+		t.Fatalf("HarnessErrors = %+v", errs)
+	}
+	if len(g.Tasks()) != 3 {
+		t.Errorf("tasks = %d, want all 3 loaded", len(g.Tasks()))
+	}
+	if w := strings.Join(g.Warnings(), "\n"); !strings.Contains(w, `task "b" has an unknown harness`) {
+		t.Errorf("warnings = %q", w)
+	}
+
+	g, err = Load(dir)
+	if err != nil || len(g.HarnessErrors()) != 0 || len(g.Warnings()) != 0 {
+		t.Errorf("Load without WithHarnesses: %v, %+v, %v", err, g.HarnessErrors(), g.Warnings())
 	}
 }

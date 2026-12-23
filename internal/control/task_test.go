@@ -254,3 +254,40 @@ func TestEditTask(t *testing.T) {
 		}
 	}
 }
+
+// EditTask sets and clears a task's harness, and refuses a name the check
+// does not know with ErrInvalid.
+func TestEditTaskHarness(t *testing.T) {
+	pp := writeYAML(t, t.TempDir(), "widget", "description: x\nstatus: working\n")
+	build := writeTask(t, pp, "build.yaml", "name: build\ndescription: build it\nstatus: ready\n")
+	known := func(name string) error {
+		if name == "claude-acp-java" || name == "codex-acp" {
+			return nil
+		}
+		return errors.New(`unknown harness "` + name + `"`)
+	}
+	java, bad, clear := " claude-acp-java ", "claude-acp-rust", ""
+	if noop, err := EditTask(build, TaskEdit{Harness: &java, CheckHarness: known}, nil); err != nil || noop {
+		t.Fatalf("set harness = %v, %v", noop, err)
+	}
+	if h := loadTask(t, build).Harness; h != "claude-acp-java" {
+		t.Errorf("harness = %q, want claude-acp-java", h)
+	}
+	if noop, err := EditTask(build, TaskEdit{Harness: &java, CheckHarness: known}, nil); err != nil || !noop {
+		t.Errorf("same harness again = %v, %v, want a no-op", noop, err)
+	}
+	before := readFile(t, build)
+	_, err := EditTask(build, TaskEdit{Harness: &bad, CheckHarness: known}, nil)
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), `unknown harness "claude-acp-rust"`) {
+		t.Errorf("unknown harness: err = %v, want ErrInvalid", err)
+	}
+	if readFile(t, build) != before {
+		t.Error("a refused harness rewrote the task")
+	}
+	if _, err := EditTask(build, TaskEdit{Harness: &clear, CheckHarness: known}, nil); err != nil || loadTask(t, build).Harness != "" {
+		t.Errorf("clear harness: %v", err)
+	}
+	if (TaskEdit{Harness: &clear}).Empty() {
+		t.Error("an edit naming only harness is Empty")
+	}
+}

@@ -267,9 +267,12 @@ type Task struct {
 	ResolvedModel string `yaml:"resolved_model,omitempty"`
 
 	// Harness optionally names the agent harness (sandbox template + kit) the
-	// task should run under. Empty means the daemon's configured default
-	// (HarnessDefault: claude over ACP on --acp-image); HarnessCodex runs
-	// Codex on --codex-image instead. An unknown name fails the launch.
+	// task should run under: a name in the daemon's harness registry
+	// (HarnessCodex runs Codex on --codex-image; a harnesses-file entry runs
+	// its image). Empty means the project's `harness:`, else the daemon's
+	// default (HarnessDefault: claude over ACP on --acp-image); see
+	// EffectiveHarness. An unknown name is caught before launch: the
+	// daemon's taskgraph load reports it and blocks the project.
 	Harness string `yaml:"harness,omitempty"`
 
 	// ResolvedHarness records the sbx template the task's sandbox was
@@ -662,6 +665,26 @@ func (t *Task) DisplayModel() string {
 		return t.Model
 	}
 	return ModelDefault
+}
+
+// PickHarness returns the first non-blank harness name in candidates, in
+// precedence order (docs/proposals/agent-extensibility.md I.2: the task's
+// harness, the project's, the kind's), or "" for the daemon's default
+// (HarnessDefault).
+func PickHarness(candidates ...string) string {
+	for _, c := range candidates {
+		if c = strings.TrimSpace(c); c != "" {
+			return c
+		}
+	}
+	return ""
+}
+
+// EffectiveHarness is the harness the task's agents (task and commit) launch
+// under: the task's own `harness:`, else projectHarness (the project's
+// `harness:`), else "" for the daemon's default.
+func (t *Task) EffectiveHarness(projectHarness string) string {
+	return PickHarness(t.Harness, projectHarness)
 }
 
 // DisplayHarness is the harness to show for the task: the sbx template its

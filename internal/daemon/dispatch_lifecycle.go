@@ -479,8 +479,9 @@ func (d *Daemon) startCommitAgent(projectPath string, p *project.Project, t *tas
 		SaveSandbox: t.SaveSandbox,
 		// Commit runs under the task's model for now; it may get its own later.
 		Model: t.Model,
-		// ...and in the task's harness.
-		Harness: t.Harness,
+		// ...and in the task's harness (the project's when the task has
+		// none), so a verify: check runs on the task's tool chain.
+		Harness: taskHarness(p, t),
 		// The commit agent never pushes: a push task is executed by the daemon
 		// (startPushTask, above).
 	}
@@ -708,6 +709,9 @@ func (d *Daemon) launchWolfAgent(projectPath string, p *project.Project, reason 
 		// Ignored on the host terminal-tab path, where the claude process is already
 		// long-lived.
 		Persistent: true,
+		// In the project's harness, so it can run the project's tool chain
+		// while it diagnoses; the host-path wolf has no image.
+		Harness: d.wolfHarness(projectPath, p),
 	}
 	if d.snapshot.path != "" {
 		// The live answer to "is an integration in flight?" is the snapshot's

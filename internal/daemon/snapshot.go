@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -105,13 +106,67 @@ type DaemonInfo struct {
 	StartedAt        time.Time `json:"started_at"`
 	WorkspaceManager string    `json:"workspace_manager,omitempty"`
 	AcpKit           string    `json:"acp_kit,omitempty"`
-	AcpImage         string    `json:"acp_image,omitempty"`
-	AcpWrapper       string    `json:"acp_wrapper,omitempty"`
-	ExtraCACerts     string    `json:"extra_ca_certs,omitempty"`
-	SessionsRoot     string    `json:"sessions_root,omitempty"`
-	AuditLog         string    `json:"audit_log,omitempty"`
-	StateFile        string    `json:"state_file,omitempty"`
-	Roots            []string  `json:"roots"`
+	// AcpImage lists the harness registry entries that have an image, in
+	// registry order (claude-acp, codex-acp, then the harnesses file's),
+	// each with its image (agent-extensibility.md I.2). Display only: what a
+	// session ran under is its resolved_harness.
+	AcpImage     HarnessImages `json:"acp_image,omitempty"`
+	AcpWrapper   string        `json:"acp_wrapper,omitempty"`
+	ExtraCACerts string        `json:"extra_ca_certs,omitempty"`
+	SessionsRoot string        `json:"sessions_root,omitempty"`
+	AuditLog     string        `json:"audit_log,omitempty"`
+	StateFile    string        `json:"state_file,omitempty"`
+	Roots        []string      `json:"roots"`
+}
+
+// HarnessImage is one harness registry entry in DaemonInfo.AcpImage.
+type HarnessImage struct {
+	Name  string `json:"name"`
+	Agent string `json:"agent,omitempty"`
+	Image string `json:"image"`
+	Kit   string `json:"kit,omitempty"`
+}
+
+// HarnessImages is DaemonInfo.AcpImage. It also reads the single image
+// string a daemon from before the harness registry wrote, as the claude-acp
+// entry.
+type HarnessImages []HarnessImage
+
+// UnmarshalJSON reads a list of entries, or a legacy image string.
+func (l *HarnessImages) UnmarshalJSON(data []byte) error {
+	var image string
+	if err := json.Unmarshal(data, &image); err == nil {
+		*l = nil
+		if image != "" {
+			*l = HarnessImages{{Name: task.HarnessDefault, Image: image}}
+		}
+		return nil
+	}
+	var entries []HarnessImage
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return err
+	}
+	*l = entries
+	return nil
+}
+
+// Image is the image of the entry called name, "" when there is none.
+func (l HarnessImages) Image(name string) string {
+	for _, e := range l {
+		if e.Name == name {
+			return e.Image
+		}
+	}
+	return ""
+}
+
+// String is the list as name=image pairs, for orch status.
+func (l HarnessImages) String() string {
+	parts := make([]string, len(l))
+	for i, e := range l {
+		parts[i] = e.Name + "=" + e.Image
+	}
+	return strings.Join(parts, " ")
 }
 
 // ProjectSnapshot is one work stream (one project.yaml under a root).

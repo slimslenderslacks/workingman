@@ -535,7 +535,9 @@ what kind of block it was resolving:
 Any project-root agent (project, planning, task, commit) that fails to
 *launch* also routes here via `transitionProjectBlocked`, as does a
 `taskgraph.Load` structural error (unknown dependency, cycle, duplicate
-name — see §2) and a task's retry-budget exhaustion. `transitionProjectBlocked`
+name — see §2), a harness the daemon's registry does not know (a project
+`harness:` at planning, or a task's effective harness when the task graph is
+loaded — see §2) and a task's retry-budget exhaustion. `transitionProjectBlocked`
 persists `blocked_reason`, notifies the user, unregisters the `#review` poll
 if one was running, clears in-memory review state, and launches the wolf —
 uniformly, regardless of which caller triggered the block.
@@ -742,7 +744,18 @@ Structural graph errors — an unknown dependency, a dependency cycle, or a
 genuine duplicate task name — are **not** repairable per-file and abort
 `taskgraph.Load` entirely; `loadTaskGraph` (`internal/daemon/dispatch.go`)
 responds by blocking the whole project for the wolf rather than silently
-stranding it. A cosmetically-invalid name (blank, not kebab-case, or too
+stranding it.
+
+A task whose `harness:` the harness registry does not know is not a load
+error: `taskgraph.Load` (with `taskgraph.WithHarnesses`) reports it as a
+per-task warning (`Graph.HarnessErrors`). `loadTaskGraph` then blocks the
+project with that reason (`taskgraph_harness_error`) when such a task can
+still launch (it is not `committed`), and likewise when the project's own
+`harness:` is unknown and a task without one would inherit it. This happens
+before the scheduling pass cuts any worktree, where it used to surface as a
+failed launch. Planning makes the same check on the project `harness:`
+before it starts (`planning_harness_error`); see
+[project-yaml.md § harness](../reference/project-yaml.md#harness). A cosmetically-invalid name (blank, not kebab-case, or too
 long), by contrast, *is* repaired in place (slugified, deduped) with a loud
 `Warnings()` entry — one bad task file must not abort every other task in the
 project.
