@@ -10,22 +10,14 @@ import (
 	"github.com/slimslenderslacks/work/internal/agent"
 )
 
-// requiredFields lists, per kind, the Data fields its prompt must reference:
-// the ones through which the daemon and the agent agree on the protocol
-// (docs/proposals/agent-extensibility.md X.5 step 3). A task prompt that never
-// names .TaskPath cannot tell the agent where to write status: success; a
-// commit prompt without .TaskBranch cannot integrate a worktree task. P.4
-// moves this table into the kind profiles.
-var requiredFields = map[agent.Kind][]string{
-	agent.PlanningAgent: {".TasksDir"},
-	agent.TaskAgent:     {".TaskPath"},
-	agent.CommitAgent:   {".TaskPath", ".TaskBranch"},
-	agent.WolfAgent:     {".BlockedSessionPath"},
-}
-
-// RequiredFields is the contract-lint table entry for kind.
+// RequiredFields lists the Data fields kind's prompt must reference, its
+// profile's Requires: the ones through which the daemon and the agent agree
+// on the protocol (docs/proposals/agent-extensibility.md X.5 step 3). A task
+// prompt that never names .TaskPath cannot tell the agent where to write
+// status: success; a commit prompt without .TaskBranch cannot integrate a
+// worktree task.
 func RequiredFields(kind agent.Kind) []string {
-	return append([]string(nil), requiredFields[kind]...)
+	return append([]string(nil), kind.Profile().Requires...)
 }
 
 // ContractWarning is one required field a kind's template cannot reach.
@@ -48,7 +40,7 @@ func lintContract(root *template.Template, sources map[string]string, cfg Config
 	var warnings []ContractWarning
 	var errs []error
 	for _, k := range Kinds() {
-		required := requiredFields[k]
+		required := k.Profile().Requires
 		if len(required) == 0 {
 			continue
 		}

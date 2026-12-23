@@ -12,7 +12,9 @@ import (
 )
 
 // How a project-scoped agent picks its harness
-// (docs/proposals/agent-extensibility.md I.2), first match wins:
+// (docs/proposals/agent-extensibility.md I.2), first match wins, as far as
+// its kind's profile Harness policy allows (agent.HarnessFromTask: 1, 2, 4;
+// agent.HarnessFromProject: 2, 4; agent.HarnessFixed: 4):
 //
 //  1. the task's `harness:` (task and commit agents; the commit agent
 //     inherits the task's, so a verify: check runs on the same tool chain);
@@ -41,15 +43,30 @@ func (d *Daemon) knownHarness(name string) error {
 	return fmt.Errorf("unknown harness %q (available: %s)", name, strings.Join(names, ", "))
 }
 
+// kindHarness is the harness a launch of kind for project p (and task t, nil
+// for a kind not bound to a task) picks under its profile's Harness policy.
+func kindHarness(kind agent.Kind, p *project.Project, t *task.Task) string {
+	switch kind.Profile().Harness {
+	case agent.HarnessFromTask:
+		if t != nil {
+			return t.EffectiveHarness(p.Harness)
+		}
+		return task.PickHarness(p.Harness)
+	case agent.HarnessFromProject:
+		return task.PickHarness(p.Harness)
+	}
+	return ""
+}
+
 // taskHarness is the harness t's task and commit agents launch under.
 func taskHarness(p *project.Project, t *task.Task) string {
-	return t.EffectiveHarness(p.Harness)
+	return kindHarness(agent.TaskAgent, p, t)
 }
 
 // planningHarness is the planning agent's harness: the project's. Planning
 // ignores task harnesses, since it is not running a task.
 func planningHarness(p *project.Project) string {
-	return task.PickHarness(p.Harness)
+	return kindHarness(agent.PlanningAgent, p, nil)
 }
 
 // wolfHarness is the wolf's harness: the project's when the wolf runs in a
@@ -57,7 +74,7 @@ func planningHarness(p *project.Project) string {
 // wolf has no image, and a wolf summoned for an unknown project harness
 // must still start so it can fix it.
 func (d *Daemon) wolfHarness(projectPath string, p *project.Project) string {
-	h := task.PickHarness(p.Harness)
+	h := kindHarness(agent.WolfAgent, p, nil)
 	if h == "" || d.runner == nil || !d.runner.UsesACP(agent.WolfAgent) {
 		return ""
 	}

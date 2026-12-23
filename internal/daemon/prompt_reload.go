@@ -20,7 +20,7 @@ import (
 //
 // Every launch renders the current prompt. This file is for the sessions
 // that outlive a prompt change: the persistent kinds (persistentPromptKinds,
-// session_prompt.go). Each kind has a reload policy, defaultReloadPolicies
+// session_prompt.go). Each kind has a reload policy, its profile's Reload
 // unless prompts.yaml's reload: sets one:
 //
 //   - next-launch: nothing until the next launch. Every ephemeral kind has
@@ -63,18 +63,9 @@ const (
 	promptRestartWait = 2 * time.Minute
 )
 
-// defaultReloadPolicies are the built-in kinds' reload policies; a kind not
-// listed has next-launch.
-var defaultReloadPolicies = map[agent.Kind]prompts.ReloadPolicy{
-	agent.WorkingmanAgent: prompts.ReloadNotify,
-	agent.StepUpAgent:     prompts.ReloadNotify,
-	agent.ConciergeAgent:  prompts.ReloadNotify,
-	agent.SleepyHeadAgent: prompts.ReloadNotify,
-	agent.WolfAgent:       prompts.ReloadPin,
-}
-
 // reloadPolicy is kind's policy under cfg: prompts.yaml's, else the
-// default. An ephemeral kind always has next-launch.
+// default, its profile's Reload (next-launch when empty). An ephemeral kind
+// always has next-launch.
 func reloadPolicy(cfg prompts.Config, kind agent.Kind) prompts.ReloadPolicy {
 	if !persistentPromptKinds[kind.String()] {
 		return prompts.ReloadNextLaunch
@@ -82,8 +73,8 @@ func reloadPolicy(cfg prompts.Config, kind agent.Kind) prompts.ReloadPolicy {
 	if p, ok := cfg.ReloadPolicy(kind.String()); ok {
 		return p
 	}
-	if p, ok := defaultReloadPolicies[kind]; ok {
-		return p
+	if p := kind.Profile().Reload; p != "" {
+		return prompts.ReloadPolicy(p)
 	}
 	return prompts.ReloadNextLaunch
 }
