@@ -25,8 +25,13 @@
 //
 //   - [Kind] — which orchestrator role a session plays. [Kind.String] and
 //     [ParseKind] convert to and from the name stored in session records;
-//     [Kind.Interactive] is true only for the wolf. New kinds are appended so
-//     existing iota values don't shift.
+//     [Kind.Interactive] is true for the wolf, sleepy-head and concierge. New
+//     kinds are appended so existing iota values don't shift.
+//   - [Profile] — a kind's data ([Kind.Profile]): its name, session and
+//     sandbox names, working dir and mounts, MCP gateway, end conditions,
+//     signing scope, harness and reload policies, prompt contract fields and
+//     done statuses. The runner and daemon read it instead of switching on
+//     Kind (docs/proposals/agent-extensibility.md K.1).
 //   - [Spec] — what a Launcher needs to start one session.
 //   - [Launcher] — starts a Spec. Implemented by [ProcessLauncher] and
 //     terminal.TabLauncher, and stubbed in tests.
