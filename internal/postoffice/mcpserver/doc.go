@@ -7,7 +7,7 @@
 // Role: daemon (the post-office process, cmd/post-office)
 //
 // Agents never reach post-office directly. Each call arrives through the
-// standalone-codemode sub-gateway of the agent's sandbox, which sets
+// codemode sub-gateway of the agent's sandbox, which sets
 // X-Codemode-Gateway-Id ([GatewayIDHeader]) to its own id. The server:
 //
 //  1. requires `Authorization: Bearer <token>` ([RequireBearer]; the token
@@ -79,6 +79,6 @@
 // [github.com/slimslenderslacks/work/internal/mcpgateway] (gateway records),
 // [github.com/slimslenderslacks/work/internal/session] (live sessions) and
 // [github.com/slimslenderslacks/work/internal/task] (task names), over
-// github.com/modelcontextprotocol/go-sdk at the version standalone-codemode
+// github.com/modelcontextprotocol/go-sdk at the version codemode
 // pins.
 package mcpserver

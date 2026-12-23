@@ -15,7 +15,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/task"
 )
 
-// GatewayIDHeader carries the calling sub-gateway's id. standalone-codemode
+// GatewayIDHeader carries the calling sub-gateway's id. codemode
 // sets it on every backend request it makes for a /gateways/{id}
 // sub-gateway, overriding any catalog header of the same name, and sends
 // none for its parent /mcp (§4.3).

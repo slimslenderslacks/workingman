@@ -17,7 +17,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/workspace"
 )
 
-// fakeGateway is a stand-in for standalone-codemode's /gateways API.
+// fakeGateway is a stand-in for codemode's /gateways API.
 type fakeGateway struct {
 	mu      sync.Mutex
 	srv     *httptest.Server
@@ -130,7 +130,7 @@ func TestSandboxedLaunchGetsMCPGateway(t *testing.T) {
 		t.Fatalf("recorded gateway = %+v, %v, %v; want gw-1", rec, ok, err)
 	}
 
-	// Gone gateway (standalone-codemode restarted): the next launch mints a
+	// Gone gateway (codemode restarted): the next launch mints a
 	// fresh one and the sandbox is NOT recreated for it.
 	gw.mu.Lock()
 	delete(gw.live, "gw-1")

@@ -55,7 +55,7 @@ here.
 
 {{end}}MCP SERVERS — every agent's MCP servers (github and the rest) reach its
 sandbox through ONE MCP server named `okta-gateway`: a per-sandbox sub-gateway of
-the host's standalone-codemode gateway (`http://localhost:3333`), whose URL is
+the host's codemode gateway (`http://localhost:3333`), whose URL is
 the sandbox's `MCP_URL` (`http://host.docker.internal:3333/gateways/<id>`). sbx's
 own MCP support is NOT used: never suggest `sbx mcp ls`, `sbx mcp add` or
 `sbx mcp auth`, and the stock `mcp-gateway` server is removed on purpose. When an
@@ -64,8 +64,9 @@ a working okta-gateway connection:
 
   - No `MCP_URL` / no `okta-gateway` at all: the host gateway was down or still
     starting when the agent launched (acp-wrapper.log says `no MCP gateway` or
-    `gateway … not ready`). Ask the user to make sure standalone-codemode is
-    running (`curl http://localhost:3333/healthz`); the agent then just needs
+    `gateway … not ready`). Ask the user to make sure codemode is
+    running (`brew services start codemode`; check with
+    `curl http://localhost:3333/healthz`); the agent then just needs
     relaunching (put the task back to `ready`, or the project back to `idle`
     for a review-loop block).
   - `okta-gateway` is there but a server's tools are missing: acp-wrapper.log

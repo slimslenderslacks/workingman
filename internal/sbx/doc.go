@@ -73,6 +73,6 @@
 // (reconciling sessions against live sandboxes, and the API's sandbox
 // liveness) and internal/tui (ACP
 // watcher). Most other sbx calls
-// are still made directly by those callers; docs/explanation/sandbox-provider-design.md
+// are still made directly by those callers; docs/proposals/sandbox-provider-design.md
 // proposes moving them all behind one sandbox.Provider interface.
 package sbx

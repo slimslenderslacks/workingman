@@ -23,8 +23,8 @@ executor was built. If it is wrong, the fix is confined to
 2. [ ] `curl http://localhost:3333/healthz` returns 200. The gateway catalog
    has `post-office` and `slack`.
 3. [ ] Slack is configured: `orch slack setup`, then `orch slack test`
-   completes the round trip ([channels.md § Slack smoke
-   test](../how-to/channels.md#slack-smoke-test) covers the channel on its own).
+   completes the round trip ([channels/slack-mcp.md § Slack smoke
+   test](../how-to/channels/slack-mcp.md#slack-smoke-test) covers the channel on its own).
 4. [ ] Pick a host that task sandboxes **cannot** reach by default. This
    test uses `httpbin.org`. The task records the status code it gets before
    and after Step-Up (`before:` should be `403`, blocked by the sandbox

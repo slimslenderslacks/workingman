@@ -13,15 +13,15 @@ import (
 	sdk "github.com/1password/onepassword-sdk-go"
 )
 
-// EnvVault overrides DefaultVault, as it does for standalone-codemode (its
+// EnvVault overrides DefaultVault, as it does for codemode (its
 // gateway.env sets it).
 const EnvVault = "OP_VAULT"
 
-// DefaultVault is the vault standalone-codemode keeps its secrets in when
-// `standalone-codemode-setup` is run without --vault.
+// DefaultVault is the vault codemode keeps its secrets in when
+// `codemode-setup` is run without --vault.
 const DefaultVault = "workingman"
 
-// PostOfficeTokenKey is the standalone-codemode secret key of the
+// PostOfficeTokenKey is the codemode secret key of the
 // post-office bearer token; the gateway's post-office catalog entry sends it
 // as ${post_office_token}.
 const PostOfficeTokenKey = "mcp/post-office/post_office_token"
@@ -83,7 +83,7 @@ func (s clientItems) PutItem(ctx context.Context, item sdk.Item) (sdk.Item, erro
 	return s.c.Items().Put(ctx, item)
 }
 
-// The item layout standalone-codemode's internal/opstore reads and writes;
+// The item layout codemode's internal/opstore reads and writes;
 // see the package doc.
 const (
 	valueField    = "value"
@@ -123,7 +123,7 @@ func (c Change) String() string {
 	return fmt.Sprintf("Change(%d)", int(c))
 }
 
-// Vault reads and writes standalone-codemode secrets in one 1Password vault.
+// Vault reads and writes codemode secrets in one 1Password vault.
 // Errors name the vault and key, never the secret.
 type Vault struct {
 	// Items is the SDK (NewItemStore) or a fake.
@@ -225,7 +225,7 @@ func (v Vault) vaultID(ctx context.Context) (string, error) {
 		if len(seen) > 0 {
 			can = strings.Join(seen, ", ")
 		}
-		return "", fmt.Errorf("onepassword: 1Password vault %q is not one the service account can access (it can access: %s); run `standalone-codemode-setup --vault %s`, or set %s to the vault standalone-codemode uses", v.Name, can, v.Name, EnvVault)
+		return "", fmt.Errorf("onepassword: 1Password vault %q is not one the service account can access (it can access: %s); run `codemode-setup --vault %s`, or set %s to the vault codemode uses", v.Name, can, v.Name, EnvVault)
 	}
 	return "", fmt.Errorf("onepassword: more than one 1Password vault is titled %q; set %s to its ID", v.Name, EnvVault)
 }

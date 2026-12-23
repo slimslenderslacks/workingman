@@ -115,7 +115,7 @@ type Plan struct {
 	// set by the daemon for the review agent. They are no longer attached as
 	// sbx static MCPs (`--static-mcp`): when Runner.MCPGatewayURL is set they
 	// are the catalog server names requested for the sandbox's per-sandbox
-	// standalone-codemode gateway (see Runner.MCPServersFor). Empty means
+	// codemode gateway (see Runner.MCPServersFor). Empty means
 	// Runner.MCPGatewayServers.
 	StaticMCPs []string
 
@@ -646,7 +646,7 @@ type Runner struct {
 	// uses a specific sbx binary. Empty lets the wrapper resolve sbx on PATH.
 	SbxPath string
 
-	// MCPGatewayURL is the base URL of the host's standalone-codemode gateway
+	// MCPGatewayURL is the base URL of the host's codemode gateway
 	// (e.g. http://localhost:3333; cmd/orch's --mcp-gateway-url, defaulting to
 	// $WORKINGMAN_MCP_GATEWAY_URL). When set, every sandbox workingman creates
 	// gets its own sub-gateway (POST /gateways) over MCPServersFor(plan), is
@@ -717,7 +717,7 @@ type Runner struct {
 
 // ConciergeSandbox is the sbx sandbox name — and ConciergeSession the ACP
 // session id — of the sandbox-concierge agent. There is at most one,
-// independent of any project path. See docs/explanation/concierge.md.
+// independent of any project path. See docs/research/concierge.md.
 const (
 	ConciergeSandbox = "sandbox-concierge"
 	ConciergeSession = "sandbox-concierge"

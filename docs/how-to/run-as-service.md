@@ -23,8 +23,8 @@ daemon needs, for as long as it runs:
    1Password with op-read ([ssh-signing.md](ssh-signing.md));
 4. the one-time **setup**: sandboxd restarted bound to that agent,
    `workingman-check-signing --yes`, a wait for the MCP gateway;
-5. **`orch daemon`**, with the API on loopback, so `orch tui` and `orch gui`
-   attach with no flags ([background-daemon.md](background-daemon.md#attach-with-orch-tui)).
+5. **`orch daemon`**, with the API on loopback, so `orch tui` and `orch gui-login`
+   attach with no flags.
 
 Everything it prints, and what post-office and the daemon print, goes to
 `$(brew --prefix)/var/log/workingman/workingman.log`; the daemon's own log is
@@ -47,7 +47,7 @@ With no TUI attached, set `terminal: ghostty` (or `wezterm`, `kitty`, `rex`)
 in `~/.config/workingman/settings.yaml`, or tab launches fail with
 `don't know how to open a terminal tab: no TUI is attached …`.
 `orch status` shows the terminal last chosen and where it came from
-([explanation/terminal-tabs.md § Which terminal](../explanation/terminal-tabs.md#which-terminal)).
+([explanation/terminal-control.md § Which terminal](../explanation/terminal-control.md#which-terminal)).
 
 ## When something exits
 

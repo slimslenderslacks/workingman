@@ -1,4 +1,7 @@
-# Terminal tabs for host sessions
+# Terminal control for host sessions
+
+How orch controls the host terminal: it opens, finds and switches to the
+tabs and panels that host sessions run in.
 
 orch doesn't use tmux. Most agents run as ACP sessions (`--acp-image`). You
 watch those in the TUI's `a` tab view and never need a terminal of their own.
@@ -33,7 +36,7 @@ placement)`; `Open` and `Launch` ask for the default. The runner passes
 it. Today only concierge `ix-` sandboxes set it: from the request's
 `spec.placement`, or else from the daemon's concierge default
 (`Daemon.SetConciergePlacement`, which the `orch concierge` TUI sets per
-summon) — see [concierge](concierge.md) §6.2. The placement is recorded with
+summon) — see [concierge](../research/concierge.md) §6.2. The placement is recorded with
 the interactive session, so restarting an exited `ix-` session from the TUI or
 the API opens it the same way. Every other launch (`:session`, `:orch`,
 `:workspace`, the host wolf) gets the default. The placement applies only to a

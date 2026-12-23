@@ -4,7 +4,7 @@
 // Role: daemon (the TUI links it only indirectly, via internal/terminal)
 //
 // An agent has a [Kind] (project, planning, task, commit, wolf, archive,
-// review, workingman; see agents.md for what each one does). The daemon picks a
+// review, workingman; see docs/reference/agents.md for what each one does). The daemon picks a
 // Kind, internal/runner turns it into a [Spec] (session name, tab title,
 // working directory, argv), and a [Launcher] starts it and returns a [Session],
 // the live handle the daemon holds until the agent exits. Launchers don't look
@@ -42,5 +42,5 @@
 // internal/terminal (TabLauncher implements Launcher and returns a Session),
 // internal/prompts (templates are chosen by Kind), internal/daemon (tracks
 // Sessions by Kind), and cmd/orch (wires a ProcessLauncher as the runner's
-// AcpLauncher and augments PATH). See agents.md.
+// AcpLauncher and augments PATH). See docs/reference/agents.md.
 package agent

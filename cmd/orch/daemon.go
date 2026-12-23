@@ -33,7 +33,7 @@ Flags:
 `
 
 // runDaemonCommand implements `orch daemon`: the daemon, background-friendly,
-// with `orch tui` and `orch gui` as clients over its API.
+// with `orch tui` and `orch gui-login` as clients over its API.
 func runDaemonCommand(args []string) {
 	serveDaemon(mustParseDaemonFlags(args))
 }

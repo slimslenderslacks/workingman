@@ -17,7 +17,7 @@ maintained as current docs: [proposals/](#proposals) and [research/](#research).
 The project overview, features and quick start (prerequisites, installation,
 basic usage) are in the top-level [README.md](../README.md). The per-agent
 reference, written for agents working on this repo, is
-[agents.md](../agents.md) at the repo root: one section per agent kind, with
+[reference/agents.md](reference/agents.md): one section per agent kind, with
 links to the tutorials, how-tos and explanations for each.
 
 ## Tutorials
@@ -34,19 +34,16 @@ links to the tutorials, how-tos and explanations for each.
 |---|---|
 | [setup.md](how-to/setup.md) | Local setup with `service.sh`, `sbx-create.sh` and `sbx-rm.sh`: prerequisite checks, signing key and the interactive sandbox protocol. |
 | [ssh-signing.md](how-to/ssh-signing.md) | Set up the private ssh-agent for sandbox commit signing and the daemon's host-side push: the 1Password service account, the key's vault, `check-signing.sh`. |
-| [mcp-gateway.md](how-to/mcp-gateway.md) | Run standalone-codemode in the background and point orch at it; choose a sandbox's servers. |
+| [mcp-gateway.md](how-to/mcp-gateway.md) | Start the codemode gateway (maintained in [codemode's docs](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/workingman.md)) and point orch at it; choose a sandbox's servers. |
 | [sandbox-image.md](how-to/sandbox-image.md) | Use the prebuilt sandbox image, the optional acp-kit, and when the workingman agent's sandbox is recreated. |
 | [llm-gateway.md](how-to/llm-gateway.md) | Route agents through the LLM gateway with a global sbx secret; "Self-signed certificate detected"; the TLS preflights and sbx retries. |
 | [custom-ca.md](how-to/custom-ca.md) | Make sandboxes trust a TLS-inspecting VPN's CA: export the root, enable `--extra-ca-certs`, prove it with `check-ca.sh`. |
 | [messaging.md](how-to/messaging.md) | Set up post-office, give a task the messaging capability, use the TUI inbox, Slack and the Step-Up agent; resume a stalled agent with `orch session prompt` or `/resume`. |
-| [channels.md](how-to/channels.md) | Set up the WhatsApp, Signal and Slack channels, expose the webhook, troubleshoot and smoke-test them. |
-| [signal.md](how-to/signal.md) | Set up the Signal channel through signal-cli and bind the workingman agent and the wolf to it. |
-| [whatsapp-bridge.md](how-to/whatsapp-bridge.md) | Pair a personal WhatsApp number through the Baileys bridge backend, and what it risks. |
-| [background-daemon.md](how-to/background-daemon.md) | Run `orch daemon` in the background (`&`, `nohup`), find its log, stop it, and attach with `orch tui`: discovery, `--api`, `--no-api`, the API token. |
+| [channels.md](how-to/channels.md) | Landing page for the messaging channels: pick one, the quick start, using several together, the WhatsApp Cloud webhook and smoke test, shared troubleshooting. Sub-pages below. |
+| ↳ [channels/signal.md](how-to/channels/signal.md) | Set up the Signal channel through signal-cli and bind the workingman agent and the wolf to it. |
+| ↳ [channels/whatsapp-bridge.md](how-to/channels/whatsapp-bridge.md) | Pair a personal WhatsApp number through the Baileys bridge backend, and what it risks. |
+| ↳ [channels/slack-mcp.md](how-to/channels/slack-mcp.md) | Set up the Slack channel over the Slack MCP with `orch slack`: config, what is different about Slack, how the channel uses the MCP, smoke test. |
 | [run-as-service.md](how-to/run-as-service.md) | Run workingman as a macOS launchd service (`brew services start workingman`, which runs `service.sh`), pause on battery (`--require-ac`), catch up missed schedules with sleepy-head. |
-| [recurring-projects.md](how-to/recurring-projects.md) | Make a project re-plan itself on a `cron:` schedule, with a stop condition. |
-| [cleanup-and-archive.md](how-to/cleanup-and-archive.md) | Retire a finished project with `:cleanup`: the cleanup agent, the automatic archive, failure notifications. |
-| [hide-work-streams.md](how-to/hide-work-streams.md) | Keep a parked work stream out of the TUI gallery with `:hide` / `:show` / `tp`. |
 | [release.md](how-to/release.md) | For maintainers: tag a release, the `HOMEBREW_TAP_GITHUB_TOKEN` secret, what the GoReleaser workflow and formula bump do. |
 
 ## Reference
@@ -54,8 +51,8 @@ links to the tutorials, how-tos and explanations for each.
 | Doc | What it covers |
 |---|---|
 | [project-yaml.md](reference/project-yaml.md) | `project.yaml` fields: status routing, example, cron stop conditions, lifecycle flags, task model/harness fields. |
-| [tui.md](reference/tui.md) | TUI keys: moving between panes, the ACP view, selecting and copying text, gallery border colours. |
 | [observability.md](reference/observability.md) | Audit and other logs, terminal and ACP session tabs, the workingman agent, files the daemon writes. |
+| [agents.md](reference/agents.md) | The per-agent reference: one section per agent kind (kind, template, trigger, workspace/session, reads/writes, prompt structure, lifecycle), with links to the docs for each. |
 | [packages.md](reference/packages.md) | Generated index of every `internal/` package: role, synopsis, exported types, import graph. Read it first to find your way around the code. |
 | [setup-scripts.md](reference/setup-scripts.md) | Environment variables and flags of `service.sh`, `acp-wrapper` and `sbx-create.sh`. |
 | [channels-config.md](reference/channels-config.md) | `channels.yaml` keys, routes and topics, routing rules and chat commands, audit events, limits, WhatsApp backends and hermes-agent parity tables. |
@@ -66,6 +63,7 @@ links to the tutorials, how-tos and explanations for each.
 
 | Doc | What it covers |
 |---|---|
+| [concepts.md](explanation/concepts.md) | The core concepts: a project is files, the daemon watches them and launches sandboxed agents that write back; agent capabilities and how agents ask for more; the ACP data plane, projects and their worktrees, planning and tasks, the agents that move work between them, and why this helps plan coding work. Start here. |
 | [design.md](explanation/design.md) | The original spec for the orchestrator daemon. Background; the implementation has moved past it in places. |
 | [state-machine.md](explanation/state-machine.md) | The project and task status machines the daemon actually drives, plus cleanup/archive and `stopped`. |
 | [parallel-task-worktrees.md](explanation/parallel-task-worktrees.md) | Running a project's tasks in parallel in per-task git worktrees, with the commit agent serializing integration. |
@@ -73,13 +71,11 @@ links to the tutorials, how-tos and explanations for each.
 | [messaging-design.md](explanation/messaging-design.md) | Design of agent messaging: message model, post-office MCP, delivery and fan-out, Slack, the TUI inbox, Step-Up. |
 | [session-prompts.md](explanation/session-prompts.md) | Sending a turn into a live agent session (`session:<id>` recipients): why a post-office recipient and not an inbox file, sender rules, the mid-turn queue and rejection rules, stalled sessions. |
 | [agent-to-agent.md](explanation/agent-to-agent.md) | The agent-to-agent interactions that exist today (Step-Up, concierge ↔ `ix-` sandboxes, the workingman agent, session prompts): who talks to whom, over which tool, and why; how they would map to A2A. |
-| [mcp-gateway.md](explanation/mcp-gateway.md) | How each sandbox reaches MCP servers through its own sub-gateway, and the daemon's own gateway. |
-| [concierge.md](explanation/concierge.md) | Design of the sandbox-concierge helper agent. |
+| [mcp-gateway.md](explanation/mcp-gateway.md) | How orch mints each sandbox's sub-gateway of codemode, the sandbox image, and the daemon's own gateway. |
 | [schedulable-sandboxes.md](explanation/schedulable-sandboxes.md) | Design (not implemented yet) of schedulable `ix-` sandboxes that propose a cron project to the concierge over post-office. |
 | [sandbox-lifecycle-log.md](explanation/sandbox-lifecycle-log.md) | The `sandbox lifecycle:` daemon.log lines that time each sandbox creation, and how to tabulate them. |
-| [terminal-tabs.md](explanation/terminal-tabs.md) | Why and how sessions that need a TTY open in a new terminal tab (Ghostty, Rex). |
+| [terminal-control.md](explanation/terminal-control.md) | How orch controls the host terminal: why and how sessions that need a TTY open in a new tab or panel (Ghostty, Rex). |
 | [sandbox-custom-ca.md](explanation/sandbox-custom-ca.md) | Design and measurements behind the optional per-laptop custom CA. |
-| [sandbox-provider-design.md](explanation/sandbox-provider-design.md) | Proposal (not implemented) for a sandbox provider interface over sbx. |
 | [ssh-agent.md](explanation/ssh-agent.md) | SSH agent flow: signing in sandboxes, pushing from the host. |
 | [package-docs.md](explanation/package-docs.md) | How the `internal/` packages are documented (`doc.go` convention) and why. |
 
@@ -91,6 +87,8 @@ Design history: proposals, some partly implemented. Each states its own status.
 |---|---|
 | [workingman-gui.md](proposals/workingman-gui.md) | Draft design for a local web GUI next to the TUI, driven by a daemon API. |
 | [research/workingman-gui-survey.md](proposals/research/workingman-gui-survey.md) | Grounding survey of how orch worked when the GUI proposal was written. |
+| [sandbox-provider-design.md](proposals/sandbox-provider-design.md) | Proposal (not implemented) for a sandbox provider interface over sbx. |
+| [agent-extensibility.md](proposals/agent-extensibility.md) | Draft design for new agent images (a harness registry), declared agent kinds, state machine hook points (task gates), and prompts kept outside the codebase so they can be edited live, with versioning and audit. |
 
 ## Research
 
@@ -101,5 +99,4 @@ describe the code as it was then.
 |---|---|
 | [mcp-async-requests.md](research/mcp-async-requests.md) | How the post-office MCP should handle requests whose answer may take hours. |
 | [orch-integration.md](research/orch-integration.md) | Where messaging plugs into orch. |
-| [slack-mcp.md](research/slack-mcp.md) | What the Slack MCP can do, and whether it is enough for a Slack channel. |
-| [tui-survey.md](research/tui-survey.md) | Historical survey of the daemon that preceded the TUI. |
+| [concierge.md](research/concierge.md) | Design of the sandbox-concierge helper agent. |

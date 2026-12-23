@@ -1,53 +1,34 @@
 # Run the MCP gateway and point orch at it
 
 Sandboxes reach MCP servers (github, gmail, logseq, post-office, …) through
-the host's
-[standalone-codemode](https://github.com/slimslenderslacks/standalone-codemode)
+the host's [codemode](https://github.com/slimslenderslacks/standalone-codemode)
 gateway, not through sbx static MCPs. Each sandbox gets its own sub-gateway.
-This page covers running the gateway and connecting orch to it. The whole
+This page covers starting the gateway and connecting orch to it. The whole
 flow, with an example task and troubleshooting, is in
 [explanation/mcp-gateway.md](../explanation/mcp-gateway.md).
 
-## 1. Run standalone-codemode in the background
+## 1. Run codemode in the background
 
-Install standalone-codemode from the
-[slimslenderslacks/homebrew-tap](https://github.com/slimslenderslacks/homebrew-tap)
-tap (Apple silicon only) and run it as a `brew services` launchd agent:
+Installing, configuring and running codemode is documented in its own repo,
+in [docs/workingman.md](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/workingman.md):
+setup, the catalog, authorizing servers, and the `/gateways` behaviour
+workingman relies on. In short:
 
 ```sh
 brew tap slimslenderslacks/tap
-brew install slimslenderslacks/tap/standalone-codemode
-brew install --cask 1password-cli              # if you don't have op yet
-standalone-codemode-setup --vault workingman
-standalone-codemode-gateway status
+brew install codemode
+codemode-setup --vault workingman     # 1Password service account; does not start the service
+brew services start codemode          # listens on port 3333, the port workingman-service expects
+codemode-gateway status
+codemode-gateway authorize github     # once, for each OAuth server
 ```
 
-The gateway keeps its secrets in a 1Password vault, reached as a service
-account. `standalone-codemode-setup`, with `op` signed in as you, creates a
-service account with read and write access to `workingman`, stores its
-token in your login keychain (service `workingman:service_account`, account
-your user; op-read uses the same item for commit signing), sets `OP_VAULT` in
-`$(brew --prefix)/etc/standalone-codemode/gateway.env`, and starts the service.
-It is safe to run again. Without `--vault` it uses a vault named `workingman`,
-creating it if needed. The tap's README covers setting this up by hand.
-`gateway.env` also sets `PORT`, which defaults to 3333, the port `workingman-service`
-expects.
-
-The catalog, `$(brew --prefix)/etc/standalone-codemode/catalog.yaml`, decides
-which servers exist (`bacon`, `github`, `gmail`, `logseq`, `post-office`, `slack`, …),
-and standalone-codemode holds all their credentials. Edits apply without a
-restart. Authorize servers that need OAuth on the host with
-`standalone-codemode-gateway authorize <server>`. The service starts at login
-and restarts if it exits; logs are in
-`$(brew --prefix)/var/log/standalone-codemode/gateway.log`, and
-`brew services restart standalone-codemode` restarts it.
-
-The `post-office` entry sends `Authorization: Bearer ${post_office_token}`,
-the secret `mcp/post-office/post_office_token`. You do not copy it by hand:
-`orch setup` (and `post-office setup`) write the token from
-`~/.workingman/post-office/token` into the vault with this service account,
-and when the vault held a different token they update it and restart
-post-office. Run `orch setup` again after rotating the token.
+The `post-office` catalog entry sends the secret
+`mcp/post-office/post_office_token`. You do not copy it by hand: `orch setup`
+(and `post-office setup`) write the token from
+`~/.workingman/post-office/token` into the gateway's vault with its service
+account, and when the vault held a different token they update it and
+restart post-office. Run `orch setup` again after rotating the token.
 
 Check that it answers:
 
@@ -55,10 +36,11 @@ Check that it answers:
 curl -fsS http://localhost:3333/healthz
 ```
 
-standalone-codemode listens only after it has attached its whole catalog, so
-right after a restart it refuses connections for a while. `workingman-service` waits for
-`/healthz` for up to `WORKINGMAN_MCP_GATEWAY_WAIT` seconds (default 120), and
-acp-wrapper waits up to `--mcp-gateway-wait` (default 2m) on each launch.
+codemode listens only after it has attached its whole catalog, so right
+after a restart it refuses connections for a while. `workingman-service`
+waits for `/healthz` for up to `WORKINGMAN_MCP_GATEWAY_WAIT` seconds (default
+120), and acp-wrapper waits up to `--mcp-gateway-wait` (default 2m) on each
+launch.
 
 ## 2. Point orch at it
 
@@ -110,10 +92,9 @@ and [§ Reuse, recreation, cleanup and restarts](../explanation/mcp-gateway.md#r
 
 ## 4. Give a task Bacon CI
 
-standalone-codemode's catalog has a `bacon` entry: a stdio server,
-`bacon-mcp`, that the gateway runs on the host. A task that has to trigger
-Bacon, wait for a verdict, read failures and logs, or rerun suites lists it
-in `static_mcps`:
+codemode's catalog has a `bacon` entry: a stdio server, `bacon-mcp`, that
+the gateway runs on the host. A task that has to trigger Bacon, wait for a
+verdict, read failures and logs, or rerun suites lists it in `static_mcps`:
 
 ```yaml
 name: fix-ci-on-feature-branch
@@ -129,36 +110,16 @@ static_mcps: [bacon, github]
 trigger or inspect Bacon CI. Inside the sandbox the `bacon_*` and
 `calcifer_*` tools appear behind `okta-gateway`. The sandbox holds no Bacon
 token and needs no network policy for Aperture or Calcifer: every call
-leaves from the host.
+leaves from the host, as the host user, so a task with `bacon` acts with
+that user's Bacon access. For tasks that should only read CI, list a
+read-only entry (for example `bacon-ro`) instead.
 
-Prerequisites on the gateway host:
-
-- `ocm` installed and logged in: `ocm auth aurm` in a terminal prints a JWT.
-  `bacon-mcp` mints its AuRM token with that command and has no other
-  credential source (no 1Password item, nothing in `gateway.env`). If it
-  fails, run `ocm login` on the host and retry.
-- `bacon-mcp` and `ocm` on the gateway's `PATH`. The Homebrew formula
-  installs `bacon-mcp` next to the gateway, and the service adds
-  `/usr/local/bin` and `~/.local/bin` to its `PATH`. If `ocm` is elsewhere,
-  set `BACON_OCM_PATH` in `gateway.env`.
-- The host on the network (VPN) that reaches Aperture and Calcifer.
-
-The agent can check all of this with the `bacon_auth_status` tool.
-
-The tools follow the workflow Okto (atko-eng/theseus-agent-core) runs:
-`bacon_trigger_build` for a pushed sha, poll `bacon_get_commit` until the
-verdict is `PASSED` or `FAILED` (`NO_RECORD` means a wrong artifact or a
-commit Bacon hasn't seen, never green), then `bacon_list_failures`,
-`bacon_list_logs` and `bacon_get_log` to find out why, `calcifer_list_commits`
-to tell a regression from a red base, and `bacon_rerun_suites` or a new push
-to go again. The full tool list, inputs and verdict rules are in
-standalone-codemode's
+The host prerequisites (`ocm` logged in, `PATH`, VPN) are in codemode's
+[docs/workingman.md § The catalog workingman uses](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/workingman.md#the-catalog-workingman-uses);
+the agent can check them with the `bacon_auth_status` tool. The tools and
+the workflow they follow (trigger, poll the verdict, read failures and
+logs, rerun) are in
 [docs/bacon-mcp.md](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/bacon-mcp.md).
-
-`ocm` runs as the host user, so a task with `bacon` acts with that user's
-Bacon access, including starting builds. For tasks that should only read
-CI, add a second catalog entry that runs `bacon-mcp` with
-`args: [--read-only]` (for example `bacon-ro`) and list that instead.
 
 ## The sandbox image
 
@@ -172,7 +133,7 @@ With `--mcp-gateway-url` set, the daemon also mints one github-only gateway of
 its own at startup. It uses that gateway to check cheaply whether a watched PR
 changed and the review agent needs to run, so **orch doesn't need the `gh`
 CLI or any local GitHub auth**. If github isn't authorized, run
-`standalone-codemode-gateway authorize github` on the host. Reviews still run
+`codemode-gateway authorize github` on the host. Reviews still run
 in the meantime as unverified polls. Lifecycle, backoff and audit events:
 [explanation/mcp-gateway.md § The daemon's own gateway](../explanation/mcp-gateway.md#the-daemons-own-gateway-pr-fingerprint-check).
 

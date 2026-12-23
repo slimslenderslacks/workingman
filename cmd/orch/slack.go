@@ -143,7 +143,7 @@ func runSlackSetup(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 
 Configures the Slack channel: writes the slack section of channels.yaml and a
 post-office route to the chosen conversation. The channel talks to Slack
-through the Slack MCP behind the standalone-codemode gateway, so there is no
+through the Slack MCP behind the codemode gateway, so there is no
 token to enter. Setup mints a temporary gateway to read your Slack profile and
 list your conversations (the default is your DM-to-self). Every value that is
 not given as a flag (or environment variable) is prompted for; with
@@ -158,7 +158,7 @@ flags:
 	}
 	var common slackCommon
 	common.register(fset)
-	gatewayURL := fset.String("gateway-url", "", "standalone-codemode root URL (default "+slack.DefaultGatewayURL+") [$"+envSlackGatewayURL+"]")
+	gatewayURL := fset.String("gateway-url", "", "codemode root URL (default "+slack.DefaultGatewayURL+") [$"+envSlackGatewayURL+"]")
 	conversation := fset.String("conversation", "", "Slack channel id, or a user id for a DM (default: your own, the DM-to-self) [$"+envSlackChannel+"]")
 	var allow stringList
 	fset.Var(&allow, "allow-from", "Slack user id(s) whose messages are admitted, comma-separated or repeated; replaces the list (default: you) [$"+envSlackAllowFrom+"]")
@@ -207,9 +207,9 @@ flags:
 	f := setupFields{pr: newPrompter(stdin, out), interactive: interactive}
 	var up slacksetup.Update
 
-	f.step("Step 1: standalone-codemode gateway")
+	f.step("Step 1: codemode gateway")
 	if up.GatewayURL, err = f.gather("Gateway URL",
-		"The host's standalone-codemode root; its catalog must have the slack server.",
+		"The host's codemode root; its catalog must have the slack server.",
 		firstNonEmpty(*gatewayURL, envSlackGatewayURL), cur.GatewayURL, false, validateSlackURL); err != nil {
 		return fail(err)
 	}
@@ -350,7 +350,7 @@ flags:
 func printSlackIntro(w io.Writer) {
 	fmt.Fprint(w, `
 The Slack channel has no bot or token of its own: the daemon talks to Slack
-through the Slack MCP behind the host's standalone-codemode gateway (the work
+through the Slack MCP behind the host's codemode gateway (the work
 setup's mcp-servers.json has it as "slack"), and every post is made as you.
 Slack will most likely not push-notify you about your own posts, so treat it
 as a place to answer; keep Signal, WhatsApp or the TUI for alerts.
@@ -370,14 +370,14 @@ func checkSlack(ctx context.Context, w io.Writer, url string) (*slack.Client, sl
 			fmt.Fprintf(w, "  ✗ the gateway at %s has no %q server in its catalog (Slack is in the work setup's mcp-servers.json only)\n", url, slack.GatewayServer)
 		} else {
 			fmt.Fprintf(w, "  ✗ could not mint a gateway on %s: %v\n", url, err)
-			fmt.Fprintln(w, "    Is standalone-codemode running there? (`curl "+strings.TrimRight(url, "/")+"/healthz`)")
+			fmt.Fprintln(w, "    Is codemode running there? (`curl "+strings.TrimRight(url, "/")+"/healthz`)")
 		}
 		return nil, slack.Profile{}, err
 	}
 	if st, ok := cl.Gateway().Servers[slack.GatewayServer]; ok && !st.Serving() {
 		err := fmt.Errorf("the gateway at %s has the %s server %s with %d tools", url, slack.GatewayServer, st.State, st.Tools)
 		fmt.Fprintf(w, "  ✗ %v%s\n", err, suffixIf(st.Error, ": "))
-		fmt.Fprintln(w, "    Its backend may need a sign-in or a restart of standalone-codemode; try again in a minute.")
+		fmt.Fprintln(w, "    Its backend may need a sign-in or a restart of codemode; try again in a minute.")
 		return cl, slack.Profile{}, err
 	}
 	fmt.Fprintf(w, "  ✓ gateway %s serves %s\n", url, describeSlackServer(cl.Gateway()))
@@ -788,7 +788,7 @@ flags:
 	cl, err := slackDial(ctx, cur.Config.GatewayURL)
 	if err != nil {
 		fmt.Fprintf(stderr, "orch slack test: %v\n", err)
-		fmt.Fprintln(stderr, "\nHint: is standalone-codemode running with the slack server? Try `orch slack status`.")
+		fmt.Fprintln(stderr, "\nHint: is codemode running with the slack server? Try `orch slack status`.")
 		return 1
 	}
 	defer cl.Close(ctx)

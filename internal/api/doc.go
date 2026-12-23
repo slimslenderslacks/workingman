@@ -26,7 +26,7 @@
 // `orch api token`. A rotated token takes effect on the next request,
 // without a daemon restart.
 //
-// Browser login (§A.6.2): `orch gui` posts to /login-codes with the token
+// Browser login (§A.6.2): `orch gui-login` posts to /login-codes with the token
 // for a one-time code (60 s, single use) and opens /login#t=<code>. The page
 // posts the code to /session (Origin and a JSON body required), which sets
 // wm_session (HttpOnly, SameSite=Strict, Path=/), a secret distinct from the
@@ -191,6 +191,6 @@
 // No internal imports; github.com/coder/websocket serves the relay's
 // WebSockets. Used by internal/daemon (which implements [Source]
 // over its snapshot builder and publishes the events) and cmd/orch (flags,
-// `orch api token`, `orch status --api`, `orch gui`). See
+// `orch api token`, `orch status --api`, `orch gui-login`). See
 // docs/proposals/workingman-gui.md §A.2, §A.3, §A.4 and §A.6.
 package api

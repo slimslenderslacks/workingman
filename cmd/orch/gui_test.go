@@ -14,7 +14,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/daemon"
 )
 
-// `orch gui` finds a port-0 loopback listener through api.json, mints a
+// `orch gui-login` finds a port-0 loopback listener through api.json, mints a
 // login code with the token and opens /login#t=<code>; the browser's side of
 // the exchange then gets the session cookie.
 func TestGUIOpensALoginURL(t *testing.T) {
@@ -38,7 +38,7 @@ func TestGUIOpensALoginURL(t *testing.T) {
 
 	var out, errb bytes.Buffer
 	if code := runGUI([]string{"--sessions-root", sessions, "--project", "p_0.demo"}, &out, &errb); code != 0 {
-		t.Fatalf("orch gui: %d %s", code, errb.String())
+		t.Fatalf("orch gui-login: %d %s", code, errb.String())
 	}
 	prefix := "http://" + srv.Addr() + "/login?next=" + url.QueryEscape("/projects/p_0.demo") + "#t="
 	if !strings.HasPrefix(opened, prefix) {
@@ -72,7 +72,7 @@ func TestGUIOpensALoginURL(t *testing.T) {
 	opened = ""
 	out.Reset()
 	if code := runGUI([]string{"--sessions-root", sessions, "--print"}, &out, &errb); code != 0 {
-		t.Fatalf("orch gui --print: %d %s", code, errb.String())
+		t.Fatalf("orch gui-login --print: %d %s", code, errb.String())
 	}
 	if opened != "" || !strings.HasPrefix(out.String(), "http://"+srv.Addr()+"/login#t=") {
 		t.Errorf("--print: opened %q, printed %q", opened, out.String())
@@ -113,5 +113,13 @@ func TestGUIAddr(t *testing.T) {
 	}
 	if a, _ := guiAddr("[::1]:9", dir); a != "[::1]:9" {
 		t.Errorf("flag = %q", a)
+	}
+}
+
+// The old `orch gui` name fails with a pointer to `orch gui-login`.
+func TestRenamedGUI(t *testing.T) {
+	var errb bytes.Buffer
+	if code := renamedGUI(&errb); code != 2 || !strings.Contains(errb.String(), "orch gui-login") {
+		t.Errorf("renamedGUI: %d %q", code, errb.String())
 	}
 }

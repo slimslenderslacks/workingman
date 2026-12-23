@@ -138,7 +138,7 @@ func TestRebase(t *testing.T) {
 	}
 }
 
-// fakeCodemode is a standalone-codemode root: POST /gateways mints a
+// fakeCodemode is a codemode root: POST /gateways mints a
 // gateway, the first `zero` of them serving slack with no tools, and each
 // gateway is a minimal MCP endpoint.
 type fakeCodemode struct {
@@ -168,7 +168,7 @@ func (f *fakeCodemode) serve(w http.ResponseWriter, r *http.Request) {
 			tools = 0
 		}
 		w.WriteHeader(http.StatusCreated)
-		// Answer with a localhost URL, as standalone-codemode does.
+		// Answer with a localhost URL, as codemode does.
 		u := strings.Replace(f.srv.URL, "127.0.0.1", "localhost", 1)
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "url": u + "/gateways/" + id,
 			"servers": map[string]any{"slack": map[string]any{"state": "connected", "tools": tools}}})

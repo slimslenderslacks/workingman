@@ -55,11 +55,12 @@ to it.
 op-read takes the token from `OP_SERVICE_ACCOUNT_TOKEN` when it is set.
 Otherwise it reads it from the macOS keychain item with service
 `workingman:service_account` and account `jim.clark`, the same item
-standalone-codemode's gateway uses.
+codemode's gateway uses.
 
-If you set up standalone-codemode with
-`standalone-codemode-setup --vault workingman`, this item already holds a
-token that can read the key, and there is nothing to do. Otherwise seed it
+If you set up codemode with
+`codemode-setup --vault workingman` (and started its gateway with
+`brew services start codemode`; setup no longer starts it), this item
+already holds a token that can read the key, and there is nothing to do. Otherwise seed it
 once: copy the token to the clipboard and run
 
 ```sh

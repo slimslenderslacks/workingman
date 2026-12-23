@@ -12,7 +12,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/onepassword"
 )
 
-// Key is the standalone-codemode secret the token is kept at.
+// Key is the codemode secret the token is kept at.
 const Key = onepassword.PostOfficeTokenKey
 
 // Labels are the launchd agents that may run post-office: a leftover of the
@@ -75,7 +75,7 @@ func Sync(ctx context.Context, vault Secrets, token string, restart Restarter) (
 }
 
 // OpenVault authenticates to 1Password as the service account
-// standalone-codemode-setup creates (onepassword.New) and returns the vault
+// codemode-setup creates (onepassword.New) and returns the vault
 // named name.
 func OpenVault(ctx context.Context, name string) (Secrets, error) {
 	c, err := onepassword.New(ctx)

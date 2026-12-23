@@ -13,9 +13,9 @@ interactive claude, built the way `:session` builds its sandbox
 A short demo walkthrough is the tutorial
 [concierge-demo.md](../tutorials/concierge-demo.md).
 How long each step of bringing an `ix-` sandbox up takes is logged in
-`daemon.log`; see [sandbox-lifecycle-log.md](sandbox-lifecycle-log.md).
+`daemon.log`; see [sandbox-lifecycle-log.md](../explanation/sandbox-lifecycle-log.md).
 Schedulable `ix-` sandboxes, which propose scheduled projects to the concierge
-over post-office, are designed in [schedulable-sandboxes.md](schedulable-sandboxes.md).
+over post-office, are designed in [schedulable-sandboxes.md](../explanation/schedulable-sandboxes.md).
 
 This document is the contract for the implementation tasks. File and symbol
 names below were checked against the tree at the time of writing.
@@ -404,7 +404,7 @@ Sources:
   for an `ix-` sandbox launched with `spec.schedulable` (§6.2), taken from
   the interactive-session record; only such a sandbox's proposals count.
 - **schedulable**: whether `spec.schedulable` can be used
-  ([schedulable-sandboxes.md](schedulable-sandboxes.md) §5). `harnesses`
+  ([schedulable-sandboxes.md](../explanation/schedulable-sandboxes.md) §5). `harnesses`
   lists every harness a sandbox can be built from (the same set as the
   top-level `harnesses`: schedulable never narrows it), each with `role_hook`,
   whether its attach arguments carry the role instructions. `available` is
@@ -460,7 +460,7 @@ Rendered with: scratch path, request/result/info paths, root list, the
    own message naming the sandbox and saying to delete it. For a `running`
    one the agent asks the user to close its tab or panel first. It relays
    `deleted`, `rejected` (still open, or unknown name) and `failed`.
-9. **Schedulable** ([schedulable-sandboxes.md](schedulable-sandboxes.md) §8).
+9. **Schedulable** ([schedulable-sandboxes.md](../explanation/schedulable-sandboxes.md) §8).
    When the user asks for "something I can schedule" or a job to run on its
    own ("run this every morning", nightly, cron), launch with `schedulable:
    true` (`claude-acp` only, while `choices.json` `schedulable.available` is
@@ -502,7 +502,7 @@ The concierge is also a post-office recipient (`concierge`,
 `mcpserver.RecipientConcierge`, mapped to `sandbox-concierge`), but it is a
 human-driven session: it calls `next_message` only when a turn tells it to.
 The daemon supplies that turn (`internal/daemon/recipient_inbox.go`; contract
-in [schedulable-sandboxes.md](schedulable-sandboxes.md) §6). The workingman
+in [schedulable-sandboxes.md](../explanation/schedulable-sandboxes.md) §6). The workingman
 agent, the other human-driven recipient (`workingman-agent`), gets the same
 nudge from the same watcher, with audit prefix `workingman_nudge`. It watches the
 post-office inbox and done records for
@@ -514,7 +514,7 @@ post-office inbox and done records for
 
 When there is something it has not nudged about and the concierge is live,
 the daemon queues one turn into the concierge session through the session
-prompt queue ([session-prompts.md](session-prompts.md),
+prompt queue ([session-prompts.md](../explanation/session-prompts.md),
 `internal/daemon/session_prompt.go`), as sender `post-office`:
 
 ```
@@ -595,7 +595,7 @@ reason: "user asked for a sonnet sandbox on workingman"
 ```
 
 `schedulable: true` makes the sandbox schedulable
-([schedulable-sandboxes.md](schedulable-sandboxes.md) §5): its agent can
+([schedulable-sandboxes.md](../explanation/schedulable-sandboxes.md) §5): its agent can
 propose a scheduled project to the concierge through post-office. The daemon
 then:
 
@@ -695,7 +695,7 @@ reason: "ix-foo proposed a nightly dependency check; user said yes"
 ```
 
 A create seeds a new work stream for a proposal from a schedulable sandbox
-([schedulable-sandboxes.md](schedulable-sandboxes.md) §7). The daemon checks
+([schedulable-sandboxes.md](../explanation/schedulable-sandboxes.md) §7). The daemon checks
 the spec in the order of that section's §7.2, composes `project.md` from it
 (the description, then `## Schedule` with the exact `cron`/`cron_max_runs`/
 `cron_until` lines for project.yaml, `## Sandbox for each task` with the

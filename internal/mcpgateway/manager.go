@@ -24,7 +24,7 @@ const SweepGrace = 10 * time.Minute
 // workingman process. The zero value is disabled (Enabled is false) and every
 // method is a no-op on it, so callers need no nil checks.
 type Manager struct {
-	// Client talks to the standalone-codemode gateway. An empty BaseURL
+	// Client talks to the codemode gateway. An empty BaseURL
 	// disables the manager.
 	Client Client
 	// Store persists one Record per sandbox. An empty Dir disables
@@ -78,7 +78,7 @@ func (m Manager) PolicyRules() ([]policy.Rule, error) {
 // Reusable reports whether the gateway recorded for an existing sandbox can
 // keep serving it: there is a record, it was minted on this BaseURL over
 // these Servers with the same Dynamic, and the gateway still exists. A gateway we cannot reach
-// (standalone-codemode down) counts as reusable — minting a replacement would
+// (codemode down) counts as reusable — minting a replacement would
 // fail the same way, so recreating the sandbox would only lose its state.
 func (m Manager) Reusable(ctx context.Context, sandbox string) (Record, bool) {
 	if !m.Enabled() || m.Store.Dir == "" {
@@ -211,7 +211,7 @@ func dynamicNote(dynamic bool) string {
 }
 
 // DefaultReadyTimeout is how long WaitReady waits for a gateway that is not
-// answering yet: a restarted standalone-codemode attaches its whole catalog
+// answering yet: a restarted codemode attaches its whole catalog
 // (some backends take ~30s) before it listens.
 const DefaultReadyTimeout = 2 * time.Minute
 
@@ -323,7 +323,7 @@ func (m Manager) Discard(ctx context.Context, rec Record) {
 // Release best-effort DELETEs the gateway recorded for sandbox (on the
 // BaseURL it was minted on, which may differ from the current one) and drops
 // the record. Failures are logged, never returned: a leaked sub-gateway costs
-// memory in standalone-codemode until its next restart, nothing more.
+// memory in codemode until its next restart, nothing more.
 func (m Manager) Release(ctx context.Context, sandbox string) {
 	if m.Store.Dir == "" {
 		return

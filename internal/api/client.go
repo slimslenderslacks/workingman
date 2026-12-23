@@ -176,7 +176,7 @@ func (c *Client) Get(ctx context.Context, path string, v any) error {
 }
 
 // LoginCode mints a one-time browser login code (POST /login-codes), which
-// `orch gui` opens the GUI with. It needs a loopback TCP listener: a browser
+// `orch gui-login` opens the GUI with. It needs a loopback TCP listener: a browser
 // cannot reach the unix socket.
 func (c *Client) LoginCode(ctx context.Context) (LoginCode, error) {
 	var lc LoginCode

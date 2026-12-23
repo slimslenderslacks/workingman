@@ -1,12 +1,12 @@
 # Agents
 
-> **Package map:** [docs/reference/packages.md](docs/reference/packages.md) is the generated index of
+> **Package map:** [docs/reference/packages.md](packages.md) is the generated index of
 > every `internal/` package — its role (daemon / tui / shared / wrapper),
 > synopsis, exported types and the import graph. Read it first to find your way
-> around the code; [docs/explanation/package-docs.md](docs/explanation/package-docs.md) explains the
+> around the code; [docs/explanation/package-docs.md](../explanation/package-docs.md) explains the
 > `doc.go` convention that feeds it.
 >
-> **In progress:** [docs/explanation/parallel-task-worktrees.md](docs/explanation/parallel-task-worktrees.md)
+> **In progress:** [docs/explanation/parallel-task-worktrees.md](../explanation/parallel-task-worktrees.md)
 > is the design for running a project's tasks in parallel, each in its own git
 > worktree, with the commit agent serializing integration onto the shared
 > branch. Phases 1 and 2 have shipped: every non-push task already runs in
@@ -18,7 +18,7 @@ This is the per-agent reference for people and agents working on this repo:
 one numbered section per `agent.Kind`, each with the same fields (kind,
 template, trigger, workspace/session, reads/writes, prompt structure,
 lifecycle). It describes the code as implemented today. Step-by-step guides,
-design rationale and config reference live under [docs/](docs/README.md),
+design rationale and config reference live under [docs/](../README.md),
 sorted by [Diataxis](https://diataxis.fr) kind; the table below points to the
 ones for each agent, and the sections link to them rather than repeat them.
 
@@ -32,17 +32,17 @@ summoned by a human).
 
 | § | Kind (`String()`) | Interactive | Lifetime | Tutorial / how-to | Explanation / reference |
 |---|---|---|---|---|---|
-| [1](#1-project-agent) | `project` | no | one turn | [first-project](docs/tutorials/first-project.md) | [project-yaml](docs/reference/project-yaml.md), [state-machine](docs/explanation/state-machine.md) |
-| [2](#2-planning-agent) | `planning` | no | one turn | [first-project](docs/tutorials/first-project.md), [recurring-projects](docs/how-to/recurring-projects.md) | [state-machine](docs/explanation/state-machine.md) |
-| [3](#3-task-agent) | `task` | no | one turn | [first-project](docs/tutorials/first-project.md) | [parallel-task-worktrees](docs/explanation/parallel-task-worktrees.md) |
-| [4](#4-commit-agent) | `commit` | no | one turn | — | [parallel-task-worktrees](docs/explanation/parallel-task-worktrees.md) |
-| [5](#5-wolf-agent) | `wolf` | yes | persistent, ends when unblocked | [messaging](docs/how-to/messaging.md) | [wolf-notify](docs/reference/wolf-notify.md), [session-prompts](docs/explanation/session-prompts.md) |
-| [6](#6-archive-agent) | `archive` | no | one turn | [cleanup-and-archive](docs/how-to/cleanup-and-archive.md) | [state-machine](docs/explanation/state-machine.md) |
-| [7](#7-review-agent) | `review` | no | one turn per poll | — | [project-yaml](docs/reference/project-yaml.md) |
-| [8](#8-workingman-agent) | `workingman` | no | always on, supervised | [channels](docs/how-to/channels.md), [sandbox-image](docs/how-to/sandbox-image.md) | [observability](docs/reference/observability.md), [mcp-gateway](docs/explanation/mcp-gateway.md), [session-prompts](docs/explanation/session-prompts.md) |
-| [9](#9-step-up-agent) | `step-up` | no | always on, supervised | [messaging](docs/how-to/messaging.md#step-up), [smoke test](docs/tutorials/messaging-smoke-test.md) | [messaging-design](docs/explanation/messaging-design.md) §8 |
-| [10](#10-sleepy-head-agent) | `sleepy-head` | yes | persistent, until un-summoned | [run-as-service](docs/how-to/run-as-service.md#missed-schedules-and-sleepy-head) | [state-machine](docs/explanation/state-machine.md#missed-schedules-sleepy-head-and-catch-up) |
-| [11](#11-concierge-agent) | `concierge` | yes | persistent, until un-summoned | [concierge-demo](docs/tutorials/concierge-demo.md) | [concierge](docs/explanation/concierge.md) |
+| [1](#1-project-agent) | `project` | no | one turn | [first-project](../tutorials/first-project.md) | [project-yaml](project-yaml.md), [state-machine](../explanation/state-machine.md) |
+| [2](#2-planning-agent) | `planning` | no | one turn | [first-project](../tutorials/first-project.md) | [state-machine](../explanation/state-machine.md) |
+| [3](#3-task-agent) | `task` | no | one turn | [first-project](../tutorials/first-project.md) | [parallel-task-worktrees](../explanation/parallel-task-worktrees.md) |
+| [4](#4-commit-agent) | `commit` | no | one turn | — | [parallel-task-worktrees](../explanation/parallel-task-worktrees.md) |
+| [5](#5-wolf-agent) | `wolf` | yes | persistent, ends when unblocked | [messaging](../how-to/messaging.md) | [wolf-notify](wolf-notify.md), [session-prompts](../explanation/session-prompts.md) |
+| [6](#6-archive-agent) | `archive` | no | one turn | — | [state-machine](../explanation/state-machine.md#3-the-cleanup--archive-side-flow-orthogonal-to-status), [project-yaml](project-yaml.md#lifecycle-flags) |
+| [7](#7-review-agent) | `review` | no | one turn per poll | — | [project-yaml](project-yaml.md) |
+| [8](#8-workingman-agent) | `workingman` | no | always on, supervised | [channels](../how-to/channels.md), [sandbox-image](../how-to/sandbox-image.md) | [observability](observability.md), [mcp-gateway](../explanation/mcp-gateway.md), [session-prompts](../explanation/session-prompts.md) |
+| [9](#9-step-up-agent) | `step-up` | no | always on, supervised | [messaging](../how-to/messaging.md#step-up), [smoke test](../tutorials/messaging-smoke-test.md) | [messaging-design](../explanation/messaging-design.md) §8 |
+| [10](#10-sleepy-head-agent) | `sleepy-head` | yes | persistent, until un-summoned | [run-as-service](../how-to/run-as-service.md#missed-schedules-and-sleepy-head) | [state-machine](../explanation/state-machine.md#missed-schedules-sleepy-head-and-catch-up) |
+| [11](#11-concierge-agent) | `concierge` | yes | persistent, until un-summoned | [concierge-demo](../tutorials/concierge-demo.md) | [concierge](../research/concierge.md) |
 
 `docs/explanation/design.md` has the original spec; the agents have moved past
 it in places (most notably: an ACP/sandbox launch path superseding the
@@ -62,7 +62,7 @@ is not that split: `Runner.UsesACP(kind)` is the single place that answers
     with an `AcpLauncher` (production always is). The wrapper creates the
     sandbox (from the `--acp-image` image), execs the ACP client, and serves
     `<SessionsRoot>/<id>/agent.sock` for the daemon and its clients (`orch tui`,
-    `orch gui`, through the daemon's session relay) to stream. There is no
+    `orch gui-login`, through the daemon's session relay) to stream. There is no
     terminal tab to switch to for these. The wrapper is launched
     `--exit-when-empty`: it ends when the last client disconnects, normally
     the daemon's primer (`internal/daemon/priming.go`) once the one prompt's
@@ -75,7 +75,7 @@ is not that split: `Runner.UsesACP(kind)` is the single place that answers
   and messaging channels can all tune in to one conversation.
   - The **wolf** ends when its work is done (§5). `orch daemon --wolf-host`
     (`Runner.WolfOnHost`) keeps the pre-ACP host wolf — in a new terminal tab
-    (`internal/terminal`, docs/explanation/terminal-tabs.md) — as an escape
+    (`internal/terminal`, docs/explanation/terminal-control.md) — as an escape
     hatch.
   - **sleepy-head** and the **concierge** run until a human un-summons them
     (§10, §11). sleepy-head falls back to a host terminal tab without an ACP
@@ -395,7 +395,7 @@ for `--ssh-ocm-orgs` (default `atko*`), otherwise the daemon's agent pinned to
 its default key, with no fallback between them (an unavailable one blocks
 with `no daemon ssh-agent` / `ocm not found: atko repos require it`), and the
 `push` events record `transport` and `key`. See
-[ssh-agent.md](docs/explanation/ssh-agent.md) for why the push runs on the
+[ssh-agent.md](../explanation/ssh-agent.md) for why the push runs on the
 host and how it is hardened against the repo config agents can write.
 
 **Workspace/session.** No `WorkingDir`, so it runs in the project's shared
@@ -574,7 +574,7 @@ project and task.
 
 **Resuming stalled agents.** The wolf is one of the three senders allowed to
 prompt another live session (`postoffice.MaySendSessionPrompt`; design in
-[docs/explanation/session-prompts.md](docs/explanation/session-prompts.md)).
+[docs/explanation/session-prompts.md](../explanation/session-prompts.md)).
 `wolf.tmpl` tells it to spot a stalled agent from the snapshot (a `sessions[]`
 entry with `stalled: true`, or a `session_prime_turn_error` in
 `audit_events[]`) when it has `SnapshotFile`, and to take the session id from
@@ -644,7 +644,7 @@ clears, ctrl+j/ctrl+k switch tabs, ctrl+f/ctrl+b scroll; the usual single-letter
 commands (q, z, h, l, and the j/k/G scroll keys) are disabled only while
 composing. The host wolf (`--wolf-host`) runs in its own
 terminal tab: enter on its row switches to that tab (where the terminal
-supports it — see docs/explanation/terminal-tabs.md). On any ACP tab whose session is dead (failed to
+supports it — see docs/explanation/terminal-control.md). On any ACP tab whose session is dead (failed to
 start, errored, disconnected), **x** dismisses the tab and removes its session
 directory; live and still-starting tabs refuse it.
 
@@ -860,7 +860,7 @@ wsp workspace of its own), plus `Repos`/`Branch` forwarded, and
 MCP gateway; `--review-github-mcp` / `$WORKINGMAN_REVIEW_GITHUB_MCP` names a
 different catalog entry to use instead, such as a restricted github entry
 serving only the pull-request and actions toolsets — see
-[mcp-gateway.md](docs/explanation/mcp-gateway.md), "Review agent GitHub
+[mcp-gateway.md](../explanation/mcp-gateway.md), "Review agent GitHub
 access") plus a fixed network policy
 (`reviewNetworkPolicies`: allow `api.github.com` and
 `api.githubcopilot.com`) so the sandbox can reach GitHub's API through the
@@ -969,11 +969,11 @@ recreates the sandbox when it was built from a different kit, image or gateway
 server set / dynamic setting, refuses
 to start without `MCP_URL`, and verifies inside the sandbox that `okta-gateway`
 is registered and the stock `mcp-gateway` is gone before the agent starts. See
-[docs/explanation/mcp-gateway.md](docs/explanation/mcp-gateway.md#the-workingman-agents-sandbox).
+[docs/explanation/mcp-gateway.md](../explanation/mcp-gateway.md#the-workingman-agents-sandbox).
 A recreate also drops any LLM gateway secret scoped to the
 `workingman-agent` sandbox (sbx deletes it with the sandbox), leaving the agent
 on the direct API, which a TLS-inspecting network breaks with "Self-signed
-certificate detected"; keep that secret global (see [docs/how-to/llm-gateway.md](docs/how-to/llm-gateway.md)).
+certificate detected"; keep that secret global (see [docs/how-to/llm-gateway.md](../how-to/llm-gateway.md)).
 The LLM TLS preflight every ACP launch
 runs fails the launch with that diagnosis.
 
@@ -1040,7 +1040,7 @@ archiving (host-side: moves the directory, removes the wsp workspace) is not
 its job: the daemon does it itself after a successful cleanup.
 
 A "Resuming a stalled agent" section (after its post-office inbox section)
-covers session prompts ([docs/explanation/session-prompts.md](docs/explanation/session-prompts.md)).
+covers session prompts ([docs/explanation/session-prompts.md](../explanation/session-prompts.md)).
 The workingman agent is an allowed sender (kind `workingman` in sandbox
 `workingman-agent`). It spots a stalled session from the snapshot
 (`stalled: true`, `stalled_reason`, `stalled_until`), the audit log
@@ -1099,9 +1099,9 @@ again in a minute."* rather than a hang. Replies go back to the asking chat
 
 **Kind:** `agent.StepUpAgent` (`String()` = `"step-up"`, appended to the iota
 block). **Template:** `step-up.tmpl`. **Interactive:** no. *(Design:
-[docs/explanation/messaging-design.md](docs/explanation/messaging-design.md) §8. Operator guide —
+[docs/explanation/messaging-design.md](../explanation/messaging-design.md) §8. Operator guide —
 turning it on, approving, `config.yaml`, the kill switch and a smoke test:
-[docs/how-to/messaging.md § Step-Up](docs/how-to/messaging.md#step-up).)*
+[docs/how-to/messaging.md § Step-Up](../how-to/messaging.md#step-up).)*
 
 **What it is.** An always-on agent that other agents ask for more than their
 sandbox gives them, most often a network route ("I need
@@ -1272,9 +1272,9 @@ The decision is audit-logged as `step_up_agent_flag`.
 **Kind:** `agent.SleepyHeadAgent` (`String()` = `"sleepy-head"`, appended to
 the iota block). **Template:** `sleepy-head.tmpl`. **Interactive:** yes.
 *(Operator guide: [docs/how-to/run-as-service.md § Missed schedules and
-sleepy-head](docs/how-to/run-as-service.md#missed-schedules-and-sleepy-head).
+sleepy-head](../how-to/run-as-service.md#missed-schedules-and-sleepy-head).
 How misses are detected: [docs/explanation/state-machine.md § Missed
-schedules, sleepy-head and catch-up](docs/explanation/state-machine.md#missed-schedules-sleepy-head-and-catch-up).)*
+schedules, sleepy-head and catch-up](../explanation/state-machine.md#missed-schedules-sleepy-head-and-catch-up).)*
 
 **What it is.** A catch-up assistant for cron projects. When ticks were missed
 (the daemon was down or the machine slept), it tells the human which projects
@@ -1319,7 +1319,7 @@ over a messaging channel.
 
 **Lifecycle.** Not supervised. It runs until it ends or a human un-summons it
 (`u` in its ACP tab, or `POST /agents/sleepy-head/unsummon`; see
-[docs/reference/state-snapshot.md](docs/reference/state-snapshot.md)), which
+[docs/reference/state-snapshot.md](state-snapshot.md)), which
 removes its sandbox and session, and is launched again only by the next miss.
 `announceSleepyHead` posts the list of behind projects to the messaging
 channels; a reply to it, or `/sleepy`, binds the chat to the conversation
@@ -1332,8 +1332,8 @@ Audit events: `sleepy_head_dispatch`, `sleepy_head_ended`, `sleepy_head_error`.
 
 **Kind:** `agent.ConciergeAgent` (`String()` = `"concierge"`, appended to the
 iota block). **Template:** `concierge.tmpl`. **Interactive:** yes. *(Design:
-[docs/explanation/concierge.md](docs/explanation/concierge.md). Walkthrough:
-[docs/tutorials/concierge-demo.md](docs/tutorials/concierge-demo.md).)*
+[docs/research/concierge.md](../research/concierge.md). Walkthrough:
+[docs/tutorials/concierge-demo.md](../tutorials/concierge-demo.md).)*
 
 **What it is.** An on-demand helper that interviews a human about an
 interactive sandbox they want — harness, model, static MCP servers, dynamic
@@ -1375,13 +1375,13 @@ The executor (`internal/daemon/concierge_exec.go`, built like Step-Up's) runs
 whenever the feature is on, validates each request strictly, rate-limits
 launches (`--concierge-max-per-hour`, default 6), honours the `disabled` kill
 switch and logs to `audit.jsonl`. The checks and request/result formats are in
-[docs/explanation/concierge.md](docs/explanation/concierge.md) §6.
+[docs/research/concierge.md](../research/concierge.md) §6.
 
 Schedulable sandboxes: an `ix-` sandbox launched with `schedulable: true`
 gets post-office and proposes a cron project to the concierge, which
 negotiates it, gets the user's yes and writes a `create_scheduled_project`
 request (result `created`); see
-[docs/explanation/schedulable-sandboxes.md](docs/explanation/schedulable-sandboxes.md).
+[docs/explanation/schedulable-sandboxes.md](../explanation/schedulable-sandboxes.md).
 
 **Prompt structure (`concierge.tmpl`).** Introduce itself and ask what the user
 wants; read `choices.json` and ask only for what has no obvious default; print
@@ -1406,8 +1406,8 @@ ACP mode); `off` disables it. Logged as `concierge_flag`. Related:
 
 Not a kind of agent but a capability any sandboxed agent can be given: the
 **post-office** MCP server (`cmd/post-office`, `internal/postoffice/mcpserver`,
-design in [docs/explanation/messaging-design.md](docs/explanation/messaging-design.md) §4, operator
-guide in [docs/how-to/messaging.md](docs/how-to/messaging.md)). With it an
+design in [docs/explanation/messaging-design.md](../explanation/messaging-design.md) §4, operator
+guide in [docs/how-to/messaging.md](../how-to/messaging.md)). With it an
 agent can `send_notification` (one-way) or `send_request` (expects an answer,
 then `wait_for_response` / `check_response` / `cancel_request` /
 `list_requests`) to the human operator or, by `recipient`, to another agent
@@ -1427,7 +1427,7 @@ such as `step-up`. Without it, those tools do not exist for the agent.
   (review, archive, project, planning, task, commit, wolf, concierge), whose
   prompts tell them to escalate through it, and for the workingman agent, which
   receives mail through it. No-op when no gateway URL is configured.
-- **The catalog entry** (standalone-codemode `mcp-servers.json` and
+- **The catalog entry** (codemode `mcp-servers.json` and
   `mcp-servers-personal.json`): `url: http://127.0.0.1:7077/mcp`,
   `Authorization: Bearer ${post_office_token}` (the secret
   `mcp/post-office/post_office_token`, from `post-office setup --print`) and
@@ -1440,7 +1440,7 @@ such as `step-up`. Without it, those tools do not exist for the agent.
      depth;
   2. the actual check, in post-office: every request carries the calling
      sub-gateway's id (`X-Codemode-Gateway-Id`, injected by
-     standalone-codemode), and post-office looks it up in
+     codemode), and post-office looks it up in
      `~/.workingman/gateways/<sandbox>.json`. `Record.Servers` is what the
      gateway was **minted** with, which `mcp-add` never changes. A record
      without `post-office` gets `post-office is not enabled for this sandbox
@@ -1456,7 +1456,7 @@ such as `step-up`. Without it, those tools do not exist for the agent.
   `static_mcps: [post-office]` calls `send_notification` through its gateway
   and is attributed correctly; a task without it gets nothing through its
   gateway, and is refused even after post-office is attached to its dynamic
-  gateway as `mcp-add` would. standalone-codemode's
+  gateway as `mcp-add` would. codemode's
   `TestGatewayIDAndDynamicAddableE2E` covers the header and the `mcp-add`
   refusal on the real gateway, and `TestSampleCatalogLoads` pins the entry in
   both catalogs.
@@ -1482,7 +1482,7 @@ such as `step-up`. Without it, those tools do not exist for the agent.
   executor checks it (design §8.4). Other callers do not see these tools or
   `in_reply_to` once post-office knows who they are, and are refused if they
   call them. A gateway that lists tools before workingman saved its record
-  (standalone-codemode attaches post-office during `POST /gateways` and keeps
+  (codemode attaches post-office during `POST /gateways` and keeps
   that list) sees them all; see design §4.5.
 - **Session prompts (`session:<session-id>` recipients).** Besides `operator`
   and the registered recipients, `recipient` may be `session:<session-id>`: a
@@ -1502,13 +1502,13 @@ such as `step-up`. Without it, those tools do not exist for the agent.
   in `_meta` so it shows in the target's `stream.log`, and audits
   `session_prompt_*`. The operator sends them with `orch session prompt` and
   the router's `/resume`. Design and rationale:
-  [docs/explanation/session-prompts.md](docs/explanation/session-prompts.md);
+  [docs/explanation/session-prompts.md](../explanation/session-prompts.md);
   operator guide:
-  [docs/how-to/messaging.md](docs/how-to/messaging.md#prompt-a-live-session).
+  [docs/how-to/messaging.md](../how-to/messaging.md#prompt-a-live-session).
 - **Where operator messages go.** Not to an agent: post-office writes them
   under `~/.workingman/post-office/`, the TUI inbox (`I`) reads them, and the
   daemon's Dispatcher sends them to every configured channel. The first answer
   wins, wherever it comes from. The end-to-end smoke test (a task asks a
   question answered in the TUI, one answered in Slack, then asks Step-Up for a
   network route) is the tutorial
-  [docs/tutorials/messaging-smoke-test.md](docs/tutorials/messaging-smoke-test.md).
+  [docs/tutorials/messaging-smoke-test.md](../tutorials/messaging-smoke-test.md).

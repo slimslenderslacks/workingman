@@ -15,7 +15,7 @@ import (
 var update = flag.Bool("update", false, "rewrite the testdata/*.golden files")
 
 // TestParseGolden parses every testdata/read_*.json tool result (the live
-// samples from docs/research/slack-mcp.md §3, plus synthetic edge cases) and
+// samples captured by the Slack MCP research, plus synthetic edge cases) and
 // compares the parsed page with its .golden file. Run with -update after a
 // deliberate parser change.
 func TestParseGolden(t *testing.T) {

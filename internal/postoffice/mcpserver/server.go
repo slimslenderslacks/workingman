@@ -239,7 +239,7 @@ var receiverTools = map[string]bool{"next_message": true, "reply": true, "list_i
 // send_request loses in_reply_to.
 //
 // A caller post-office cannot identify yet keeps the full list. That is
-// every caller while standalone-codemode attaches post-office during
+// every caller while codemode attaches post-office during
 // POST /gateways — before workingman saves the gateway record — and the
 // gateway keeps the tool list it gets then. Filtering there would hide
 // next_message from Step-Up for good; listing reveals nothing, and every

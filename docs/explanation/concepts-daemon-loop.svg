@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="700" viewBox="0 0 1120 700" font-family="Helvetica, Arial, sans-serif" font-size="12">
+  <title>The workingman loop: a project is files, the daemon watches them, launches agents through acp-wrapper, and sandboxed agents write back</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#374151"/>
+    </marker>
+    <marker id="arrow-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#15803d"/>
+    </marker>
+    <marker id="arrow-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#b45309"/>
+    </marker>
+    <style>
+      .bg { fill: #ffffff; stroke: #d1d5db; }
+      .panel { fill: #f9fafb; stroke: #9ca3af; }
+      .muted { fill: #4b5563; }
+      .ink { fill: #111827; }
+      .h1 { font-size: 18px; font-weight: bold; fill: #111827; }
+      .h2 { font-size: 13px; font-weight: bold; fill: #111827; }
+      .mono { font-family: Menlo, Consolas, monospace; font-size: 11px; fill: #111827; }
+      .small { font-size: 11px; }
+      .file { fill: #ffffff; stroke: #6b7280; }
+      .dir { fill: #e5e7eb; stroke: #6b7280; }
+      .daemon { fill: #eff6ff; stroke: #1d4ed8; stroke-width: 2; }
+      .wrapper { fill: #f5f3ff; stroke: #6d28d9; stroke-width: 2; }
+      .sandbox { fill: #ffffff; stroke: #0f766e; stroke-width: 1.5; stroke-dasharray: 5 3; }
+      .ask { fill: #fffbeb; stroke: #b45309; }
+      .note { fill: #fefce8; stroke: #ca8a04; stroke-dasharray: 4 3; }
+      .edge { stroke: #374151; stroke-width: 1.8; fill: none; }
+      .watch { stroke: #1d4ed8; stroke-width: 2; fill: none; stroke-dasharray: 6 4; }
+      .write { stroke: #15803d; stroke-width: 2.5; fill: none; }
+      .askedge { stroke: #b45309; stroke-width: 1.5; fill: none; stroke-dasharray: 3 3; }
+      .step { font-size: 12px; font-weight: bold; }
+    </style>
+  </defs>
+
+  <!-- opaque background so the diagram reads on light and dark pages -->
+  <rect x="0.5" y="0.5" width="1119" height="699" rx="12" class="bg"/>
+  <text x="24" y="36" class="h1">A project is files. The daemon watches them; agents change them.</text>
+
+  <!-- legend -->
+  <line x1="780" y1="22" x2="810" y2="22" class="watch"/>
+  <text x="816" y="26" class="small muted">watches (read)</text>
+  <line x1="780" y1="40" x2="810" y2="40" class="write"/>
+  <text x="816" y="44" class="small muted">writes (agents only)</text>
+  <line x1="990" y1="22" x2="1020" y2="22" class="edge"/>
+  <text x="1026" y="26" class="small muted">launches</text>
+  <line x1="990" y1="40" x2="1020" y2="40" class="askedge"/>
+  <text x="1026" y="44" class="small muted">asks for more</text>
+
+  <!-- ===== left: the project as a file system ===== -->
+  <rect x="24" y="60" width="380" height="540" rx="8" class="panel"/>
+  <text x="40" y="86" class="h2">project = a set of files</text>
+
+  <text x="40" y="116"><tspan class="h2">control dir</tspan><tspan class="mono" dx="8">&lt;root&gt;/&lt;project&gt;/</tspan></text>
+
+  <rect x="44" y="128" width="10" height="12" class="file"/>
+  <text x="62" y="138" class="mono">project.md</text>
+  <text x="196" y="138" class="small muted">goals and resources, in prose</text>
+
+  <rect x="44" y="150" width="10" height="12" class="file"/>
+  <text x="62" y="160" class="mono">project.yaml</text>
+  <text x="196" y="160" class="small muted">goals, repos, branch, status</text>
+
+  <rect x="44" y="172" width="12" height="10" class="dir"/>
+  <text x="62" y="182" class="mono">tasks/*.yaml</text>
+  <text x="196" y="182" class="small muted">the plan: one file per task</text>
+
+  <rect x="44" y="194" width="12" height="10" class="dir"/>
+  <text x="62" y="204" class="mono">intake/*.md</text>
+  <text x="196" y="204" class="small muted">new requests for a live project</text>
+
+  <rect x="44" y="216" width="12" height="10" class="dir"/>
+  <text x="62" y="226" class="mono">.orch/</text>
+  <text x="196" y="226" class="small muted">each agent's prompt handoff</text>
+
+  <text x="40" y="268"><tspan class="h2">wsp workspace</tspan><tspan class="mono" dx="8">~/dev/workspaces/&lt;branch&gt;/</tspan></text>
+
+  <rect x="44" y="280" width="12" height="10" class="dir"/>
+  <text x="62" y="290" class="mono">&lt;repo&gt;/</text>
+  <text x="196" y="290" class="small muted">shared checkout, project branch</text>
+
+  <rect x="44" y="302" width="12" height="10" class="dir"/>
+  <text x="62" y="312" class="mono">.worktrees/&lt;task&gt;/</text>
+  <text x="196" y="312" class="small muted">one git worktree per task,</text>
+  <text x="196" y="327" class="mono">wm/&lt;branch&gt;/&lt;task&gt;</text>
+
+  <rect x="40" y="364" width="348" height="120" rx="6" class="note"/>
+  <text x="54" y="388" class="h2">Ultimately, just a file system.</text>
+  <text x="54" y="410" class="small ink">Goals, plan, progress and code all live in these</text>
+  <text x="54" y="426" class="small ink">files and git worktrees. Humans, agents and the</text>
+  <text x="54" y="442" class="small ink">daemon coordinate by reading and writing them,</text>
+  <text x="54" y="458" class="small ink">so a restarted daemon picks up where it left off.</text>
+
+  <text x="40" y="520" class="small muted">A human starts a project by dropping a</text>
+  <text x="40" y="536" class="small muted"><tspan class="mono">project.md</tspan>; the daemon seeds <tspan class="mono">project.yaml</tspan></text>
+  <text x="40" y="552" class="small muted">from it and the project agent fills it in.</text>
+
+  <!-- ===== right: daemon, control plane, sandboxes ===== -->
+  <rect x="600" y="70" width="496" height="116" rx="8" class="daemon"/>
+  <text x="616" y="94"><tspan class="h2">workingman daemon</tspan><tspan class="mono" dx="8">(orch daemon)</tspan></text>
+  <text x="616" y="116" class="small ink">watches every project's files (fsnotify, plus polls)</text>
+  <text x="616" y="134" class="small ink">decides what runs next: task DAG, scheduler, commit queue, retries</text>
+  <text x="616" y="152" class="small ink">never edits code or plans; its only lever is launching agents</text>
+  <text x="616" y="172" class="small muted">(its own writes are bookkeeping: seeds, status: running, worktrees, pushes)</text>
+
+  <!-- watch: files -> daemon -->
+  <path d="M404,172 C480,172 520,140 596,140" class="watch" marker-end="url(#arrow)"/>
+  <text x="416" y="104" class="step" fill="#1d4ed8">① watches progress</text>
+  <text x="416" y="120" class="small" fill="#1d4ed8">④ sees the changes</text>
+
+  <!-- launch: daemon -> acp-wrapper -->
+  <path d="M700,186 L700,252" class="edge" marker-end="url(#arrow)"/>
+  <text x="712" y="206" class="step ink">② launches agents, each with the grants it should need:</text>
+  <text x="712" y="222" class="mono">image · harness · model · static_mcps ·</text>
+  <text x="712" y="238" class="mono">policies · mounts · prompt</text>
+
+  <rect x="600" y="256" width="496" height="92" rx="8" class="wrapper"/>
+  <text x="616" y="280"><tspan class="h2">acp-wrapper</tspan><tspan class="small ink" dx="6">— the control plane for agent workloads</tspan></text>
+  <text x="616" y="302" class="small ink">one per session: create the sbx sandbox, start the agent's ACP client,</text>
+  <text x="616" y="320" class="small ink">serve it on agent.sock, record stream.log and session.json</text>
+  <text x="616" y="338" class="small muted">(TUI, web GUI and session prompts watch and steer here)</text>
+
+  <path d="M700,348 L700,396" class="edge" marker-end="url(#arrow)"/>
+  <text x="712" y="378" class="small ink">creates sandbox, starts agent</text>
+
+  <rect x="560" y="400" width="536" height="170" rx="8" class="panel"/>
+  <text x="576" y="422" class="h2">sbx sandboxes: one agent, one job, one sandbox each</text>
+
+  <rect x="572" y="436" width="120" height="118" rx="6" class="sandbox"/>
+  <text x="582" y="458" class="h2">planning</text>
+  <text x="582" y="476" class="small muted">claude-code</text>
+  <text x="582" y="500" class="small ink">reads goals and</text>
+  <text x="582" y="515" class="small ink">source, writes</text>
+  <text x="582" y="530" class="mono">tasks/*.yaml</text>
+
+  <rect x="702" y="436" width="120" height="118" rx="6" class="sandbox"/>
+  <text x="712" y="458" class="h2">task</text>
+  <text x="712" y="476" class="small muted">claude-code</text>
+  <text x="712" y="500" class="small ink">edits its own</text>
+  <text x="712" y="515" class="small ink">worktree, sets</text>
+  <text x="712" y="530" class="mono">status:</text>
+
+  <rect x="832" y="436" width="120" height="118" rx="6" class="sandbox"/>
+  <text x="842" y="458" class="h2">task</text>
+  <text x="842" y="476" class="small muted">codex</text>
+  <text x="842" y="500" class="small ink">a sibling with a</text>
+  <text x="842" y="515" class="small ink">different harness</text>
+  <text x="842" y="530" class="small ink">and grants</text>
+
+  <rect x="962" y="436" width="120" height="118" rx="6" class="sandbox"/>
+  <text x="972" y="458" class="h2">commit</text>
+  <text x="972" y="476" class="small muted">claude-code</text>
+  <text x="972" y="500" class="small ink">rebases, verifies,</text>
+  <text x="972" y="515" class="small ink">fast-forwards the</text>
+  <text x="972" y="530" class="small ink">shared branch</text>
+
+  <!-- asking for more -->
+  <rect x="424" y="246" width="156" height="102" rx="6" class="ask"/>
+  <text x="436" y="268" class="h2">need more?</text>
+  <text x="436" y="288" class="small ink">post-office → Step-Up</text>
+  <text x="436" y="304" class="small ink">→ operator approves</text>
+  <text x="436" y="320" class="small ink">→ daemon applies</text>
+  <text x="436" y="338" class="small ink">or mcp-add (dynamic)</text>
+  <path d="M600,400 C590,380 540,370 520,352" class="askedge" marker-end="url(#arrow-a)"/>
+
+  <!-- write back: sandboxes -> files, closing the loop -->
+  <path d="M828,570 L828,640 L214,640 L214,604" class="write" marker-end="url(#arrow-w)"/>
+  <text x="300" y="630" class="step" fill="#15803d">③ agents work on the project or plan new tasks</text>
+  <text x="300" y="664" class="small ink">through read-write mounts: project.yaml, tasks/*.yaml, intake, code and commits in worktrees.</text>
+  <text x="300" y="680" class="small muted">Agents are the only writers of goals, plans and code. Nothing in a sandbox pushes.</text>
+</svg>

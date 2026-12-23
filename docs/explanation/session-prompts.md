@@ -6,7 +6,7 @@ the session's ACP socket (`<sessions-root>/<session-id>/agent.sock`) as a new
 `session/prompt` turn, as if the operator had typed it in the session's TUI tab.
 This page explains the design and the reasons behind it. The operator's steps
 are in [how-to/messaging.md](../how-to/messaging.md#prompt-a-live-session), and
-what the wolf and the workingman agent are told is in [agents.md](../../agents.md)
+what the wolf and the workingman agent are told is in [agents.md](../reference/agents.md)
 (§5, §8 and "Messaging capability").
 
 Contents: [The problem](#the-problem) · [The channel: a post-office recipient](#the-channel-a-post-office-recipient) ·

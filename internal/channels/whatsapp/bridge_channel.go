@@ -41,7 +41,7 @@ const (
 //
 // Ban risk: Baileys drives an unofficial WhatsApp Web session. Use a number you
 // can afford to lose, keep volume human-like, and read the "Ban risk" section
-// of docs/how-to/whatsapp-bridge.md before pairing a primary number.
+// of docs/how-to/channels/whatsapp-bridge.md before pairing a primary number.
 type BridgeChannel struct {
 	name        string
 	opts        BridgeOptions

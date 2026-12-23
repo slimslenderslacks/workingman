@@ -1,5 +1,5 @@
 // Package slack is the Slack channel: a channels.Channel that talks to Slack
-// through the Slack MCP behind the host's standalone-codemode gateway.
+// through the Slack MCP behind the host's codemode gateway.
 //
 // Role: daemon
 //
@@ -8,7 +8,7 @@
 // one MCP session on it. There is no Slack token here: the gateway's host
 // header script is the authentication, and posts are made as the operator's
 // own Slack user. See docs/explanation/messaging-design.md §6 and
-// docs/research/slack-mcp.md.
+// docs/how-to/channels/slack-mcp.md.
 //
 // Configuration (channels.yaml):
 //

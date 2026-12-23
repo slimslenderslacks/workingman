@@ -70,5 +70,5 @@
 // internal/tui, which uses TabLauncher.Focus to attach to a session's tab and
 // turns ErrTabNotFound and ErrFocusUnsupported into footer warnings.
 // internal/runner and internal/daemon pass AlreadyOpenError back to the TUI.
-// cmd/orch also logs Detect's result at startup. See docs/explanation/terminal-tabs.md.
+// cmd/orch also logs Detect's result at startup. See docs/explanation/terminal-control.md.
 package terminal

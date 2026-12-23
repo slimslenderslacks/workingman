@@ -224,7 +224,7 @@ type Task struct {
 	// its sandbox (web search, github, etc.). They are no longer passed to
 	// `sbx create --static-mcp`: when workingman runs with --mcp-gateway-url,
 	// they are the catalog server names of the sandbox's per-sandbox
-	// standalone-codemode gateway (POST /gateways {"servers": StaticMCPs}),
+	// codemode gateway (POST /gateways {"servers": StaticMCPs}),
 	// handed to the sandbox as MCP_URL. Empty means the configured default
 	// set (--mcp-gateway-servers). See internal/mcpgateway.
 	StaticMCPs []string `yaml:"static_mcps,omitempty"`

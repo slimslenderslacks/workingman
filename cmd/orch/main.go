@@ -45,7 +45,7 @@ const usageHeader = `usage: orch daemon --root <dir> [flags] run the daemon, API
        orch status --api [--follow]     the same through the daemon's API, then (--follow) its live event stream
        orch setup [--ca-name n|--ca-file f|--no-ca]   prepare ~/.workingman: extra-ca.pem from the keychain, API and post-office tokens
        orch api token [--rotate]        create or rotate the API's bearer token (see --api)
-       orch gui [--project id]          open the web GUI, logged in (needs --api=loopback)
+       orch gui-login [--project id]    open the web GUI, logged in (needs --api=loopback)
        orch catchup <project-path>      fire a behind project's schedule once, now (used by sleepy-head)
        orch session prompt <id> [text]  send a prompt into a live agent session (e.g. resume one stalled after an API error)
        orch concierge [--api <addr>]    chat with the sandbox-concierge agent, which opens interactive sandboxes (see orch concierge -h)
@@ -97,8 +97,11 @@ func main() {
 	if len(args) > 0 && args[0] == "api" {
 		os.Exit(runAPI(args[1:], os.Stdout, os.Stderr))
 	}
-	if len(args) > 0 && args[0] == "gui" {
+	if len(args) > 0 && args[0] == "gui-login" {
 		os.Exit(runGUI(args[1:], os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && args[0] == "gui" {
+		os.Exit(renamedGUI(os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "catchup" {
 		os.Exit(runCatchup(args[1:], os.Stdout, os.Stderr))
@@ -147,7 +150,7 @@ func bareCommand(args []string, stdout, stderr io.Writer) ([]string, int) {
 		fmt.Fprintln(stderr, "orch: warning: `orch --headless` is deprecated, running as `orch daemon` (a launchd agent from the retired `orch service install`? remove it with `orch service uninstall` and use `brew services start workingman`)")
 		return rest, 0
 	}
-	fmt.Fprintln(stderr, "orch: the integrated daemon+TUI mode was removed; run `orch daemon --root <dir> ...` and attach with `orch tui` or `orch gui` (see `orch help`)")
+	fmt.Fprintln(stderr, "orch: the integrated daemon+TUI mode was removed; run `orch daemon --root <dir> ...` and attach with `orch tui` or `orch gui-login` (see `orch help`)")
 	return nil, 2
 }
 

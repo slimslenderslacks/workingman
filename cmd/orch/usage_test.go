@@ -13,7 +13,7 @@ func TestUsageListsSubcommandsAndFlags(t *testing.T) {
 	for _, want := range []string{
 		"orch daemon --root <dir>", "orch tui", "orch status", "orch whatsapp <subcommand>", "orch signal <subcommand>", "signal subcommands:", "orch slack <subcommand>", "slack subcommands:",
 		"setup ", "test ", "pair ",
-		"orch setup", "orch api token", "orch gui", "orch session prompt", "orch service",
+		"orch setup", "orch api token", "orch gui-login", "orch session prompt", "orch service",
 	} {
 		if !strings.Contains(usageHeader, want) {
 			t.Errorf("orch -h does not mention %q:\n%s", want, usageHeader)
@@ -88,7 +88,7 @@ func TestBareCommandOtherFlagsFail(t *testing.T) {
 		if got != nil || code != 2 {
 			t.Errorf("bareCommand(%q) = %q, %d; want nil, 2", args, got, code)
 		}
-		for _, want := range []string{"integrated daemon+TUI mode was removed", "orch daemon --root", "orch tui", "orch gui"} {
+		for _, want := range []string{"integrated daemon+TUI mode was removed", "orch daemon --root", "orch tui", "orch gui-login"} {
 			if !strings.Contains(errb.String(), want) {
 				t.Errorf("bareCommand(%q) message %q does not mention %q", args, errb.String(), want)
 			}

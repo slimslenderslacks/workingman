@@ -1,5 +1,5 @@
 // Package mcpgateway gives every sandbox workingman creates its own MCP
-// gateway: a sub-gateway of the host's standalone-codemode gateway, minted
+// gateway: a sub-gateway of the host's codemode gateway, minted
 // with POST /gateways and torn down with DELETE /gateways/{id}.
 //
 // Role: shared (runner and acp-wrapper)
@@ -23,7 +23,7 @@
 //     rewritten to host.docker.internal ([SandboxURL]), re-derived from the
 //     host-side URL on reuse. It is set at `sbx create` ([CreateEnvArgs])
 //     and again per `sbx exec -e`, so a reused sandbox whose gateway
-//     vanished (standalone-codemode keeps them in memory only) just gets a
+//     vanished (codemode keeps them in memory only) just gets a
 //     new one; acp-kit's claude-acp-client registers it as the
 //     `okta-gateway` MCP server. The wrapper also records it in the sandbox's
 //     /etc/sandbox-persistent.sh ([PersistEnvArgs]) for shells a human opens.

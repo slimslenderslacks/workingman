@@ -90,4 +90,4 @@ If every attempt fails, the launch fails with
 `sbx ls --json failed after 5 attempts` (or `sbx secret ls --json ...`). It
 does not die on `invalid character 'W' after top-level value`, and it does not
 quietly fall back to `api.anthropic.com`. The full table of sbx calls is in
-[explanation/sandbox-provider-design.md](../explanation/sandbox-provider-design.md).
+[proposals/sandbox-provider-design.md](../proposals/sandbox-provider-design.md).

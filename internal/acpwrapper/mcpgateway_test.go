@@ -15,7 +15,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
 )
 
-// fakeGateway stands in for standalone-codemode's /gateways API.
+// fakeGateway stands in for codemode's /gateways API.
 type fakeGateway struct {
 	mu      sync.Mutex
 	srv     *httptest.Server

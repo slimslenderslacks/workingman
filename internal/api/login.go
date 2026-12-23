@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// Browser login (§A.6.2). `orch gui` asks the daemon for a one-time login
+// Browser login (§A.6.2). `orch gui-login` asks the daemon for a one-time login
 // code with the bearer token and opens /login#t=<code>. The login page posts
 // the code to /api/v1/session, which sets the wm_session cookie: a session
 // secret distinct from the token. Browser sessions live in memory, so a
@@ -265,7 +265,7 @@ func jsonBody(r *http.Request) bool {
 // jsonOrNoBody is the Content-Type rule for every API request that is not
 // GET or HEAD (§A.6.3): a declared Content-Type must be application/json,
 // and a request with a body must declare one. A cross-site form always
-// declares a form type, so it is refused; a bodiless call such as `orch gui`
+// declares a form type, so it is refused; a bodiless call such as `orch gui-login`
 // minting a login code needs no header.
 func jsonOrNoBody(r *http.Request) bool {
 	if r.Header.Get("Content-Type") != "" {
@@ -284,7 +284,7 @@ type LoginCode struct {
 }
 
 // handleLoginCodes serves POST /login-codes: a one-time login code for
-// `orch gui`. Only the bearer token can mint one, so a browser session
+// `orch gui-login`. Only the bearer token can mint one, so a browser session
 // cannot hand out logins.
 func (s *Server) handleLoginCodes(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -355,7 +355,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	secret, bs, ok := s.logins.exchange(strings.TrimSpace(body.Code), s.now())
 	if !ok {
 		s.log("api_login_refused", "reason", "bad_code")
-		writeError(w, http.StatusUnauthorized, CodeUnauthorized, "the login code is wrong, used or expired; run `orch gui` again")
+		writeError(w, http.StatusUnauthorized, CodeUnauthorized, "the login code is wrong, used or expired; run `orch gui-login` again")
 		return
 	}
 	s.log("api_login", "session", bs.id, "scopes", strings.Join(bs.scopes, ","))

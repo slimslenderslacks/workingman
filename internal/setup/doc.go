@@ -28,6 +28,6 @@
 //
 // No internal imports (it uses only yaml.v3). Used only by internal/runner,
 // which calls Apply after rendering instructions with internal/prompts and
-// before launching the agent. See agents.md for what each kind reads from
+// before launching the agent. See docs/reference/agents.md for what each kind reads from
 // these files.
 package setup

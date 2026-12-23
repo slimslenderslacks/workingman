@@ -1,7 +1,7 @@
 // Command post-office is the agent messaging MCP server
 // (docs/explanation/messaging-design.md §4). It serves streamable HTTP, stateless, on
 // 127.0.0.1:7077/mcp behind a bearer token, and is reached by sandboxed
-// agents only through their standalone-codemode sub-gateway, which names the
+// agents only through their codemode sub-gateway, which names the
 // caller in X-Codemode-Gateway-Id. The logic lives in
 // internal/postoffice/mcpserver; this is a thin main.
 //
@@ -16,7 +16,7 @@
 // setup creates the bearer token (DIR/token, 0600) if there is none, or a
 // new one with --rotate, and copies it into the 1Password vault (--vault,
 // default $OP_VAULT, else "workingman") as mcp/post-office/post_office_token,
-// where the standalone-codemode catalog entry reads it from. When that
+// where the codemode catalog entry reads it from. When that
 // replaces a different token it restarts the post-office launchd agent
 // (internal/postoffice/tokensync); --no-vault skips the copy. With --print it
 // only prints the token. serve refuses to start without a token, and takes
@@ -186,7 +186,7 @@ func setup(args []string, out io.Writer, deps setupDeps) error {
 		restarted = res.Change == onepassword.Updated
 		fmt.Fprintf(out, "post-office: vault %s %s/%s\n", res, *vault, tokensync.Key)
 	} else {
-		fmt.Fprintf(out, `post-office: vault skipped (--no-vault). The standalone-codemode catalog entry
+		fmt.Fprintf(out, `post-office: vault skipped (--no-vault). The codemode catalog entry
 sends the token as Authorization: Bearer ${post_office_token}, which the
 gateway reads from the secret %s.
 `, tokensync.Key)

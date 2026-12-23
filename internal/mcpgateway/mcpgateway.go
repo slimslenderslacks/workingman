@@ -29,7 +29,7 @@ const SandboxHost = "host.docker.internal"
 const defaultTimeout = 15 * time.Second
 
 // createTimeout bounds one POST /gateways. Creating a gateway attaches each of
-// its backends before answering, and standalone-codemode allows each attach
+// its backends before answering, and codemode allows each attach
 // up to 60s (aggregategw.DefaultAttachTimeout); a slow one — gmail through
 // the llm.atko.ai proxy takes ~30s — must not time the request out here and
 // leave the sandbox without MCP_URL.
@@ -40,7 +40,7 @@ type Gateway struct {
 	// ID is the gateway's id (a UUID), the last path segment of URL.
 	ID string `json:"id"`
 	// URL is the gateway's MCP endpoint as the host reaches it (built by
-	// standalone-codemode from the Host header we POSTed with).
+	// codemode from the Host header we POSTed with).
 	URL string `json:"url"`
 	// Servers is what each requested server was doing when the gateway was
 	// created. Nil from a gateway too old to report it.
@@ -74,7 +74,7 @@ func (e *UnknownServersError) Error() string {
 	return "mcpgateway: unknown catalog server(s): " + strings.Join(e.Names, ", ")
 }
 
-// Client talks to a standalone-codemode gateway's /gateways API.
+// Client talks to a codemode gateway's /gateways API.
 type Client struct {
 	// BaseURL is the gateway's root, e.g. http://localhost:3333.
 	BaseURL string
@@ -254,7 +254,7 @@ func PolicyRules(baseURL string) ([]policy.Rule, error) {
 }
 
 // Healthy reports whether the gateway answers GET <BaseURL>/healthz with 200.
-// standalone-codemode only starts listening once it has attached the
+// codemode only starts listening once it has attached the
 // backends of its whole catalog, which takes a while after a restart.
 func (c Client) Healthy(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -275,7 +275,7 @@ func (c Client) Healthy(ctx context.Context) error {
 }
 
 // Alive reports whether the gateway with the given id is still registered:
-// false only on a 404 (standalone-codemode keeps sub-gateways in memory, so a
+// false only on a 404 (codemode keeps sub-gateways in memory, so a
 // gateway restart drops every one). Any other answer — the endpoint is an MCP
 // handler and rejects a bare GET — means it exists. A transport error is
 // returned as-is: an unreachable gateway is not proof the id is gone.

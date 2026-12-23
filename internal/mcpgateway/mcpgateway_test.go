@@ -287,7 +287,7 @@ func TestPersistEnvArgsRewritesInPlace(t *testing.T) {
 // more than the 15s every other call gets.
 func TestCreateTimeoutAllowsSlowBackends(t *testing.T) {
 	if createTimeout < 60*time.Second || createTimeout <= defaultTimeout {
-		t.Errorf("createTimeout = %s, want >= 60s (standalone-codemode's per-backend attach budget) and > defaultTimeout %s", createTimeout, defaultTimeout)
+		t.Errorf("createTimeout = %s, want >= 60s (codemode's per-backend attach budget) and > defaultTimeout %s", createTimeout, defaultTimeout)
 	}
 	if got := (Client{}).createClient().Timeout; got != createTimeout {
 		t.Errorf("Create's client timeout = %s, want %s", got, createTimeout)

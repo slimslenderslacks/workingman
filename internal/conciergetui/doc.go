@@ -41,5 +41,5 @@
 // remote_acp.go does), with internal/terminal detecting the terminal to
 // report. It does not use internal/tui: the line input is a copy of that
 // package's lineInput. Used by cmd/orch (concierge.go). See
-// docs/explanation/concierge.md §4.2.
+// docs/research/concierge.md §4.2.
 package conciergetui

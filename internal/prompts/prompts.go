@@ -134,7 +134,7 @@ type Data struct {
 	StepUpDir string
 
 	// The fields below are for the ConciergeAgent. ConciergeDir is the daemon's
-	// concierge directory (docs/explanation/concierge.md §4.3): requests/ is mounted
+	// concierge directory (docs/research/concierge.md §4.3): requests/ is mounted
 	// read-write, results/ and info/ (choices.json) read-only. ConciergeRoots
 	// are the host directories mounted read-only so it can look at candidate
 	// repos; the daemon only accepts workspaces under them.

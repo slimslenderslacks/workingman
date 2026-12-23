@@ -271,7 +271,7 @@ func requireOktaGateway(ctx context.Context, run commandFunc, c Config) error {
 // dynamic, that it actually serves mcp-find and mcp-add: it opens an MCP
 // session on the gateway's host-side URL and lists its tools. A gap is only
 // warned about — a gateway that ignores "dynamic" (an older
-// standalone-codemode) would not change on a re-mint or a recreate, and the
+// codemode) would not change on a re-mint or a recreate, and the
 // agent still has the gateway's servers.
 func checkDynamicTools(ctx context.Context, c Config) {
 	if !c.MCPGateway.Dynamic {
@@ -289,7 +289,7 @@ func checkDynamicTools(ctx context.Context, c Config) {
 	case err != nil:
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING cannot list gateway %s tools to check mcp-find/mcp-add: %v\n", c.SessionID, rec.ID, err)
 	case len(missing) > 0:
-		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING gateway %s was minted dynamic but does not serve %s; the agent cannot add MCP servers itself (is standalone-codemode too old?)\n",
+		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: WARNING gateway %s was minted dynamic but does not serve %s; the agent cannot add MCP servers itself (is codemode too old?)\n",
 			c.SessionID, rec.ID, strings.Join(missing, ", "))
 	default:
 		fmt.Fprintf(os.Stderr, "acp-wrapper: session %s: gateway %s is dynamic: serves %s\n", c.SessionID, rec.ID, strings.Join(mcpgateway.DynamicTools, ", "))

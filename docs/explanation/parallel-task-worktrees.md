@@ -3225,8 +3225,8 @@ above. The code forced or suggested these differences:
   log once per situation rather than on every pass. The TUI's `deferred:`
   row hint is still not shipped. (Both landed later: `live.deferred` gained
   `overlap_detail`, `[{task, behind, reason}]`, and the Tasks pane's
-  dependency tree shows `deferred: overlaps <task> (<glob/area>)`; see
-  [reference/tui.md](../reference/tui.md#tasks-pane-dependency-tree).)
+  dependency tree shows `deferred: overlaps <task> (<glob/area>)`;
+  the TUI docs have since been removed.)
 - **The wolf's in-flight list** is `prompts.Data.InFlightTasks` /
   `setup.Context.InFlightTasks` (`in_flight_tasks` in `.orch/context.yaml`):
   running tasks by name, then the queue head first, with the task holding

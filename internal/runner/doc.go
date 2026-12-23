@@ -30,7 +30,7 @@
 //     opens it with Launcher (terminal.TabLauncher).
 //
 // MCP gateway: when Runner.MCPGatewayURL is set, every sandbox gets its own
-// sub-gateway of the host's standalone-codemode gateway (internal/mcpgateway)
+// sub-gateway of the host's codemode gateway (internal/mcpgateway)
 // over [Runner.MCPServersFor] — the plan's StaticMCPs (a task's static_mcps)
 // when it has any, else Runner.MCPGatewayServers, plus [PostOfficeMCP] for the
 // ephemeral kinds in [EscalationKinds] (review, archive, project, planning,
@@ -81,5 +81,5 @@
 // Used by internal/daemon, which calls Start, UsesACP, StartFailure,
 // SessionLogPath, ResolveSessionsRoot and ACPSandboxNameFor, and routes the
 // TUI's `:session`/`:orch`/`:workspace` requests to LaunchInteractive. cmd/orch builds the
-// Runner and hands it to the daemon. See agents.md and docs/explanation/terminal-tabs.md.
+// Runner and hands it to the daemon. See docs/reference/agents.md and docs/explanation/terminal-control.md.
 package runner

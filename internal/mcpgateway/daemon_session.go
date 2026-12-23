@@ -191,7 +191,7 @@ func (m *DaemonSession) session(ctx context.Context) (SessionConn, error) {
 }
 
 // openOnGateway gets the gateway URL and opens a session there. A gateway that
-// answers the open with ErrSessionLost is gone (deleted, or standalone-codemode
+// answers the open with ErrSessionLost is gone (deleted, or codemode
 // restarted): it is invalidated and the open retried once on a fresh gateway.
 func (m *DaemonSession) openOnGateway(ctx context.Context) (SessionConn, string, error) {
 	var url string

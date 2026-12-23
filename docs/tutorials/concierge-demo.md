@@ -3,7 +3,7 @@
 A short walkthrough of the sandbox-concierge helper agent: summon it, pick a
 harness, model and MCP servers, and get an interactive sandbox in a new
 terminal tab. The design behind it is in
-[explanation/concierge.md](../explanation/concierge.md).
+[research/concierge.md](../research/concierge.md).
 
 ## Walkthrough
 

@@ -15,7 +15,7 @@
 //
 // The transitions themselves are documented in docs/explanation/state-machine.md and the
 // agent kinds (project, planning, task, commit, wolf, archive, review,
-// workingman, sleepy-head, step-up) in agents.md; this comment is a map of
+// workingman, sleepy-head, step-up) in docs/reference/agents.md; this comment is a map of
 // where each lives.
 //
 // Each project's session slots are keyed by its project.yaml path: the bare
@@ -275,7 +275,7 @@
 //     [WithWorkingmanAgent], [WithStepUpAgent], [WithSessionIdleTimeout],
 //     [WithReviewGateway], [WithStallGrace], [WithSessionPromptSenders],
 //     [WithAPI].
-//   - [ReviewGatewayConfig] — the standalone-codemode root and record
+//   - [ReviewGatewayConfig] — the codemode root and record
 //     directory ([ReviewGatewayStateDir]) for the daemon's github-only
 //     gateway, given to [WithReviewGateway].
 //   - [ChannelSender] — interface for sending to a channel topic;
