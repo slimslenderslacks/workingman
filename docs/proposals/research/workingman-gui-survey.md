@@ -400,7 +400,7 @@ ignored, `cmd/orch/main.go:509-511`).
   `planning`, `task`, `wolf`, `commit`, `archive`, `review`, `workingman`,
   `sleepy-head`, `step-up`. `Interactive()` is true only for wolf and
   sleepy-head (`agent.go:136-138`).
-- Prompts are embedded templates `internal/prompts/templates/<kind>.tmpl`
+- Prompts are embedded templates `prompts/<kind>.tmpl`
   (`prompts.go:14-15, 229-241`). The runner renders the template and writes
   `.orch/instructions.md` + `.orch/context.yaml` into the agent's working dir
   (`runner.go:807-893`; `setup.Apply`, `internal/setup/setup.go:123-150`). The

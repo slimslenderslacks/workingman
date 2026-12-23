@@ -691,7 +691,7 @@ one-shot variant:
 - Templates are embedded (`internal/prompts/prompts.go:14-15`).
 - `Render(kind, data)` picks `kind.String()+".tmpl"` (`:119-131`), so a
   `StepUpAgent` whose `String()` is `"step-up"` needs
-  `templates/step-up.tmpl`.
+  `prompts/step-up.tmpl`.
 - `Data` (`:19-85`) has per-kind fields. Workingman uses `Roots`,
   `SnapshotFile`, `AuditLog` and `SessionsRoot`. Mirror them into
   `setup.Context` (`internal/setup/setup.go:15-52`) and `runner.go:655-710`.
@@ -763,7 +763,7 @@ and bridge. External change happens in two ways:
 1. **`internal/agent/agent.go`:** the constant (appended), `String`,
    `ParseKind`, and an `Interactive()` decision. It is autonomous like
    workingman, not interactive.
-2. **`internal/prompts/templates/step-up.tmpl`:** new `Data` fields (requests
+2. **`prompts/step-up.tmpl`:** new `Data` fields (requests
    dir, post-office tool usage), mirrored in `setup.Context`.
 3. **`internal/runner/runner.go`:**
    - sandbox and session name constants (`:192-203`) and the

@@ -7,27 +7,30 @@
 //
 //  1. .orch/context.yaml — structured data (paths, branch, current task, ...),
 //     written by internal/setup.
-//  2. .orch/instructions.md — rendered here from templates/<kind>.tmpl.
+//  2. .orch/instructions.md — rendered here from prompts/<kind>.tmpl
+//     (the top-level prompts/ package of the repo).
 //
 // The initial message piped to claude is short and just points it at those two
 // files. So the templates hold the role-specific behavior (what to do, which
 // files to touch, when to exit), and context.yaml holds the role-specific data.
 //
-// The templates are embedded with go:embed and parsed once at init. A bad
-// template therefore panics at startup, not at launch time. There is one
-// template per [agent.Kind], named after [agent.Kind.String]. Templates can call
-// a few helpers, most importantly nameBudget (sbx.NameBudget), which gives the
-// task-name length limit for a work stream so that prompts never hardcode it.
+// The default templates live in the top-level prompts/ directory, a one-file
+// package that embeds them with go:embed as defaults.FS; they are parsed
+// once at init. A bad template therefore panics at startup, not at launch
+// time. There is one template per [agent.Kind], named after
+// [agent.Kind.String]. Templates can call a few helpers, most importantly
+// nameBudget (sbx.NameBudget), which gives the task-name length limit for a
+// work stream so that prompts never hardcode it.
 //
 // The ephemeral agents (project, planning, task, commit, wolf, review and
 // archive) also include one shared snippet, the "escalation" template defined
-// in templates/escalation.tmpl via {{template "escalation" .}}. It tells them
+// in prompts/escalation.tmpl via {{template "escalation" .}}. It tells them
 // to report trouble they cannot resolve to the human operator through the
 // post-office MCP server (what they were doing, what failed, what they tried)
 // rather than fail silently. The interactive helpers (workingman, sleepy-head,
 // step-up, concierge) do not include it.
 //
-// One template is not an agent kind's instructions: templates/schedulable.tmpl,
+// One template is not an agent kind's instructions: prompts/schedulable.tmpl,
 // rendered by [Schedulable], is the system prompt a schedulable concierge
 // sandbox's claude is started with (`--append-system-prompt`,
 // docs/explanation/schedulable-sandboxes.md §5.3).

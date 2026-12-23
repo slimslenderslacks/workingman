@@ -71,7 +71,7 @@ launch. Every agent gets the capabilities it **should** need and no more:
 - the **network and filesystem policies** applied to its sandbox
   (`policies:`, `internal/policy`);
 - its **mounts** and its **prompt** (`.orch/instructions.md` and
-  `.orch/context.yaml`, rendered from `internal/prompts/templates/`).
+  `.orch/context.yaml`, rendered from `prompts/`).
 
 For a task, these come from its task file, so the planner chooses them when it
 writes the plan ([Planning](#planning-from-goals-to-task-workloads)).
@@ -101,7 +101,7 @@ The daemon itself has no opinion about *how* a goal is met. It only routes
 file changes to agents. So what a project does depends on which agents the
 daemon knows how to launch, and on how each of them requests and **creates**
 work. Today the set is fixed in code (`agent.Kind` in `internal/agent`, one
-template each in `internal/prompts/templates/`), and several of them create
+template each in `prompts/`), and several of them create
 work rather than do it:
 
 - the **project** agent turns a `project.md` description into goals and
@@ -350,7 +350,7 @@ pending. It starts in its own sandbox with the control dir and the shared
 workspace mounted, so it can see three things at once: the project's goals
 (`project.yaml`), the current state of its resources (the source on the
 shared branch), and the current set of tasks in `tasks/*.yaml`, whether
-in progress or already committed (`internal/prompts/templates/planning.tmpl`).
+in progress or already committed (`prompts/planning.tmpl`).
 When `project.yaml` has changed since the last planning run, its prompt lists
 what changed.
 
@@ -380,7 +380,7 @@ declared, and no more:
   [Worktrees](#worktrees).
 
 The prompt is part of the environment too. Each agent kind has one template
-in `internal/prompts/templates/`. Before launch, `internal/setup` writes the
+in `prompts/`. Before launch, `internal/setup` writes the
 rendered template as `.orch/instructions.md` and the structured data as
 `.orch/context.yaml` into the agent's working directory, and the opening
 turn tells the agent to read them.

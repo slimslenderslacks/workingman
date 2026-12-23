@@ -144,7 +144,7 @@ circuit breaker:
 writes `tasks/*.yaml` and is expected to flip the project to `status:
 working` when done.
 
-The planning prompt (`internal/prompts/templates/planning.tmpl`) asks for each
+The planning prompt (`prompts/planning.tmpl`) asks for each
 task's `depends_on` as a plain list of names and, beside it, a few-word reason
 for every entry in `depends_on_reasons`, a map keyed by the dependency's name:
 
@@ -512,7 +512,7 @@ context from scratch. The wolf itself decides how to resolve the block, and
 the session-end callback simply `revisitProject`s — the daemon has no
 wolf-specific routing; whatever status the wolf leaves on disk is dispatched
 exactly like any other observation. Per its prompt
-(`internal/prompts/templates/wolf.tmpl`), the wolf's exit status depends on
+(`prompts/wolf.tmpl`), the wolf's exit status depends on
 what kind of block it was resolving:
 
 - A project blocked before it was ever populated (no tasks, empty
@@ -949,7 +949,7 @@ The contract, end to end:
    the daemon sweeps empty leftovers of already-archived projects at startup.
 
 The archive agent itself never pushes and its sandbox has no `github.com`
-egress; its prompt (`internal/prompts/templates/archive.tmpl`) tells it not to
+egress; its prompt (`prompts/archive.tmpl`) tells it not to
 run `git push` or check whether anything needs pushing. It classifies each
 repo's uncommitted files, makes at most one commit per repo, and sets
 `cleaned: true` only once every repo is clean; if it can't finish (an

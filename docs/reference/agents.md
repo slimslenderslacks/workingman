@@ -87,10 +87,10 @@ starts:
 
 - `.orch/context.yaml` — the structured data (paths, branch, task, blocked
   reason, etc.) from `prompts.Data`/`setup.Context`.
-- `.orch/instructions.md` — the rendered `internal/prompts/templates/<kind>.tmpl`.
+- `.orch/instructions.md` — the rendered `prompts/<kind>.tmpl`.
 
 The seven lifecycle templates also pull in one shared snippet,
-`templates/escalation.tmpl` (`{{template "escalation" .}}`): if the agent
+`prompts/escalation.tmpl` (`{{template "escalation" .}}`): if the agent
 cannot finish, it must tell the human operator through post-office
 (`send_notification`, or `send_request` with `wait_seconds: 0`) what it was
 trying to do, what failed and what it already tried, rather than fail

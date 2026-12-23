@@ -2,7 +2,6 @@ package prompts
 
 import (
 	"bytes"
-	"embed"
 	"fmt"
 	"path/filepath"
 	"text/template"
@@ -10,10 +9,8 @@ import (
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/sbx"
 	"github.com/slimslenderslacks/work/internal/task"
+	defaults "github.com/slimslenderslacks/work/prompts"
 )
-
-//go:embed templates/*.tmpl
-var templatesFS embed.FS
 
 // Data is the shared template input. Per-Kind templates use only the fields
 // that apply to their role and ignore the rest.
@@ -229,7 +226,7 @@ var tmplFuncs = template.FuncMap{
 	"join":       filepath.Join,
 }
 
-var tmpls = template.Must(template.New("").Funcs(tmplFuncs).ParseFS(templatesFS, "templates/*.tmpl"))
+var tmpls = template.Must(template.New("").Funcs(tmplFuncs).ParseFS(defaults.FS, "*.tmpl"))
 
 // Render returns the instruction text for the given Kind.
 func Render(kind agent.Kind, data Data) (string, error) {

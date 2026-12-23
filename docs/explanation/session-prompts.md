@@ -262,4 +262,4 @@ continue where you left off."
 | `_meta` attribution, `_workingman/prompt` records | `internal/acpclient/prompt_record.go`, `internal/acpwrapper/bridge.go` |
 | Operator CLI | `cmd/orch/session_prompt.go` |
 | `/resume` | `internal/router/commands_resume.go` |
-| Agent instructions | `internal/prompts/templates/wolf.tmpl`, `workingman.tmpl` |
+| Agent instructions | `prompts/wolf.tmpl`, `workingman.tmpl` |

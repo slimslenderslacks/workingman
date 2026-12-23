@@ -1236,7 +1236,7 @@ Modelled on the workingman agent (orch-integration.md §4.2, §4.6):
 - Exempt from the reaper and idle timeout; re-adopted by reconcile; special
   cases in `detachable`, `sessions.go` and `snapshot_live.go`, exactly where
   the workingman agent has them.
-- Prompt: `internal/prompts/templates/step-up.tmpl` (§8.6).
+- Prompt: `prompts/step-up.tmpl` (§8.6).
 
 **As built (`step-up-agent`).** Everything above, in
 `internal/daemon/step_up.go`, with these details:

@@ -243,11 +243,11 @@ called by `internal/daemon/dispatch.go:startSessionTracked`.
   commit agents that is the shared wsp workspace root. Two agents launched
   into the same workspace at once would overwrite each other's `.orch/` files.
   Today this cannot happen only because the main slot is single-occupancy.
-- **Task prompt** (`internal/prompts/templates/task.tmpl`): "The workspace
+- **Task prompt** (`prompts/task.tmpl`): "The workspace
   already contains the repos listed in the project file, all on branch
   `{{.Branch}}` … Do not commit, push, or change `project.yaml`". The agent
   writes `status: success|failed` to its task file.
-- **Commit prompt** (`internal/prompts/templates/commit.tmpl`): for every repo
+- **Commit prompt** (`prompts/commit.tmpl`): for every repo
   with modifications, stage everything, make one commit, and capture
   `git rev-parse HEAD`. It did not push, except for a push task. It writes
   `status: committed`, `summary`, `commits: [{repo, hash}]` and
@@ -1475,7 +1475,7 @@ never make a task `Ready()` that otherwise wouldn't be, and have no effect at
 to overlap with, so a project that ignores hints behaves exactly as it does
 today.
 
-### H4. Planning prompt changes (`internal/prompts/templates`)
+### H4. Planning prompt changes (`prompts/`)
 
 **`planning.tmpl`** gains one block, placed after the `name` rules and
 before `static_mcps`. In substance:
@@ -2747,14 +2747,14 @@ dispatch and integration, so every integration takes the I2 fast path.
     worktree in place for the retry; the `retainSandbox` sites keep it;
     `afterTaskSession` re-stamps `base` on `success`; `afterCommitSession`
     cleans up after `committed`, the only removal.
-  - `internal/prompts/templates/task.tmpl`: worktree wording ("your
+  - `prompts/task.tmpl`: worktree wording ("your
     worktree is on branch `wm/…`; do not touch other refs"), and a
     retry block rendered when `attempts > 0`: this is attempt `n`; the
     worktree may hold the previous attempt's committed and uncommitted
     changes; inspect them with `git status` / `git diff <base>`; keep, fix,
     or undo them (`git reset --hard <base>`, `git clean -fd`) as needed.
     `prompts.Data` gains `Attempt` and `Base`.
-  - `internal/prompts/templates/commit.tmpl`: worktree branch, with I3 step 0
+  - `prompts/commit.tmpl`: worktree branch, with I3 step 0
     (commit leftovers) and step 3 (ff-only publish), but no rebase yet. If
     the ff-only fails (the tip was moved outside the queue, by a human or
     the wolf), the commit agent writes `blocked`, and the project blocks as a
@@ -2965,7 +2965,7 @@ parallel runs can be watched.
   - `internal/tui` (`projects.go`, `project_detail.go`, `tui.go`): `TaskView`
     fields, the `success` glyph split, `Q:` count, row hints, opening a
     task's worktree (D5).
-  - `internal/prompts/templates/workingman.tmpl`: point the workingman agent
+  - `prompts/workingman.tmpl`: point the workingman agent
     at the new snapshot fields (X8).
 - **Tests:** `snapshot_test.go` golden output with queued, integrating and
   conflicted tasks; `orch status` text; TUI view-model tests for the glyphs
@@ -3253,7 +3253,7 @@ The planner starts writing hints, so parallelism becomes automatic for
 projects that set a limit.
 
 - **Changes:**
-  - `internal/prompts/templates/planning.tmpl`: the H4 block (rendered only
+  - `prompts/planning.tmpl`: the H4 block (rendered only
     when `MaxParallelTasks > 1`), the result-field list, the "don't edit
     in-flight hints" rule. `task.tmpl` gets the hint line; `wolf.tmpl` the
     hint-tightening sentence.
