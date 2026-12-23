@@ -50,6 +50,8 @@ any field; one the daemon does not fill for that kind is its zero value.
 | `.Worktree` | `string` | `planning`, `wolf` | for PlanningAgent: absolute host path to the wsp worktree mounted as a second workspace (so source can be read without cloning); empty when no wsp is wired up |
 | `.MaxParallelTasks` | `int` | `planning` | MaxParallelTasks, for the PlanningAgent, is the project's effective task concurrency limit (project.MaxParallel). Above 1 the prompt asks for the touches/areas parallelism hints (docs/explanation/parallel-task-worktrees.md H4); at 1 hints have no effect and the prompt leaves them out. |
 | `.Repos` | `[]Repo` | `planning` | Repos are the project's repos, for the PlanningAgent: a touches glob starts with a repo's DirName (H1). |
+| `.Harnesses` | `[]HarnessInfo` | `planning` | Harnesses, for the PlanningAgent, are the harnesses a task's `harness:` may name: every entry of the daemon's harness registry that can launch, the default (claude-acp) first, then codex-acp, then the harnesses file's entries (docs/proposals/agent-extensibility.md I.2). Empty when the daemon has no registry (not in ACP mode). |
+| `.ProjectHarness` | `string` | `planning` | ProjectHarness, for the PlanningAgent, is the project.yaml `harness:`: the harness a task without its own `harness:` runs under (and the one planning itself runs in). Empty means the daemon default, claude-acp. |
 | `.HasTouches` | `bool` | `task` | Touches and Areas, for the TaskAgent, are the task's declared parallelism hints (H1). HasTouches tells an explicit `touches: []` ("touches nothing") from no touches: at all. |
 | `.Touches` | `[]string` | `task` | See `.HasTouches`. |
 | `.Areas` | `[]string` | `task` | See `.HasTouches`. |
@@ -104,6 +106,16 @@ Repo is one of the project's repos as the planning prompt needs it.
 | Field | Type | Description |
 |---|---|---|
 | `.DirName` | `string` | workspace dir name (workspace.Repo.DirName) |
+
+### HarnessInfo
+
+HarnessInfo is one harness registry entry as the planning prompt needs it.
+
+| Field | Type | Description |
+|---|---|---|
+| `.Name` | `string` | the name a task's `harness:` gives |
+| `.Description` | `string` | what the harness is for; may be empty |
+| `.Tools` | `[]string` | the tools its image adds, e.g. java, mvn; may be empty |
 
 ### RepoCommit
 

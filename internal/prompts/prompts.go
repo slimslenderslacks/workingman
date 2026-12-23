@@ -57,6 +57,16 @@ type Data struct {
 	// Repos are the project's repos, for the PlanningAgent: a touches glob
 	// starts with a repo's DirName (H1).
 	Repos []Repo
+	// Harnesses, for the PlanningAgent, are the harnesses a task's `harness:`
+	// may name: every entry of the daemon's harness registry that can launch,
+	// the default (claude-acp) first, then codex-acp, then the harnesses
+	// file's entries (docs/proposals/agent-extensibility.md I.2). Empty when
+	// the daemon has no registry (not in ACP mode).
+	Harnesses []HarnessInfo
+	// ProjectHarness, for the PlanningAgent, is the project.yaml `harness:`:
+	// the harness a task without its own `harness:` runs under (and the one
+	// planning itself runs in). Empty means the daemon default, claude-acp.
+	ProjectHarness string
 
 	// Touches and Areas, for the TaskAgent, are the task's declared
 	// parallelism hints (H1). HasTouches tells an explicit `touches: []`
@@ -168,6 +178,13 @@ type UnintegratedTask struct {
 // Repo is one of the project's repos as the planning prompt needs it.
 type Repo struct {
 	DirName string // workspace dir name (workspace.Repo.DirName)
+}
+
+// HarnessInfo is one harness registry entry as the planning prompt needs it.
+type HarnessInfo struct {
+	Name        string   // the name a task's `harness:` gives
+	Description string   // what the harness is for; may be empty
+	Tools       []string // the tools its image adds, e.g. java, mvn; may be empty
 }
 
 // RepoCommit is one repo's commit, as in a task file's base: or commits:.

@@ -46,6 +46,10 @@ type Context struct {
 	// with. See prompts.Data.
 	MaxParallelTasks int      `yaml:"max_parallel_tasks,omitempty"`
 	Repos            []string `yaml:"repos,omitempty"`
+	// Harnesses and ProjectHarness tell the planner the harness names a
+	// task's `harness:` may give and the project's default. See prompts.Data.
+	Harnesses      []string `yaml:"harnesses,omitempty"`
+	ProjectHarness string   `yaml:"project_harness,omitempty"`
 
 	// Touches/Areas are a task's declared parallelism hints
 	// (docs/explanation/parallel-task-worktrees.md H1). Touches is a pointer, as on

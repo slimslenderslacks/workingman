@@ -250,9 +250,13 @@ nothing else. Finishes by setting `status: working` with `updated_by: agent`.
    something (see [Messaging capability](#messaging-capability-post-office)).
    The template also carries the fixed status enums for both
    project and task, and `model: default` on every new task. An optional
-   per-task `harness:` picks the agent harness; empty (the norm) means the
-   daemon's default `claude-acp` (claude over ACP on `--acp-image`), the
-   only one implemented — `Runner.resolveHarness` rejects any other name.
+   per-task `harness:` picks the agent harness (the tool chain image). The
+   prompt lists the registry's harnesses that can launch (`.Harnesses`: name,
+   description, tools) and the project's `harness:` (`.ProjectHarness`), and
+   tells the planner to leave `harness:` out for the project default (else
+   the daemon's `claude-acp`) and set it only when a task needs a different
+   tool chain, choosing from that list; an unknown name blocks the project
+   before launch ([agent-extensibility.md I.2](../proposals/agent-extensibility.md#i2-how-a-project-task-or-kind-picks-a-harness)).
 
 **Completion signal / lifecycle.** `afterPlanningSession` releases the planning
 slot, then mirrors the project

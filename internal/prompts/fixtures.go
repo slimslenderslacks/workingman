@@ -28,6 +28,7 @@ func Fixtures(kind agent.Kind) []Fixture {
 			{"project-changes", PlanningData(Data{ProjectChanges: []string{"description changed"}})},
 			{"parallel", PlanningData(Data{MaxParallelTasks: 2})},
 			{"parallel-replan", PlanningData(Data{MaxParallelTasks: 2, Replan: true})},
+			{"project-harness", ProjectHarnessData()},
 			{"no-worktree", Data{Workspace: "/ws", ProjectPath: "/ws/project.yaml", TasksDir: "/ws/tasks"}},
 		}
 	case agent.TaskAgent:
@@ -168,6 +169,22 @@ func PlanningData(d Data) Data {
 	d.TasksDir = "/orch/p/tasks"
 	d.Worktree = "/ws/feat-x"
 	d.Repos = []Repo{{DirName: "workingman"}, {DirName: "docs"}}
+	d.Harnesses = []HarnessInfo{
+		{Name: "claude-acp", Description: "Claude Code in the ACP sandbox image"},
+		{Name: "codex-acp", Description: "OpenAI Codex in the codex-acp sandbox image"},
+	}
+	return d
+}
+
+// ProjectHarnessData is a planning launch for a project whose project.yaml
+// names a harnesses-file entry, with a second one registered beside it
+// (docs/proposals/agent-extensibility.md I.2).
+func ProjectHarnessData() Data {
+	d := PlanningData(Data{ProjectHarness: "claude-acp-java"})
+	d.Harnesses = append(d.Harnesses,
+		HarnessInfo{Name: "claude-acp-java", Description: "Claude Code with JDK 21, Maven and Gradle.", Tools: []string{"java", "mvn", "gradle"}},
+		HarnessInfo{Name: "claude-acp-node", Tools: []string{"node", "pnpm"}},
+	)
 	return d
 }
 

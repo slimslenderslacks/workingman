@@ -1208,3 +1208,59 @@ func TestHarnessTemplateDefaultsToStockClaude(t *testing.T) {
 		t.Errorf("Template() with no image = %q, want claude", got)
 	}
 }
+
+// A planning launch lists the registry's harnesses and the project's harness
+// (the Plan's Harness) in its prompt and context file, so the planner can
+// pick one per task (docs/proposals/agent-extensibility.md I.2).
+func TestACPLaunchPlanningAgentListsHarnesses(t *testing.T) {
+	workingDir := t.TempDir()
+	projectPath := filepath.Join(workingDir, "project.yaml")
+	if err := os.WriteFile(projectPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{
+		AcpLauncher:    &fakeLauncher{},
+		Image:          "acp:1",
+		SessionsRoot:   t.TempDir(),
+		AcpWrapperPath: "/bin/acp-wrapper",
+		HarnessFile: harnessFileOf(t, `harnesses:
+  - name: claude-acp-java
+    agent: claude
+    image: java:1
+    description: Claude Code with JDK 21.
+    tools: [java, mvn]
+`),
+	}
+	if _, err := r.Start(context.Background(), Plan{
+		Kind:        agent.PlanningAgent,
+		WorkingDir:  workingDir,
+		ProjectPath: projectPath,
+		Branch:      "feat-x",
+		Harness:     "claude-acp-java",
+	}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	instr, err := os.ReadFile(filepath.Join(workingDir, ".orch", "instructions.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"the project default: `claude-acp-java`",
+		"  - `claude-acp`: " + claudeHarnessDescription + "\n",
+		"  - `codex-acp`: " + codexHarnessDescription + "\n",
+		"  - `claude-acp-java`: Claude Code with JDK 21. (tools: java, mvn)\n",
+	} {
+		if !strings.Contains(string(instr), want) {
+			t.Errorf("instructions.md missing %q:\n%s", want, instr)
+		}
+	}
+	ctxFile, err := os.ReadFile(filepath.Join(workingDir, ".orch", "context.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"harnesses:\n    - claude-acp\n    - codex-acp\n    - claude-acp-java\n", "project_harness: claude-acp-java\n"} {
+		if !strings.Contains(string(ctxFile), want) {
+			t.Errorf("context.yaml missing %q:\n%s", want, ctxFile)
+		}
+	}
+}

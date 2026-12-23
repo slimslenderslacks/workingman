@@ -894,6 +894,7 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 	span.End(nil)
 	span = tr.Begin("instructions_write")
 	useACP := r.UsesACP(p.Kind)
+	harnesses, projectHarness := r.planningHarnesses(p, useACP)
 
 	data := prompts.Data{
 		Kind:                    p.Kind,
@@ -917,6 +918,8 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		Worktree:                planningWorktree,
 		MaxParallelTasks:        p.MaxParallelTasks,
 		Repos:                   promptRepos(p.Repos),
+		Harnesses:               harnesses,
+		ProjectHarness:          projectHarness,
 		HasTouches:              p.Touches != nil,
 		Touches:                 derefTouches(p.Touches),
 		Areas:                   p.Areas,
@@ -967,6 +970,8 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		Worktree:                planningWorktree,
 		MaxParallelTasks:        p.MaxParallelTasks,
 		Repos:                   setupRepos(p.Kind, p.Repos),
+		Harnesses:               setupHarnesses(harnesses),
+		ProjectHarness:          projectHarness,
 		Touches:                 p.Touches,
 		Areas:                   p.Areas,
 		TaskWorktree:            p.TaskWorktree,
@@ -2486,6 +2491,45 @@ func promptRepos(in []workspace.Repo) []prompts.Repo {
 	out := make([]prompts.Repo, len(in))
 	for i, r := range in {
 		out[i] = prompts.Repo{DirName: r.DirName()}
+	}
+	return out
+}
+
+// Descriptions of the built-in harnesses in the planning prompt's list; a
+// harnesses-file entry carries its own.
+const (
+	claudeHarnessDescription = "Claude Code in the ACP sandbox image"
+	codexHarnessDescription  = "OpenAI Codex in the codex-acp sandbox image"
+)
+
+// planningHarnesses is the planning prompt's harness list and project
+// harness (docs/proposals/agent-extensibility.md I.2): every registry entry
+// that can launch, and the project's `harness:`, which the daemon passes as
+// a planning launch's Harness. Other kinds, and a launch outside ACP mode
+// (no sandbox image to choose), get neither.
+func (r *Runner) planningHarnesses(p Plan, useACP bool) ([]prompts.HarnessInfo, string) {
+	if p.Kind != agent.PlanningAgent || !useACP {
+		return nil, ""
+	}
+	var out []prompts.HarnessInfo
+	for _, h := range r.Registry().Harnesses() {
+		info := prompts.HarnessInfo{Name: h.Name, Description: strings.TrimSpace(h.Description), Tools: h.Tools}
+		switch h.Name {
+		case task.HarnessDefault:
+			info.Description = claudeHarnessDescription
+		case task.HarnessCodex:
+			info.Description = codexHarnessDescription
+		}
+		out = append(out, info)
+	}
+	return out, strings.TrimSpace(p.Harness)
+}
+
+// setupHarnesses lists the harness names in the planner's .orch/context.yaml.
+func setupHarnesses(in []prompts.HarnessInfo) []string {
+	var out []string
+	for _, h := range in {
+		out = append(out, h.Name)
 	}
 	return out
 }

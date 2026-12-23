@@ -188,6 +188,41 @@ func TestRenderPlanningNoProjectChangesOmitsTheNote(t *testing.T) {
 	}
 }
 
+// The planner picks a harness per task from the registry it is shown and
+// otherwise leaves `harness:` out for the project default
+// (docs/proposals/agent-extensibility.md I.2).
+func TestRenderPlanningHarnessChoices(t *testing.T) {
+	out, err := Render(agent.PlanningAgent, fixture(t, agent.PlanningAgent, "project-harness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Leave it out to use the project default: `claude-acp-java`, from\nproject.yaml's `harness:`.",
+		"only when a\ntask needs a different tool chain",
+		"  - `claude-acp`: Claude Code in the ACP sandbox image\n",
+		"  - `claude-acp-java`: Claude Code with JDK 21, Maven and Gradle. (tools: java, mvn, gradle)\n",
+		"  - `claude-acp-node` (tools: node, pnpm)\n",
+		"Any other name blocks the project",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "only one available") {
+		t.Errorf("still says claude-acp is the only harness:\n%s", out)
+	}
+
+	out, err = Render(agent.PlanningAgent, fixture(t, agent.PlanningAgent, "no-worktree"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"the daemon default\n`claude-acp`.", "No other harness\nis available here, so leave it out."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no registry: missing %q in:\n%s", want, out)
+		}
+	}
+}
+
 // TestRenderPlanningReplanSpellsOutTheResetRules pins the details a re-plan gets
 // wrong silently. A carried-forward task that keeps last cycle's `summary:` or
 // `completed_at:` misreports what happened, and deleting a task without pruning
