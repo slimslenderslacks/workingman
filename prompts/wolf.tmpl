@@ -21,7 +21,26 @@ mirrored in `project.yaml`'s `blocked_reason` field):
 
 {{end}}{{if .FailedTasks}}The following tasks are failed or blocked:
 {{range .FailedTasks}}  - {{.}}
-{{end}}{{end}}{{if .InFlightTasks}}
+{{end}}{{end}}{{if .GatedTasks}}
+This project runs task gates (`pipeline.task_gates` in project.yaml): after a
+task agent reports success, each gate reviews the task's branch, in order,
+before the task may join the commit queue. These tasks have gate results on
+record:
+{{range .GatedTasks}}  - {{.Name}} ({{.Status}}, {{.Path}}): {{range $i, $g := .Gates}}{{if $i}}, {{end}}`{{$g.Kind}}` {{$g.Result}}{{end}}
+{{range .Gates}}{{if .Summary}}      `{{.Kind}}`: {{.Summary}}
+{{end}}{{end}}{{end}}
+A gate `fail` sends the task back for another attempt, spending one of its
+attempts, and that attempt is told the gate's findings; a task that ended
+`failed` with a gate at `fail` ran out of attempts without satisfying the
+gate. A gate `block` blocks the project: the gate wants a human to decide, and
+its task stays at `success`, held out of the commit queue until every gate
+passes. The full findings are in each task file's `gates:` block (`summary`,
+`findings`). Never edit `gates:` yourself: the daemon owns it. To retry a
+task, set it to `ready` (with `attempts: 0` if its budget is spent): its next
+attempt is told the findings, and every gate runs again once it reports
+success. You may also refine its description so the next attempt addresses
+what the gate found.
+{{end}}{{if .InFlightTasks}}
 These tasks were still in flight when you were launched (the project's other
 tasks run in parallel, and a block does not stop them):
 {{range .InFlightTasks}}  - {{.Name}}: {{if .Integrating}}integrating now{{else if .QueuePosition}}queued for integration (#{{.QueuePosition}}){{else}}{{.Status}}{{end}}

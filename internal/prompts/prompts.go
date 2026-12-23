@@ -22,6 +22,11 @@ type Data struct {
 	TaskName      string   // for TaskAgent: name field of the task
 	FailedTasks   []string // for WolfAgent: paths to failed/blocked task yamls
 	BlockedReason string   // for WolfAgent: why the project was blocked
+	// GatedTasks, for the WolfAgent, lists the gate results of the tasks a
+	// gate stopped or that ended failed or blocked with gates on record: each
+	// task with its `gates:` block (docs/proposals/agent-extensibility.md
+	// M.3), so the wolf can tell a gate's verdict from the task's own failure.
+	GatedTasks []GatedTask
 	// InFlightTasks, for the WolfAgent, lists the tasks still in flight when
 	// it launched: running tasks, then the commit queue head first, with the
 	// one whose integration is running marked (docs/explanation/parallel-task-worktrees.md
@@ -63,6 +68,12 @@ type Data struct {
 	// file's entries (docs/proposals/agent-extensibility.md I.2). Empty when
 	// the daemon has no registry (not in ACP mode).
 	Harnesses []HarnessInfo
+	// TaskGates, for the PlanningAgent, are the project's configured task
+	// gates (project.yaml pipeline.task_gates), in run order: the declared
+	// kinds that review every task after it reports success and before it
+	// joins the commit queue (docs/proposals/agent-extensibility.md M.2), so
+	// the planner can size tasks to pass them. Empty when none are configured.
+	TaskGates []string
 	// ProjectHarness, for the PlanningAgent, is the project.yaml `harness:`:
 	// the harness a task without its own `harness:` runs under (and the one
 	// planning itself runs in). Empty means the daemon default, claude-acp.
@@ -100,6 +111,12 @@ type Data struct {
 	// conflict or a failed build check (docs/explanation/parallel-task-worktrees.md I4).
 	// The prompt tells the agent to rebase onto Branch and resolve it.
 	Integration *IntegrationReport
+	// GateFindings, for the TaskAgent, are the task gates that failed (or
+	// blocked) its last attempt, in run order, set when this run is the retry
+	// they caused (docs/proposals/agent-extensibility.md M.3): the task file's
+	// `gates:` entries at fail or block, with their summary and findings. The
+	// prompt tells the agent to address them and report success again.
+	GateFindings []GateReport
 	// Verify, for the CommitAgent, is the project's pre-integration build
 	// check command (R1); empty means none. DocsOnly is the daemon's verdict
 	// that the task changed documentation only, which skips the check.
@@ -202,6 +219,23 @@ type IntegrationReport struct {
 	Onto   []RepoCommit
 	Output string
 	Landed []string
+}
+
+// GateReport is one entry of a task file's gates: block as the task and wolf
+// prompts need it (task.Gate).
+type GateReport struct {
+	Kind     string // the gate's declared agent kind
+	Result   string // pending | running | pass | fail | block
+	Summary  string // one line; set on a fail or block
+	Findings string // the gate's report, capped (task.MaxGateFindings); set on a fail or block
+}
+
+// GatedTask is one task with gate results, for the wolf's prompt.
+type GatedTask struct {
+	Name   string
+	Path   string // absolute path to the task file
+	Status string // the task's status
+	Gates  []GateReport
 }
 
 // BehindProject is one cron project the SleepyHeadAgent must report on.

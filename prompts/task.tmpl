@@ -75,6 +75,20 @@ where this task began, run `git reset --hard <base>` and `git clean -fd` in it
 workspace. The workspace already contains the repos listed in the project
 file, all on branch `{{.Branch}}`. Make whatever code changes the task
 description requires.
+{{end}}{{with .GateFindings}}
+This run is a re-run: {{range $i, $g := .}}{{if $i}} and {{end}}gate `{{$g.Kind}}`{{end}} failed your last attempt.
+After that attempt reported success, the project's task {{if eq (len .) 1}}gate{{else}}gates{{end}} reviewed
+{{if $.TaskWorktree}}its branch{{else}}its changes{{end}} before integration, and {{if eq (len .) 1}}it{{else}}they{{end}} sent the task back.
+{{range .}}
+Gate `{{.Kind}}`{{with .Summary}}: {{.}}{{end}}
+{{with .Findings}}Its findings:
+
+{{.}}
+{{end}}{{end}}
+Address them{{if $.TaskWorktree}}, commit,{{end}} and report success again. A gate only reviews: it
+cannot change {{if $.TaskWorktree}}your branch{{else}}the workspace{{end}}, so any change it asks for (a missing test, a
+formatter's diff) is yours to make. Once you report success, every gate runs
+again, from the first, on the updated work.
 {{end}}
 {{block "task-extra" .}}{{end -}}
 When done, edit the task file to set `status: success` (or `status: failed`

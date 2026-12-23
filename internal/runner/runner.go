@@ -76,6 +76,14 @@ type Plan struct {
 	// or a failed build check (docs/explanation/parallel-task-worktrees.md I4). Only the
 	// task prompt reads it.
 	Integration *task.Integration
+	// GateFindings are the task file's gates: entries at fail or block, set
+	// for a TaskAgent re-run that a task gate sent back
+	// (docs/proposals/agent-extensibility.md M.3). Only the task prompt reads
+	// them.
+	GateFindings []task.Gate
+	// TaskGates are the project's configured task gates, in run order. Only
+	// the planning prompt reads them.
+	TaskGates []string
 	// Verify is the project's pre-integration build check command (R1) and
 	// DocsOnly the daemon's verdict that the task changed documentation only,
 	// so the check is skipped. Only the commit prompt reads them.
@@ -107,6 +115,9 @@ type Plan struct {
 	// UnintegratedTasks is the archive agent's list of task work not on the
 	// shared branch (X6); see prompts.Data.UnintegratedTasks.
 	UnintegratedTasks []prompts.UnintegratedTask
+	// GatedTasks is the wolf's list of tasks with gate results (M.3); see
+	// prompts.Data.GatedTasks.
+	GatedTasks []prompts.GatedTask
 
 	// StaticMCPs are the MCP server names this agent's sandbox should be able
 	// to reach. Forwarded by the daemon from the task's static_mcps field for
@@ -907,6 +918,7 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		TaskName:                p.TaskName,
 		FailedTasks:             p.FailedTasks,
 		BlockedReason:           p.BlockedReason,
+		GatedTasks:              p.GatedTasks,
 		InFlightTasks:           p.InFlightTasks,
 		UnintegratedTasks:       p.UnintegratedTasks,
 		BlockedSessionPath:      p.BlockedSessionPath,
@@ -919,6 +931,7 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		MaxParallelTasks:        p.MaxParallelTasks,
 		Repos:                   promptRepos(p.Repos),
 		Harnesses:               harnesses,
+		TaskGates:               p.TaskGates,
 		ProjectHarness:          projectHarness,
 		HasTouches:              p.Touches != nil,
 		Touches:                 derefTouches(p.Touches),
@@ -929,6 +942,7 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		Attempt:                 p.Attempt,
 		Resumed:                 p.Resumed,
 		Integration:             promptIntegration(p.Integration),
+		GateFindings:            PromptGates(p.GateFindings),
 		Verify:                  p.Verify,
 		DocsOnly:                p.DocsOnly,
 		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.ConciergeAgent),
@@ -2567,6 +2581,18 @@ func promptIntegration(in *task.Integration) *prompts.IntegrationReport {
 		Output: in.Output,
 		Landed: in.Landed,
 	}
+}
+
+// PromptGates converts task-file gates: entries to the prompts' GateReport.
+func PromptGates(in []task.Gate) []prompts.GateReport {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]prompts.GateReport, len(in))
+	for i, g := range in {
+		out[i] = prompts.GateReport{Kind: g.Kind, Result: string(g.Result), Summary: g.Summary, Findings: g.Findings}
+	}
+	return out
 }
 
 func setupInFlight(in []prompts.InFlightTask) []setup.InFlightTask {

@@ -29,6 +29,7 @@ func Fixtures(kind agent.Kind) []Fixture {
 			{"parallel", PlanningData(Data{MaxParallelTasks: 2})},
 			{"parallel-replan", PlanningData(Data{MaxParallelTasks: 2, Replan: true})},
 			{"project-harness", ProjectHarnessData()},
+			{"task-gates", PlanningData(Data{TaskGates: []string{"security-review", "test-coverage"}})},
 			{"no-worktree", Data{Workspace: "/ws", ProjectPath: "/ws/project.yaml", TasksDir: "/ws/tasks"}},
 		}
 	case agent.TaskAgent:
@@ -42,6 +43,9 @@ func Fixtures(kind agent.Kind) []Fixture {
 		verify := WorktreeData()
 		verify.Attempt = 1
 		verify.Integration = &IntegrationReport{Result: "verify_failed", Output: "undefined: Foo"}
+		gate := GateFindingsData()
+		gateLegacy := Data{Workspace: "/ws", Branch: "feat/x", TaskPath: "/t.yaml", TaskName: "t", Attempt: 1,
+			GateFindings: []GateReport{{Kind: "test-coverage", Result: "fail", Summary: "no tests for the new handler"}}}
 		hints := WorktreeData()
 		hints.HasTouches = true
 		hints.Touches = []string{"gateway/internal/api/**", "gateway/go.mod"}
@@ -52,6 +56,8 @@ func Fixtures(kind agent.Kind) []Fixture {
 			{"resumed", resumed},
 			{"integration-conflict", conflict},
 			{"integration-verify", verify},
+			{"gate-findings", gate},
+			{"gate-findings-legacy", gateLegacy},
 			{"hints", hints},
 			{"legacy", Data{Workspace: "/ws", Branch: "feat/x", TaskPath: "/t.yaml", TaskName: "t"}},
 			{"legacy-retry", Data{Workspace: "/ws", Branch: "feat/x", TaskPath: "/t.yaml", TaskName: "t", Attempt: 2}},
@@ -91,6 +97,7 @@ func Fixtures(kind agent.Kind) []Fixture {
 			{"host", host},
 			{"sandboxed", sandboxed},
 			{"failed-tasks", failed},
+			{"gated-tasks", GatedTasksData()},
 			{"resume", resume},
 			{"in-flight", inFlight},
 		}
@@ -200,6 +207,40 @@ func WorktreeData() Data {
 		TaskBranch:   "wm/feat/x/api",
 		TaskBase:     []RepoCommit{{Repo: "gateway", Hash: "abc123"}},
 	}
+}
+
+// GateFindingsData is a task's second attempt, sent back by a failed task
+// gate whose findings it must address (docs/proposals/agent-extensibility.md
+// M.3).
+func GateFindingsData() Data {
+	d := WorktreeData()
+	d.Attempt = 1
+	d.GateFindings = []GateReport{{
+		Kind:     "security-review",
+		Result:   "fail",
+		Summary:  "the new handler logs the bearer token",
+		Findings: "gateway/api/handler.go:42 logs r.Header[\"Authorization\"] at info level.\nRedact it or drop the field.",
+	}}
+	return d
+}
+
+// GatedTasksData is a wolf for a project blocked by a task gate, with a second
+// task that spent its attempts on a failing gate.
+func GatedTasksData() Data {
+	d := WolfData()
+	d.FailedTasks = []string{"/ws/tasks/api.yaml"}
+	d.BlockedReason = "gate security-review blocked task ui: needs a human decision on the CSP change"
+	d.GatedTasks = []GatedTask{
+		{Name: "api", Path: "/ws/tasks/api.yaml", Status: "failed", Gates: []GateReport{
+			{Kind: "security-review", Result: "pass"},
+			{Kind: "test-coverage", Result: "fail", Summary: "no tests for the new handler", Findings: "gateway/api/handler.go has no _test.go"},
+		}},
+		{Name: "ui", Path: "/ws/tasks/ui.yaml", Status: "success", Gates: []GateReport{
+			{Kind: "security-review", Result: "block", Summary: "needs a human decision on the CSP change"},
+			{Kind: "test-coverage", Result: "pending"},
+		}},
+	}
+	return d
 }
 
 // WolfData is a host wolf for a blocked project with no prior diagnosis.

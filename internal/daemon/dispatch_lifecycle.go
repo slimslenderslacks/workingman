@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/project"
+	"github.com/slimslenderslacks/work/internal/prompts"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/task"
 	"github.com/slimslenderslacks/work/internal/taskgraph"
@@ -696,6 +698,7 @@ func (d *Daemon) launchWolfAgent(projectPath string, p *project.Project, reason 
 		Branch:                  p.Branch,
 		Repos:                   workspaceReposFor(p),
 		FailedTasks:             failedOrBlockedTaskPaths(tasksDir),
+		GatedTasks:              gatedTasks(tasksDir),
 		InFlightTasks:           d.inFlightTasks(projectPath),
 		BlockedReason:           reason,
 		BlockedSessionPath:      blockedSessionPath,
@@ -1059,6 +1062,49 @@ func failedOrBlockedTaskPaths(tasksDir string) []string {
 	for _, t := range g.Tasks() {
 		if t.Status == task.StatusFailed || t.Status == task.StatusBlocked {
 			out = append(out, filepath.Join(tasksDir, t.Name+".yaml"))
+		}
+	}
+	return out
+}
+
+// gatedTasks lists, for the wolf's prompt, the gate results of the tasks a
+// gate held up: every failed or blocked task with a gates: block, and any task
+// a gate blocked (it stays at success; docs/proposals/agent-extensibility.md
+// M.3).
+func gatedTasks(tasksDir string) []prompts.GatedTask {
+	g, err := taskgraph.Load(tasksDir)
+	if err != nil || g.Empty() {
+		return nil
+	}
+	var out []prompts.GatedTask
+	for _, t := range g.Tasks() {
+		if len(t.Gates) == 0 {
+			continue
+		}
+		if t.Status != task.StatusFailed && t.Status != task.StatusBlocked && !slices.ContainsFunc(t.Gates, func(g task.Gate) bool {
+			return g.Result == task.GateBlock
+		}) {
+			continue
+		}
+		out = append(out, prompts.GatedTask{
+			Name:   t.Name,
+			Path:   t.Path,
+			Status: string(t.Status),
+			Gates:  runner.PromptGates(t.Gates),
+		})
+	}
+	return out
+}
+
+// failedGates returns t's gates: entries at fail or block: the findings the
+// task gates sent its last attempt back with, which its next attempt's prompt
+// renders (M.3). The entries stay on the task file until the retry reports
+// success and the gates reset.
+func failedGates(t *task.Task) []task.Gate {
+	var out []task.Gate
+	for _, g := range t.Gates {
+		if g.Result == task.GateFail || g.Result == task.GateBlock {
+			out = append(out, g)
 		}
 	}
 	return out

@@ -39,6 +39,7 @@ any field; one the daemon does not fill for that kind is its zero value.
 | `.TaskName` | `string` | `task` | for TaskAgent: name field of the task |
 | `.FailedTasks` | `[]string` | `wolf` | for WolfAgent: paths to failed/blocked task yamls |
 | `.BlockedReason` | `string` | `wolf` | for WolfAgent: why the project was blocked |
+| `.GatedTasks` | `[]GatedTask` | `wolf` | GatedTasks, for the WolfAgent, lists the gate results of the tasks a gate stopped or that ended failed or blocked with gates on record: each task with its `gates:` block (docs/proposals/agent-extensibility.md M.3), so the wolf can tell a gate's verdict from the task's own failure. |
 | `.InFlightTasks` | `[]InFlightTask` | `wolf` | InFlightTasks, for the WolfAgent, lists the tasks still in flight when it launched: running tasks, then the commit queue head first, with the one whose integration is running marked (docs/explanation/parallel-task-worktrees.md X3). They finish on their own; the wolf must not edit them. |
 | `.UnintegratedTasks` | `[]UnintegratedTask` | `archive` | UnintegratedTasks, for the ArchiveAgent, lists the task worktrees and branches still holding work that is not on Branch when it launched (docs/explanation/parallel-task-worktrees.md X6): failed, blocked or stuck-success tasks, and worktrees whose task file is gone. the archive that follows a successful cleanup deletes them, so the agent reports them as work not carried into the branch. |
 | `.BlockedSessionPath` | `string` | `wolf` | BlockedSessionPath is the absolute path to the project's durable blocked-session record (project.BlockedSessionPath) — for WolfAgent, the file it should write/update with its diagnosis. |
@@ -51,6 +52,7 @@ any field; one the daemon does not fill for that kind is its zero value.
 | `.MaxParallelTasks` | `int` | `planning` | MaxParallelTasks, for the PlanningAgent, is the project's effective task concurrency limit (project.MaxParallel). Above 1 the prompt asks for the touches/areas parallelism hints (docs/explanation/parallel-task-worktrees.md H4); at 1 hints have no effect and the prompt leaves them out. |
 | `.Repos` | `[]Repo` | `planning` | Repos are the project's repos, for the PlanningAgent: a touches glob starts with a repo's DirName (H1). |
 | `.Harnesses` | `[]HarnessInfo` | `planning` | Harnesses, for the PlanningAgent, are the harnesses a task's `harness:` may name: every entry of the daemon's harness registry that can launch, the default (claude-acp) first, then codex-acp, then the harnesses file's entries (docs/proposals/agent-extensibility.md I.2). Empty when the daemon has no registry (not in ACP mode). |
+| `.TaskGates` | `[]string` | `planning` | TaskGates, for the PlanningAgent, are the project's configured task gates (project.yaml pipeline.task_gates), in run order: the declared kinds that review every task after it reports success and before it joins the commit queue (docs/proposals/agent-extensibility.md M.2), so the planner can size tasks to pass them. Empty when none are configured. |
 | `.ProjectHarness` | `string` | `planning` | ProjectHarness, for the PlanningAgent, is the project.yaml `harness:`: the harness a task without its own `harness:` runs under (and the one planning itself runs in). Empty means the daemon default, claude-acp. |
 | `.HasTouches` | `bool` | `task` | Touches and Areas, for the TaskAgent, are the task's declared parallelism hints (H1). HasTouches tells an explicit `touches: []` ("touches nothing") from no touches: at all. |
 | `.Touches` | `[]string` | `task` | See `.HasTouches`. |
@@ -61,6 +63,7 @@ any field; one the daemon does not fill for that kind is its zero value.
 | `.Attempt` | `int` | `task` | Attempt, for the TaskAgent, is the task's attempts count: 0 on the first run, n on the nth automatic retry. A retry with a TaskWorktree runs in the worktree the previous attempt left, so the prompt says so. |
 | `.Resumed` | `bool` | `task` | Resumed, for the TaskAgent, is true when the daemon reused an existing worktree for this run (a stop/start, a restart, a wolf reset), so it may hold an earlier run's changes even when Attempt is 0. |
 | `.Integration` | `*IntegrationReport` | `task` | Integration, for the TaskAgent, is set when this run is a re-run after the commit agent could not integrate the task's branch: a rebase conflict or a failed build check (docs/explanation/parallel-task-worktrees.md I4). The prompt tells the agent to rebase onto Branch and resolve it. |
+| `.GateFindings` | `[]GateReport` | `task` | GateFindings, for the TaskAgent, are the task gates that failed (or blocked) its last attempt, in run order, set when this run is the retry they caused (docs/proposals/agent-extensibility.md M.3): the task file's `gates:` entries at fail or block, with their summary and findings. The prompt tells the agent to address them and report success again. |
 | `.Verify` | `string` | `commit` | Verify, for the CommitAgent, is the project's pre-integration build check command (R1); empty means none. DocsOnly is the daemon's verdict that the task changed documentation only, which skips the check. |
 | `.DocsOnly` | `bool` | `commit` | See `.Verify`. |
 | `.Sandboxed` | `bool` | `wolf`, `sleepy-head` | Sandboxed, for the WolfAgent, is true when the wolf runs inside an sbx sandbox (the ACP path) rather than directly on the host (a host terminal tab: the --wolf-host escape hatch). A sandboxed wolf can only see the control dir (and the project's wsp worktree, if any) and cannot reach host tooling — sbx, the other agents' sandboxes, osascript — so its template drops the host-only advice and tells it so. For the SleepyHeadAgent it means the same (an ACP sandbox rather than a host terminal tab): the conversation may reach it from a messaging channel as well as the TUI. The ConciergeAgent is always sandboxed. |
@@ -75,6 +78,28 @@ any field; one the daemon does not fill for that kind is its zero value.
 | `.ReplanInstruction` | `string` | `sleepy-head` | ReplanInstruction says how to trigger a ONE-TIME re-plan of a single behind project (e.g. a command to run or a file edit to make). The launcher decides the mechanism and supplies the text; the template embeds it verbatim. |
 
 ## Types used by Data
+
+### GatedTask
+
+GatedTask is one task with gate results, for the wolf's prompt.
+
+| Field | Type | Description |
+|---|---|---|
+| `.Name` | `string` | — |
+| `.Path` | `string` | absolute path to the task file |
+| `.Status` | `string` | the task's status |
+| `.Gates` | `[]GateReport` | — |
+
+### GateReport
+
+GateReport is one entry of a task file's gates: block as the task and wolf prompts need it (task.Gate).
+
+| Field | Type | Description |
+|---|---|---|
+| `.Kind` | `string` | the gate's declared agent kind |
+| `.Result` | `string` | pending \| running \| pass \| fail \| block |
+| `.Summary` | `string` | one line; set on a fail or block |
+| `.Findings` | `string` | the gate's report, capped (task.MaxGateFindings); set on a fail or block |
 
 ### InFlightTask
 

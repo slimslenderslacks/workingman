@@ -373,7 +373,19 @@ is available here, so leave it out.{{end}}
 
 Do not write `resolved_model:` or `resolved_harness:` either: the daemon
 records those once a task runs.
-
+{{with .TaskGates}}
+Task gates. This project runs task gates (`pipeline.task_gates` in
+project.yaml): after a task agent reports success, and before the task joins
+the commit queue, each of these reviews the task's branch, in this order:
+{{range $i, $g := .}}{{if $i}}, {{end}}`{{$g}}`{{end}}. A gate only reads the branch. When one fails, the task
+goes back for another attempt with the gate's findings, spending one of its
+few attempts, and once it reports success again every gate runs again from
+the first. Size tasks for the gates: keep each task's change focused enough
+to be reviewed on its own, and put what a gate checks for (the tests that
+cover a change, its docs) in the same task as the change rather than in a
+later one. Do not plan tasks that do a gate's review, and never write
+`gates:` on a task: the daemon owns it.
+{{end}}
 You are in workspace: {{.Workspace}}
 {{if .Worktree}}
 The project's repositories are checked out at: {{.Worktree}}

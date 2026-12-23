@@ -438,6 +438,7 @@ func (d *Daemon) launchPlanningAgent(projectPath string, p *project.Project) {
 		ProjectChanges:   projectChanges,
 		MaxParallelTasks: d.plannerParallelism(p),
 		Harness:          planningHarness(p),
+		TaskGates:        p.TaskGates(),
 	}
 	if len(intake) > 0 {
 		d.audit.Log("planning_intake", "path", projectPath, "status", string(p.Status), "files", fmt.Sprintf("%d", len(intake)))
@@ -1357,6 +1358,9 @@ func (d *Daemon) launchTaskAgent(projectPath string, p *project.Project, t *task
 		Harness:     taskHarness(p, t),
 		Touches:     t.Touches,
 		Areas:       t.Areas,
+		// A retry a task gate sent back is told the gate's findings
+		// (docs/proposals/agent-extensibility.md M.3).
+		GateFindings: failedGates(t),
 	}
 	key := taskSessionKey(projectPath, t.Name)
 	tr := d.newLifecycleTrace(agent.TaskAgent.String(), "", nil)
