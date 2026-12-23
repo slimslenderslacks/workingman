@@ -298,6 +298,11 @@ func serveDaemon(o *daemonFlags) {
 		r.Kit = o.acpKit
 		r.Image = o.acpImage
 		r.CodexImage = o.codexImage
+		harnessesPath, err := harnessesFilePath(o.harnessesFile, os.Getenv)
+		if err != nil {
+			log.Fatalf("orch: --harnesses-file: %v", err)
+		}
+		r.HarnessFile = runner.NewHarnessFile(harnessesPath, a.Log)
 		r.Prewarm = o.prewarm
 		r.AcpWrapperPath = o.acpWrapper
 		r.SessionsRoot = o.sessionsRoot

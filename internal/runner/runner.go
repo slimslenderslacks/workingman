@@ -141,8 +141,9 @@ type Plan struct {
 	// Harness forwards the task's harness field: which agent harness (kit +
 	// sbx template) the session's sandbox is built from. Empty or
 	// task.HarnessDefault selects the Runner's configured Kit/Image (claude);
-	// task.HarnessCodex selects CodexImage (Codex); any other name fails the
-	// launch (see Runner.resolveHarness). See task.Task.Harness.
+	// task.HarnessCodex selects CodexImage (Codex); another name selects that
+	// entry of the harnesses file, and an unknown one fails the launch (see
+	// Runner.Registry). See task.Task.Harness.
 	Harness string
 
 	// Replan asks the planning agent to re-plan the project's existing tasks
@@ -617,6 +618,11 @@ type Runner struct {
 	// `sbx run` starts. Empty means DefaultCodexImage. Kit is never layered
 	// onto it (the kit installs claude-acp-client).
 	CodexImage string
+
+	// HarnessFile is the harnesses file (orch daemon --harnesses-file): the
+	// Registry's entries beyond the claude-acp and codex-acp built-ins. Nil
+	// means none, and the Registry is the two built-ins alone.
+	HarnessFile *HarnessFile
 
 	// ExtraCACerts, when set, is the absolute path of a PEM bundle of extra
 	// CAs (a TLS-inspecting VPN's root) that every sandbox must trust — see
@@ -1596,12 +1602,20 @@ const (
 // is AgentClaude. RoleHook says whether the harness's attach arguments can
 // carry InteractiveSpec.RoleInstructions; without one the daemon has the
 // concierge deliver the text (docs/explanation/schedulable-sandboxes.md §5.2).
+//
+// Description and Tools describe a harnesses-file entry for the concierge
+// and planner (empty for the built-ins); Prewarm says whether its image is
+// pulled ahead of the first launch.
 type Harness struct {
 	Name     string
 	Agent    string
 	Kit      string
 	Image    string
 	RoleHook bool
+
+	Description string
+	Tools       []string
+	Prewarm     bool
 }
 
 // IsCodex reports whether the harness runs Codex rather than claude.
@@ -1640,41 +1654,20 @@ func (h Harness) Template() string {
 	return h.sbxAgent()
 }
 
-// HarnessNames lists the harnesses resolveHarness knows, default first.
-var HarnessNames = []string{task.HarnessDefault, task.HarnessCodex}
-
 // resolveHarness maps a requested harness name (a task's `harness:`, empty for
-// the default) to the template and kit to launch with: the claude ACP harness
-// (the Runner's configured Image, plus Kit if set) by default, or the Codex
-// one (CodexImage, else DefaultCodexImage, never a kit). Adding a harness is
-// adding an entry here; the launch paths follow Harness.Agent.
+// the default) to the template and kit to launch with, from the Registry: the
+// claude ACP harness (the Runner's configured Image, plus Kit if set) by
+// default, the Codex one (CodexImage, else DefaultCodexImage, never a kit),
+// or an entry of the harnesses file. The launch paths follow Harness.Agent.
 func (r *Runner) resolveHarness(name string) (Harness, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		name = task.HarnessDefault
-	}
-	switch name {
-	case task.HarnessDefault:
-		if strings.TrimSpace(r.Kit) == "" && strings.TrimSpace(r.Image) == "" {
-			return Harness{}, fmt.Errorf("runner: acp launch requires Image (the prebuilt ACP sandbox image) or Kit")
-		}
-		return Harness{Name: name, Agent: AgentClaude, Kit: r.Kit, Image: r.Image, RoleHook: true}, nil
-	case task.HarnessCodex:
-		img := strings.TrimSpace(r.CodexImage)
-		if img == "" {
-			img = DefaultCodexImage
-		}
-		return Harness{Name: name, Agent: AgentCodex, Image: img, RoleHook: true}, nil
-	default:
-		return Harness{}, fmt.Errorf("runner: unknown harness %q (available: %s)", name, strings.Join(HarnessNames, ", "))
-	}
+	return r.Registry().Lookup(name)
 }
 
 // InteractiveHarness resolves a harness name as LaunchInteractive does: no
 // harness is today's `:session` kit and image, even when unset.
 func (r *Runner) InteractiveHarness(name string) (Harness, error) {
 	if strings.TrimSpace(name) == "" {
-		return Harness{Name: task.HarnessDefault, Agent: AgentClaude, Kit: r.Kit, Image: r.Image, RoleHook: true}, nil
+		return Harness{Name: task.HarnessDefault, Agent: AgentClaude, Kit: r.Kit, Image: r.Image, RoleHook: true, Prewarm: true}, nil
 	}
 	return r.resolveHarness(name)
 }

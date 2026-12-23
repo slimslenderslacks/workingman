@@ -357,7 +357,7 @@ func TestHarnessWithoutRoleHookDropsRoleInstructions(t *testing.T) {
 		}
 	}
 	r := &Runner{Image: "img"}
-	for _, name := range HarnessNames {
+	for _, name := range r.Registry().Names() {
 		if h, err := r.Harness(name); err != nil || !h.RoleHook {
 			t.Errorf("Harness(%s) = %+v, %v; want a role hook", name, h, err)
 		}

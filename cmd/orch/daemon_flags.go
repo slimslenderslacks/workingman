@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/hostgit"
@@ -23,6 +24,7 @@ type daemonFlags struct {
 	acpKit               string
 	acpImage             string
 	codexImage           string
+	harnessesFile        string
 	extraCACerts         string
 	acpWrapper           string
 	sessionsRoot         string
@@ -66,6 +68,7 @@ func defineDaemonFlags(fs *flag.FlagSet) *daemonFlags {
 	fs.StringVar(&o.acpKit, "acp-kit", "", "optional sbx kit layered onto every ACP sandbox at create time (a local kit dir or published ref). Not needed with --acp-image, whose image already has the ACP entrypoint; with no --acp-image it installs that entrypoint onto the stock claude template. Setting either flag turns ACP mode on")
 	fs.StringVar(&o.acpImage, "acp-image", "", "prebuilt container image every ACP sandbox is created from, passed to `sbx create -t`, e.g. slimslenderslacks/claude-code-acp:0.90.0 (which bakes the ACP bridge and its claude-acp-client entrypoint). When set (or --acp-kit is), the planning/task/commit agents, the wolf and the workingman agent launch as acp-wrapper-backed ACP sessions instead of in terminal tabs running 'sbx exec claude -p'")
 	fs.StringVar(&o.codexImage, "codex-image", runner.DefaultCodexImage, "image of the opt-in codex-acp harness (OpenAI Codex): a task's `harness: codex-acp` or a concierge request for it creates its sandbox with `sbx create codex -t <image>` and runs acp-kit's codex-acp-client (ACP sessions, via `acp-wrapper --agent codex`) or its `codex` shim (concierge tabs). Only used in ACP mode (--acp-image or --acp-kit)")
+	fs.StringVar(&o.harnessesFile, "harnesses-file", "", "the harness registry file: harnesses beyond the claude-acp and codex-acp built-ins, each a name, agent (claude or codex), image, kit, description and tools, that a task's `harness:` or a concierge request may name (default ~/.config/workingman/harnesses.yaml, honouring $XDG_CONFIG_HOME). Re-read when it changes; an invalid file is logged as harness_registry_invalid and the last good entries are kept. A missing file adds nothing. Only used in ACP mode (--acp-image or --acp-kit). See docs/proposals/agent-extensibility.md I.1")
 	fs.StringVar(&o.extraCACerts, "extra-ca-certs", os.Getenv(sbx.ExtraCAEnv), "PEM bundle of extra CAs every sandbox must trust, for a laptop whose VPN re-signs HTTPS with a corporate root (default $WORKINGMAN_EXTRA_CA_CERTS). Validated at startup: orch exits if the file is unreadable or holds no PEM certificate, and warns (subject + notAfter) about expired certs. Passed to every sandbox-creating path; empty changes nothing. See docs/explanation/sandbox-custom-ca.md")
 	fs.StringVar(&o.acpWrapper, "acp-wrapper", "", "path to the acp-wrapper binary (default: acp-wrapper on PATH)")
 	fs.StringVar(&o.sessionsRoot, "sessions-root", "", "root dir holding per-session dirs for ACP agents (default ~/.workingman/sessions)")
@@ -139,4 +142,24 @@ func mustParseDaemonFlags(args []string) *daemonFlags {
 		os.Exit(2)
 	}
 	return o
+}
+
+// harnessesFilePath is the harness registry file: flag when set, else
+// ~/.config/workingman/harnesses.yaml, honouring XDG_CONFIG_HOME.
+func harnessesFilePath(flag string, getenv func(string) string) (string, error) {
+	if flag != "" {
+		return flag, nil
+	}
+	if xdg := getenv("XDG_CONFIG_HOME"); xdg != "" {
+		return filepath.Join(xdg, "workingman", "harnesses.yaml"), nil
+	}
+	home := getenv("HOME")
+	if home == "" {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("harnesses file: home dir: %w", err)
+		}
+		home = h
+	}
+	return filepath.Join(home, ".config", "workingman", "harnesses.yaml"), nil
 }
