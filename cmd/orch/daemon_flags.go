@@ -7,8 +7,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/slimslenderslacks/work/internal/daemon"
 	"github.com/slimslenderslacks/work/internal/hostgit"
 	"github.com/slimslenderslacks/work/internal/postoffice"
 	"github.com/slimslenderslacks/work/internal/runner"
@@ -52,6 +54,8 @@ type daemonFlags struct {
 	sshOCMOrgs           string
 	sshOCMBin            string
 	sshOCMVariant        string
+	promptsDirs          stringList
+	promptsStrict        bool
 
 	// apiExplicit reports whether --api was given on the command line, as
 	// opposed to left at its default.
@@ -96,6 +100,8 @@ func defineDaemonFlags(fs *flag.FlagSet) *daemonFlags {
 	fs.StringVar(&o.sshOCMOrgs, "ssh-ocm-orgs", hostgit.DefaultOCMOrgs, "comma-separated GitHub org globs (path.Match, case-insensitive) whose repos the daemon's host-side git reaches through --ssh-ocm-bin, and whose commits sandboxes sign with the agent's atko identity; every other repo goes through the daemon's private ssh-agent, pinned to its default identity, and signs with that. There is no fallback between the two")
 	fs.StringVar(&o.sshOCMBin, "ssh-ocm-bin", "/usr/local/bin/ocm", "the ocm binary run as `<bin> handler ssh` for --ssh-ocm-orgs repos (a bare name is looked up on PATH). Resolved at startup; if it is missing, host_git_ssh_ocm_missing is logged and only those repos' pushes fail")
 	fs.StringVar(&o.sshOCMVariant, "ssh-ocm-variant", "ssh", `GIT_SSH_VARIANT for the ocm transport: "ssh" (git passes OpenSSH options) or "simple" (host and command only)`)
+	fs.Var(&o.promptsDirs, "prompts-dir", "host prompt directory whose templates override the embedded defaults (repeatable; the first given wins for a template both hold). Dirs in $"+promptsDirEnv+" (colon-separated) follow the flags. With neither, ~/.config/workingman/prompts is used when it exists (honouring $XDG_CONFIG_HOME). A prompt dir is never mounted into a sandbox and may not overlap a --root. See docs/proposals/agent-extensibility.md X.1")
+	fs.BoolVar(&o.promptsStrict, "prompts-strict", false, "fail instead of falling back when the prompt set is invalid: orch daemon exits when an override layer is bad at startup, and a launch fails while an edit leaves the set invalid. By default a bad override is reported (prompt_set_invalid, and one post-office notification per bad version) and the last good set, or at startup the embedded defaults, is used")
 	return o
 }
 
@@ -142,6 +148,105 @@ func mustParseDaemonFlags(args []string) *daemonFlags {
 		os.Exit(2)
 	}
 	return o
+}
+
+// promptsDirEnv names the env var of extra prompt dirs, colon-separated. Only
+// orch daemon's flag parsing reads it, never internal/prompts.
+const promptsDirEnv = "WORKINGMAN_PROMPTS_DIR"
+
+// promptsDirs is the daemon's prompt dirs, highest priority first: the
+// --prompts-dir flags in order, then the $WORKINGMAN_PROMPTS_DIR entries in
+// order, each made absolute and listed once. With neither it is the default
+// ~/.config/workingman/prompts (honouring XDG_CONFIG_HOME) when that is a
+// directory, else none.
+func promptsDirs(flags []string, getenv func(string) string, isDir func(string) bool) ([]string, error) {
+	var dirs []string
+	seen := map[string]bool{}
+	add := func(d string) error {
+		d = strings.TrimSpace(d)
+		if d == "" {
+			return nil
+		}
+		abs, err := filepath.Abs(expandHome(d, getenv))
+		if err != nil {
+			return fmt.Errorf("prompts dir %q: %w", d, err)
+		}
+		if !seen[abs] {
+			seen[abs] = true
+			dirs = append(dirs, abs)
+		}
+		return nil
+	}
+	for _, d := range flags {
+		if err := add(d); err != nil {
+			return nil, err
+		}
+	}
+	for _, d := range filepath.SplitList(getenv(promptsDirEnv)) {
+		if err := add(d); err != nil {
+			return nil, err
+		}
+	}
+	if len(dirs) > 0 {
+		return dirs, nil
+	}
+	def, err := defaultPromptsDir(getenv)
+	if err != nil {
+		return nil, err
+	}
+	if isDir(def) {
+		return []string{def}, nil
+	}
+	return nil, nil
+}
+
+// defaultPromptsDir is ~/.config/workingman/prompts, honouring
+// XDG_CONFIG_HOME.
+func defaultPromptsDir(getenv func(string) string) (string, error) {
+	if xdg := getenv("XDG_CONFIG_HOME"); xdg != "" {
+		return filepath.Join(xdg, "workingman", "prompts"), nil
+	}
+	home, err := homeFrom(getenv)
+	if err != nil {
+		return "", fmt.Errorf("prompts dir: %w", err)
+	}
+	return filepath.Join(home, ".config", "workingman", "prompts"), nil
+}
+
+// expandHome expands a leading ~/ in an env-supplied path, which no shell
+// has expanded.
+func expandHome(p string, getenv func(string) string) string {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p
+	}
+	home, err := homeFrom(getenv)
+	if err != nil {
+		return p
+	}
+	return filepath.Join(home, strings.TrimPrefix(p, "~"))
+}
+
+// homeFrom is $HOME, else the user's home dir.
+func homeFrom(getenv func(string) string) (string, error) {
+	if home := getenv("HOME"); home != "" {
+		return home, nil
+	}
+	return os.UserHomeDir()
+}
+
+// isDir reports whether p is a directory.
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
+// promptsConfig is the daemon's prompt setup from the flags and env.
+func (o *daemonFlags) promptsConfig(getenv func(string) string) (daemon.PromptsConfig, error) {
+	dirs, err := promptsDirs(o.promptsDirs, getenv, isDir)
+	if err != nil {
+		return daemon.PromptsConfig{}, err
+	}
+	return daemon.PromptsConfig{Dirs: dirs, Strict: o.promptsStrict}, nil
 }
 
 // harnessesFilePath is the harness registry file: flag when set, else

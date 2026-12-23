@@ -427,6 +427,16 @@ if [ -n "$WORKINGMAN_MCP_GATEWAY_URL" ]; then
   fi
 fi
 
+# Prompt overrides (docs/proposals/agent-extensibility.md X.1): orch reads the
+# colon-separated WORKINGMAN_PROMPTS_DIR itself, after any --prompts-dir given
+# below, and with neither uses ~/.config/workingman/prompts when it exists.
+# WORKINGMAN_PROMPTS_STRICT=1 adds --prompts-strict: an invalid prompt set then
+# fails the launch instead of falling back to the last good one.
+if [ -n "${WORKINGMAN_PROMPTS_DIR:-}" ]; then export WORKINGMAN_PROMPTS_DIR; fi
+prompts_args=()
+if [ "${WORKINGMAN_PROMPTS_STRICT:-0}" = 1 ]; then prompts_args+=(--prompts-strict); fi
+log "prompts-dir=${WORKINGMAN_PROMPTS_DIR:-<default>} prompts-strict=${WORKINGMAN_PROMPTS_STRICT:-0}" >&2
+
 # orch reads WORKINGMAN_EXTRA_CA_CERTS (the per-laptop VPN root, see
 # docs/explanation/sandbox-custom-ca.md) itself, so it needs no flag here.
 # Say which image, kit and gateway this run uses: the usual answer to "why does
@@ -447,6 +457,7 @@ log "acp-image=${ACP_IMAGE:-<none>} acp-kit=${ACP_KIT:-<none>} mcp-gateway-url=$
   --concierge-dir-root ~/Desktop \
   --concierge-dir-root ~/dev \
   --concierge-dir-root ~/Documents \
+  ${prompts_args[@]+"${prompts_args[@]}"} \
   "$@" </dev/null &
 ORCH_PID=$!
 log "orch daemon started (pid $ORCH_PID; ssh-agent $SSH_AUTH_SOCK, pid $_agent_pid)"

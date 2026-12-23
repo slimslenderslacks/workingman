@@ -359,6 +359,11 @@ func serveDaemon(o *daemonFlags) {
 			AgentServer: o.reviewGitHubMCP,
 		}))
 	}
+	pcfg, err := o.promptsConfig(os.Getenv)
+	if err != nil {
+		log.Fatalf("orch: --prompts-dir: %v", err)
+	}
+	dopts = append(dopts, daemon.WithPrompts(pcfg))
 	dopts = append(dopts, ch.options(a)...)
 	stateFilePath, err := resolveStateFile(o.stateFile, o.sessionsRoot)
 	if err != nil {

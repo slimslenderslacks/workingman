@@ -550,6 +550,10 @@ type Runner struct {
 	// from; nil means prompts.DefaultStore, the embedded defaults
 	// (docs/proposals/agent-extensibility.md X.3).
 	Prompts *prompts.Store
+	// PromptDirs are the host prompt directories Prompts reads. A launch
+	// whose sandbox would mount one of them, or a directory holding one, is
+	// refused (docs/proposals/agent-extensibility.md X.8).
+	PromptDirs []string
 
 	// Sandbox, when non-nil, is called before each non-project agent launch
 	// to ensure a sandbox exists; the launch command is then wrapped with
@@ -1014,6 +1018,9 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 	sandboxName := SandboxNameFor(p.Kind, p.ProjectPath, p.TaskName)
 	if r.Sandbox != nil && sandboxName != "" {
 		workspaces := sandboxWorkspaces(p, workingDir, planningWorktree)
+		if err := r.checkPromptMounts(workspaces); err != nil {
+			return nil, cfg, err
+		}
 		gw, err := r.mcpGateway(r.MCPServersFor(p), r.MCPGatewayDynamic(p.Kind))
 		if err != nil {
 			return nil, cfg, err
@@ -1523,6 +1530,9 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 	workspaces := sandboxWorkspaces(p, workingDir, planningWorktree)
 	if p.Kind == agent.WorkingmanAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.StepUpAgent || p.Kind == agent.ConciergeAgent {
 		workspaces = workingmanWorkspaces(workingDir, p.WritableMounts, p.ReadOnlyMounts)
+	}
+	if err := r.checkPromptMounts(workspaces); err != nil {
+		return nil, SessionConfig{}, err
 	}
 
 	// Allocate the session id and write the initial session.json. acp-wrapper

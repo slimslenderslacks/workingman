@@ -208,6 +208,8 @@ func (d *Daemon) newConciergeExecutor() (*conciergeExecutor, error) {
 	if root, err := d.runner.ResolveSessionsRoot(); err == nil {
 		protect = append(protect, root)
 	}
+	// Prompt dirs are never mounted into a sandbox (agent-extensibility X.8).
+	protect = append(protect, d.prompts.dirs...)
 	return &conciergeExecutor{d: d, cfg: c.cfg, dir: c.dir, home: home, protect: protect, now: now, log: d.audit}, nil
 }
 
