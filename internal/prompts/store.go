@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"path/filepath"
 	"runtime/debug"
 	"sort"
 	"strings"
@@ -46,6 +47,7 @@ type Store struct {
 	layers    []Layer
 	strict    bool
 	onInvalid func(InvalidSet)
+	history   *History
 
 	mu   sync.Mutex
 	good *set
@@ -74,6 +76,10 @@ type Options struct {
 	// the daemon's operator notification. It must not call back into the
 	// store.
 	OnInvalid func(InvalidSet)
+	// History, when set, records each new template_version a render uses
+	// (docs/proposals/agent-extensibility.md X.4). The daemon passes the
+	// real one; nil records nothing.
+	History *History
 }
 
 // InvalidSet is one prompt_set_invalid report.
@@ -109,7 +115,7 @@ func NewStoreWithOptions(opts Options, layers ...Layer) (*Store, error) {
 	if err := checkTestLayers(layers); err != nil {
 		return nil, err
 	}
-	s := &Store{Logf: opts.Logf, layers: layers, strict: opts.Strict, onInvalid: opts.OnInvalid}
+	s := &Store{Logf: opts.Logf, layers: layers, strict: opts.Strict, onInvalid: opts.OnInvalid, history: opts.History}
 	in, stat, err := load(layers)
 	var good *set
 	if err == nil {
@@ -166,6 +172,8 @@ type Rendered struct {
 	// Sources are the reachable templates and the layer each came from,
 	// sorted by template file.
 	Sources []TemplateSource
+	// files are the reachable templates' contents, for the prompt history.
+	files []historyFile
 }
 
 // ShortVersion is the short form of r.TemplateVersion.
@@ -205,13 +213,32 @@ func (s *Store) Render(kind agent.Kind, data Data) (Rendered, error) {
 		return Rendered{}, err
 	}
 	sum := sha256.Sum256([]byte(text))
-	return Rendered{
+	r := Rendered{
 		Kind:            kind,
 		Text:            text,
 		TemplateVersion: v.version,
 		RenderedSHA:     hex.EncodeToString(sum[:]),
 		Sources:         append([]TemplateSource(nil), v.sources...),
-	}, nil
+		files:           v.files,
+	}
+	s.recordHistory(r)
+	return r, nil
+}
+
+// recordHistory stores r's version in the store's history, if it has one
+// and the version is new. A failure is logged, not returned: the launch goes
+// ahead without its history entry.
+func (s *Store) recordHistory(r Rendered) {
+	if s.history == nil {
+		return
+	}
+	stored, err := s.history.Record(r)
+	switch {
+	case err != nil:
+		s.logf("prompt_history_error kind=%s template_version=%s err=%q", r.Kind, r.ShortVersion(), err.Error())
+	case stored:
+		s.logf("prompt_history_stored kind=%s template_version=%s dir=%s", r.Kind, r.ShortVersion(), filepath.Join(s.history.Root(), r.TemplateVersion))
+	}
 }
 
 // Version is the template version a render of kind would record now, without
@@ -457,6 +484,7 @@ type set struct {
 type version struct {
 	version string
 	sources []TemplateSource
+	files   []historyFile
 }
 
 // file is a parsed input and the source it records.
@@ -580,6 +608,7 @@ func reachableVersion(root *template.Template, name string, defs map[string]*fil
 		fmt.Fprintf(h, "%s\x00%d\x00", f.name, len(f.content))
 		h.Write(f.content)
 		v.sources = append(v.sources, TemplateSource{Template: f.name, Source: f.source})
+		v.files = append(v.files, historyFile{name: f.name, source: f.source, content: f.content})
 	}
 	v.version = hex.EncodeToString(h.Sum(nil))
 	return v

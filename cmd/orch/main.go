@@ -18,6 +18,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/hostgit"
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
 	"github.com/slimslenderslacks/work/internal/power"
+	"github.com/slimslenderslacks/work/internal/prompts"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/scheduler"
 	"github.com/slimslenderslacks/work/internal/terminal"
@@ -362,6 +363,9 @@ func serveDaemon(o *daemonFlags) {
 	pcfg, err := o.promptsConfig(os.Getenv)
 	if err != nil {
 		log.Fatalf("orch: --prompts-dir: %v", err)
+	}
+	if pcfg.HistoryDir, err = prompts.DefaultHistoryRoot(); err != nil {
+		log.Fatalf("orch: prompt history: %v", err)
 	}
 	dopts = append(dopts, daemon.WithPrompts(pcfg))
 	dopts = append(dopts, ch.options(a)...)

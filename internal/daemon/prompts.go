@@ -28,6 +28,10 @@ type PromptsConfig struct {
 	// while the prompt set does not build, instead of falling back to the
 	// last good set.
 	Strict bool
+	// HistoryDir is the prompt history root each new template_version is
+	// stored under (prompts.DefaultHistoryRoot for orch daemon). Empty
+	// records no history.
+	HistoryDir string
 }
 
 // promptsDebounce is how long the prompt-dir watch waits after an event
@@ -93,10 +97,15 @@ func (d *Daemon) resolvePrompts() error {
 		layers = append(layers, prompts.DirLayer(abs))
 	}
 	layers = append(layers, prompts.EmbeddedLayer())
+	var history *prompts.History
+	if cfg.HistoryDir != "" {
+		history = prompts.NewHistory(cfg.HistoryDir)
+	}
 	store, err := prompts.NewStoreWithOptions(prompts.Options{
 		Logf:      d.promptsLogf,
 		Strict:    cfg.Strict,
 		OnInvalid: d.promptSetInvalid,
+		History:   history,
 	}, layers...)
 	if err != nil {
 		return fmt.Errorf("prompts: %w", err)
@@ -168,7 +177,7 @@ func (d *Daemon) promptsLogf(format string, args ...any) {
 	switch event {
 	case "prompt_set_invalid":
 		return
-	case "prompt_contract_warning", "prompt_set_warning":
+	case "prompt_contract_warning", "prompt_set_warning", "prompt_history_stored", "prompt_history_error":
 		d.audit.Log(event, "detail", detail)
 	default:
 		d.audit.Log("prompts_log", "detail", line)
