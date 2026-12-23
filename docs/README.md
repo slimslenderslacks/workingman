@@ -36,6 +36,7 @@ links to the tutorials, how-tos and explanations for each.
 | [ssh-signing.md](how-to/ssh-signing.md) | Set up the private ssh-agent for sandbox commit signing and the daemon's host-side push: the 1Password service account, the key's vault, `check-signing.sh`. |
 | [mcp-gateway.md](how-to/mcp-gateway.md) | Start the codemode gateway (maintained in [codemode's docs](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/workingman.md)) and point orch at it; choose a sandbox's servers. |
 | [sandbox-image.md](how-to/sandbox-image.md) | Use the prebuilt sandbox image, the optional acp-kit, and when the workingman agent's sandbox is recreated. |
+| [toolchain-image.md](how-to/toolchain-image.md) | For an image maintainer: the contract for a tool chain image derived from the ACP image (Dockerfile, `PATH`, CA, tagging); register it in `harnesses.yaml`, test it with `orch harness ls/check`, choose it with a project or task `harness:`. workingman does not build images. |
 | [llm-gateway.md](how-to/llm-gateway.md) | Route agents through the LLM gateway with a global sbx secret; "Self-signed certificate detected"; the TLS preflights and sbx retries. |
 | [custom-ca.md](how-to/custom-ca.md) | Make sandboxes trust a TLS-inspecting VPN's CA: export the root, enable `--extra-ca-certs`, prove it with `check-ca.sh`. |
 | [messaging.md](how-to/messaging.md) | Set up post-office, give a task the messaging capability, use the TUI inbox, Slack and the Step-Up agent; resume a stalled agent with `orch session prompt` or `/resume`. |

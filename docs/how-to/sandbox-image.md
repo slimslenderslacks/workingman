@@ -17,3 +17,7 @@ sandbox is recreated whenever it was built from a different image or kit, and
 then checked for `okta-gateway` before the agent starts.
 See [The image, and an optional kit](../explanation/mcp-gateway.md#the-image-and-an-optional-kit)
 and [Loading the image](../explanation/mcp-gateway.md#loading-the-image).
+
+To run agents in an image with a language tool chain (a JDK, Node, Python),
+derive one from this image and register it as a harness: see
+[toolchain-image.md](toolchain-image.md).

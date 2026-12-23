@@ -59,6 +59,9 @@ Precedence, first match wins
 the task's `harness:`, then the project's `harness:`, then the kind's (none
 yet), then the daemon default `claude-acp`.
 
+To add a harness with a tool chain (a JDK, Node, Python image), see
+[how-to/toolchain-image.md](../how-to/toolchain-image.md).
+
 - **Task and commit agents** use the task's harness, else the project's. The
   commit agent always runs in the same harness as its task, so `verify:`
   builds on the task's tool chain.
