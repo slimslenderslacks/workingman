@@ -94,6 +94,12 @@ type Plan struct {
 	// (HookResultPath, docs/proposals/agent-extensibility.md M.2). Only the
 	// hook's prompt reads it; the daemon reads the file when the hook ends.
 	HookResultPath string
+	// HookPoint, for a project hook, is the hook point it runs at
+	// (after_plan, after_integrate, before_idle), and HookTask, at
+	// after_integrate, the name of the task just integrated. Only the hook's
+	// prompt reads them.
+	HookPoint string
+	HookTask  string
 	// Critique, for a PlanningAgent relaunched because an after_plan hook
 	// asked for a revision (M.2), is that hook's critique. Only the planning
 	// prompt reads it.
@@ -1086,6 +1092,8 @@ func (r *Runner) PromptData(p Plan, workingDir, worktree string) prompts.Data {
 		GateFindings:            PromptGates(p.GateFindings),
 		GateResultPath:          p.GateResultPath,
 		HookResultPath:          p.HookResultPath,
+		HookPoint:               p.HookPoint,
+		HookTask:                p.HookTask,
 		Critique:                p.Critique,
 		Extra:                   declaredExtra(p.Kind),
 		Verify:                  p.Verify,

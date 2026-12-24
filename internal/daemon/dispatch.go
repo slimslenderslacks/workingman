@@ -218,7 +218,8 @@ func (d *Daemon) dispatchProject(path string, p *project.Project) {
 		// queue's head, and the archive agent waits until nothing is in flight.
 		// Task gates and project hooks are pre-empted rather than drained:
 		// a gate holds its task at success, out of the commit queue (M.4
-		// invariant 5).
+		// invariant 5), and a hook works in the control dir the archive
+		// agent leaves clean.
 		d.killGateSessions(path)
 		d.killHookSessions(path)
 		d.schedule(path, p)
@@ -252,6 +253,8 @@ func (d *Daemon) dispatchProject(path string, p *project.Project) {
 	// A task held at success with gates left to run and nothing running
 	// them (a restart, `:start`, a finished cleanup) has its gates resumed.
 	d.resumeHeldGates(path, p)
+	// Likewise an integrated task still owed its after_integrate hooks.
+	d.resumeIntegrateHooks(path)
 	switch p.Status {
 	case project.StatusReady:
 		d.launchPlanningAgent(path, p)

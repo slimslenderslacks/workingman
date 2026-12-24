@@ -132,10 +132,21 @@ type Data struct {
 	// HookResultPath, for a project hook (a declared kind of shape
 	// project-hook), is the file under the orch dir the hook writes its
 	// result to: for an after_plan hook pass, revise or block, with a summary
-	// and, for a revise, a critique. The daemon reads it when the hook's
+	// and, for a revise, a critique; for an after_integrate hook pass or fail
+	// with a summary; for a before_idle hook pass or fail, with a summary
+	// and, for a fail, the tasks to add. The daemon reads it when the hook's
 	// session ends (docs/proposals/agent-extensibility.md M.2). A hook's
 	// template must reference it.
 	HookResultPath string
+	// HookPoint, for a project hook, is the hook point it runs at:
+	// after_plan, after_integrate or before_idle (project.yaml pipeline,
+	// docs/proposals/agent-extensibility.md M.2). One kind may be listed at
+	// several points; its template can tell them apart by this.
+	HookPoint string
+	// HookTask, for an after_integrate project hook, is the name of the task
+	// whose integration it runs after; its task file is in TasksDir. Empty at
+	// the other hook points.
+	HookTask string
 	// Extra, for a declared kind, is its kind file's extra: block, the
 	// free-form data its template reads as .Extra.<key>
 	// (docs/proposals/agent-extensibility.md K.2). Templates execute with

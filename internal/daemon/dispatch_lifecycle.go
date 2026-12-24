@@ -223,7 +223,9 @@ func (d *Daemon) retainSandbox(taskPath string, t *task.Task) {
 // afterCommitSession runs after a commit agent's session has ended. The
 // commit agent should have moved the task to status:committed. We reload the
 // graph and either dispatch the next ready task or transition the project to
-// done if every task is committed.
+// done if every task is committed. A committed task is then queued for the
+// project's after_integrate hooks (queueIntegrateHooks), which cannot change
+// any of that.
 //
 // For a worktree task (il set) any other outcome is routed on the commit
 // agent's integration report (docs/explanation/parallel-task-worktrees.md I4,
@@ -302,9 +304,12 @@ func (d *Daemon) afterCommitSession(projectPath, taskPath string, p *project.Pro
 	// One pass both starts the next integration and fills the task slots the
 	// newly committed task freed; its dependents are Ready now (S5). A fully
 	// committed graph completes the project, whatever its status, as it
-	// always has.
+	// always has (after its before_idle hooks, when it has any).
 	done()
 	d.schedulePass(projectPath, p, passOpts{complete: true})
+	// The project's after_integrate hooks, informational only, run after the
+	// pass, so they never delay the next integration (M.2).
+	d.queueIntegrateHooks(projectPath, p, t.Name)
 }
 
 // finishCommittedTask is the one place that tells a worktree task from a

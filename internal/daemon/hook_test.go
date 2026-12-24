@@ -20,21 +20,32 @@ import (
 
 const hookTemplate = "Review the plan in {{.TasksDir}}; write {{.HookResultPath}}.\n"
 
+const integrateTemplate = "Write notes for {{.HookTask}} at {{.HookPoint}}; write {{.HookResultPath}}.\n"
+
 // hookFixture is a daemon whose runner launches every kind over ACP into a
-// gateLauncher, with declared project-hook kinds critic and second, a
-// task-gate kind scan and a hook kind broken (its template is missing), and
-// a project whose planner has just written task api and left it at working.
+// gateLauncher, with declared project-hook kinds critic, second and notes
+// (whose template reads .HookTask), a task-gate kind scan and a hook kind
+// broken (its template is missing), and a project whose planner has just
+// written task api and left it at working.
 type hookFixture struct {
 	*gateFixture
 }
 
 func newHookFixture(t *testing.T, hooks []string) *hookFixture {
 	t.Helper()
+	return newPipelineFixture(t, &project.Pipeline{AfterPlan: hooks}, task.Task{Status: task.StatusReady})
+}
+
+// newPipelineFixture is newHookFixture with the project's pipeline and its
+// task api as given.
+func newPipelineFixture(t *testing.T, pipeline *project.Pipeline, api task.Task) *hookFixture {
+	t.Helper()
 	promptsDir, agentsDir := t.TempDir(), t.TempDir()
-	prompts.WriteTestFiles(t, promptsDir, map[string]string{"hook.tmpl": hookTemplate, "gate.tmpl": gateTemplate})
+	prompts.WriteTestFiles(t, promptsDir, map[string]string{"hook.tmpl": hookTemplate, "gate.tmpl": gateTemplate, "integrate.tmpl": integrateTemplate})
 	prompts.WriteTestFiles(t, agentsDir, map[string]string{
 		"critic.yaml": "name: critic\nshape: project-hook\nprompt: hook\n",
 		"second.yaml": "name: second\nshape: project-hook\nprompt: hook\nmcp:\n  servers: [post-office, docs]\n",
+		"notes.yaml":  "name: notes\nshape: project-hook\nprompt: integrate\n",
 		"scan.yaml":   "name: scan\nshape: task-gate\nprompt: gate\n",
 		"broken.yaml": "name: broken\nshape: project-hook\nprompt: no-such-template\n",
 	})
@@ -78,13 +89,14 @@ func newHookFixture(t *testing.T, hooks []string) *hookFixture {
 		Branch:      "feat/planned",
 		Status:      project.StatusWorking,
 		Repos:       []project.Repo{{Org: "docker", Name: "gateway"}},
-		Pipeline:    &project.Pipeline{AfterPlan: hooks},
+		Pipeline:    pipeline,
 	}
 	if err := project.SaveAs(projectPath, p, project.WriterAgent); err != nil {
 		t.Fatal(err)
 	}
 	taskPath := filepath.Join(dir, "tasks", "api.yaml")
-	mustSaveTask(t, taskPath, &task.Task{Name: "api", Status: task.StatusReady})
+	api.Name = "api"
+	mustSaveTask(t, taskPath, &api)
 	return &hookFixture{&gateFixture{d: d, l: l, buf: buf, ended: ended, projectPath: projectPath, taskPath: taskPath, p: p}}
 }
 
@@ -94,20 +106,32 @@ func (f *hookFixture) planningEnds() {
 	f.d.afterPlanningSession(f.projectPath, nil)
 }
 
-// hookEnds writes the hook's result file (none when result is empty) and
-// ends its latest session with err, waiting for its end callback to return.
+// hookEnds writes the after_plan hook's result file (none when result is
+// empty) and ends its latest session with err, waiting for its end callback
+// to return.
 func (f *hookFixture) hookEnds(t *testing.T, kind, result string, err error) {
 	t.Helper()
+	f.pointHookEnds(t, hookAfterPlan, kind, result, err)
+}
+
+// pointHookEnds is hookEnds at hook point.
+func (f *hookFixture) pointHookEnds(t *testing.T, point, kind, result string, err error) {
+	t.Helper()
 	if result != "" {
-		writeGateResult(t, runner.HookResultPath(f.projectPath, hookAfterPlan, kind), result)
+		writeGateResult(t, runner.HookResultPath(f.projectPath, point, kind), result)
 	}
 	f.l.last(t, kind).finish(err)
-	f.awaitEnded(t, hookSessionKey(f.projectPath, hookAfterPlan, kind))
+	f.awaitEnded(t, hookSessionKey(f.projectPath, point, kind))
 }
 
 func (f *hookFixture) state(t *testing.T) *hookState {
 	t.Helper()
-	s, err := loadHookState(f.projectPath, hookAfterPlan)
+	return f.pointStateOf(t, hookAfterPlan)
+}
+
+func (f *hookFixture) pointStateOf(t *testing.T, point string) *hookState {
+	t.Helper()
+	s, err := loadHookState(f.projectPath, point)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +140,12 @@ func (f *hookFixture) state(t *testing.T) *hookState {
 
 func (f *hookFixture) writeState(t *testing.T, s hookState) {
 	t.Helper()
-	if err := f.d.updateHookState(f.projectPath, hookAfterPlan, func(cur *hookState) bool { *cur = s; return true }); err != nil {
+	f.writePointState(t, hookAfterPlan, s)
+}
+
+func (f *hookFixture) writePointState(t *testing.T, point string, s hookState) {
+	t.Helper()
+	if err := f.d.updateHookState(f.projectPath, point, func(cur *hookState) bool { *cur = s; return true }); err != nil {
 		t.Fatal(err)
 	}
 }

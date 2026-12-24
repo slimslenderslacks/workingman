@@ -1,4 +1,4 @@
-# Review a plan before it runs: after_plan hooks
+# Project hooks: review a plan, judge the finished project, react to integrations
 
 A **plan hook** is an agent that reviews the task graph the planner just
 wrote, before any of its tasks starts. It can let the plan run, send it back
@@ -9,6 +9,12 @@ through `pipeline.after_plan` in its `project.yaml`. The design is
 and [K.2](../proposals/agent-extensibility.md#k2-step-two-declared-kinds).
 How the daemon runs a hook is in
 [state-machine.md](../explanation/state-machine.md#after_plan-hooks-judging-the-plan-before-dispatch).
+
+The same kind of agent can run at two more points. A **before_idle** hook
+judges the finished project before it goes idle, and can send it back to
+work with new tasks ([section 6](#6-judge-the-finished-project-before_idle-hooks)).
+An **after_integrate** hook runs, for information only, after each task is
+integrated ([section 7](#7-react-to-each-integration-after_integrate-hooks)).
 
 This page shows how to declare a hook kind, write its prompt, turn it on for a
 project, and find out why a plan is held.
@@ -132,3 +138,90 @@ The daemon never skips a hook.
   back to pending. `:start`, or the end of the cleanup, runs it again.
 - **Restart.** A live hook session is adopted and judged when it ends. A hook
   that was running with no session left is run again.
+
+## 6. Judge the finished project: before_idle hooks
+
+A `before_idle` hook runs when every task is committed, before the project
+goes idle. It can let the project complete or send it back to work with new
+tasks. It is the same `project-hook` kind, listed at another point:
+
+```yaml
+# project.yaml
+pipeline:
+  before_idle:
+    - test-coverage
+```
+
+Its template gets the same data as at `after_plan`, with `.HookPoint` set to
+`before_idle`, so one kind can serve both points. Its result file is
+`<control dir>/hooks/before_idle/<kind>.yaml`:
+
+```yaml
+result: fail                 # pass | fail
+summary: the api handlers have no tests
+tasks:                       # for a fail: the work that would make it pass
+  - name: api-tests
+    description: |
+      Add table tests for every handler in gateway/api.
+    depends_on: [api]        # existing tasks, or other tasks in this list
+    touches: [gateway/api/**]
+  - name: api-docs
+    description: Document the handlers' error codes.
+    depends_on: [api-tests]
+```
+
+| Result file | What the daemon does |
+|---|---|
+| `result: pass` | Runs the next hook. After the last, the project completes: idle, or idle and watching its PR. |
+| `result: fail` with `tasks:` | Writes each task as a `ready` task file (`attempts: 0`, `model: default`, `source: {kind: hook, ref: <kind>}`) and dispatches them; the project stays `working`, or goes back to it from `idle`. When they are committed, the hooks judge the project again. Three rounds of tasks are allowed in a row; the fail after that blocks the project and writes nothing. |
+| `result: fail` with no usable task | Blocks the project with `before_idle hook <kind> failed the project and listed no task to fix it: <summary>`. |
+| no file, a bad file, a broken sandbox, or past `timeout:` | Blocks the project with `before_idle hook <kind> failed: …`. The hook runs again once the project is unblocked. |
+
+The daemon owns the task files: it slugifies each `name` to fit the work
+stream's sandbox-name budget, renames one that is taken (`api-tests-2`),
+drops a task with no `description`, and drops a `depends_on` entry that
+names neither an existing task nor another task in the list. At most 20
+tasks are kept.
+
+## 7. React to each integration: after_integrate hooks
+
+An `after_integrate` hook runs after each task is integrated, for example to
+draft release notes. It is **informational only**: the task is already on
+the branch, so whatever the hook reports, nothing is failed, blocked or held
+back.
+
+```yaml
+# project.yaml
+pipeline:
+  after_integrate:
+    - release-notes
+```
+
+Its template gets `.HookTask`, the name of the task just integrated (its file
+is in `.TasksDir`), and `.HookPoint` set to `after_integrate`. Its result
+file is `<control dir>/hooks/after_integrate/<kind>.yaml`, with
+`result: pass | fail` and a `summary`. Both are recorded and logged
+(`hook_passed`, `hook_fail_reported`); so is a hook that gives no verdict or
+cannot run (`hook_failed`, `hook_kind_unusable`). The hooks run for one task
+at a time, in the order the tasks were integrated, and wait while a planner
+or another hook point's hooks work in the control dir.
+
+A hook has no write access to the source. If it wants to record its notes,
+it writes them under the control dir, or reports them to you through the
+post-office.
+
+## 8. Debugging before_idle and after_integrate
+
+- **State.** `<control dir>/hooks/before_idle.yaml` holds each hook's
+  result, the fingerprint of the committed graph they judged (`graph:`) and
+  the round count. `<control dir>/hooks/after_integrate.yaml` holds the task
+  the hooks are running for (`task:`), the tasks waiting (`queue:`) and each
+  hook's result. Do not edit them by hand while the daemon runs.
+- **Audit events.** `idle_hooks_started`, `idle_hooks_passed`,
+  `dispatch_deferred_idle_hooks`, `hook_tasks_added`, `hook_task_dropped`,
+  `hook_task_dep_dropped`, `hook_fail_exhausted`; `integrate_hooks_queued`,
+  `integrate_hooks_waiting`, `integrate_hooks_resumed`,
+  `integrate_hooks_done`, `hook_fail_reported`. `hook_dispatch`,
+  `hook_passed`, `hook_failed`, `hook_kind_unusable` and `hook_released`
+  carry `point=` to tell the hook points apart.
+- **Stop, cleanup and restart** work as for `after_plan` hooks.

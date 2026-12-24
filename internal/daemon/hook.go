@@ -43,9 +43,14 @@ import (
 // that is not a usable declared project-hook kind blocks the project; it is
 // never skipped.
 
-// hookAfterPlan is the after_plan hook point: its name in the result and
-// state file paths and in the session slot key.
-const hookAfterPlan = "after_plan"
+// Hook points: each one's name in the result and state file paths and in
+// the session slot key. after_integrate and before_idle are in
+// hook_integrate.go and hook_idle.go.
+const (
+	hookAfterPlan      = "after_plan"
+	hookAfterIntegrate = "after_integrate"
+	hookBeforeIdle     = "before_idle"
+)
 
 // hookKeyMarker starts a project hook's session slot marker:
 // <project>#hook:<point>:<kind>. Point names hold no ":" and kind names
@@ -87,16 +92,21 @@ func hookResultWritten(key string) bool {
 	return err == nil
 }
 
-// afterPlanHooks are the project's after_plan hooks in run order:
-// pipeline.after_plan with blank entries and repeats dropped. Nil when it
-// declares none.
+// afterPlanHooks are the project's after_plan hooks in run order
+// (pipelineHooks).
 func afterPlanHooks(p *project.Project) []string {
 	if p == nil || p.Pipeline == nil {
 		return nil
 	}
+	return pipelineHooks(p.Pipeline.AfterPlan)
+}
+
+// pipelineHooks are a pipeline list's hook kinds in run order, with blank
+// entries and repeats dropped. Nil when it declares none.
+func pipelineHooks(list []string) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, k := range p.Pipeline.AfterPlan {
+	for _, k := range list {
 		k = strings.TrimSpace(k)
 		if k == "" || seen[k] {
 			continue
@@ -108,7 +118,8 @@ func afterPlanHooks(p *project.Project) []string {
 }
 
 // Results of a hook state entry: a hook's result file's (runner.HookPass,
-// HookRevise, HookBlock) plus the two the daemon sets around a run.
+// HookRevise, HookBlock, HookFail) plus the two the daemon sets around a
+// run.
 const (
 	hookPending = "pending"
 	hookRunning = "running"
@@ -126,12 +137,25 @@ type hookState struct {
 	// planner: what its next run is told (Data.Critique). Cleared once a
 	// planning run has ended with it.
 	Revise *hookRevise `yaml:"revise,omitempty"`
+
+	// Task, at after_integrate, is the integrated task Hooks are running
+	// for, and Queue the tasks integrated since, waiting their turn.
+	Task  string   `yaml:"task,omitempty"`
+	Queue []string `yaml:"queue,omitempty"`
+
+	// Graph, at before_idle, is the fingerprint of the committed task graph
+	// Hooks judge (idleGraphFingerprint): a graph that has changed since is
+	// judged afresh. Rounds counts the fails that added tasks since the
+	// hooks last passed; maxIdleRounds bounds it.
+	Graph  string `yaml:"graph,omitempty"`
+	Rounds int    `yaml:"rounds,omitempty"`
 }
 
-// hookEntry is one hook's progress on the current plan.
+// hookEntry is one hook's progress on what its point judges: the current
+// plan, the integrated task, or the committed graph.
 type hookEntry struct {
 	Kind    string     `yaml:"kind"`
-	Result  string     `yaml:"result"`           // pending | running | pass | revise | block
+	Result  string     `yaml:"result"`           // pending | running | pass | revise | block | fail
 	Prompt  string     `yaml:"prompt,omitempty"` // template_version it ran with (X.4)
 	At      *time.Time `yaml:"at,omitempty"`
 	Summary string     `yaml:"summary,omitempty"`
@@ -245,47 +269,71 @@ func (d *Daemon) updateHookState(projectPath, point string, fn func(*hookState) 
 	return writeYAMLAtomic(path, s)
 }
 
-// planHookState is the after_plan state as on disk now, the zero state when
-// it is unreadable.
+// planHookState is the after_plan state as on disk now (pointState).
 func (d *Daemon) planHookState(projectPath string) *hookState {
+	return d.pointState(projectPath, hookAfterPlan)
+}
+
+// pointState is the hook point's state as on disk now, the zero state when
+// it is unreadable.
+func (d *Daemon) pointState(projectPath, point string) *hookState {
 	d.hookMu.Lock()
 	defer d.hookMu.Unlock()
-	s, err := loadHookState(projectPath, hookAfterPlan)
+	s, err := loadHookState(projectPath, point)
 	if err != nil {
-		d.audit.Log("hook_state_error", "path", projectPath, "point", hookAfterPlan, "err", err.Error())
+		d.audit.Log("hook_state_error", "path", projectPath, "point", point, "err", err.Error())
 		return &hookState{}
 	}
 	return s
 }
 
-// beginPlanHooks reserves the project's after_plan run; false when one is in
-// flight already.
-func (d *Daemon) beginPlanHooks(projectPath string) bool {
+// hookRunKey is the hookBusy key of a project's run of hooks at point.
+func hookRunKey(projectPath, point string) string {
+	return projectPath + hookKeyMarker + point
+}
+
+// beginHooks reserves the project's run of hooks at point; false when one is
+// in flight already. Each point has a reservation of its own.
+func (d *Daemon) beginHooks(projectPath, point string) bool {
 	d.hookMu.Lock()
 	defer d.hookMu.Unlock()
-	if d.hookBusy[projectPath] {
+	key := hookRunKey(projectPath, point)
+	if d.hookBusy[key] {
 		return false
 	}
 	if d.hookBusy == nil {
 		d.hookBusy = map[string]bool{}
 	}
-	d.hookBusy[projectPath] = true
+	d.hookBusy[key] = true
 	return true
 }
 
-// endPlanHooks releases the reservation beginPlanHooks took.
-func (d *Daemon) endPlanHooks(projectPath string) {
+// endHooks releases the reservation beginHooks took.
+func (d *Daemon) endHooks(projectPath, point string) {
 	d.hookMu.Lock()
 	defer d.hookMu.Unlock()
-	delete(d.hookBusy, projectPath)
+	delete(d.hookBusy, hookRunKey(projectPath, point))
 }
+
+// hooksInFlight reports whether the project's hooks at point are being run.
+func (d *Daemon) hooksInFlight(projectPath, point string) bool {
+	d.hookMu.Lock()
+	defer d.hookMu.Unlock()
+	return d.hookBusy[hookRunKey(projectPath, point)]
+}
+
+// beginPlanHooks reserves the project's after_plan run (beginHooks).
+func (d *Daemon) beginPlanHooks(projectPath string) bool {
+	return d.beginHooks(projectPath, hookAfterPlan)
+}
+
+// endPlanHooks releases the reservation beginPlanHooks took.
+func (d *Daemon) endPlanHooks(projectPath string) { d.endHooks(projectPath, hookAfterPlan) }
 
 // planHooksInFlight reports whether the project's after_plan hooks are being
 // run.
 func (d *Daemon) planHooksInFlight(projectPath string) bool {
-	d.hookMu.Lock()
-	defer d.hookMu.Unlock()
-	return d.hookBusy[projectPath]
+	return d.hooksInFlight(projectPath, hookAfterPlan)
 }
 
 // planHooksHold reports whether the scheduling pass must admit no task
@@ -397,7 +445,7 @@ func (d *Daemon) startPlanHooks(projectPath string, p *project.Project, held boo
 		return true
 	}
 	for _, kind := range kinds {
-		if _, err := d.planHookKind(kind); err != nil {
+		if _, err := d.projectHookKind(kind); err != nil {
 			d.planHookUnusable(projectPath, p, kind, err)
 			return true
 		}
@@ -408,7 +456,7 @@ func (d *Daemon) startPlanHooks(projectPath string, p *project.Project, held boo
 
 // resumePlanHooks carries on with a plan still owed its after_plan hooks when
 // nothing is working on it: no planner in flight and no run of hooks. That
-// is what a restart (after releaseOrphanedPlanHooks), a `:start`, an unblock
+// is what a restart (after releaseOrphanedHooks), a `:start`, an unblock
 // and a finished cleanup leave behind. An owed revision relaunches the
 // planner with its critique; an unjudged hook runs. Called from
 // dispatchProject on a working project.
@@ -480,7 +528,7 @@ func (d *Daemon) runNextPlanHook(projectPath string, fallback *project.Project) 
 		d.endPlanHooks(projectPath)
 		return
 	}
-	k, err := d.planHookKind(kind)
+	k, err := d.projectHookKind(kind)
 	if err != nil {
 		d.planHookUnusable(projectPath, p, kind, err)
 		return
@@ -488,10 +536,10 @@ func (d *Daemon) runNextPlanHook(projectPath string, fallback *project.Project) 
 	d.launchPlanHook(projectPath, p, k)
 }
 
-// planHookKind is the declared kind an after_plan hook name resolves to, or
-// why it cannot run: no agents dir, no kind file declaring it, a file that
+// projectHookKind is the declared kind a hook name resolves to, or why it
+// cannot run: no agents dir, no kind file declaring it, a file that
 // fails its checks now, or a kind of another shape.
-func (d *Daemon) planHookKind(name string) (agent.Kind, error) {
+func (d *Daemon) projectHookKind(name string) (agent.Kind, error) {
 	if d.declared == nil {
 		return 0, fmt.Errorf("%w %q: no declared kinds are loaded (orch daemon --agents-dir)", agent.ErrUnknownKind, name)
 	}
@@ -509,7 +557,7 @@ func (d *Daemon) planHookKind(name string) (agent.Kind, error) {
 }
 
 // planHookUnusable blocks the project over an after_plan hook the pipeline
-// names but that cannot run (planHookKind's error): a silently skipped hook
+// names but that cannot run (projectHookKind's error): a silently skipped hook
 // is worse than a blocked project (K.2). Its entry stays unjudged, so the
 // hook is looked up again once the project is unblocked.
 func (d *Daemon) planHookUnusable(projectPath string, p *project.Project, kind string, err error) {
@@ -520,28 +568,47 @@ func (d *Daemon) planHookUnusable(projectPath string, p *project.Project, kind s
 	d.endPlanHooks(projectPath)
 }
 
-// launchPlanHook starts after_plan hook kind k in its slot: in the control
-// dir, like planning, with the source worktree mounted read-only, the result
-// file (removed first, so a previous run's verdict is never read) under the
-// orch dir, the hook's own MCP servers and no policies, so no route to
-// github.com. The entry goes to running with the prompt version the hook
-// launches under.
+// launchPlanHook starts after_plan hook kind k (launchHook).
 func (d *Daemon) launchPlanHook(projectPath string, p *project.Project, k agent.Kind) {
 	kind := k.String()
+	d.launchHook(projectPath, p, k, hookAfterPlan, "",
+		func(why string) { d.planHookFailed(projectPath, p, kind, why) },
+		func(err error) {
+			d.transitionProjectBlocked(projectPath, p, "after_plan hook state save error: "+err.Error())
+			d.endPlanHooks(projectPath)
+		},
+		func(plan runner.Plan, version string, timedOut bool, waitErr error) {
+			d.afterPlanHookSession(projectPath, plan, version, timedOut, waitErr)
+		})
+}
+
+// launchHook starts hook kind k at point in its slot: in the control dir,
+// like planning, with the source worktree mounted read-only, the result file
+// (removed first, so a previous run's verdict is never read) under the orch
+// dir, the hook's own MCP servers and no policies, so no route to
+// github.com. hookTask is the integrated task an after_integrate hook runs
+// after. The point's entry for the kind goes to running with the prompt
+// version the hook launches under. A hook that cannot launch goes to failed
+// with why; a state save that fails, to saveFailed; the session's end, to
+// onEnd. A hook already in its slot is left to its own end callback, which
+// owns the run.
+func (d *Daemon) launchHook(projectPath string, p *project.Project, k agent.Kind, point, hookTask string,
+	failed func(why string), saveFailed func(err error),
+	onEnd func(plan runner.Plan, version string, timedOut bool, waitErr error)) {
+	kind := k.String()
 	prof := k.Profile()
-	key := hookSessionKey(projectPath, hookAfterPlan, kind)
+	key := hookSessionKey(projectPath, point, kind)
 	if d.hasSession(key) {
-		// Its end callback carries on with the hooks and owns the run.
 		d.audit.Log("session_skip_duplicate", "path", projectPath, "kind", kind)
 		return
 	}
-	resultPath := runner.HookResultPath(projectPath, hookAfterPlan, kind)
+	resultPath := runner.HookResultPath(projectPath, point, kind)
 	if err := os.MkdirAll(filepath.Dir(resultPath), 0o755); err != nil {
-		d.planHookFailed(projectPath, p, kind, "result dir: "+err.Error())
+		failed("result dir: " + err.Error())
 		return
 	}
 	if err := os.Remove(resultPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		d.planHookFailed(projectPath, p, kind, "stale result file: "+err.Error())
+		failed("stale result file: " + err.Error())
 		return
 	}
 	root := filepath.Dir(projectPath)
@@ -563,19 +630,24 @@ func (d *Daemon) launchPlanHook(projectPath string, p *project.Project, k agent.
 		StaticMCPs:     prof.MCP.Servers,
 		Harness:        harness,
 		HookResultPath: resultPath,
+		HookPoint:      point,
+		HookTask:       hookTask,
 	}
 	version := d.runner.PromptVersion(k)
 	now := d.clock()
-	if err := d.updateHookState(projectPath, hookAfterPlan, func(s *hookState) bool {
+	if err := d.updateHookState(projectPath, point, func(s *hookState) bool {
 		s.set(kind, hookRunning, version, &now, "")
 		return true
 	}); err != nil {
-		d.audit.Log("hook_state_error", "path", projectPath, "point", hookAfterPlan, "err", err.Error())
-		d.transitionProjectBlocked(projectPath, p, "after_plan hook state save error: "+err.Error())
-		d.endPlanHooks(projectPath)
+		d.audit.Log("hook_state_error", "path", projectPath, "point", point, "err", err.Error())
+		saveFailed(err)
 		return
 	}
-	d.audit.Log("hook_dispatch", "path", projectPath, "point", hookAfterPlan, "kind", kind, "prompt", version)
+	fields := []string{"path", projectPath, "point", point, "kind", kind, "prompt", version}
+	if hookTask != "" {
+		fields = append(fields, "task", hookTask)
+	}
+	d.audit.Log("hook_dispatch", fields...)
 
 	var timedOut atomic.Bool
 	var timer atomic.Pointer[time.Timer]
@@ -583,7 +655,8 @@ func (d *Daemon) launchPlanHook(projectPath string, p *project.Project, k agent.
 		if tm := timer.Load(); tm != nil {
 			tm.Stop()
 		}
-		d.afterPlanHookSession(projectPath, plan, version, timedOut.Load(), waitErr)
+		onEnd(plan, version, timedOut.Load(), waitErr)
+		d.hookSessionEnded(projectPath, point)
 		d.resumeDrainedCleanup(projectPath)
 		d.revisitIfUnread(projectPath)
 	})
@@ -592,11 +665,48 @@ func (d *Daemon) launchPlanHook(projectPath string, p *project.Project, k agent.
 		if sf := d.runner.StartFailure(plan); sf != "" {
 			cause = sf
 		}
-		d.planHookFailed(projectPath, p, kind, cause)
+		failed(cause)
 		return
 	}
 	if tracked && prof.Timeout > 0 {
 		timer.Store(d.gateTimeout(key, prof.Timeout, &timedOut))
+	}
+}
+
+// hookSessionEnded runs after any hook session's end callback: a run of
+// after_integrate hooks that waited for the control dir to be free carries
+// on (resumeIntegrateHooks).
+func (d *Daemon) hookSessionEnded(projectPath, point string) {
+	if point != hookAfterIntegrate {
+		d.resumeIntegrateHooks(projectPath)
+	}
+}
+
+// readHookVerdict reads the result file of the hook plan ran, allowing the
+// results of its point. why is set, and the result zero, when the hook ended
+// without a usable verdict: no or an unreadable result file, a broken
+// sandbox, a timeout.
+func (d *Daemon) readHookVerdict(plan runner.Plan, allowed []string, timedOut bool, waitErr error) (runner.HookResult, string) {
+	res, err := runner.ReadHookResult(plan.HookResultPath, allowed)
+	if err == nil {
+		if res.Summary == "" {
+			res.Summary = "no summary given"
+		}
+		return res, ""
+	}
+	switch {
+	case timedOut && errors.Is(err, runner.ErrNoHookResult):
+		return res, fmt.Sprintf("timed out after %s without writing its result", plan.Kind.Profile().Timeout)
+	case waitErr != nil && errors.Is(err, runner.ErrNoHookResult):
+		why := "its session ended with an error: " + waitErr.Error()
+		if sf := d.runner.StartFailure(plan); sf != "" {
+			why = sf
+		}
+		return res, why
+	case errors.Is(err, runner.ErrNoHookResult):
+		return res, "it ended without writing its result file"
+	default:
+		return res, "unreadable result file: " + err.Error()
 	}
 }
 
@@ -610,7 +720,7 @@ func (d *Daemon) afterPlanHookSession(projectPath string, plan runner.Plan, vers
 		// enforceStopped or a cleanup killed it: the entry goes back to
 		// pending, and the hooks run once the project may run them again
 		// (resumePlanHooks).
-		d.preemptPlanHook(projectPath, kind, why)
+		d.preemptHook(projectPath, hookAfterPlan, kind, why)
 		return
 	}
 	p, err := project.Load(projectPath)
@@ -619,27 +729,10 @@ func (d *Daemon) afterPlanHookSession(projectPath string, plan runner.Plan, vers
 		d.audit.Log("project_load_error", "path", projectPath, "err", err.Error())
 		return
 	}
-	res, err := runner.ReadHookResult(plan.HookResultPath, runner.AfterPlanResults)
-	if err != nil {
-		var why string
-		switch {
-		case timedOut && errors.Is(err, runner.ErrNoHookResult):
-			why = fmt.Sprintf("timed out after %s without writing its result", plan.Kind.Profile().Timeout)
-		case waitErr != nil && errors.Is(err, runner.ErrNoHookResult):
-			why = "its session ended with an error: " + waitErr.Error()
-			if sf := d.runner.StartFailure(plan); sf != "" {
-				why = sf
-			}
-		case errors.Is(err, runner.ErrNoHookResult):
-			why = "it ended without writing its result file"
-		default:
-			why = "unreadable result file: " + err.Error()
-		}
+	res, why := d.readHookVerdict(plan, runner.AfterPlanResults, timedOut, waitErr)
+	if why != "" {
 		d.planHookFailed(projectPath, p, kind, why)
 		return
-	}
-	if res.Summary == "" {
-		res.Summary = "no summary given"
 	}
 	now := d.clock()
 	switch res.Result {

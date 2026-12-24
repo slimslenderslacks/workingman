@@ -79,7 +79,7 @@ func TestHookRestartAdoptsLiveHook(t *testing.T) {
 	}
 	// The adopted hook is judging the plan: its entry is not orphaned,
 	// nothing launches beside it, and the plan stays held.
-	f.d.releaseOrphanedPlanHooks(f.projectPath)
+	f.d.releaseOrphanedHooks(f.projectPath)
 	f.d.revisitProject(f.projectPath)
 	if e := f.state(t).entry("critic"); e.Result != hookRunning {
 		t.Errorf("adopted hook's entry = %+v, want running", e)
@@ -161,7 +161,7 @@ func TestHookRestartUnknownKindNotAHook(t *testing.T) {
 func TestHookRestartReleasesOrphanedRunning(t *testing.T) {
 	f := newHookFixture(t, []string{"critic"})
 	f.writeState(t, hookState{Hooks: []hookEntry{{Kind: "critic", Result: hookRunning}}})
-	f.d.releaseOrphanedPlanHooks(f.projectPath)
+	f.d.releaseOrphanedHooks(f.projectPath)
 	if e := f.state(t).entry("critic"); e.Result != hookPending {
 		t.Fatalf("orphaned entry = %+v, want pending", e)
 	}

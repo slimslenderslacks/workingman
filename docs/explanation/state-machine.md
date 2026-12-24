@@ -294,7 +294,7 @@ described above.
   no longer registered is adopted as `unknown`, allowed to finish, and then
   blocks the project. At startup and in `enforceStopped`, an entry at
   `running` with no session is reset to `pending`
-  (`releaseOrphanedPlanHooks`). `stopped` and `cleanup` kill hook sessions,
+  (`releaseOrphanedHooks`, which does the same at every hook point). `stopped` and `cleanup` kill hook sessions,
   and their end callbacks put the entry back to `pending`. `resumePlanHooks`,
   called from the `working` routing, then runs whatever is still owed after a
   restart, a `:start`, an unblock or a finished cleanup. That is an unjudged
@@ -416,6 +416,59 @@ a human starts the loop later via `:review`. The PR-resolution loop is
 poll-driven (`d.scheduler`), so a scheduler-less daemon (tests, or a
 deliberately simplified deployment) never arms it and keeps the plain-idle
 behavior regardless of `WatchingPR()`.
+
+#### before_idle hooks: judging the project before it goes idle
+
+A project can name hooks under `pipeline.before_idle` in `project.yaml`
+(proposal
+[M.2](../proposals/agent-extensibility.md#m2-recommended-named-hook-points)):
+declared kinds of shape `project-hook` that judge the finished work before
+the project completes. The code is `internal/daemon/hook_idle.go`. A project
+with no `before_idle` list completes exactly as described above.
+
+- **When they run.** A scheduling pass (`decidePass`) finds `AllCommitted()`
+  and would call `transitionProjectComplete`. `idleHooksDecision` holds the
+  completion instead, and `startIdleHooks` runs the hooks in order, one at a
+  time. They run like `after_plan` hooks: in the control dir, the source
+  mounted read-only, slot `projectPath + "#hook:before_idle:<kind>"`, result
+  file `<control dir>/hooks/before_idle/<kind>.yaml` with
+  `result: pass | fail`, a `summary`, and for a fail a `tasks:` list.
+  `.HookPoint` is `before_idle` in the template.
+- **State.** `<control dir>/hooks/before_idle.yaml`, daemon-written only: an
+  entry per hook (`pending`, `running`, `pass`, `fail`), the fingerprint of
+  the committed graph they judge (`graph:`, task names and their
+  `completed_at`), and `rounds:`, the fails that added tasks since the hooks
+  last passed. A pass on a graph that has since changed (a new task, a
+  re-plan) does not count: the hooks judge the new graph from the first.
+  While the hooks run, every pass that finds the graph committed logs
+  `dispatch_deferred_idle_hooks` and does nothing. The status stays where it
+  was.
+- **pass**: the next hook runs. After the last, `rounds` resets and a
+  completing pass calls `transitionProjectComplete` (idle, watching or not).
+- **fail**: the daemon writes the tasks the result lists as `ready` task
+  files, the same shape the review agent writes when it turns PR feedback
+  into tasks: `status: ready`, `attempts: 0`, `model: default`, and
+  `source: {kind: hook, ref: <kind>}`. Names are slugified to the work
+  stream's budget and made unique (`api` becomes `api-2` when `api`
+  exists). `depends_on` may name existing tasks or the hook's other tasks;
+  any other name is dropped (`hook_task_dep_dropped`). The project stays at
+  `working`, or goes back to it from `idle`, and is dispatched. When those
+  tasks are committed, the hooks judge the project again.
+- **What blocks.** A fail that lists no usable task blocks the project
+  (`before_idle hook <kind> failed the project and listed no task to fix it:
+  …`). So does the fail that would be round `maxIdleRounds + 1` (3 rounds of
+  tasks are allowed), which writes none of its tasks and resets the count. A
+  hook with no readable verdict, a broken sandbox or a timeout blocks the
+  project with its entry back at `pending`. A kind the pipeline names that is
+  missing, invalid or of another shape blocks it before any hook runs. Once a
+  human unblocks the project, the hooks that have not passed run again.
+- **Restart, stop, cleanup** work as for `after_plan` hooks: a live session
+  is adopted with its end callback, a `running` entry with no session goes
+  back to `pending` (`releaseOrphanedHooks`), and `stopped` and `cleanup`
+  kill the session and put its entry back to `pending`. The next completing
+  pass runs the hooks again.
+
+See [how to write a project hook](../how-to/project-hooks.md).
 
 ### idle-and-watching → working / blocked / idle (the PR-resolution loop)
 
@@ -1127,6 +1180,48 @@ integrates: it never pushes, and its sandbox has no network route to
     remain but project is not fully committed"); this is a stuck-graph
     invariant violation (e.g. every remaining task is `failed`/`blocked` with
     no path forward).
+- Last, a committed task is queued for the project's `after_integrate` hooks
+  (below).
+
+#### after_integrate hooks: informational, after each integration
+
+A project can name hooks under `pipeline.after_integrate` in `project.yaml`
+(proposal
+[M.2](../proposals/agent-extensibility.md#m2-recommended-named-hook-points)):
+declared kinds of shape `project-hook`, such as a release-notes or docs
+agent, that run after each task is integrated. The work is on the branch
+already, so they are **informational only**: they cannot fail the task, block
+the project, or hold back the next dispatch or the project's completion. The
+code is `internal/daemon/hook_integrate.go`.
+
+- **When they run.** After `afterCommitSession`'s scheduling pass,
+  `queueIntegrateHooks` adds the committed task to the queue in
+  `<control dir>/hooks/after_integrate.yaml` and runs the hooks unless a run
+  is in flight. The hooks run in order, one at a time, for one task at a
+  time (`task:`), with the tasks integrated since waiting in `queue:`. They
+  run like `after_plan` hooks: in the control dir, the source mounted
+  read-only, slot `projectPath + "#hook:after_integrate:<kind>"`, result file
+  `<control dir>/hooks/after_integrate/<kind>.yaml` with
+  `result: pass | fail` and a `summary`. The template gets the task's name
+  as `.HookTask` and `after_integrate` as `.HookPoint`.
+- **The control dir.** A hook does not launch while a planner, the bare
+  slot's project or review agent, or the `after_plan` or `before_idle` hooks
+  are working in the control dir, because each of them is launched through
+  the same `.orch/instructions.md` (`integrate_hooks_waiting`). The run
+  carries on when the session it waited for ends (`hookSessionEnded`), or at
+  the next `dispatchProject` (`resumeIntegrateHooks`).
+- **Outcomes.** `pass` and `fail` are recorded on the entry with the summary
+  (`hook_passed`, `hook_fail_reported`), and the next hook runs. A hook with
+  no readable verdict, a broken sandbox or a timeout is recorded as a `fail`
+  (`hook_failed`), and so is a kind that is missing, invalid or of another
+  shape (`hook_kind_unusable`). None of these blocks anything, and the hook
+  does not run again for that task. Once every hook has had its say,
+  `integrate_hooks_done` is logged and the next queued task starts.
+- **Restart, stop, cleanup.** A live session is adopted with its end
+  callback and the task from the state. A `running` entry with no session
+  goes back to `pending` (`releaseOrphanedHooks`). `stopped` and `cleanup`
+  kill the session and put its entry back to `pending`. `dispatchProject`
+  then resumes the queue (`resumeIntegrateHooks`).
 
 ### Push tasks: the daemon publishes
 

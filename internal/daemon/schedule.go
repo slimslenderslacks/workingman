@@ -427,6 +427,15 @@ func (d *Daemon) decidePass(projectPath string, fallback *project.Project, o pas
 			d.audit.Log("dispatch_deferred_plan_hooks", "path", projectPath, "decision", "complete")
 			return nil, true
 		}
+		// A project with before_idle hooks completes only once they have
+		// passed on this graph; a fail adds tasks instead (M.2).
+		if run, hold := d.idleHooksDecision(projectPath, p, g); hold {
+			d.audit.Log("dispatch_deferred_idle_hooks", "path", projectPath, "decision", "complete")
+			if run == nil {
+				return nil, true
+			}
+			return &passLaunches{then: run}, true
+		}
 		return &passLaunches{then: func() { d.transitionProjectComplete(projectPath, p) }}, true
 	}
 

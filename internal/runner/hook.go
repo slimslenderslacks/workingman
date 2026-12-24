@@ -29,23 +29,50 @@ func HookResultPath(projectPath, point, kind string) string {
 }
 
 // HookResult is a project hook's result file: its verdict, a one-line
-// summary and, for a revise, its critique. The daemon reads it in the hook's
-// end callback; the hook never writes project.yaml or the hook state.
+// summary, for an after_plan revise its critique, and for a before_idle fail
+// the tasks it asks for. The daemon reads it in the hook's end callback; the
+// hook never writes project.yaml, the hook state or a task file.
 type HookResult struct {
-	Result   string `yaml:"result"`   // after_plan: pass | revise | block
+	Result   string `yaml:"result"`   // after_plan: pass | revise | block; after_integrate, before_idle: pass | fail
 	Summary  string `yaml:"summary"`  // one line
 	Critique string `yaml:"critique"` // what the planner must change; capped when recorded
+	// Tasks, for a before_idle fail, are the new tasks the daemon writes as
+	// ready tasks (M.2). At most MaxHookTasks are kept.
+	Tasks []HookTask `yaml:"tasks"`
 }
 
-// Results of an after_plan hook.
+// HookTask is one task a before_idle hook's fail asks for: the fields of a
+// task file a hook may set. The daemon fills in the rest (status: ready,
+// attempts: 0, model: default) and makes the name unique.
+type HookTask struct {
+	Name        string    `yaml:"name"`
+	Description string    `yaml:"description"`
+	DependsOn   []string  `yaml:"depends_on"`
+	Touches     *[]string `yaml:"touches"`
+	Areas       []string  `yaml:"areas"`
+}
+
+// MaxHookTasks caps the tasks one before_idle result may add; the rest are
+// dropped.
+const MaxHookTasks = 20
+
+// Results of a project hook.
 const (
 	HookPass   = "pass"
 	HookRevise = "revise"
 	HookBlock  = "block"
+	HookFail   = "fail"
 )
 
 // AfterPlanResults are the results an after_plan hook may write.
 var AfterPlanResults = []string{HookPass, HookRevise, HookBlock}
+
+// AfterIntegrateResults are the results an after_integrate hook may write.
+// Either is informational: the task is on the branch already.
+var AfterIntegrateResults = []string{HookPass, HookFail}
+
+// BeforeIdleResults are the results a before_idle hook may write.
+var BeforeIdleResults = []string{HookPass, HookFail}
 
 // ErrNoHookResult is ReadHookResult's error for a missing result file: the
 // hook's session ended without a verdict.
@@ -53,8 +80,8 @@ var ErrNoHookResult = errors.New("runner: no hook result file")
 
 // ReadHookResult reads and validates the result file at path: its result
 // must be one of allowed. A missing file is ErrNoHookResult (wrapped). The
-// summary is cut to its first line and the critique capped like a gate's
-// findings (task.CapGateFindings).
+// summary is cut to its first line, the critique capped like a gate's
+// findings (task.CapGateFindings), and the tasks cut to MaxHookTasks.
 func ReadHookResult(path string, allowed []string) (HookResult, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -76,6 +103,9 @@ func ReadHookResult(path string, allowed []string) (HookResult, error) {
 		r.Summary = strings.TrimSpace(r.Summary[:i])
 	}
 	r.Critique = task.CapGateFindings(strings.TrimSpace(r.Critique))
+	if len(r.Tasks) > MaxHookTasks {
+		r.Tasks = r.Tasks[:MaxHookTasks]
+	}
 	return r, nil
 }
 

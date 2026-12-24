@@ -57,8 +57,13 @@ func DeclaredFixtures(p agent.Profile) []Fixture {
 		return []Fixture{{"worktree", first}, {"retry", retry}, {"legacy", legacy}}
 	case agent.ShapeProjectHook:
 		bare := Data{Workspace: "/ws", ProjectPath: "/ws/project.yaml", TasksDir: "/ws/tasks",
-			HookResultPath: "/ws/hooks/after_plan/" + p.Name + ".yaml", Extra: p.Extra}
-		return []Fixture{{"after-plan", HookData(p.Name, p.Extra)}, {"no-worktree", bare}}
+			HookResultPath: "/ws/hooks/after_plan/" + p.Name + ".yaml", HookPoint: "after_plan", Extra: p.Extra}
+		return []Fixture{
+			{"after-plan", HookData(p.Name, p.Extra)},
+			{"after-integrate", HookDataAt("after_integrate", p.Name, p.Extra)},
+			{"before-idle", HookDataAt("before_idle", p.Name, p.Extra)},
+			{"no-worktree", bare},
+		}
 	}
 	return []Fixture{{"zero", Data{Extra: p.Extra}}}
 }
@@ -72,11 +77,21 @@ func GateData(extra map[string]any) Data {
 	return d
 }
 
-// HookData is a project hook's Data at after_plan: a planning run's fields
-// (PlanningData) with the result file and the kind's extra.
+// HookData is a project hook's Data at after_plan (HookDataAt).
 func HookData(kind string, extra map[string]any) Data {
+	return HookDataAt("after_plan", kind, extra)
+}
+
+// HookDataAt is a project hook's Data at hook point: a planning run's fields
+// (PlanningData) with the point, its result file, the kind's extra and, at
+// after_integrate, the task just integrated.
+func HookDataAt(point, kind string, extra map[string]any) Data {
 	d := PlanningData(Data{})
-	d.HookResultPath = "/orch/p/hooks/after_plan/" + kind + ".yaml"
+	d.HookResultPath = "/orch/p/hooks/" + point + "/" + kind + ".yaml"
+	d.HookPoint = point
+	if point == "after_integrate" {
+		d.HookTask = "api"
+	}
 	d.Extra = extra
 	return d
 }

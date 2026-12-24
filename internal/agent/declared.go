@@ -24,10 +24,10 @@ const (
 	// file, and the sandbox has no route to github.com.
 	ShapeTaskGate = "task-gate"
 	// ShapeProjectHook runs at one of a project's lifecycle hook points
-	// (pipeline.after_plan, M.2) in the project's control dir, like
-	// planning, with the source worktree mounted read-only, the control dir
-	// writable for the result file, no route to github.com, and its own
-	// sandbox per project.
+	// (pipeline.after_plan, after_integrate, before_idle, M.2) in the
+	// project's control dir, like planning, with the source worktree mounted
+	// read-only, the control dir writable for the result file, no route to
+	// github.com, and its own sandbox per project.
 	ShapeProjectHook = "project-hook"
 )
 

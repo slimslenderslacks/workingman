@@ -105,7 +105,9 @@ pipeline:
 | Field | Meaning |
 |---|---|
 | `task_gates:` | A list of declared kind names of shape `task-gate`, in the order they run. After a task agent reports `success`, and before the task joins the commit queue, each gate reviews the task's worktree (read-only), one at a time. `pass` runs the next gate, and after the last the task is queued. `fail` sends the task back to `ready`, spending one attempt, with the gate's findings in its next prompt. `block` blocks the project. See [how-to/task-gates.md](../how-to/task-gates.md) and [state-machine.md § task gates](../explanation/state-machine.md#task-gates-success--queued-or-back-to-ready). |
-| `after_plan:`, `after_integrate:`, `before_idle:` | Reserved for project hooks. They are parsed and kept when the daemon rewrites the file, but nothing runs them yet. |
+| `after_plan:` | A list of declared kind names of shape `project-hook`. After a planning run leaves the project at `working`, and before any of its tasks starts, each hook reviews the plan: `pass`, `revise` (the planner is relaunched with the critique) or `block`. See [how-to/project-hooks.md](../how-to/project-hooks.md). |
+| `after_integrate:` | A list of `project-hook` kinds that run after each task is integrated, told the task's name. Informational only: a `pass` or `fail` is recorded and logged, and nothing is held back or blocked. |
+| `before_idle:` | A list of `project-hook` kinds that run when every task is committed, before the project goes idle. `pass` lets it complete. `fail` lists new tasks, which the daemon writes as `ready` tasks, and the project stays `working`. A fail with no tasks blocks the project. |
 
 A name in `task_gates:` must be a kind that a file in the daemon's agents
 dir declares (`orch daemon --agents-dir`, default
