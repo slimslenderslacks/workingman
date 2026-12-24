@@ -13,7 +13,7 @@ func TestUsageListsSubcommandsAndFlags(t *testing.T) {
 	for _, want := range []string{
 		"orch daemon --root <dir>", "orch tui", "orch status", "orch whatsapp <subcommand>", "orch signal <subcommand>", "signal subcommands:", "orch slack <subcommand>", "slack subcommands:",
 		"setup ", "test ", "pair ",
-		"orch setup", "orch api token", "orch gui-login", "orch session prompt", "orch service",
+		"orch setup", "orch api token", "orch gui-login", "orch session prompt", "orch service", "orch prompts <subcommand>",
 	} {
 		if !strings.Contains(usageHeader, want) {
 			t.Errorf("orch -h does not mention %q:\n%s", want, usageHeader)

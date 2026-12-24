@@ -50,6 +50,7 @@ const usageHeader = `usage: orch daemon --root <dir> [flags] run the daemon, API
        orch catchup <project-path>      fire a behind project's schedule once, now (used by sleepy-head)
        orch session prompt <id> [text]  send a prompt into a live agent session (e.g. resume one stalled after an API error)
        orch harness ls|check <name>     list the harness registry (images, prewarm state, last check); check a harness in a throwaway sandbox
+       orch prompts <subcommand>        export, check, which, diff, render and show the agent prompt templates (see orch prompts -h)
        orch concierge [--api <addr>]    chat with the sandbox-concierge agent, which opens interactive sandboxes (see orch concierge -h)
        orch whatsapp <subcommand>       set up and check the WhatsApp channel (see docs/how-to/channels.md)
        orch signal <subcommand>         set up and check the Signal channel (see docs/how-to/channels.md)
@@ -113,6 +114,9 @@ func main() {
 	}
 	if len(args) > 0 && args[0] == "harness" {
 		os.Exit(runHarness(args[1:], os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && args[0] == "prompts" {
+		os.Exit(runPrompts(args[1:], os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "concierge" {
 		os.Exit(runConcierge(args[1:], os.Stderr))

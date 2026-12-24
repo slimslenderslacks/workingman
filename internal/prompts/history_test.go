@@ -2,6 +2,7 @@ package prompts
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/agent"
+	defaults "github.com/slimslenderslacks/work/prompts"
 )
 
 // historyStore is a store over files above the embedded layer that records
@@ -202,5 +204,45 @@ func TestHistoryRefusesRealRootUnderTest(t *testing.T) {
 	}
 	if _, err := NewHistory(root).Record(r); err == nil || !strings.Contains(err.Error(), "outside the temp dir") {
 		t.Errorf("Record under %s: %v, want refused", root, err)
+	}
+}
+
+// An override of a template with an empty {{block}} hook leaves the hook's
+// definition in the embedded file; the version still records one task.tmpl,
+// the override, so the history can store it.
+func TestHistoryRecordsOverrideOfTemplateWithBlockHook(t *testing.T) {
+	task, err := fs.ReadFile(defaults.FS, "task.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	WriteTestFiles(t, dir, map[string]string{"task.tmpl": string(task) + "house rule\n"})
+	root := t.TempDir()
+	s, err := NewStoreWithOptions(Options{History: NewHistory(root), Logf: t.Logf}, DirLayer(dir), EmbeddedLayer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.Render(agent.TaskAgent, Fixtures(agent.TaskAgent)[0].Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, src := range r.Sources {
+		if src.Template == "task.tmpl" {
+			n++
+			if !strings.HasPrefix(src.Source, dir) {
+				t.Errorf("task.tmpl source = %s, want the override", src.Source)
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("sources = %+v, want task.tmpl once", r.Sources)
+	}
+	entry, err := ReadHistory(root, r.TemplateVersion)
+	if err != nil {
+		t.Fatalf("the version was not stored: %v", err)
+	}
+	if text, _ := entry.Text("task.tmpl"); !strings.HasSuffix(string(text), "house rule\n") {
+		t.Errorf("stored task.tmpl is not the override")
 	}
 }

@@ -89,6 +89,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc(p+"/tui-clients/{id}/heartbeat", s.methods(map[string]http.HandlerFunc{
 		http.MethodPost: s.handleTUIHeartbeat,
 	}))
+	mux.HandleFunc(p+"/prompts", s.get(s.handlePrompts))
 	mux.HandleFunc(p+"/events", s.get(s.handleEvents))
 }
 

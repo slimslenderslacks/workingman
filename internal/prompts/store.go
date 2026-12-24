@@ -479,6 +479,9 @@ type set struct {
 	config   Config
 	warnings []string
 	contract []ContractWarning
+	// files are the set's template files, in parse order (lowest layer
+	// first, partials last), for [Store.Resolve].
+	files []*file
 }
 
 type version struct {
@@ -511,6 +514,7 @@ func build(layers []Layer, in []*input) (*set, error) {
 	// defs maps each template name to the file whose definition is in effect.
 	defs := map[string]*file{}
 	var partials []*file
+	var files []*file
 	var cfg Config
 	var cfgWarnings []string
 	for _, in := range ordered {
@@ -544,8 +548,9 @@ func build(layers []Layer, in []*input) (*set, error) {
 		if in.partial {
 			partials = append(partials, f)
 		}
+		files = append(files, f)
 	}
-	s := &set{root: root, fingerprint: fingerprint(in), versions: map[string]version{}, sources: map[string]string{}, config: cfg}
+	s := &set{root: root, fingerprint: fingerprint(in), versions: map[string]version{}, sources: map[string]string{}, config: cfg, files: files}
 	for name, f := range defs {
 		s.sources[name] = f.source
 		if f.partial || name != f.name {
@@ -592,9 +597,24 @@ func reachableVersion(root *template.Template, name string, defs map[string]*fil
 	for _, f := range partials {
 		files[f] = true
 	}
+	// A file a higher layer replaces is not reached through it, even when
+	// it still holds a definition in effect: an empty {{block}} the
+	// override redefines empty stays the lower file's. Keep the file in
+	// effect for each name, so a version records one file per name.
+	byName := map[string]*file{}
+	for f := range files {
+		if f.partial {
+			continue
+		}
+		if cur := byName[f.name]; cur == nil || f.layer < cur.layer {
+			byName[f.name] = f
+		}
+	}
 	list := make([]*file, 0, len(files))
 	for f := range files {
-		list = append(list, f)
+		if f.partial || byName[f.name] == f {
+			list = append(list, f)
+		}
 	}
 	sort.Slice(list, func(i, j int) bool {
 		if list[i].name != list[j].name {
