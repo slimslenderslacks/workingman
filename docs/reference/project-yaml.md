@@ -45,6 +45,9 @@ cleanup: true          # optional; "please run the archive agent" (set by :clean
 archive: true          # optional; "the cleanup finished" (set by the daemon)
 hide: true             # optional; display only — keep this project out of the TUI gallery
 harness: claude-acp-java  # optional; the project's default agent harness
+pipeline:              # optional; declared agent kinds run at fixed points
+  task_gates:          # review each task after success, before the commit queue
+    - security-review
 updated_by: agent
 ```
 
@@ -56,8 +59,9 @@ updated_by: agent
 
 Precedence, first match wins
 ([agent-extensibility I.2](../proposals/agent-extensibility.md#i2-how-a-project-task-or-kind-picks-a-harness)):
-the task's `harness:`, then the project's `harness:`, then the kind's (none
-yet), then the daemon default `claude-acp`.
+the task's `harness:`, then the project's `harness:`, then the kind's (a
+declared kind's `harness:`, such as a task gate's), then the daemon default
+`claude-acp`.
 
 To add a harness with a tool chain (a JDK, Node, Python image), see
 [how-to/toolchain-image.md](../how-to/toolchain-image.md).
@@ -69,6 +73,8 @@ To add a harness with a tool chain (a JDK, Node, Python image), see
   harnesses). A wolf on the host path (`--wolf-host`) has no image and is
   unaffected; a wolf summoned while the project harness is unknown starts on
   the default so it can fix the name (`wolf_harness_default`).
+- **Task gates** use the task's harness, else the project's, else the
+  `harness:` in the gate's kind file, so a gate sees the task's tool chain.
 - **Review, archive, the project agent** and the daemon's persistent agents
   (workingman, Step-Up, concierge, sleepy-head) keep the daemon default.
 
@@ -79,6 +85,36 @@ not-yet-committed task without one would inherit) blocks the project when the
 task graph is loaded, before any worktree is cut (`taskgraph_harness_error`).
 The task edit (`PATCH /projects/{id}/tasks/{name}` with `harness`) refuses an
 unknown name with a 400.
+
+## `pipeline:`
+
+Optional. The project's **hooks**: declared agent kinds that the daemon runs
+at fixed points of the task and project lifecycle
+([agent-extensibility M.2](../proposals/agent-extensibility.md#m2-recommended-named-hook-points)).
+Hooks are per project only. There is no global or daemon-wide default, so a
+project without a `pipeline:` block (or with `pipeline: {}`) runs no hooks.
+To run the same gates everywhere, list them in each project.
+
+```yaml
+pipeline:
+  task_gates:
+    - security-review
+    - test-coverage
+```
+
+| Field | Meaning |
+|---|---|
+| `task_gates:` | A list of declared kind names of shape `task-gate`, in the order they run. After a task agent reports `success`, and before the task joins the commit queue, each gate reviews the task's worktree (read-only), one at a time. `pass` runs the next gate, and after the last the task is queued. `fail` sends the task back to `ready`, spending one attempt, with the gate's findings in its next prompt. `block` blocks the project. See [how-to/task-gates.md](../how-to/task-gates.md) and [state-machine.md § task gates](../explanation/state-machine.md#task-gates-success--queued-or-back-to-ready). |
+| `after_plan:`, `after_integrate:`, `before_idle:` | Reserved for project hooks. They are parsed and kept when the daemon rewrites the file, but nothing runs them yet. |
+
+A name in `task_gates:` must be a kind that a file in the daemon's agents
+dir declares (`orch daemon --agents-dir`, default
+`~/.config/workingman/agents`), with shape `task-gate`, and that passes its
+checks. Otherwise the project blocks when a task first reaches its gates
+(`task gate <kind> of task "<task>" cannot run: ...`). A gate is never
+skipped. A blank entry is ignored, and a name listed twice runs once. Both
+are logged as `project_config_warning`. The list is re-read each time a gate
+starts, so an edit applies to the next gate to run.
 
 ## Schedule fields
 
@@ -146,6 +182,7 @@ commands write `updated_by: agent`, so the daemon acts on them.
 | `resolved_model:` | The concrete model the session reported, recorded by acp-wrapper, e.g. `claude-opus-5-5`. |
 | `harness:` | Requested agent harness, a name in the daemon's harness registry. Empty means the project's `harness:`, else `claude-acp` (claude over ACP on the `--acp-image` template); see [`harness:`](#harness). |
 | `resolved_harness:` | The sbx template the sandbox was created from (the `-t` image, or `claude` for the stock template). |
+| `gates:` | Daemon-written: the task's progress through its project's `pipeline.task_gates`, one entry per gate in run order, with `kind`, `result` (`pending`, `running`, `pass`, `fail` or `block`), the `prompt` version the gate ran with, and `at`. An entry at `fail` or `block` also has the gate's `summary` and `findings`. These are what the task's next attempt is told, and they are dropped once the task is committed. Agents must not write it. The TUI's task viewer shows it in a Gates section. See [`pipeline:`](#pipeline). |
 | `resolved_prompt:` | The short template version of the instructions the task's agent was launched with, written by the daemon with `status: running` ([agent-extensibility X.4](../proposals/agent-extensibility.md#x4-versioning-and-audit)). |
 | `static_mcps:` | Catalog server names for the sandbox's MCP gateway ([how-to/mcp-gateway.md](../how-to/mcp-gateway.md#3-choose-which-servers-a-sandbox-gets)). List `bacon` for a task that triggers or inspects Bacon CI; it needs `ocm` logged in on the gateway host ([how-to/mcp-gateway.md § 4](../how-to/mcp-gateway.md#4-give-a-task-bacon-ci)). |
 | `policies:` | sbx policy rules applied in order right after `sbx create`. |

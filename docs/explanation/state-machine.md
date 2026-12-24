@@ -16,7 +16,8 @@ Source of truth for the enums:
 
 Source of truth for the transition logic — `internal/daemon/dispatch.go`,
 `dispatch_lifecycle.go`, `intake.go`, `repo_sync.go`, `reconcile.go`,
-`watcher.go`, `review.go`, `stop.go`, and `reaper.go`.
+`watcher.go`, `review.go`, `stop.go`, and `reaper.go`; for task gates,
+`gate.go` and `gate_restart.go`.
 
 ## 1. Project status
 
@@ -654,6 +655,7 @@ stateDiagram-v2
     failed --> ready: attempts < 3, retried
     failed --> [*]: attempts >= 3,\nproject → blocked (wolf)
 
+    success --> failed: a task gate fails\n(pipeline.task_gates)
     success --> committed: commit agent commits
     running --> committed: daemon pushes the branch\n(push task, no agent)
     committed --> [*]: next ready task dispatched,\nor project completes
@@ -694,7 +696,9 @@ regardless of its dependency state.
 
 A scheduling pass, `schedule` (`internal/daemon/schedule.go`), decides what
 starts. First the **commit queue** (`taskgraph.Queued`: tasks at `success`,
-FIFO by `succeeded_at`) gets its head integrated, unless an integration is
+FIFO by `succeeded_at`, and in a project with task gates only those whose
+gates have all passed, see [task gates](#task-gates-success--queued-or-back-to-ready))
+gets its head integrated, unless an integration is
 already in flight for the project. **Push tasks** (`task.IsPushTask()`,
 `Source.Kind == "pr-push"`, now manual/legacy — see
 [push tasks](#push-tasks-the-daemon-publishes)) carry no code work of their
@@ -781,7 +785,9 @@ fsnotify-watched for lifecycle purposes (`handleTask` only logs), to avoid a
 race where an agent writes `status:success` and exits before the daemon's
 session tracker observes the session ending.
 
-- **`success`** → `launchCommitAgent` (see below).
+- **`success`** → the task joins the commit queue (see below). In a project
+  with `pipeline.task_gates`, the gates run first
+  ([task gates](#task-gates-success--queued-or-back-to-ready)).
 - **`failed`, `running`, or `ready`** → `handleTaskFailure`. `running` (the
   daemon's dispatch-time mark) or `ready` (that mark failed to save) mean the
   agent's session ended without ever writing a terminal status (it crashed,
@@ -826,6 +832,201 @@ reaches 3 *before* this failure is even processed (i.e. this would be the
 and the whole project blocks — a single task's terminal failure blocks
 everything else in the graph too, since nothing downstream of it can ever
 have its dependency satisfied.
+
+### Task gates: success → queued, or back to ready
+
+A project can put **task gates** between a task agent's `success` and the
+commit queue, by listing them in its `project.yaml`:
+
+```yaml
+pipeline:
+  task_gates: [security-review, test-coverage]
+```
+
+Each gate is a declared agent kind of shape `task-gate`
+(`internal/agent/declared.go`): a kind file in the daemon's agents dir and a
+prompt template in a prompt dir. A gate reviews the task's work and reports
+`pass`, `fail` or `block`.
+[how-to/task-gates.md](../how-to/task-gates.md) shows how to write one, and
+[agent-extensibility M.3](../proposals/agent-extensibility.md#m3-the-task-gate-in-detail)
+is the design. Gates are per project only: there is no global pipeline, and a
+project without `pipeline.task_gates` (`project.TaskGates()` is empty)
+behaves exactly as described in the rest of this section.
+
+**The status stays `success` while the gates run.** There is no gate status.
+Progress is recorded in the task file's daemon-written `gates:` block
+(`task.Gates`), one entry per configured gate, in run order:
+
+```yaml
+status: success
+gates:
+  - kind: security-review
+    result: pass          # pending | running | pass | fail | block
+    prompt: d4e5f6a1b2c3  # the template_version it ran with
+    at: 2026-12-22T10:04:00Z
+  - kind: test-coverage
+    result: running
+```
+
+An entry at `fail` or `block` also carries the gate's one-line `summary` and
+its `findings` (capped at `task.MaxGateFindings`, 16 KiB).
+
+#### Hand-off from the task agent
+
+`afterTaskSession` sees `success`, calls `restampBase` and `stampSucceeded`
+as for any task, and then asks `gatesToRun`: does the project have task
+gates, is it not `stopped`, and is the task still at `success`? If so, it
+calls `startTaskGates` (`internal/daemon/gate.go`) instead of a scheduling
+pass. Because the base and `succeeded_at` are stamped first, the task's
+branch, its `base:` and its place in the commit queue are fixed before any
+gate looks at it.
+
+`startTaskGates` first resolves every listed gate (`gateKind`). A gate that
+no kind file declares, whose file fails its checks now (a stale last good
+profile is not run), or whose shape is not `task-gate` blocks the project
+(`gateUnusable`, audit `gate_kind_unusable`). A gate is never skipped. Then
+`ResetGates` sets every entry to `pending` and drops the last run's findings,
+and `runNextGate` launches the first gate that is not at `pass`.
+
+`launchGate` removes any old result file, builds the gate's plan and launches
+it in its own session slot, `gateSessionKey`:
+`<project>#task:<task>:<kind>`. Under the `#task:` prefix, the slot counts as
+the task's work everywhere a task slot does. The plan has:
+
+- the task's worktree, its repos' git dirs and the module cache, all mounted
+  read-only (`gateWorktree`, `agent.MountReadOnlyWorkdir`);
+- the orch dir mounted writable, for the result file at
+  `.GateResultPath`: `<orch dir>/gates/<task>/<kind>.yaml`
+  (`runner.GateResultPath`);
+- exactly the kind's MCP servers, and no policies, so no route to
+  `github.com`;
+- the task's harness, else the project's, else the kind's `harness:`;
+- the sandbox `<stream>-<task>-<kind>`.
+
+The entry goes to `running` with the prompt version the gate launched under
+(audit `gate_dispatch`). When the kind sets `timeout:`, a timer closes the
+session at the deadline (`gate_timeout`).
+
+#### The commit-queue filter
+
+`taskgraph.Queued` takes the project's gate list and admits a task at
+`success` only when every listed gate is at `pass` on it
+(`task.GatesPassed`). This is a filter, not a status. A task still held at a
+gate is left out of the queue, so it never blocks the head, and the queue
+stays FIFO by `succeeded_at` among the tasks that have passed their gates.
+With no gates the filter is a no-op. Push tasks are never gated: they have no
+task agent.
+
+#### Concurrency
+
+A gate run holds its task's global parallelism token. `afterTaskSession`
+does not release the token when it hands the task to its gates. Whichever
+path ends the last gate run releases it: all gates passed, a fail, a block,
+or a pre-emption. So `--max-parallel-tasks` still bounds the number of
+sandboxes. Against the project's `max_parallel_tasks`, a gated task counts
+as in flight like any other task at `success`. Gates on one task run one at
+a time, in order.
+
+#### Outcomes
+
+`afterGateSession` is the gate's session-end callback. It reads the result
+file (`runner.ReadGateResult`) and the daemon writes the `gates:` entry from
+it. The gate never writes the task file.
+
+| What the gate did | What the daemon does |
+|---|---|
+| `result: pass` | The entry goes to `pass` (`gate_passed`), and the next gate runs. After the last one, the token is released, `task_gates_passed` is logged, and a scheduling pass queues the task. |
+| `result: fail` | `failGate`: the entry goes to `fail` with its summary and findings, `failure_reason` is set to `gate <kind> failed: <summary>`, `succeeded_at` is cleared (the task leaves the queue, as in `requeueConflict`), the status is set to `failed`, and the token is released. Then `handleTaskFailure` runs: one attempt is spent, and the task goes back to `ready` in the same worktree, or the project blocks once the budget is spent, with that `failure_reason`. |
+| `result: block` | The entry goes to `block`, and the project blocks with `gate <kind> blocked task <task>: <summary>` (`gate_blocked`). The wolf takes it. The task stays at `success`, out of the queue. |
+| No result file, a file that does not parse, or a result other than `pass`, `fail` or `block` | A `fail` (M.4 invariant 4: an agent that ends without an outcome has failed). |
+| The `timeout:` fired with no result file | A `fail`, with the summary `timed out after <timeout> ...`. |
+| The session ended with an error and no result file, or the launch failed | `gateInfraFailure`: a broken sandbox is not a verdict. No attempt is spent and no findings are written. The gate runs once more. A second failure puts the entry back to `pending` and blocks the project with `gate <kind> could not run on task ... (retried once)`. |
+
+**Feedback into the retry.** `resetForRetry` clears `failure_reason`, so the
+reason never reaches the next attempt. The `gates:` block is what carries
+the feedback, the way the `integration:` block carries a conflict to its
+re-run. When the retry is dispatched, the plan copies the entries at `fail`
+or `block` (`failedGates`) into `prompts.Data.GateFindings`, and the
+`{{with .GateFindings}}` block in `prompts/task.tmpl` tells the agent which
+gate sent it back and what it found. When that attempt reports `success`,
+`startTaskGates` resets every entry to `pending`, because the branch has
+changed under all of them, and the gates run again from the first.
+
+**After a block,** the task is held at `success` with an entry at `block`.
+`resumeHeldGates` leaves such a task alone (`gatesSettled`), so the gate does
+not just run again. The wolf (or a human) sends the task back to `ready`
+(with `attempts: 0` if its budget is spent). Its next attempt is told the
+findings, and the gates run again after it. The wolf's prompt lists the gate
+results of every failed, blocked or gate-blocked task (`GatedTasks`), and
+the planner's prompt lists the configured gates (`TaskGates`), so it can
+size tasks for them.
+
+**After commit,** `finishWorktreeTask` keeps the final `gates:` record (all
+`pass`, with the prompt version each ran) as the audit of what verified the
+task. It drops any `summary` and `findings` (`PruneGateFindings`), and
+removes the task's `gates/<task>/` result dir.
+
+#### Restart, `stopped`, `cleanup` and the reaper
+
+These are in `internal/daemon/gate_restart.go`:
+
+- **Restart.** `reconcileSessions` adopts a live session of a declared
+  `task-gate` kind (`adoptGateSession`) under its gate slot. It re-takes the
+  task's token and gives the session the gate's end callback, with the result
+  path and prompt version rebuilt from disk. A session whose kind is no
+  longer registered is adopted as `unknown`, if its task has a `gates:` entry
+  for it. It may finish, and is then a failed gate run
+  (`gate_kind_unregistered`). At startup, `releaseOrphanedGates` (the sibling
+  of `releaseOrphanedTasks`) puts every entry at `running` with no adopted
+  session back to `pending` (`gate_released`).
+- **Resuming.** `resumeHeldGates`, called from `dispatchProject` on a
+  `working` or `idle` project, re-runs the gates of a task held at `success`
+  with a gate still to judge and nothing judging it. That is what a restart,
+  a `:start` and a finished cleanup leave behind (`task_gates_resumed`).
+  Gates are idempotent reviewers, so a re-run is safe.
+- **`stopped` and `cleanup`.** `enforceStopped` kills every session of the
+  project, gate slots included, and runs `releaseOrphanedGates`. A cleanup
+  pre-empts the gates rather than draining them (`killGateSessions` in
+  `dispatchProject`'s cleanup branch), because a gated task is held out of
+  the queue that the archive waits on. A gate's end callback on a pre-empted
+  project (`gatePreempted`) puts its entry back to `pending`, releases the
+  token and launches nothing (`preemptGate`, `gate_preempted`).
+- **Reaper.** A gate's stage is complete once its result file exists
+  (`gateResultWritten`). Past `sessionDoneGrace` the session is force-closed,
+  as for a task agent, and its result is still read. The idle timeout applies
+  as for any session.
+
+#### Invariants
+
+Any hook, the task gates included, keeps the invariants of
+[agent-extensibility M.4](../proposals/agent-extensibility.md#m4-invariants-a-hook-must-keep).
+For task gates they hold as follows:
+
+1. **Only the commit agent integrates, and only the daemon pushes.** A gate
+   has no `github.com` route (no policies; the `github` server and a
+   dynamic gateway are refused) and the task worktree is mounted read-only,
+   so it cannot commit to the task branch.
+2. **Lifecycle is decided in session-end callbacks.** Gate outcomes are
+   decided in `afterGateSession`, never on an fsnotify event of a task or
+   result file.
+3. **The daemon writes `running` at dispatch, and every path that frees a
+   task without a judging callback releases it.** A gate does not change
+   the task's status. Its own entry goes to `running` at launch, and every
+   path that leaves it without a verdict puts it back to `pending`
+   (`releaseOrphanedGates`, `preemptGate`, `gateInfraFailure`).
+4. **Every agent-reported outcome has an "ended without one" case that is a
+   failure.** No result file is a `fail`.
+5. **`stopped` and `cleanup` pre-empt every hook.** See above.
+6. **The retry budget is the task's.** A gate `fail` spends one of the
+   task's attempts through `handleTaskFailure`. The one exception is the
+   single infrastructure retry, which spends nothing.
+7. **A hook changes a task only through daemon-written fields, and its
+   feedback reaches the task agent only through the next attempt's prompt.**
+   The daemon reads the result file and writes `gates:`. The retry goes
+   through `resetForRetry`, and the findings reach the agent as
+   `GateFindings`.
+8. **A restart either adopts a hook session with its callback, or resets the
+   hook's state so that it re-runs.** See above.
 
 ### success → committed (commit agent) → next task or project completion
 
@@ -1014,7 +1215,10 @@ switch launches anything for `stopped`, by design.
   `d.isStopped(projectPath)` first and bail out (`session_end_skipped_
   stopped`) rather than reading the kill as a crash to retry or escalate —
   otherwise a deliberate stop would look like a task failure or a review-agent
-  crash to the very code paths it's trying to pause.
+  crash to the very code paths it's trying to pause. A task gate's end callback (`afterGateSession`) does the same through
+  `gatePreempted`: its `gates:` entry goes back to `pending`, and the gate
+  re-runs after `:start`
+  ([task gates](#task-gates-success--queued-or-back-to-ready)).
 - **`:start` → `control.Start`** restores `Status` from `StoppedFrom` (falling
   back to `idle` if that field is somehow empty — a hand-edited file, say —
   since restoring to `""` would misroute to the project agent as an
