@@ -180,7 +180,8 @@ All docs are indexed in [docs/README.md](docs/README.md), organised with
 - [How-to guides](docs/README.md#how-to-guides): setup, running as a
   service, the MCP gateway (with codemode's own setup in
   [its repo](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/workingman.md)),
-  ssh signing, the sandbox image, custom CAs, messaging, and the
+  ssh signing, the sandbox image, custom CAs,
+  [custom prompts](docs/how-to/custom-prompts.md), messaging, and the
   [channels](docs/how-to/channels.md) (Signal, WhatsApp, Slack).
 - [Reference](docs/README.md#reference): `project.yaml`, the
   [per-agent reference](docs/reference/agents.md), setup scripts, channels

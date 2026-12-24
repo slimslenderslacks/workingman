@@ -1,5 +1,16 @@
 # Agents
 
+> **Default prompts:** this page describes the default prompts, the
+> templates in the top-level [`prompts/`](../../prompts) directory that are
+> embedded in `orch`. An operator can override any of them from host prompt
+> directories (`orch daemon --prompts-dir`, `$WORKINGMAN_PROMPTS_DIR`,
+> `~/.config/workingman/prompts`), so a running daemon may give an agent
+> different instructions from the ones described here.
+> [docs/how-to/custom-prompts.md](../how-to/custom-prompts.md) explains how,
+> `orch prompts which` shows which layer each template comes from, and a
+> session's `.orch/context.yaml` (`prompt:`) records the version and sources
+> it ran with.
+>
 > **Package map:** [docs/reference/packages.md](packages.md) is the generated index of
 > every `internal/` package — its role (daemon / tui / shared / wrapper),
 > synopsis, exported types and the import graph. Read it first to find your way
