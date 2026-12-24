@@ -32,7 +32,10 @@ const maxTaskAttempts = task.MaxAttempts
 // the task's global token, re-reads the task file and decides the next action.
 //
 //   - status:success   → stamp succeeded_at; the task joins the commit queue,
-//     and a scheduling pass starts its integration if the queue is free
+//     and a scheduling pass starts its integration if the queue is free. In a
+//     project with task gates (pipeline.task_gates) the gates run first, one
+//     at a time, holding the task's token (startTaskGates); the task is
+//     queued once they all pass
 //   - status:failed    → restart (if attempts < maxTaskAttempts) or block
 //   - status:running   → agent exited without writing a terminal status;
 //     treated the same as failed (the agent crashed). The daemon wrote
@@ -46,8 +49,22 @@ const maxTaskAttempts = task.MaxAttempts
 //     violation and block
 func (d *Daemon) afterTaskSession(projectPath, taskPath string, p *project.Project) {
 	// Released first, whatever the outcome, so no early return below can leak
-	// it (X4), and so the task's own retry can take it again.
-	d.releaseToken(taskPath)
+	// it (X4), and so the task's own retry can take it again. The one
+	// exception is a success its project's task gates must judge: the gate
+	// runs hold the token, and the last one to end releases it (M.3).
+	gates := d.gatesToRun(projectPath, taskPath, p)
+	handedOver := false
+	if len(gates) == 0 {
+		d.releaseToken(taskPath)
+	} else {
+		// Any path below that does not hand the token to the gates gives it
+		// back (releaseToken is idempotent).
+		defer func() {
+			if !handedOver {
+				d.releaseToken(taskPath)
+			}
+		}()
+	}
 	if d.isStopped(projectPath) {
 		// enforceStopped killed this session. Put the task back to ready (the
 		// status dispatch moved it off), so a plain `:start` naturally
@@ -78,8 +95,14 @@ func (d *Daemon) afterTaskSession(projectPath, taskPath string, p *project.Proje
 	case task.StatusSuccess:
 		d.restampBase(p, t)
 		d.stampSucceeded(t)
+		if len(gates) > 0 {
+			handedOver = true // the gate runs own the token now
+			d.startTaskGates(projectPath, p, t, gates)
+			return
+		}
 		d.schedulePass(projectPath, p, passOpts{})
 	case task.StatusFailed, task.StatusRunning, task.StatusReady:
+		d.releaseToken(taskPath) // gatesToRun saw success; no gate runs now
 		d.handleTaskFailure(projectPath, taskPath, p, t)
 	case task.StatusBlocked:
 		// The agent chose to block; the wolf will investigate. Keep the

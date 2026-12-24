@@ -84,6 +84,11 @@ type Plan struct {
 	// TaskGates are the project's configured task gates, in run order. Only
 	// the planning prompt reads them.
 	TaskGates []string
+	// GateResultPath, for a task gate (a declared kind of shape task-gate),
+	// is the file under the orch dir it writes its verdict to
+	// (GateResultPath, docs/proposals/agent-extensibility.md M.3). Only the
+	// gate's prompt reads it; the daemon reads the file when the gate ends.
+	GateResultPath string
 	// Verify is the project's pre-integration build check command (R1) and
 	// DocsOnly the daemon's verdict that the task changed documentation only,
 	// so the check is skipped. Only the commit prompt reads them.
@@ -1070,6 +1075,8 @@ func (r *Runner) PromptData(p Plan, workingDir, worktree string) prompts.Data {
 		Resumed:                 p.Resumed,
 		Integration:             promptIntegration(p.Integration),
 		GateFindings:            PromptGates(p.GateFindings),
+		GateResultPath:          p.GateResultPath,
+		Extra:                   declaredExtra(p.Kind),
 		Verify:                  p.Verify,
 		DocsOnly:                p.DocsOnly,
 		Sandboxed:               useACP && p.Kind.Profile().Interactive,
@@ -2001,6 +2008,9 @@ func (r *Runner) MCPGatewayDynamic(kind agent.Kind) bool {
 // workingman agent gets it too: it is a post-office recipient (receives with
 // next_message, answers with reply) and its gateway stays dynamic on top.
 func (r *Runner) MCPServersFor(p Plan) []string {
+	if names, ok := declaredMCPServers(p); ok {
+		return names
+	}
 	names := nonBlank(p.StaticMCPs)
 	if len(names) == 0 {
 		names = nonBlank(r.MCPGatewayServers)
@@ -2421,6 +2431,9 @@ func sandboxWorkspaces(p Plan, workingDir, planningWorktree string) []string {
 				out = append(out, m)
 			}
 		}
+	}
+	if mounts.Has(agent.MountReadOnlyWorkdir) {
+		out = readOnlyWorkdir(out, len(out))
 	}
 	if mounts.Has(agent.MountOrchDir) {
 		orchDir := filepath.Dir(p.ProjectPath)

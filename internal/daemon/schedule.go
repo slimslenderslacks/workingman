@@ -440,8 +440,10 @@ func (d *Daemon) decidePass(projectPath string, fallback *project.Project, o pas
 	// shared tree dirty.
 	// Nor does one start beside a running archive agent, which works in the
 	// same shared tree (X6).
+	// A task still held at one of the project's task gates is not queued
+	// (docs/proposals/agent-extensibility.md M.3).
 	if !d.commitReserved(projectPath) && d.legacyInFlightTask(projectPath, inflight, true) == "" && !(p.Cleanup && d.cleanupReserved(projectPath)) {
-		if head := queueHead(d.integrable(projectPath, g.Queued()), len(inflight) < limit); head != nil {
+		if head := queueHead(d.integrable(projectPath, g.Queued(p.TaskGates()...)), len(inflight) < limit); head != nil {
 			l.commit = head
 			if d.runner != nil {
 				d.beginCommit(projectPath, head.Name)
@@ -515,7 +517,7 @@ func (d *Daemon) decidePass(projectPath string, fallback *project.Project, o pas
 
 	// 3. Nothing started. Work still in flight makes "nothing ready right
 	// now" not a dead end.
-	queued := len(g.Queued())
+	queued := len(g.Queued(p.TaskGates()...))
 	if len(inflight) > 0 || d.commitReserved(projectPath) || d.liveTaskSessions(projectPath) > 0 || len(d.admittingNames(projectPath)) > 0 || capped {
 		d.audit.Log("scheduler_idle", "path", projectPath,
 			"in_flight", strconv.Itoa(len(inflight)), "queued", strconv.Itoa(queued),
