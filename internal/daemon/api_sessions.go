@@ -78,12 +78,15 @@ type SessionResource struct {
 	Model       string `json:"model,omitempty"`
 	// PromptVersion is the short template version of the session's
 	// instructions (SessionSnapshot.PromptVersion).
-	PromptVersion string            `json:"prompt_version,omitempty"`
-	Sandbox       *SessionSandbox   `json:"sandbox"`
-	Gateway       *SessionGateway   `json:"gateway"`
-	ACP           *SessionACP       `json:"acp"`
-	TabName       string            `json:"tab_name,omitempty"`
-	Links         map[string]string `json:"links"`
+	PromptVersion string `json:"prompt_version,omitempty"`
+	// PromptCustom marks a prompt that is not embedded-only
+	// (SessionSnapshot.PromptCustom).
+	PromptCustom bool              `json:"prompt_custom,omitempty"`
+	Sandbox      *SessionSandbox   `json:"sandbox"`
+	Gateway      *SessionGateway   `json:"gateway"`
+	ACP          *SessionACP       `json:"acp"`
+	TabName      string            `json:"tab_name,omitempty"`
+	Links        map[string]string `json:"links"`
 }
 
 // sessionID is a session's API id: the ACP session id, or for a session in
@@ -235,6 +238,7 @@ func (d *Daemon) sessionResources(m *apiModel, live map[string]sbx.Sandbox) []Se
 			Status:        string(SessionStatusRunning),
 			TabName:       s.TabName,
 			PromptVersion: s.PromptVersion,
+			PromptCustom:  s.PromptCustom,
 			Links: map[string]string{
 				"self": api.Prefix + "/sessions/" + id,
 			},

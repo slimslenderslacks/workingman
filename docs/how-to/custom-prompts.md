@@ -119,7 +119,8 @@ defaults, so run `go test ./internal/prompts/...` after editing them.
   rewrites their `instructions.md` and tells them to re-read it, at a point
   where no turn is in flight. The wolf defaults to `pin`, and keeps its
   prompt until the next block launches a new wolf. You can change a policy
-  in [`prompts.yaml`](#promptsyaml).
+  in [`prompts.yaml`](#promptsyaml), or apply it at once with
+  [`orch prompts reload`](#apply-a-change-now-orch-prompts-reload).
 
 The opening turn ("Read .orch/instructions.md and .orch/context.yaml, then
 follow the instructions.") and Step-Up's per-turn prompt are not templates
@@ -346,6 +347,36 @@ as JSON. A version may be the full hash or a unique prefix, such as the
 12-character short form that task files and sessions record.
 `--history-dir` reads another history.
 
+## Apply a change now: `orch prompts reload`
+
+```bash
+orch prompts reload                              # every live persistent session
+orch prompts reload --kind concierge
+orch prompts reload --session workingman-agent --policy restart
+```
+
+The daemon checks its persistent sessions every 30 seconds and when a prompt
+directory changes. `reload` asks the running daemon (`POST
+/api/v1/prompts/reload`) to apply each selected session's reload policy now,
+and prints what it did to each: `reloaded` (instructions rewritten, and the
+reload turn queued for the kinds that take one), `restart_queued`,
+`up_to_date`, `skipped` with the reason, or `error`. It exits 1 if any session
+reports an error.
+
+- With no flags it applies to every live persistent session: the workingman
+  agent, Step-Up, the concierge, sleepy-head and the wolf. `--kind` and
+  `--session` (a session id, as `orch status` shows it) narrow that down.
+- **`--policy p`** applies `p` instead of the kind's policy, for this call
+  only. `--policy restart` restarts a session even when its prompt has not
+  changed, which gives it a clean context. `--policy notify` reloads a pinned
+  wolf once.
+- An ephemeral session (task, commit, planning and the rest) is listed when
+  you name its kind or id, but is always `skipped`: it keeps the prompt it
+  launched with, whatever `--policy` says.
+- A restart still waits for the session's turn to end, and an adopted
+  session (one that a restarted daemon picked up) cannot be restarted.
+  `--json` prints the daemon's reply as JSON.
+
 ## `prompts.yaml`
 
 An optional `prompts.yaml` in a prompt directory sets two things:
@@ -418,9 +449,10 @@ They are recorded in these places:
 
 | Where | What |
 |---|---|
-| Audit log | `prompt_rendered kind= session= project= task= template_version= rendered_sha= sources=`, once per launch. `prompt_reloaded session= from= to= policy= kind=` for a mid-session reload. Also `prompt_set_invalid`, `prompt_contract_warning` and `prompt_set_warning`. |
+| Audit log | `prompt_rendered kind= session= project= task= template_version= rendered_sha= sources=`, once per launch. `prompt_reloaded session= from= to= policy= kind=` for a mid-session reload, and `prompt_reload_requested kind= session= policy= sessions=` for each `orch prompts reload`. Also `prompt_set_invalid`, `prompt_contract_warning` and `prompt_set_warning`. |
 | `.orch/context.yaml` | A `prompt:` block with `version` and `sources`, so the agent, and a wolf inspecting a failed task's workspace, can see what it was told. |
-| `session.json` | `prompt_version`, updated on reload. It records the version *sent* to the session, not one the agent confirmed. The API's session view shows it. |
+| `session.json` | `prompt_version`, updated on reload. It records the version *sent* to the session, not one the agent confirmed. |
+| Snapshot, API and TUI | Each session's `prompt_version` in the [state snapshot](../reference/state-snapshot.md#sessions) and `orch status`, the API's session view (`GET /api/v1/sessions`) and the TUI's agent panel (`prompt:`). A session whose prompt is not embedded-only (one of its templates came from a prompt directory) is marked **custom prompt** (`prompt_custom` in the snapshot and API), so you can tell which sessions may not behave as the docs describe. |
 | Task file | `resolved_prompt: <short version>`, written at dispatch next to `resolved_model` and `resolved_harness`, so the file shows which prompt each attempt ran under. |
 | Prompt history | `~/.workingman/prompt-history/<version>/`, read with `orch prompts show`. |
 

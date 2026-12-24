@@ -451,6 +451,12 @@ type SessionSnapshot struct {
 	// session was sent: from the launch for a live session, from session.json
 	// for a disk-sourced one (docs/proposals/agent-extensibility.md X.4).
 	PromptVersion string `json:"prompt_version,omitempty"`
+	// PromptCustom marks a session whose prompt is not embedded-only: at
+	// least one of its templates came from a --prompts-dir layer (proposal
+	// R, "custom prompt"). It is false when the sources are unknown: a
+	// disk-sourced session in an offline snapshot, or a version missing from
+	// the prompt history.
+	PromptCustom bool `json:"prompt_custom,omitempty"`
 	// TabName is the terminal-tab session name for non-ACP sessions (the
 	// --wolf-host wolf, the legacy no-ACP path).
 	TabName string `json:"tab_name,omitempty"`
@@ -835,7 +841,7 @@ func BuildOfflineSnapshot(opts OfflineOptions) *Snapshot {
 		},
 	}
 	snap.Projects = newSnapshotCollector().projects(opts.Roots)
-	snap.Sessions = diskSessions(opts.SessionsRoot, nil)
+	snap.Sessions = diskSessions(opts.SessionsRoot, nil, nil)
 	if opts.AuditLog != "" {
 		lines, err := audit.TailFile(opts.AuditLog, n)
 		if err != nil {
@@ -852,8 +858,9 @@ func BuildOfflineSnapshot(opts OfflineOptions) *Snapshot {
 
 // diskSessions lists the live-looking ACP sessions recorded under the sessions
 // root (status starting/running). skip, when non-nil, names session ids to
-// leave out (those already reported from live tracking).
-func diskSessions(root string, skip map[string]bool) []SessionSnapshot {
+// leave out (those already reported from live tracking). custom, when
+// non-nil, sets PromptCustom from a session's prompt version.
+func diskSessions(root string, skip map[string]bool, custom func(version string) bool) []SessionSnapshot {
 	out := []SessionSnapshot{}
 	store, err := session.NewStore(root)
 	if err != nil {
@@ -883,6 +890,9 @@ func diskSessions(root string, skip map[string]bool) []SessionSnapshot {
 				SocketPath: socketOf(store, rec),
 				Status:     string(rec.Status),
 			},
+		}
+		if custom != nil && rec.PromptVersion != "" {
+			s.PromptCustom = custom(rec.PromptVersion)
 		}
 		if rec.ProjectPath != "" {
 			s.WorkStream = filepath.Base(filepath.Dir(rec.ProjectPath))

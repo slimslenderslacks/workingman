@@ -96,7 +96,7 @@ func TestDiskSessionShowsPromptVersion(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := diskSessions(root, nil)
+	got := diskSessions(root, nil, nil)
 	if len(got) != 1 || got[0].PromptVersion != "a1b2c3d4e5f6" {
 		t.Errorf("diskSessions = %+v, want one session at prompt a1b2c3d4e5f6", got)
 	}

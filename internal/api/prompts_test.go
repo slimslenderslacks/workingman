@@ -54,3 +54,51 @@ func TestPromptsEndpoint(t *testing.T) {
 		})
 	}
 }
+
+type fakeReloadSource struct {
+	fakeSource
+	got []PromptReloadRequest
+}
+
+func (f *fakeReloadSource) ReloadPrompts(_ context.Context, _ WriteRequest, req PromptReloadRequest) (WriteResult, error) {
+	f.got = append(f.got, req)
+	return WriteResult{Body: map[string]any{"sessions": []any{}}, Path: "prompts"}, nil
+}
+
+// POST /prompts/reload hands the source a checked request; a bad policy is a
+// 400 and a source that reloads nothing a 503.
+func TestPromptReloadEndpoint(t *testing.T) {
+	src := &fakeReloadSource{}
+	for _, c := range []struct {
+		name string
+		src  Source
+		req  PromptReloadRequest
+		want int
+	}{
+		{"reload", src, PromptReloadRequest{Kind: " workingman ", Policy: " Restart"}, http.StatusAccepted},
+		{"bad policy", src, PromptReloadRequest{Policy: "sometimes"}, http.StatusBadRequest},
+		{"none", &fakeSource{}, PromptReloadRequest{}, http.StatusServiceUnavailable},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, tok := newTestServer(t, c.src)
+			ts := httptest.NewServer(s.Handler(""))
+			t.Cleanup(ts.Close)
+			u, _ := url.Parse(ts.URL)
+			cl := &Client{Addr: "localhost:" + u.Port(), Token: tok}
+			res, err := cl.ReloadPrompts(context.Background(), c.req)
+			if c.want == http.StatusAccepted {
+				if err != nil || res.Status != c.want {
+					t.Fatalf("POST /prompts/reload = %+v, %v", res, err)
+				}
+				return
+			}
+			var se *StatusError
+			if !errors.As(err, &se) || se.Status != c.want {
+				t.Fatalf("POST /prompts/reload err = %v, want status %d", err, c.want)
+			}
+		})
+	}
+	if len(src.got) != 1 || src.got[0] != (PromptReloadRequest{Kind: "workingman", Policy: "restart"}) {
+		t.Errorf("source got %+v", src.got)
+	}
+}

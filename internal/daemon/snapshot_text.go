@@ -88,6 +88,9 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 		}
 		if ss.PromptVersion != "" {
 			line += "  prompt=" + ss.PromptVersion
+			if ss.PromptCustom {
+				line += " (custom prompt)"
+			}
 		}
 		if ss.Stalled {
 			line += "  STALLED(" + orDash(ss.StalledReason)

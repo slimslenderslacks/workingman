@@ -128,6 +128,7 @@ func sessionStatusFields(s SessionView, now time.Time) []statusField {
 		{key: "sandbox", value: s.SandboxName},
 		{key: "harness", value: sessionHarnessLabel(s.Harness)},
 		{key: "model", value: s.Model},
+		{key: "prompt", value: sessionPromptLabel(s)},
 		{key: "mounts", value: sessionMountsLabel(s.Mounts)},
 		{key: "mcps", value: strings.Join(s.MCPs, ", ")},
 	}

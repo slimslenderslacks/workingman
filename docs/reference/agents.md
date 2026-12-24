@@ -9,7 +9,9 @@
 > [docs/how-to/custom-prompts.md](../how-to/custom-prompts.md) explains how,
 > `orch prompts which` shows which layer each template comes from, and a
 > session's `.orch/context.yaml` (`prompt:`) records the version and sources
-> it ran with.
+> it ran with. `orch status`, the API's session view and the TUI's agent
+> panel mark a session that is not on the embedded defaults alone as
+> **custom prompt**.
 >
 > **Package map:** [docs/reference/packages.md](packages.md) is the generated index of
 > every `internal/` package — its role (daemon / tui / shared / wrapper),

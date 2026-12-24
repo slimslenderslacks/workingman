@@ -516,15 +516,17 @@ func sessionViewOf(s *wireSession) SessionView {
 	v := SessionView{
 		// The daemon's session key, which the model matches against
 		// project paths, as the daemon's own session feed has it.
-		ID:          s.Key,
-		AgentName:   s.Kind,
-		TabName:     s.ID,
-		Status:      s.Status,
-		StartedAt:   s.StartedAt,
-		TaskName:    s.Task,
-		Interactive: s.Interactive,
-		Harness:     s.Harness,
-		Model:       s.Model,
+		ID:           s.Key,
+		AgentName:    s.Kind,
+		TabName:      s.ID,
+		Status:       s.Status,
+		StartedAt:    s.StartedAt,
+		TaskName:     s.Task,
+		Interactive:  s.Interactive,
+		Harness:      s.Harness,
+		Model:        s.Model,
+		Prompt:       s.PromptVersion,
+		CustomPrompt: s.PromptCustom,
 	}
 	if v.ID == "" {
 		v.ID = s.ID

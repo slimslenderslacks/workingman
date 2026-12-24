@@ -327,7 +327,7 @@ func (d *Daemon) buildSnapshotN(live bool, n int) *Snapshot {
 		// startup, so a live snapshot's list is the authoritative one.
 	} else {
 		snap.Notes = append(snap.Notes, "live in-memory state not included")
-		snap.Sessions = diskSessions(d.sessionsRootOrEmpty(), nil)
+		snap.Sessions = diskSessions(d.sessionsRootOrEmpty(), nil, d.promptVersionCustom)
 	}
 
 	snap.AuditEvents = auditEventsFromLines(d.audit.Recent(n), n)
@@ -424,6 +424,7 @@ func (d *Daemon) liveSessionSnapshots() []SessionSnapshot {
 			Interactive:   entry.kind.Interactive(),
 			Source:        "daemon",
 			PromptVersion: entry.config.Prompt.Version,
+			PromptCustom:  d.sessionPromptCustom(entry.config.Prompt),
 		}
 		if d.runner != nil && d.runner.UsesACP(entry.kind) {
 			id := entry.sess.Name()

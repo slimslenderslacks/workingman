@@ -187,6 +187,8 @@ Optional fields are omitted when empty.
 | `source` | `"daemon"` or `"disk"` |
 | `sandbox_name` | the `sbx` sandbox (ACP sessions) |
 | `tab_name` | session name of the terminal tab a non-ACP session runs in (see `docs/explanation/terminal-control.md`) |
+| `prompt_version` | the short (12-character) template version of the `instructions.md` the session was sent: from the launch for a daemon session, updated by a mid-session reload; from `session.json` for a disk session. Absent when no version was recorded. `orch prompts show <version>` prints its templates (see [Customise agent prompts](../how-to/custom-prompts.md#versioning-and-audit)) |
+| `prompt_custom` | true when the session's prompt is not embedded-only: at least one of its templates came from a `--prompts-dir` layer, so the defaults that `docs/reference/agents.md` describes may not apply. Daemon sessions take it from their render's sources; an adopted or disk session from its version's prompt-history manifest. Absent (false) when unknown, as in an offline snapshot. `orch status` prints `prompt=<version> (custom prompt)` |
 | `acp` | ACP-backed sessions: `{session_id, session_dir, socket_path, status}`; `socket_path` is `<session_dir>/agent.sock`, `status` is from `session.json` |
 | `stalled` | true while the daemon holds the session open after its opening turn ended in an auth/API error (expired token, `Authentication required`, API 5xx, overloaded, rate limit), waiting for another client to send a resume turn. Always false in an offline snapshot. See [Stalled sessions](#stalled-sessions) |
 | `stalled_reason` | stalled sessions: the error's category, `auth`, `rate_limit`, `overloaded` or `api_error` |
@@ -414,7 +416,7 @@ The full contract, including events of later phases, is D3 in
                 "work_stream": "my-feature", "task": "build", "source": "daemon",
                 "worktree": "/Users/me/ws/my-feature/.worktrees/build",
                 "started_at": "2026-10-02T23:20:00Z", "interactive": false,
-                "sandbox_name": "my-feature-build",
+                "sandbox_name": "my-feature-build", "prompt_version": "3c77f862320b",
                 "acp": {"session_id": "task-my-feature-build-1",
                         "session_dir": "/Users/me/.workingman/sessions/task-my-feature-build-1",
                         "socket_path": "/Users/me/.workingman/sessions/task-my-feature-build-1/agent.sock",

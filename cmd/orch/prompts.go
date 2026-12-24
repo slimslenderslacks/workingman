@@ -20,6 +20,7 @@ const promptsUsage = `usage: orch prompts export [--dir d] [name...]    write th
        orch prompts diff [name]                  each override against the embedded default, and what changed in the default since it was exported
        orch prompts render <kind> [--fixture f | --task path]   render a kind's prompt without launching anything
        orch prompts show <version>               print a version from the prompt history (~/.workingman/prompt-history)
+       orch prompts reload [--kind k] [--session id] [--policy p]   apply the live sessions' reload policy now, through the running daemon
 
 Prompt dirs are resolved as orch daemon resolves them: the --prompts-dir flags
 (repeatable, first wins), then $` + promptsDirEnv + ` (colon-separated), else
@@ -48,6 +49,8 @@ func runPrompts(args []string, stdout, stderr io.Writer) int {
 		return runPromptsRender(args[1:], os.Getenv, stdout, stderr)
 	case "show":
 		return runPromptsShow(args[1:], stdout, stderr)
+	case "reload":
+		return runPromptsReload(args[1:], stdout, stderr)
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, promptsUsage)
 		return 0

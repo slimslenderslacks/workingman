@@ -102,6 +102,10 @@ type promptReloadState struct {
 	// default).
 	poll time.Duration
 
+	// apply serialises applying policies: the checker's pass and an
+	// operator's `orch prompts reload` (ReloadPrompts).
+	apply sync.Mutex
+
 	mu   sync.Mutex
 	wake chan struct{} // nil until beginPromptReload
 	// notes holds per-launch bookkeeping, by reloadNoteKey.
@@ -113,9 +117,36 @@ type reloadNote struct {
 	// told is the version the agent was last told about: its launch
 	// version, then each reload turn's; set once a reload turn is queued.
 	told string
-	// noted is the version a skip, an error or a queued restart was last
-	// handled for, so each is handled once.
+	// noted is the version a skip or an error was last handled for, so
+	// each is handled once.
 	noted string
+	// restart is set once a restart is queued for the launch: it ends at
+	// the next idle point, so one is enough whatever the version.
+	restart bool
+}
+
+// The outcomes of applying a policy to one session (PromptReload.Outcome).
+const (
+	// reloadReloaded: instructions.md was rewritten with the new version
+	// (and the reload turn queued, for the kinds that take one).
+	reloadReloaded = "reloaded"
+	// reloadRestartQueued: the session closes at its next idle point and
+	// is launched again.
+	reloadRestartQueued = "restart_queued"
+	// reloadUpToDate: the session was sent the current version already.
+	reloadUpToDate = "up_to_date"
+	// reloadSkipped: nothing done until the next launch; Reason says why.
+	reloadSkipped = "skipped"
+	// reloadError: the reload failed; Reason is the error.
+	reloadError = "error"
+)
+
+// reloadResult is what applying a policy to one session did.
+type reloadResult struct {
+	outcome string
+	reason  string
+	// to is the version the session is on, or will be, after it.
+	to string
 }
 
 // reloadNoteKey identifies one launch: a relaunch may reuse the session id.
@@ -174,17 +205,10 @@ type trackedPrompt struct {
 // checkPromptReloads applies each live persistent session's policy whose
 // kind's prompt version is no longer the one it was sent.
 func (d *Daemon) checkPromptReloads() {
+	d.promptReload.apply.Lock()
+	defer d.promptReload.apply.Unlock()
 	store := d.PromptStore()
-	var live []trackedPrompt
-	d.sessionsMu.Lock()
-	for key, e := range d.sessions {
-		if e.sess == nil || !persistentPromptKinds[e.kind.String()] {
-			continue
-		}
-		id := e.sess.Name()
-		live = append(live, trackedPrompt{key: key, note: reloadNoteKey(id, e.startedAt), id: id, e: e})
-	}
-	d.sessionsMu.Unlock()
+	live := d.trackedPrompts(func(e sessionEntry) bool { return persistentPromptKinds[e.kind.String()] })
 
 	present := map[string]bool{}
 	var cfg prompts.Config
@@ -212,8 +236,26 @@ func (d *Daemon) checkPromptReloads() {
 	r.mu.Unlock()
 }
 
+// trackedPrompts lists the live sessions keep admits.
+func (d *Daemon) trackedPrompts(keep func(sessionEntry) bool) []trackedPrompt {
+	var live []trackedPrompt
+	d.sessionsMu.Lock()
+	defer d.sessionsMu.Unlock()
+	for key, e := range d.sessions {
+		if e.sess == nil || !keep(e) {
+			continue
+		}
+		id := e.sess.Name()
+		live = append(live, trackedPrompt{key: key, note: reloadNoteKey(id, e.startedAt), id: id, e: e})
+	}
+	return live
+}
+
 // note returns t's bookkeeping, creating it.
 func (r *promptReloadState) note(key string) *reloadNote {
+	if r.notes == nil {
+		r.notes = map[string]*reloadNote{} // a forced reload before the checker starts
+	}
 	n := r.notes[key]
 	if n == nil {
 		n = &reloadNote{}
@@ -240,68 +282,80 @@ func reloadFields(t trackedPrompt, from, to string, policy prompts.ReloadPolicy,
 }
 
 // skipPromptReload falls back to next-launch for t, logging why once.
-func (d *Daemon) skipPromptReload(t trackedPrompt, from, to string, policy prompts.ReloadPolicy, reason string) {
+func (d *Daemon) skipPromptReload(t trackedPrompt, from, to string, policy prompts.ReloadPolicy, reason string) reloadResult {
 	if d.reloadOnce(t, to) {
 		d.audit.Log("prompt_reload_skipped", reloadFields(t, from, to, policy, "reason", reason)...)
 	}
+	return reloadResult{outcome: reloadSkipped, reason: reason, to: from}
 }
 
-// applyPromptReload applies policy to t, whose prompt moved from from to to.
-func (d *Daemon) applyPromptReload(store *prompts.Store, t trackedPrompt, policy prompts.ReloadPolicy, from, to string) {
+// reloadFailed is a reload of t that failed with err, logged once per
+// version.
+func (d *Daemon) reloadFailed(t trackedPrompt, from, to string, policy prompts.ReloadPolicy, err error) reloadResult {
+	if d.reloadOnce(t, to) {
+		d.audit.Log("prompt_reload_error", reloadFields(t, from, to, policy, "err", err.Error())...)
+	}
+	return reloadResult{outcome: reloadError, reason: err.Error(), to: from}
+}
+
+// applyPromptReload applies policy to t, whose prompt moved from from to to
+// (the same version for an operator's forced restart).
+func (d *Daemon) applyPromptReload(store *prompts.Store, t trackedPrompt, policy prompts.ReloadPolicy, from, to string) reloadResult {
 	p := d.sessionPrompts.p
 	switch policy {
 	case prompts.ReloadNotify:
 		if t.e.config.Prompt.Data == nil {
-			d.skipPromptReload(t, from, to, policy, "launch data unknown")
-			return
+			return d.skipPromptReload(t, from, to, policy, "launch data unknown")
 		}
 		if reloadNeedsTurn(t.e.kind) && p == nil {
-			d.skipPromptReload(t, from, to, policy, "no session prompt delivery")
-			return
+			return d.skipPromptReload(t, from, to, policy, "no session prompt delivery")
 		}
-		d.notifyPromptReload(store, t, from)
+		return d.notifyPromptReload(store, t, from)
 	case prompts.ReloadRestart:
 		if _, adopted := t.e.sess.(*reconciledSession); adopted {
-			d.skipPromptReload(t, from, to, policy, "adopted session cannot be closed")
-			return
+			return d.skipPromptReload(t, from, to, policy, "adopted session cannot be closed")
 		}
 		if p == nil {
-			d.skipPromptReload(t, from, to, policy, "no session prompt delivery")
-			return
+			return d.skipPromptReload(t, from, to, policy, "no session prompt delivery")
 		}
-		if !d.reloadOnce(t, to) {
-			return // queued already
+		res := reloadResult{outcome: reloadRestartQueued, to: to}
+		r := &d.promptReload
+		r.mu.Lock()
+		n := r.note(t.note)
+		queued := n.restart
+		n.restart = true
+		r.mu.Unlock()
+		if !queued {
+			p.reload(t.id, sessionNudge{event: promptReloadEvent, atIdle: func() { d.restartForPrompt(t, from, to) }})
 		}
-		p.reload(t.id, sessionNudge{event: promptReloadEvent, atIdle: func() { d.restartForPrompt(t, from, to) }})
+		return res
+	case prompts.ReloadPin:
+		// The policy doing its job, not a fallback: nothing is logged.
+		return reloadResult{outcome: reloadSkipped, reason: "pinned: the next launch gets the new version", to: from}
 	}
+	return reloadResult{outcome: reloadSkipped, reason: "next-launch: the next launch gets the new version", to: from}
 }
 
 // notifyPromptReload is the notify policy: re-render, rewrite, record, and
 // queue the reload turn where the kind takes one.
-func (d *Daemon) notifyPromptReload(store *prompts.Store, t trackedPrompt, from string) {
+func (d *Daemon) notifyPromptReload(store *prompts.Store, t trackedPrompt, from string) reloadResult {
 	rendered, err := store.Render(t.e.kind, *t.e.config.Prompt.Data)
 	if err != nil {
 		to, _ := store.Version(t.e.kind)
-		if d.reloadOnce(t, prompts.ShortVersion(to)) {
-			d.audit.Log("prompt_reload_error", reloadFields(t, from, prompts.ShortVersion(to), prompts.ReloadNotify, "err", err.Error())...)
-		}
-		return
+		return d.reloadFailed(t, from, prompts.ShortVersion(to), prompts.ReloadNotify, err)
 	}
 	to := rendered.ShortVersion()
 	if to == from {
-		return
+		return reloadResult{outcome: reloadUpToDate, to: to}
 	}
 	path := filepath.Join(t.e.config.Prompt.Data.Workspace, ".orch", "instructions.md")
 	if err := writeFileAtomic(path, []byte(rendered.Text)); err != nil {
-		if d.reloadOnce(t, to) {
-			d.audit.Log("prompt_reload_error", reloadFields(t, from, to, prompts.ReloadNotify, "err", err.Error())...)
-		}
-		return
+		return d.reloadFailed(t, from, to, prompts.ReloadNotify, err)
 	}
 	sp := runner.NewSessionPrompt(rendered)
 	sp.Data = t.e.config.Prompt.Data
 	if !d.setSessionPrompt(t.key, t.id, t.e.startedAt, sp) {
-		return // ended meanwhile
+		return reloadResult{outcome: reloadSkipped, reason: "session ended", to: from}
 	}
 	if root := d.sessionsRootOrEmpty(); root != "" {
 		if err := (session.Store{Root: root}).SetPromptVersion(t.id, to); err != nil {
@@ -310,8 +364,9 @@ func (d *Daemon) notifyPromptReload(store *prompts.Store, t trackedPrompt, from 
 	}
 	d.audit.Log("prompt_reloaded", reloadFields(t, from, to, prompts.ReloadNotify)...)
 	d.markSnapshotDirty()
+	res := reloadResult{outcome: reloadReloaded, to: to}
 	if !reloadNeedsTurn(t.e.kind) {
-		return
+		return res
 	}
 	r := &d.promptReload
 	r.mu.Lock()
@@ -324,6 +379,7 @@ func (d *Daemon) notifyPromptReload(store *prompts.Store, t trackedPrompt, from 
 		text:  func() (string, bool) { return d.promptReloadTurn(t) },
 		meta:  map[string]any{acpclient.MetaSender: "orch daemon", acpclient.MetaInjected: true},
 	})
+	return res
 }
 
 // promptReloadTurn is the reload turn's text at send time: from the version

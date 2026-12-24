@@ -90,6 +90,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 		http.MethodPost: s.handleTUIHeartbeat,
 	}))
 	mux.HandleFunc(p+"/prompts", s.get(s.handlePrompts))
+	mux.HandleFunc(p+"/prompts/reload", s.methods(map[string]http.HandlerFunc{
+		http.MethodPost: s.write("prompt_reload", ScopeWrite, s.handleReloadPrompts),
+	}))
 	mux.HandleFunc(p+"/events", s.get(s.handleEvents))
 }
 

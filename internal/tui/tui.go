@@ -1432,6 +1432,19 @@ func sessionHarnessLabel(h string) string {
 	return h
 }
 
+// sessionPromptLabel is a session's prompt version, marked "custom prompt"
+// when it is not embedded-only, so a session running an override stands out
+// from the defaults the docs describe.
+func sessionPromptLabel(s SessionView) string {
+	switch {
+	case s.Prompt == "":
+		return ""
+	case s.CustomPrompt:
+		return s.Prompt + " · custom prompt"
+	}
+	return s.Prompt
+}
+
 // sessionMountsLabel renders mounted host paths as comma-joined base names,
 // keeping a read-only mount's ":ro" suffix so it stays distinguishable.
 func sessionMountsLabel(mounts []string) string {

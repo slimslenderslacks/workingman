@@ -147,7 +147,11 @@ type wireSession struct {
 	Harness     string    `json:"harness"`
 	Model       string    `json:"model"`
 	TabName     string    `json:"tab_name"`
-	Sandbox     *struct {
+	// PromptVersion and PromptCustom are the session's prompt version and
+	// whether it is not embedded-only.
+	PromptVersion string `json:"prompt_version"`
+	PromptCustom  bool   `json:"prompt_custom"`
+	Sandbox       *struct {
 		Name       string   `json:"name"`
 		Workspaces []string `json:"workspaces"`
 	} `json:"sandbox"`

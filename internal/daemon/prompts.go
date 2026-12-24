@@ -44,6 +44,9 @@ type promptsState struct {
 	store *prompts.Store
 	dirs  []string // cfg.Dirs, absolute
 
+	// custom caches promptVersionCustom by version.
+	custom sync.Map // short version -> bool
+
 	mu sync.Mutex
 	// running is set once Run flushes pending; before that a report is
 	// queued, so a bad layer at startup is notified once post-office and the

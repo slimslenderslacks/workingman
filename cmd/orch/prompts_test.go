@@ -430,7 +430,7 @@ func TestPromptsUsage(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("orch prompts -h = %d", code)
 	}
-	for _, sub := range []string{"export [--dir d] [name...]", "check [--dir d]", "which [name]", "diff [name]", "render <kind> [--fixture f | --task path]", "show <version>"} {
+	for _, sub := range []string{"export [--dir d] [name...]", "check [--dir d]", "which [name]", "diff [name]", "render <kind> [--fixture f | --task path]", "show <version>", "reload [--kind k] [--session id] [--policy p]"} {
 		if !strings.Contains(out, "orch prompts "+sub) {
 			t.Errorf("orch prompts -h does not mention %q:\n%s", sub, out)
 		}

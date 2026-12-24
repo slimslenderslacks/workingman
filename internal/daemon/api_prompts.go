@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/project"
@@ -20,6 +21,61 @@ import (
 // files, never their content.
 func (s apiSource) PromptResolution(context.Context) (any, error) {
 	return s.d.PromptStore().Resolve(), nil
+}
+
+// embeddedSourcePrefix starts the source of a template from the embedded
+// defaults (prompts.EmbeddedLayer): embedded@<orch version>.
+const embeddedSourcePrefix = "embedded@"
+
+// promptSourcesCustom reports whether any of a render's sources, each
+// "<template>:<source>" (runner.SessionPrompt.Sources), is not embedded: the
+// "custom prompt" of proposal R.
+func promptSourcesCustom(sources []string) bool {
+	for _, src := range sources {
+		_, from, _ := strings.Cut(src, ":")
+		if !strings.HasPrefix(from, embeddedSourcePrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// sessionPromptCustom reports whether a session's prompt is not
+// embedded-only: from its sources when the daemon rendered it, else (an
+// adopted session knows only its version) from the prompt history.
+func (d *Daemon) sessionPromptCustom(sp runner.SessionPrompt) bool {
+	if len(sp.Sources) > 0 {
+		return promptSourcesCustom(sp.Sources)
+	}
+	if sp.Version == "" {
+		return false
+	}
+	return d.promptVersionCustom(sp.Version)
+}
+
+// promptVersionCustom reports whether the stored version (full or short)
+// in the prompt history has a template that is not embedded. A version the
+// history does not hold, or a daemon that keeps none, reads as false. A
+// stored version never changes, so the answer is cached.
+func (d *Daemon) promptVersionCustom(version string) bool {
+	if v, ok := d.prompts.custom.Load(version); ok {
+		return v.(bool)
+	}
+	if d.prompts.cfg == nil || d.prompts.cfg.HistoryDir == "" {
+		return false
+	}
+	entry, err := prompts.ReadHistory(d.prompts.cfg.HistoryDir, version)
+	if err != nil {
+		return false
+	}
+	custom := false
+	for _, f := range entry.Files {
+		if !strings.HasPrefix(f.Source, embeddedSourcePrefix) {
+			custom = true
+		}
+	}
+	d.prompts.custom.Store(version, custom)
+	return custom
 }
 
 // TaskLaunchData is the template data a launch of kind (the task or the
