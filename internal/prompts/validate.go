@@ -17,14 +17,9 @@ const DataVersion = 1
 // range or a pasted log should be visible.
 const MaxPromptSize = 64 << 10
 
-// Kinds lists every agent.Kind, in order.
-func Kinds() []agent.Kind {
-	var out []agent.Kind
-	for k := agent.Kind(0); k.String() != "unknown"; k++ {
-		out = append(out, k)
-	}
-	return out
-}
+// Kinds lists every built-in agent.Kind, in order. Declared kinds are
+// checked one at a time, by Store.CheckDeclared.
+func Kinds() []agent.Kind { return agent.Kinds() }
 
 // validate executes every kind template against every fixture of its kind,
 // and the schedulable prompt against its fixtures (missingkey=error is set on

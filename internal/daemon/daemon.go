@@ -44,9 +44,13 @@ type Daemon struct {
 	problemSink problemSink
 	problems    problemNotes
 	// prompts is the daemon's prompt store (WithPrompts); see prompts.go.
-	prompts   promptsState
-	scheduler *scheduler.Scheduler
-	ctx       context.Context // assigned at Run() entry; used by session goroutines
+	prompts promptsState
+	// declared is the declared-kinds registry (WithDeclaredKinds) and
+	// declaredCfg its config; see declared_kinds.go.
+	declared    *agent.Registry
+	declaredCfg *DeclaredKindsConfig
+	scheduler   *scheduler.Scheduler
+	ctx         context.Context // assigned at Run() entry; used by session goroutines
 
 	sessionsMu sync.Mutex
 	// sessions is keyed by the project file path for the project and review
@@ -496,6 +500,10 @@ func New(roots []string, a *audit.Logger, opts ...Option) (*Daemon, error) {
 		w.Close()
 		return nil, fmt.Errorf("daemon: %w", err)
 	}
+	if err := d.resolveDeclaredKinds(); err != nil {
+		w.Close()
+		return nil, fmt.Errorf("daemon: %w", err)
+	}
 	if d.cronStatePath != "" {
 		if err := validateStateFile(d.cronStatePath, roots); err != nil {
 			w.Close()
@@ -583,6 +591,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.beginInboxNotify(ctx)
 	d.beginSessionPrompts(ctx)
 	d.beginPrompts(ctx)
+	d.beginDeclaredKinds(ctx)
 	d.beginPromptReload(ctx)
 	// Off the startup path: minting can take a while (or fail and back off),
 	// and nothing but the PR fingerprint check needs it.

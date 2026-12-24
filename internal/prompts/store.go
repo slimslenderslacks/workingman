@@ -202,7 +202,7 @@ func (s *Store) Render(kind agent.Kind, data Data) (Rendered, error) {
 	if err != nil {
 		return Rendered{}, err
 	}
-	name := kind.String() + ".tmpl"
+	name := kind.Profile().Template() + ".tmpl"
 	v, ok := set.versions[name]
 	if !ok {
 		return Rendered{}, fmt.Errorf("prompts: no template for kind %q (looked for %s)", kind, name)
@@ -245,7 +245,7 @@ func (s *Store) recordHistory(r Rendered) {
 // rendering: it depends only on the templates, not on the data. The daemon
 // uses it to write a task's resolved_prompt before the launch renders.
 func (s *Store) Version(kind agent.Kind) (string, error) {
-	name := kind.String() + ".tmpl"
+	name := kind.Profile().Template() + ".tmpl"
 	v, ok := s.current().versions[name]
 	if !ok {
 		return "", fmt.Errorf("prompts: no template for kind %q (looked for %s)", kind, name)

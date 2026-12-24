@@ -117,6 +117,17 @@ type Data struct {
 	// `gates:` entries at fail or block, with their summary and findings. The
 	// prompt tells the agent to address them and report success again.
 	GateFindings []GateReport
+	// GateResultPath, for a task gate (a declared kind of shape task-gate),
+	// is the file under the orch dir the gate writes its result to: pass,
+	// fail or block, with a summary and findings. The daemon reads it when
+	// the gate's session ends (docs/proposals/agent-extensibility.md M.3).
+	// A gate's template must reference it.
+	GateResultPath string
+	// Extra, for a declared kind, is its kind file's extra: block, the
+	// free-form data its template reads as .Extra.<key>
+	// (docs/proposals/agent-extensibility.md K.2). Templates execute with
+	// missingkey=error, so a key the file does not set fails the render.
+	Extra map[string]any
 	// Verify, for the CommitAgent, is the project's pre-integration build
 	// check command (R1); empty means none. DocsOnly is the daemon's verdict
 	// that the task changed documentation only, which skips the check.

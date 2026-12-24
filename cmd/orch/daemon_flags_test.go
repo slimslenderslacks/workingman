@@ -29,6 +29,27 @@ func TestHarnessesFilePath(t *testing.T) {
 	}
 }
 
+func TestAgentsDirPath(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	for _, tc := range []struct {
+		flag string
+		env  map[string]string
+		want string
+	}{
+		{"/etc/agents", map[string]string{"HOME": "/home/u"}, "/etc/agents"},
+		{"", map[string]string{"HOME": "/home/u"}, filepath.Join("/home/u", ".config", "workingman", "agents")},
+		{"", map[string]string{"HOME": "/home/u", "XDG_CONFIG_HOME": "/xdg"}, filepath.Join("/xdg", "workingman", "agents")},
+	} {
+		if got, err := agentsDirPath(tc.flag, env(tc.env)); err != nil || got != tc.want {
+			t.Errorf("agentsDirPath(%q, %v) = %q, %v; want %q", tc.flag, tc.env, got, err, tc.want)
+		}
+	}
+	o, err := parseDaemonFlags([]string{"--root", "/r", "--agents-dir", "/x/agents"}, io.Discard)
+	if err != nil || o.agentsDir != "/x/agents" {
+		t.Errorf("--agents-dir: %+v, %v", o, err)
+	}
+}
+
 // --prompts-dir is repeatable and keeps its order; --prompts-strict defaults
 // off.
 func TestPromptsFlags(t *testing.T) {

@@ -372,6 +372,15 @@ func serveDaemon(o *daemonFlags) {
 		log.Fatalf("orch: prompt history: %v", err)
 	}
 	dopts = append(dopts, daemon.WithPrompts(pcfg))
+	agentsDir, err := agentsDirPath(o.agentsDir, os.Getenv)
+	if err != nil {
+		log.Fatalf("orch: --agents-dir: %v", err)
+	}
+	// Like the default prompts dir, the default agents dir is used when it
+	// exists: an agents dir may not overlap a --root.
+	if o.agentsDir != "" || isDir(agentsDir) {
+		dopts = append(dopts, daemon.WithDeclaredKinds(daemon.DeclaredKindsConfig{Dir: agentsDir}))
+	}
 	dopts = append(dopts, ch.options(a)...)
 	stateFilePath, err := resolveStateFile(o.stateFile, o.sessionsRoot)
 	if err != nil {

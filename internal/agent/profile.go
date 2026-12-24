@@ -1,5 +1,7 @@
 package agent
 
+import "time"
+
 // Profile is a kind's data: everything about a kind that is a table entry
 // rather than a lifecycle decision (docs/proposals/agent-extensibility.md
 // K.1). The runner reads it to name, mount and wire a session; the daemon
@@ -57,7 +59,42 @@ type Profile struct {
 	// Done are the task statuses terminal for the kind's stage: once the
 	// task reaches one, a still-running session is stranded (the reaper).
 	Done []string
+
+	// The fields below are set for a declared kind only (K.2), loaded from
+	// its agents/<name>.yaml by a Registry.
+
+	// Shape is the declared kind's shape (ShapeTaskGate); empty for a
+	// built-in.
+	Shape string
+	// Description is the kind file's one-line description.
+	Description string
+	// Prompt is the template the kind renders (<Prompt>.tmpl), looked up in
+	// the prompt store like any other. Empty is Name: a built-in renders
+	// <Name>.tmpl.
+	Prompt string
+	// DefaultHarness is the kind file's harness: (I.2 step 3), used when
+	// neither the task nor the project names one. Empty is the daemon
+	// default.
+	DefaultHarness string
+	// Timeout bounds one run of the kind. Zero is no bound of its own.
+	Timeout time.Duration
+	// Extra is the kind file's extra: block, which its template reads as
+	// .Extra (a missing key is an error). Read-only.
+	Extra map[string]any
+	// Source is the file the declared kind was loaded from.
+	Source string
 }
+
+// Template is the name of the template the kind renders, without .tmpl.
+func (p Profile) Template() string {
+	if p.Prompt != "" {
+		return p.Prompt
+	}
+	return p.Name
+}
+
+// IsDeclared reports whether p is a declared kind's profile.
+func (p Profile) IsDeclared() bool { return p.Shape != "" }
 
 // WorkdirShape is where a kind's session works.
 type WorkdirShape int
@@ -99,6 +136,10 @@ const (
 	// Plan.WritableMounts and Plan.ReadOnlyMounts: the daemon-owned agents
 	// that observe orch state.
 	MountObserve
+	// MountReadOnlyWorkdir mounts the working dir, and MountWorktreeDeps,
+	// read-only (sbx :ro): a task gate reviews the task worktree but cannot
+	// change it or commit to its branch (K.2).
+	MountReadOnlyWorkdir
 )
 
 // Has reports whether s includes every mount in m.
@@ -169,11 +210,15 @@ const (
 	HarnessFromProject
 )
 
-// Profile is k's entry in the profile table; the zero Profile, named
-// "unknown", for a kind outside it.
+// Profile is k's entry in the profile table, or for a declared kind the
+// profile it carries (see ParseKind); the zero Profile, named "unknown", for
+// any other kind.
 func (k Kind) Profile() Profile {
 	if int(k) >= 0 && int(k) < len(profiles) {
 		return profiles[k]
+	}
+	if p, ok := dynamicProfile(k); ok {
+		return p
 	}
 	return Profile{Name: "unknown"}
 }

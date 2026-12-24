@@ -32,6 +32,12 @@
 //     signing scope, harness and reload policies, prompt contract fields and
 //     done statuses. The runner and daemon read it instead of switching on
 //     Kind (docs/proposals/agent-extensibility.md K.1).
+//   - [Registry] — the declared kinds: one profile per agents/<name>.yaml
+//     ([ParseDeclared]), watched, with last known good, and checked against
+//     the harness registry and the prompt store. [ParseKind] falls back to
+//     the registry installed by [UseRegistry] and yields a dynamic Kind
+//     carrying the declared profile (docs/proposals/agent-extensibility.md
+//     K.2, K.3).
 //   - [Spec] — what a Launcher needs to start one session.
 //   - [Launcher] — starts a Spec. Implemented by [ProcessLauncher] and
 //     terminal.TabLauncher, and stubbed in tests.

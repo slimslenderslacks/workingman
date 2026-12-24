@@ -74,14 +74,20 @@ func (k Kind) String() string { return k.Profile().Name }
 // ParseKind is the inverse of Kind.String(). It is used by the daemon to
 // recover a session's Kind from the on-disk record it wrote (session.Session
 // carries the string, not the iota) when reconciling session tracking after a
-// restart. Returns false for an empty or unrecognized string.
+// restart. A name that is not a built-in falls back to the declared kinds
+// (UseRegistry): it yields a dynamic kind carrying the registry's profile for
+// it (docs/proposals/agent-extensibility.md K.3). Returns false for an empty
+// or unrecognized string, including a declared kind no longer registered.
 func ParseKind(s string) (Kind, bool) {
+	if s == "" {
+		return 0, false
+	}
 	for _, k := range Kinds() {
-		if s != "" && k.String() == s {
+		if k.String() == s {
 			return k, true
 		}
 	}
-	return 0, false
+	return DeclaredKinds().Kind(s)
 }
 
 // Interactive reports whether this Kind expects a human in the loop. Exactly
