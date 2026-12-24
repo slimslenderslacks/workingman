@@ -54,6 +54,12 @@ type Data struct {
 	IntakeFiles    []string // for PlanningAgent: absolute paths to pending intake/*.md files awaiting tasks
 	ProjectChanges []string // for PlanningAgent: human-readable project.yaml changes since the last successful plan
 	Worktree       string   // for PlanningAgent: absolute host path to the wsp worktree mounted as a second workspace (so source can be read without cloning); empty when no wsp is wired up
+	// Critique, for the PlanningAgent, is set when this run is a revision an
+	// after_plan project hook asked for (project.yaml pipeline.after_plan,
+	// docs/proposals/agent-extensibility.md M.2): the hook reviewed the plan
+	// the last run wrote and sent it back with its critique. The prompt tells
+	// the planner to revise the plan to address it. Nil otherwise.
+	Critique *PlanCritique
 	// MaxParallelTasks, for the PlanningAgent, is the project's effective task
 	// concurrency limit (project.MaxParallel). Above 1 the prompt asks for the
 	// touches/areas parallelism hints (docs/explanation/parallel-task-worktrees.md H4); at
@@ -123,6 +129,13 @@ type Data struct {
 	// the gate's session ends (docs/proposals/agent-extensibility.md M.3).
 	// A gate's template must reference it.
 	GateResultPath string
+	// HookResultPath, for a project hook (a declared kind of shape
+	// project-hook), is the file under the orch dir the hook writes its
+	// result to: for an after_plan hook pass, revise or block, with a summary
+	// and, for a revise, a critique. The daemon reads it when the hook's
+	// session ends (docs/proposals/agent-extensibility.md M.2). A hook's
+	// template must reference it.
+	HookResultPath string
 	// Extra, for a declared kind, is its kind file's extra: block, the
 	// free-form data its template reads as .Extra.<key>
 	// (docs/proposals/agent-extensibility.md K.2). Templates execute with
@@ -239,6 +252,18 @@ type GateReport struct {
 	Result   string // pending | running | pass | fail | block
 	Summary  string // one line; set on a fail or block
 	Findings string // the gate's report, capped (task.MaxGateFindings); set on a fail or block
+}
+
+// PlanCritique is an after_plan project hook's request that the plan be
+// revised, as the planning prompt needs it.
+type PlanCritique struct {
+	Kind     string // the hook's declared agent kind
+	Summary  string // one line
+	Critique string // the hook's critique, capped (task.MaxGateFindings)
+	// Revision is the revision this run is, from 1, and MaxRevisions how many
+	// the daemon allows before it blocks the project instead.
+	Revision     int
+	MaxRevisions int
 }
 
 // GatedTask is one task with gate results, for the wolf's prompt.

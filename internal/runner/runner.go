@@ -89,6 +89,15 @@ type Plan struct {
 	// (GateResultPath, docs/proposals/agent-extensibility.md M.3). Only the
 	// gate's prompt reads it; the daemon reads the file when the gate ends.
 	GateResultPath string
+	// HookResultPath, for a project hook (a declared kind of shape
+	// project-hook), is the file under the orch dir it writes its verdict to
+	// (HookResultPath, docs/proposals/agent-extensibility.md M.2). Only the
+	// hook's prompt reads it; the daemon reads the file when the hook ends.
+	HookResultPath string
+	// Critique, for a PlanningAgent relaunched because an after_plan hook
+	// asked for a revision (M.2), is that hook's critique. Only the planning
+	// prompt reads it.
+	Critique *prompts.PlanCritique
 	// Verify is the project's pre-integration build check command (R1) and
 	// DocsOnly the daemon's verdict that the task changed documentation only,
 	// so the check is skipped. Only the commit prompt reads them.
@@ -1076,6 +1085,8 @@ func (r *Runner) PromptData(p Plan, workingDir, worktree string) prompts.Data {
 		Integration:             promptIntegration(p.Integration),
 		GateFindings:            PromptGates(p.GateFindings),
 		GateResultPath:          p.GateResultPath,
+		HookResultPath:          p.HookResultPath,
+		Critique:                p.Critique,
 		Extra:                   declaredExtra(p.Kind),
 		Verify:                  p.Verify,
 		DocsOnly:                p.DocsOnly,
@@ -2185,14 +2196,16 @@ func (r *Runner) resolveWorkingDir(ctx context.Context, p Plan) (string, error) 
 }
 
 // resolvePlanningWorktree provisions the wsp worktree that backs a planning
-// agent's second sandbox mount. It returns "" for any kind that isn't planning
-// or any planning launch missing the workspace manager / Branch / Repos
+// agent's (or a project hook's) second sandbox mount. It returns "" for any
+// other kind or any planning launch missing the workspace manager / Branch / Repos
 // (legitimate in dev/tests with no wsp wired up). A planning launch that DOES
 // have the wiring but fails to provision is surfaced as an error so the
 // daemon's transitionProjectBlocked path can mark the project blocked rather
 // than silently launching without the mount.
 func (r *Runner) resolvePlanningWorktree(ctx context.Context, p Plan) (string, error) {
-	if p.Kind != agent.PlanningAgent {
+	// A project hook reads the source like planning does, through the same
+	// worktree, mounted read-only (agent.MountReadOnlySource).
+	if p.Kind != agent.PlanningAgent && p.Kind.Profile().Shape != agent.ShapeProjectHook {
 		return "", nil
 	}
 	if r.Workspaces == nil || p.Branch == "" || len(p.Repos) == 0 {
@@ -2456,6 +2469,9 @@ func sandboxWorkspaces(p Plan, workingDir, planningWorktree string) []string {
 		// tasks/ and the blocked-session record, so it needs no extra orch
 		// mount.
 		if planningWorktree != "" && planningWorktree != workingDir {
+			if mounts.Has(agent.MountReadOnlySource) {
+				planningWorktree = readOnlySource(planningWorktree)
+			}
 			out = append(out, planningWorktree)
 		}
 	}

@@ -21,6 +21,22 @@ start new tasks against it. Use your judgment on whether this warrants
 adjusting the existing task graph, the same way you would for any other
 incremental request below — this note is informational, not an instruction to
 re-plan everything from scratch.
+{{end}}{{with .Critique}}
+IMPORTANT — this run is a revision. When the last planning run finished, the
+`{{.Kind}}` plan hook (`pipeline.after_plan` in project.yaml) reviewed the
+plan it wrote and sent it back (revision {{.Revision}} of at most {{.MaxRevisions}}): {{or .Summary "no summary given"}}
+{{with .Critique}}
+Its critique:
+
+{{.}}
+{{end}}
+Revise the plan to address it. Edit, split, merge or delete the tasks that
+have not started yet (`status: ready` with `attempts: 0`); leave every task
+that is running, has run or is done as it is. Keep the project at
+`status: working`. When you finish, the hook reviews the revised plan again,
+and no task starts until it passes. If you disagree with the critique, or it
+asks for something only a human can decide, set the project to
+`status: blocked` with a `blocked_reason` saying why instead.
 {{end}}
 Break the project into a set of tasks under `{{.TasksDir}}/*.yaml`. Each task
 file must include: name, description, depends_on (list of task names), status

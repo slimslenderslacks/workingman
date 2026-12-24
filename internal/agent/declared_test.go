@@ -65,6 +65,37 @@ func TestParseDeclaredTaskGate(t *testing.T) {
 	}
 }
 
+// A project hook runs in the control dir, like planning, with the source
+// worktree mounted read-only beside it and a sandbox of its own per project.
+func TestParseDeclaredProjectHook(t *testing.T) {
+	p, err := ParseDeclared([]byte("name: plan-critic\nshape: project-hook\nprompt: plan-critic\nworkdir: control-dir\ntimeout: 10m\n"))
+	if err != nil {
+		t.Fatalf("ParseDeclared: %v", err)
+	}
+	if p.Shape != ShapeProjectHook || p.Workdir != WorkdirControlDir || p.Timeout != 10*time.Minute {
+		t.Errorf("shape/workdir/timeout = %q/%v/%v", p.Shape, p.Workdir, p.Timeout)
+	}
+	if !p.Mounts.Has(MountSourceWorktree|MountReadOnlySource) || p.Mounts.Has(MountOrchDir) || p.Mounts.Has(MountObserve) ||
+		p.Mounts.Has(MountWritable) || p.Mounts.Has(MountReadOnly) || p.Mounts.Has(MountWorktreeDeps) {
+		t.Errorf("mounts = %b", p.Mounts)
+	}
+	if p.Sandbox != "{stream}-hook-plan-critic" {
+		t.Errorf("sandbox = %q", p.Sandbox)
+	}
+	if p.Persistent || p.Interactive || p.Session != "" || !p.RequiresACP {
+		t.Errorf("persistent/interactive/session/acp = %v/%v/%q/%v", p.Persistent, p.Interactive, p.Session, p.RequiresACP)
+	}
+	if p.Signing != SigningNone || p.Harness != HarnessFromProject {
+		t.Errorf("signing/harness policy = %v/%v", p.Signing, p.Harness)
+	}
+	if !slices.Equal(p.MCP.Servers, DefaultDeclaredMCP) || p.MCP.Dynamic {
+		t.Errorf("mcp = %+v", p.MCP)
+	}
+	if !slices.Equal(p.Requires, []string{".HookResultPath"}) {
+		t.Errorf("requires = %v", p.Requires)
+	}
+}
+
 // A file with no mcp: block gets post-office only, never the daemon's
 // default servers; workdir defaults to the shape's.
 func TestParseDeclaredDefaults(t *testing.T) {
@@ -97,8 +128,12 @@ func TestParseDeclaredRejects(t *testing.T) {
 		{"reserved name", "name: operator\n" + base, "reserved"},
 		{"suffix commit", "name: pre-commit\n" + base, "reserved sandbox suffix -commit"},
 		{"no shape", "name: g\nprompt: g\n", "shape is required"},
-		{"unknown shape", "name: g\nshape: helper\nprompt: g\n", "not one of task-gate"},
-		{"project-hook reserved", "name: g\nshape: project-hook\nprompt: g\n", "reserved and not supported yet"},
+		{"unknown shape", "name: g\nshape: helper\nprompt: g\n", "not one of task-gate, project-hook"},
+		{"hook workdir", "name: g\nshape: project-hook\nprompt: g\nworkdir: task-worktree\n", "not allowed by shape project-hook"},
+		{"hook dynamic", "name: g\nshape: project-hook\nprompt: g\nmcp: {dynamic: true}\n", "dynamic gateway"},
+		{"hook github", "name: g\nshape: project-hook\nprompt: g\nmcp: {servers: [github]}\n", "github"},
+		{"hook persistent", "name: g\nshape: project-hook\nprompt: g\npersistent: true\n", "--persistent"},
+		{"hook observe", "name: g\nshape: project-hook\nprompt: g\nobserve: true\n", "observe mounts"},
 		{"workdir", "name: g\n" + base + "workdir: control-dir\n", "not allowed by shape task-gate"},
 		{"workdir shared", "name: g\n" + base + "workdir: shared-workspace\n", "not allowed"},
 		{"no prompt", "name: g\nshape: task-gate\n", "prompt is required"},

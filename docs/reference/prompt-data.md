@@ -49,6 +49,7 @@ any field; one the daemon does not fill for that kind is its zero value.
 | `.IntakeFiles` | `[]string` | `planning` | for PlanningAgent: absolute paths to pending intake/*.md files awaiting tasks |
 | `.ProjectChanges` | `[]string` | `planning` | for PlanningAgent: human-readable project.yaml changes since the last successful plan |
 | `.Worktree` | `string` | `planning`, `wolf` | for PlanningAgent: absolute host path to the wsp worktree mounted as a second workspace (so source can be read without cloning); empty when no wsp is wired up |
+| `.Critique` | `*PlanCritique` | `planning` | Critique, for the PlanningAgent, is set when this run is a revision an after_plan project hook asked for (project.yaml pipeline.after_plan, docs/proposals/agent-extensibility.md M.2): the hook reviewed the plan the last run wrote and sent it back with its critique. The prompt tells the planner to revise the plan to address it. Nil otherwise. |
 | `.MaxParallelTasks` | `int` | `planning` | MaxParallelTasks, for the PlanningAgent, is the project's effective task concurrency limit (project.MaxParallel). Above 1 the prompt asks for the touches/areas parallelism hints (docs/explanation/parallel-task-worktrees.md H4); at 1 hints have no effect and the prompt leaves them out. |
 | `.Repos` | `[]Repo` | `planning` | Repos are the project's repos, for the PlanningAgent: a touches glob starts with a repo's DirName (H1). |
 | `.Harnesses` | `[]HarnessInfo` | `planning` | Harnesses, for the PlanningAgent, are the harnesses a task's `harness:` may name: every entry of the daemon's harness registry that can launch, the default (claude-acp) first, then codex-acp, then the harnesses file's entries (docs/proposals/agent-extensibility.md I.2). Empty when the daemon has no registry (not in ACP mode). |
@@ -65,6 +66,7 @@ any field; one the daemon does not fill for that kind is its zero value.
 | `.Integration` | `*IntegrationReport` | `task` | Integration, for the TaskAgent, is set when this run is a re-run after the commit agent could not integrate the task's branch: a rebase conflict or a failed build check (docs/explanation/parallel-task-worktrees.md I4). The prompt tells the agent to rebase onto Branch and resolve it. |
 | `.GateFindings` | `[]GateReport` | `task` | GateFindings, for the TaskAgent, are the task gates that failed (or blocked) its last attempt, in run order, set when this run is the retry they caused (docs/proposals/agent-extensibility.md M.3): the task file's `gates:` entries at fail or block, with their summary and findings. The prompt tells the agent to address them and report success again. |
 | `.GateResultPath` | `string` | — | GateResultPath, for a task gate (a declared kind of shape task-gate), is the file under the orch dir the gate writes its result to: pass, fail or block, with a summary and findings. The daemon reads it when the gate's session ends (docs/proposals/agent-extensibility.md M.3). A gate's template must reference it. |
+| `.HookResultPath` | `string` | — | HookResultPath, for a project hook (a declared kind of shape project-hook), is the file under the orch dir the hook writes its result to: for an after_plan hook pass, revise or block, with a summary and, for a revise, a critique. The daemon reads it when the hook's session ends (docs/proposals/agent-extensibility.md M.2). A hook's template must reference it. |
 | `.Extra` | `map[string]any` | — | Extra, for a declared kind, is its kind file's extra: block, the free-form data its template reads as .Extra.&lt;key&gt; (docs/proposals/agent-extensibility.md K.2). Templates execute with missingkey=error, so a key the file does not set fails the render. |
 | `.Verify` | `string` | `commit` | Verify, for the CommitAgent, is the project's pre-integration build check command (R1); empty means none. DocsOnly is the daemon's verdict that the task changed documentation only, which skips the check. |
 | `.DocsOnly` | `bool` | `commit` | See `.Verify`. |
@@ -125,6 +127,18 @@ UnintegratedTask is one task worktree or branch the archive agent reports as wor
 | `.Branch` | `string` | the task branch, wm/&lt;Branch&gt;/&lt;task&gt; |
 | `.Worktree` | `string` | the task worktree root; "" when only the branch is left |
 | `.Why` | `string` | what is unintegrated, e.g. "wm/b/t in gateway is not on b" |
+
+### PlanCritique
+
+PlanCritique is an after_plan project hook's request that the plan be revised, as the planning prompt needs it.
+
+| Field | Type | Description |
+|---|---|---|
+| `.Kind` | `string` | the hook's declared agent kind |
+| `.Summary` | `string` | one line |
+| `.Critique` | `string` | the hook's critique, capped (task.MaxGateFindings) |
+| `.Revision` | `int` | Revision is the revision this run is, from 1, and MaxRevisions how many the daemon allows before it blocks the project instead. |
+| `.MaxRevisions` | `int` | See `.Revision`. |
 
 ### Repo
 

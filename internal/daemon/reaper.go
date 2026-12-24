@@ -211,6 +211,11 @@ func (d *Daemon) stageComplete(key string, e sessionEntry) bool {
 		// M.3).
 		return gateResultWritten(key)
 	}
+	if _, _, _, ok := splitHookKey(key); ok {
+		// A project hook, likewise, once it has written its result file
+		// (M.2).
+		return hookResultWritten(key)
+	}
 	if done := e.kind.Profile().Done; len(done) > 0 {
 		// A task-bound kind: its stage is over once its task reaches one of
 		// its kind's done statuses. The task agent's turn is over once it

@@ -411,11 +411,20 @@ func (d *Daemon) decidePass(projectPath string, fallback *project.Project, o pas
 	// integration_succeeded (S5). A pass triggered by the task file's write
 	// (the watcher) would otherwise race that verification.
 	g = g.Landing(d.landingTask(projectPath))
+	// A plan still owed its after_plan hooks admits no task, and is neither
+	// completed nor blocked as stuck, until they pass
+	// (docs/proposals/agent-extensibility.md M.2). The commit queue still
+	// integrates.
+	held := d.planHooksHold(projectPath, p)
 	if g.AllCommitted() {
 		if (!working && !o.complete) || p.Cleanup {
 			return nil, false
 		}
 		if d.deferToPlanner(projectPath, "complete") {
+			return nil, true
+		}
+		if held {
+			d.audit.Log("dispatch_deferred_plan_hooks", "path", projectPath, "decision", "complete")
 			return nil, true
 		}
 		return &passLaunches{then: func() { d.transitionProjectComplete(projectPath, p) }}, true
@@ -457,7 +466,7 @@ func (d *Daemon) decidePass(projectPath string, fallback *project.Project, o pas
 	// 2. Task slots.
 	capped := false
 	var adm taskgraph.Admission
-	if !p.Cleanup {
+	if !p.Cleanup && !held {
 		slots := limit - len(inflight)
 		d.tokenMu.Lock()
 		free := d.freeTokensLocked()
@@ -516,7 +525,12 @@ func (d *Daemon) decidePass(projectPath string, fallback *project.Project, o pas
 	}
 
 	// 3. Nothing started. Work still in flight makes "nothing ready right
-	// now" not a dead end.
+	// now" not a dead end, and so does a plan waiting for its hooks, whose
+	// run dispatches the project when they pass.
+	if held {
+		d.audit.Log("dispatch_deferred_plan_hooks", "path", projectPath, "decision", "admit")
+		return nil, true
+	}
 	queued := len(g.Queued(p.TaskGates()...))
 	if len(inflight) > 0 || d.commitReserved(projectPath) || d.liveTaskSessions(projectPath) > 0 || len(d.admittingNames(projectPath)) > 0 || capped {
 		d.audit.Log("scheduler_idle", "path", projectPath,

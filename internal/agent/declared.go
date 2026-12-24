@@ -23,9 +23,11 @@ const (
 	// worktree is mounted read-only, the orch dir writable for the result
 	// file, and the sandbox has no route to github.com.
 	ShapeTaskGate = "task-gate"
-	// ShapeProjectHook runs in the control dir with the source worktree
-	// mounted read-only, like planning. Reserved for P.6: a file asking for
-	// it fails validation until then.
+	// ShapeProjectHook runs at one of a project's lifecycle hook points
+	// (pipeline.after_plan, M.2) in the project's control dir, like
+	// planning, with the source worktree mounted read-only, the control dir
+	// writable for the result file, no route to github.com, and its own
+	// sandbox per project.
 	ShapeProjectHook = "project-hook"
 )
 
@@ -55,6 +57,10 @@ var reservedNames = []string{"unknown", "operator", "interactive", "daemon"}
 // GateResultField is the template field a task gate's prompt must reference:
 // where the gate writes its result (M.3).
 const GateResultField = ".GateResultPath"
+
+// HookResultField is the template field a project hook's prompt must
+// reference: where the hook writes its result (M.2).
+const HookResultField = ".HookResultPath"
 
 // DefaultDeclaredMCP are a declared kind's gateway servers when its file has
 // no mcp: block. Never the daemon's default set, which may route to GitHub.
@@ -205,7 +211,7 @@ func ParseDeclared(data []byte) (Profile, error) {
 	var p Profile
 	switch shape {
 	case "":
-		errs = append(errs, fmt.Sprintf("shape is required (%s)", ShapeTaskGate))
+		errs = append(errs, fmt.Sprintf("shape is required (%s or %s)", ShapeTaskGate, ShapeProjectHook))
 	case ShapeTaskGate:
 		if workdir != "" && workdir != WorkdirNameTaskWorktree {
 			errs = append(errs, fmt.Sprintf("workdir %q is not allowed by shape %s (allowed: %s)", workdir, shape, WorkdirNameTaskWorktree))
@@ -216,9 +222,15 @@ func ParseDeclared(data []byte) (Profile, error) {
 		}
 		p = taskGateProfile(name)
 	case ShapeProjectHook:
-		errs = append(errs, fmt.Sprintf("shape %s is reserved and not supported yet", shape))
+		if workdir != "" && workdir != WorkdirNameControlDir {
+			errs = append(errs, fmt.Sprintf("workdir %q is not allowed by shape %s (allowed: %s)", workdir, shape, WorkdirNameControlDir))
+		}
+		if dynamic {
+			errs = append(errs, "mcp.dynamic: a project-hook has no github.com route, and a dynamic gateway could add one")
+		}
+		p = projectHookProfile(name)
 	default:
-		errs = append(errs, fmt.Sprintf("shape %q is not one of %s", shape, ShapeTaskGate))
+		errs = append(errs, fmt.Sprintf("shape %q is not one of %s, %s", shape, ShapeTaskGate, ShapeProjectHook))
 	}
 	if len(errs) > 0 {
 		return Profile{}, errors.New(strings.Join(errs, "; "))
@@ -249,6 +261,30 @@ func taskGateProfile(name string) Profile {
 		Signing:     SigningNone,
 		Harness:     HarnessFromTask,
 		Requires:    []string{GateResultField},
+	}
+}
+
+// projectHookPrefix starts a project hook's sandbox suffix:
+// {stream}-hook-{kind}, so a hook's sandbox never takes a built-in's
+// per-stream name.
+const projectHookPrefix = "-hook-"
+
+// projectHookProfile is the profile the project-hook shape fixes: the
+// control dir as its working dir (writable, for the result file), the
+// project's source worktree mounted read-only beside it, its own sandbox per
+// project, ACP only, not persistent, no signing (it cannot commit), and the
+// project's harness with the kind's harness: below it (I.2).
+func projectHookProfile(name string) Profile {
+	return Profile{
+		Name:        name,
+		Shape:       ShapeProjectHook,
+		RequiresACP: true,
+		Workdir:     WorkdirControlDir,
+		Mounts:      MountSourceWorktree | MountReadOnlySource,
+		Sandbox:     "{stream}" + projectHookPrefix + name,
+		Signing:     SigningNone,
+		Harness:     HarnessFromProject,
+		Requires:    []string{HookResultField},
 	}
 }
 

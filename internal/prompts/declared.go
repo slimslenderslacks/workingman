@@ -43,8 +43,9 @@ func (s *Store) CheckDeclared(p agent.Profile) error {
 }
 
 // DeclaredFixtures are the fixture Data a declared kind's template is
-// checked against: the Data of the built-in whose shape it borrows, plus the
-// shape's own fields and the kind's Extra.
+// checked against: the Data of the built-in whose shape it borrows (a task
+// gate's the task agent's, a project hook's planning's), plus the shape's own
+// fields and the kind's Extra.
 func DeclaredFixtures(p agent.Profile) []Fixture {
 	switch p.Shape {
 	case agent.ShapeTaskGate:
@@ -54,6 +55,10 @@ func DeclaredFixtures(p agent.Profile) []Fixture {
 		legacy := Data{Workspace: "/ws", Branch: "feat/x", TaskPath: "/t.yaml", TaskName: "t",
 			GateResultPath: "/orch/p/gates/t/" + p.Name + ".yaml", Extra: p.Extra}
 		return []Fixture{{"worktree", first}, {"retry", retry}, {"legacy", legacy}}
+	case agent.ShapeProjectHook:
+		bare := Data{Workspace: "/ws", ProjectPath: "/ws/project.yaml", TasksDir: "/ws/tasks",
+			HookResultPath: "/ws/hooks/after_plan/" + p.Name + ".yaml", Extra: p.Extra}
+		return []Fixture{{"after-plan", HookData(p.Name, p.Extra)}, {"no-worktree", bare}}
 	}
 	return []Fixture{{"zero", Data{Extra: p.Extra}}}
 }
@@ -63,6 +68,15 @@ func DeclaredFixtures(p agent.Profile) []Fixture {
 func GateData(extra map[string]any) Data {
 	d := WorktreeData()
 	d.GateResultPath = "/orch/p/gates/api/security-review.yaml"
+	d.Extra = extra
+	return d
+}
+
+// HookData is a project hook's Data at after_plan: a planning run's fields
+// (PlanningData) with the result file and the kind's extra.
+func HookData(kind string, extra map[string]any) Data {
+	d := PlanningData(Data{})
+	d.HookResultPath = "/orch/p/hooks/after_plan/" + kind + ".yaml"
 	d.Extra = extra
 	return d
 }

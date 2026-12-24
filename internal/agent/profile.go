@@ -63,8 +63,8 @@ type Profile struct {
 	// The fields below are set for a declared kind only (K.2), loaded from
 	// its agents/<name>.yaml by a Registry.
 
-	// Shape is the declared kind's shape (ShapeTaskGate); empty for a
-	// built-in.
+	// Shape is the declared kind's shape (ShapeTaskGate, ShapeProjectHook);
+	// empty for a built-in.
 	Shape string
 	// Description is the kind file's one-line description.
 	Description string
@@ -140,6 +140,10 @@ const (
 	// read-only (sbx :ro): a task gate reviews the task worktree but cannot
 	// change it or commit to its branch (K.2).
 	MountReadOnlyWorkdir
+	// MountReadOnlySource makes MountSourceWorktree's mount read-only (sbx
+	// :ro): a project hook reads the project's source but cannot change it
+	// (K.2).
+	MountReadOnlySource
 )
 
 // Has reports whether s includes every mount in m.

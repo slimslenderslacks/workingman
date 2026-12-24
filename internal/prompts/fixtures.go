@@ -30,6 +30,7 @@ func Fixtures(kind agent.Kind) []Fixture {
 			{"parallel-replan", PlanningData(Data{MaxParallelTasks: 2, Replan: true})},
 			{"project-harness", ProjectHarnessData()},
 			{"task-gates", PlanningData(Data{TaskGates: []string{"security-review", "test-coverage"}})},
+			{"critique", PlanCritiqueData()},
 			{"no-worktree", Data{Workspace: "/ws", ProjectPath: "/ws/project.yaml", TasksDir: "/ws/tasks"}},
 		}
 	case agent.TaskAgent:
@@ -181,6 +182,18 @@ func PlanningData(d Data) Data {
 		{Name: "codex-acp", Description: "OpenAI Codex in the codex-acp sandbox image"},
 	}
 	return d
+}
+
+// PlanCritiqueData is a planning run an after_plan project hook sent back
+// with its critique (docs/proposals/agent-extensibility.md M.2).
+func PlanCritiqueData() Data {
+	return PlanningData(Data{Critique: &PlanCritique{
+		Kind:         "plan-critic",
+		Summary:      "the api task is too large to review on its own",
+		Critique:     "Split api into api-handlers and api-tests.\nui depends on api but only needs its types.",
+		Revision:     1,
+		MaxRevisions: 3,
+	}})
 }
 
 // ProjectHarnessData is a planning launch for a project whose project.yaml

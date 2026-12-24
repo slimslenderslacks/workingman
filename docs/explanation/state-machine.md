@@ -232,6 +232,79 @@ On success, `afterPlanningSession` also clears any pending `Replan` flag
 (`clearReplan`) before dispatching — the run that just finished is what
 satisfied the replan request.
 
+#### after_plan hooks: judging the plan before dispatch
+
+A project can name **plan hooks** in `project.yaml`, under
+`pipeline.after_plan` (proposal
+[M.2](../proposals/agent-extensibility.md#m2-recommended-named-hook-points)).
+Each one is a declared agent kind of shape `project-hook`
+(`~/.config/workingman/agents/<name>.yaml`), and together they review the
+plan before any of its tasks starts. The code is `internal/daemon/hook.go`
+and `hook_restart.go`. A project with no `after_plan` list behaves exactly as
+described above.
+
+- **When they run.** `afterPlanningSession` saw a productive run that left
+  the project at `working`. Instead of `dispatchProject`, `startPlanHooks`
+  resets every entry to `pending` and runs the hooks in order, one at a time.
+  A planner that left the project anywhere else (it escalated to `blocked`,
+  say) has no plan for them to judge, and the hook state is cleared.
+- **How a hook runs.** Like planning, a hook runs in the control dir, with the
+  project's source worktree mounted read-only (`:ro`). Its sandbox is
+  `{stream}-hook-<kind>`, and its slot key is
+  `projectPath + "#hook:after_plan:<kind>"`. It gets only its kind file's MCP
+  servers and no policies, so it has no route to `github.com`. Its template
+  sees planning's `prompts.Data` plus `.Extra` and `.HookResultPath`. It
+  writes its verdict to the result file
+  `<control dir>/hooks/after_plan/<kind>.yaml`:
+  `result: pass | revise | block`, a one-line `summary`, and for a revise a
+  `critique`.
+- **State.** The daemon reads the result file when the hook's session ends
+  and records progress in `<control dir>/hooks/after_plan.yaml`. That file is
+  daemon-written only and holds one entry per hook (`pending`, `running`,
+  `pass`, `revise` or `block`, with the prompt version it ran under), the
+  revision count, and any revision still owed to the planner. The project's
+  status stays `working`.
+- **The hold.** While a plan is owed its hooks, `decidePass` admits no task.
+  That covers a hook that is pending or running, a revision not yet made, and
+  a planner in flight: a planner writes `working` before it exits, and the
+  watcher would otherwise start tasks right away. A held project is not
+  completed, and it is not blocked as stuck either. The commit queue keeps
+  integrating. A planner does not start while a hook is judging the plan
+  (`planning_wait_plan_hooks`).
+- **pass**: the next hook runs. When the last one passes, the revision count
+  resets and the project is dispatched as usual.
+- **revise**: the planner is relaunched after `backoffPlanning`'s delay. It
+  gets the hook's critique as `prompts.Data.Critique`, rendered near the top
+  of `planning.tmpl` like `ProjectChanges`. When that run ends, the hooks
+  judge the revised plan again from the first. Revisions are bounded by
+  `maxPlanningRetries`: the revise that would be the third revision blocks the
+  project instead (`hook_revise_exhausted`), and resets the count.
+- **block**: the project blocks with
+  `after_plan hook <kind> blocked the plan: <summary>`, and the wolf takes it.
+  The verdict settles the run: the hooks after it do not run, and a human who
+  unblocks the project has decided for the plan, so it is dispatched.
+- **No verdict blocks.** A hook can end without a readable result file, with
+  a broken sandbox, or past its `timeout:`. Any of these blocks the project
+  (`after_plan hook <kind> failed: …`) and leaves the entry at `pending`, so
+  the hook runs again once the project is unblocked. A kind the pipeline names
+  that is missing, invalid, or of another shape blocks the project before any
+  hook runs. It is never skipped.
+- **Restart, stop, cleanup.** `reconcileSessions` adopts a live hook session
+  in its slot and gives it the hook's end callback. A session whose kind is
+  no longer registered is adopted as `unknown`, allowed to finish, and then
+  blocks the project. At startup and in `enforceStopped`, an entry at
+  `running` with no session is reset to `pending`
+  (`releaseOrphanedPlanHooks`). `stopped` and `cleanup` kill hook sessions,
+  and their end callbacks put the entry back to `pending`. `resumePlanHooks`,
+  called from the `working` routing, then runs whatever is still owed after a
+  restart, a `:start`, an unblock or a finished cleanup. That is an unjudged
+  hook, or the planner for a revision a hook asked for before the daemon went
+  down. The reaper treats a hook as done once its result file exists, and
+  force-closes it past `sessionDoneGrace`. A verdict already written survives
+  that forced close.
+
+See [how to write a plan hook](../how-to/project-hooks.md).
+
 #### Intake requests and task seeds
 
 A human queues new work into an existing project by dropping a markdown file

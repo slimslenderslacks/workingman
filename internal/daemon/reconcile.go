@@ -80,14 +80,26 @@ func (d *Daemon) reconcileSessions() {
 		kind, ok := agent.ParseKind(rec.Kind)
 		if !ok {
 			// Possibly a gate whose kind is no longer registered: adopted as
-			// unknown when its task has a gates: entry for it (K.3).
-			d.adoptGateSession(store, rec, unknownGateKind)
+			// unknown when its task has a gates: entry for it (K.3). With no
+			// task, possibly a project hook's, adopted as unknown when its
+			// project's hook state has it running.
+			if rec.TaskPath == "" {
+				d.adoptHookSession(store, rec, unknownGateKind)
+			} else {
+				d.adoptGateSession(store, rec, unknownGateKind)
+			}
 			continue
 		}
 		if kind.Profile().Shape == agent.ShapeTaskGate {
 			// The generic branch for the task-gate shape: adopted in its
 			// gate slot with the gate's end callback (gate_restart.go).
 			d.adoptGateSession(store, rec, kind)
+			continue
+		}
+		if kind.Profile().Shape == agent.ShapeProjectHook {
+			// The same for the project-hook shape: adopted in its hook slot
+			// with the hook's end callback (hook_restart.go).
+			d.adoptHookSession(store, rec, kind)
 			continue
 		}
 		if kind == agent.WorkingmanAgent {

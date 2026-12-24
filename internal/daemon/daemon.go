@@ -93,6 +93,14 @@ type Daemon struct {
 	// it. See endPlanning and inferredIntake.
 	planningBefore  map[string][]string            // keyed by project file path
 	planningPlanned map[string]map[string][]string // keyed by project file path
+	// hookMu guards hookBusy, the projects whose after_plan hooks are being
+	// run (docs/proposals/agent-extensibility.md M.2): set before the first
+	// hook launches and cleared when the run of hooks ends, so two dispatches
+	// cannot run a project's hooks twice and a planner does not start under a
+	// hook judging the plan. See beginPlanHooks. It also serializes writes of
+	// the hook state files (hook.go).
+	hookMu   sync.Mutex
+	hookBusy map[string]bool // keyed by project file path
 
 	// cleanupMu guards cleanupInFlight, the set of projects whose archive
 	// (cleanup) agent has been dispatched and whose `cleanup: true` request

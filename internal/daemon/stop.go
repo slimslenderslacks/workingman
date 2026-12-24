@@ -21,9 +21,11 @@ import (
 // events, most of which will find nothing left to stop.
 func (d *Daemon) enforceStopped(path string) {
 	// A gate entry at running with no session left to end (a restart onto a
-	// stopped project) goes back to pending here; a gate session killed below
-	// puts its own back in its end callback.
+	// stopped project) goes back to pending here, and so does an after_plan
+	// hook entry; a gate or hook session killed below puts its own back in
+	// its end callback.
 	d.releaseOrphanedGates(path)
+	d.releaseOrphanedPlanHooks(path)
 	d.killProjectSessions(path)
 	d.dropCapDeferred(path)
 	if d.scheduler != nil {

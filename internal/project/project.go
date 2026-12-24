@@ -332,12 +332,16 @@ type Project struct {
 
 // Pipeline is a project's `pipeline:` block: for each named hook point, the
 // declared agent kinds to run there, in order (agent-extensibility.md M.2).
-// Only TaskGates is acted on; AfterPlan, AfterIntegrate and BeforeIdle are
+// TaskGates and AfterPlan are acted on; AfterIntegrate and BeforeIdle are
 // parsed and kept so they round-trip, and are reserved for P.6.
 type Pipeline struct {
 	// TaskGates run, in order and one at a time, after a task agent reports
 	// success and before the task joins the commit queue (M.3).
-	TaskGates      []string `yaml:"task_gates,omitempty"`
+	TaskGates []string `yaml:"task_gates,omitempty"`
+	// AfterPlan run, in order and one at a time, after a planning run leaves
+	// the project at working and before any of the plan's tasks is
+	// dispatched (M.2): project-hook kinds that pass, revise or block the
+	// plan.
 	AfterPlan      []string `yaml:"after_plan,omitempty"`
 	AfterIntegrate []string `yaml:"after_integrate,omitempty"`
 	BeforeIdle     []string `yaml:"before_idle,omitempty"`
