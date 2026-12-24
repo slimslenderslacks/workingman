@@ -107,7 +107,9 @@ func (d *Daemon) startTaskGates(projectPath string, p *project.Project, t *task.
 // of a gate whose sandbox broke. A task no longer at success (someone moved
 // it) leaves the gates: its token is released and the scheduler takes over.
 func (d *Daemon) runNextGate(projectPath string, fallback *project.Project, taskPath string, retry bool) {
-	if d.isStopped(projectPath) {
+	if d.gatePreempted(projectPath) != "" {
+		// stopped or cleanup: no gate starts; resumeHeldGates runs the rest
+		// once the project may run gates again.
 		d.releaseToken(taskPath)
 		return
 	}
@@ -177,10 +179,12 @@ func (d *Daemon) gateKind(name string) (agent.Kind, error) {
 // cannot run (gateKind's error): a silently skipped gate is worse than a
 // blocked project (K.2). The task stays at success, its gates unjudged.
 func (d *Daemon) gateUnusable(projectPath string, p *project.Project, t *task.Task, kind string, err error) {
-	d.releaseToken(t.Path)
 	d.audit.Log("gate_kind_unusable", "path", projectPath, "task", t.Name, "kind", kind, "err", err.Error())
 	d.transitionProjectBlocked(projectPath, p,
 		fmt.Sprintf("task gate %s of task %q cannot run: %v", kind, t.Name, err))
+	// After the block, so resumeHeldGates never takes the token to a project
+	// about to block.
+	d.releaseToken(t.Path)
 }
 
 // launchGate starts gate kind k on task t in the task's gate slot: the
@@ -293,17 +297,16 @@ func (d *Daemon) gateTimeout(key string, after time.Duration, timedOut *atomic.B
 // one that ended without a readable result is a fail.
 func (d *Daemon) afterGateSession(projectPath string, p *project.Project, plan runner.Plan, version string, retry, timedOut bool, waitErr error) {
 	kind, taskPath := plan.Kind.String(), plan.TaskPath
-	if d.isStopped(projectPath) {
-		// enforceStopped killed it: the entry goes back to pending, and the
-		// gates re-run once the project is started again.
-		if err := task.Update(taskPath, func(cur *task.Task) bool { return cur.ResetRunningGates() }); err != nil {
-			d.audit.Log("task_save_error", "task", taskPath, "err", err.Error())
-		}
-		d.releaseToken(taskPath)
-		d.audit.Log("session_end_skipped_stopped", "path", projectPath)
+	if why := d.gatePreempted(projectPath); why != "" {
+		// enforceStopped or a cleanup killed it: the entry goes back to
+		// pending, and the gates re-run once the project may run them again
+		// (resumeHeldGates).
+		d.preemptGate(projectPath, taskPath, kind, why)
 		return
 	}
-	if waitErr != nil && !timedOut {
+	// A session that wrote its result before it ended with an error (the
+	// reaper force-closed it past sessionDoneGrace) is judged on that result.
+	if waitErr != nil && !timedOut && !gateResultWritten(gateSessionKey(projectPath, plan.TaskName, kind)) {
 		cause := waitErr.Error()
 		if sf := d.runner.StartFailure(plan); sf != "" {
 			cause = sf
@@ -413,7 +416,8 @@ func (d *Daemon) gateInfraFailure(projectPath string, p *project.Project, taskPa
 	}); err != nil {
 		d.audit.Log("task_save_error", "task", taskPath, "err", err.Error())
 	}
-	d.releaseToken(taskPath)
 	d.transitionProjectBlocked(projectPath, p,
 		fmt.Sprintf("gate %s could not run on task %q (retried once): %s", kind, name, cause))
+	// After the block, so resumeHeldGates never re-runs the gate first.
+	d.releaseToken(taskPath)
 }

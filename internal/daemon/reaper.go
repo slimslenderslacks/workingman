@@ -204,6 +204,13 @@ func (d *Daemon) sessionIdle(e sessionEntry) time.Duration {
 // terminal-status signal (the interactive wolf) return false and are covered
 // only by the idle timeout; so is an archive agent that could not finish.
 func (d *Daemon) stageComplete(key string, e sessionEntry) bool {
+	if _, _, _, ok := splitGateKey(key); ok {
+		// A task gate (or a gate adopted under an unregistered kind) is done
+		// once it has written its result file: the daemon, not the task
+		// file, records its verdict (docs/proposals/agent-extensibility.md
+		// M.3).
+		return gateResultWritten(key)
+	}
 	if done := e.kind.Profile().Done; len(done) > 0 {
 		// A task-bound kind: its stage is over once its task reaches one of
 		// its kind's done statuses. The task agent's turn is over once it

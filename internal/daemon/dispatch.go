@@ -216,6 +216,9 @@ func (d *Daemon) dispatchProject(path string, p *project.Project) {
 		// Drain, then archive (docs/explanation/parallel-task-worktrees.md X6): the pass
 		// admits no task while the flag is set but still starts the commit
 		// queue's head, and the archive agent waits until nothing is in flight.
+		// Task gates are pre-empted rather than drained: they hold their
+		// task at success, out of the commit queue (M.4 invariant 5).
+		d.killGateSessions(path)
 		d.schedule(path, p)
 		d.launchArchiveAgent(path, p)
 		return
@@ -244,6 +247,9 @@ func (d *Daemon) dispatchProject(path string, p *project.Project) {
 			p = updated
 		}
 	}
+	// A task held at success with gates left to run and nothing running
+	// them (a restart, `:start`, a finished cleanup) has its gates resumed.
+	d.resumeHeldGates(path, p)
 	switch p.Status {
 	case project.StatusReady:
 		d.launchPlanningAgent(path, p)
