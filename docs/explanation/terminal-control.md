@@ -435,9 +435,9 @@ honour `Tab.Placement` (or open a tab for `panel` and say so here).
 
 ## Manual test plan
 
-Build with `go build -o orch ./cmd/orch`, start the daemon
-(`scripts/service.sh`, or `./orch daemon --root … --acp-image … &`) and attach with
-`./orch tui` in a Ghostty tab.
+Build with `task build`, start the daemon
+(`scripts/service.sh`, or `bin/orch daemon --root … --acp-image … &`) and attach with
+`bin/orch tui` in a Ghostty tab.
 
 1. **New tab.** Select a work stream whose workspace exists and run
    `:workspace`. Expect a new Ghostty tab titled with the work stream's name,
@@ -460,18 +460,18 @@ Build with `go build -o orch ./cmd/orch`, start the daemon
    Concierge `ix-` tabs additionally print, when the session ends, that the
    sandbox still exists and must be removed manually (`sbx rm <name>`), then
    wait for Enter before closing. `:session` tabs print no such notice.
-5. **Host wolf.** Run `./orch daemon --root … --acp-image … --wolf-host` and block a
+5. **Host wolf.** Run `bin/orch daemon --root … --acp-image … --wolf-host` and block a
    project (`status: blocked`). Expect a tab titled with the project name
    running claude. Enter on the wolf's row in the sessions pane switches to
    that tab. Close the tab, and the row disappears within a second.
 6. **Headless daemon.** Run the daemon as the brew service (or start it with
-   `env -i HOME=$HOME PATH=$PATH ./orch daemon …` so it has no terminal
-   variables) and attach `./orch tui` from Ghostty. `orch status` shows no
+   `env -i HOME=$HOME PATH=$PATH bin/orch daemon …` so it has no terminal
+   variables) and attach `bin/orch tui` from Ghostty. `orch status` shows no
    `terminal:` line yet. Run `:workspace`: the tab opens in Ghostty, and
    `orch status` shows `terminal: ghostty (source: tui)`; the audit log has
    `terminal_resolved terminal=ghostty source=tui`.
 7. **Most recent TUI wins.** With the TUI from step 6 still running, attach a
-   second `./orch tui` from WezTerm or kitty and run `:workspace` on another
+   second `bin/orch tui` from WezTerm or kitty and run `:workspace` on another
    work stream there: the tab opens in that terminal. Quit the second TUI
    and run `:workspace` from the first: the tab opens in Ghostty again.
 8. **No terminal.** Quit every TUI, keep the headless daemon from step 6 and
@@ -485,7 +485,7 @@ Build with `go build -o orch ./cmd/orch`, start the daemon
 
 ### Rex
 
-Attach `./orch tui` from a terminal inside a Rex session (check
+Attach `bin/orch tui` from a terminal inside a Rex session (check
 `echo $REX_BLOCK` is set). Tabs should resolve as
 `terminal_resolved terminal=rex source=tui`, even when Rex was started from
 Ghostty and wherever the daemon was started. (A daemon started inside Rex

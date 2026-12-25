@@ -16,56 +16,56 @@ tasks:
     deps: [build]
 
   build:
-    desc: Build orch, acp-wrapper, op-read and post-office into the repo root
+    desc: Build orch, acp-wrapper, op-read and post-office into bin/
     deps: [orch, acp-wrapper, op-read, post-office]
 
   orch:
     desc: Build the orch daemon
     cmds:
-      - go build -ldflags "{{.LDFLAGS}}" -o orch ./cmd/orch
+      - go build -ldflags "{{.LDFLAGS}}" -o bin/orch ./cmd/orch
     sources:
       - cmd/orch/**/*.go
       - internal/**/*.go
       - go.mod
       - go.sum
     generates:
-      - orch
+      - bin/orch
 
   acp-wrapper:
     desc: Build the acp-wrapper host
     cmds:
-      - go build -ldflags "{{.LDFLAGS}}" -o acp-wrapper ./cmd/acp-wrapper
+      - go build -ldflags "{{.LDFLAGS}}" -o bin/acp-wrapper ./cmd/acp-wrapper
     sources:
       - cmd/acp-wrapper/**/*.go
       - internal/**/*.go
       - go.mod
       - go.sum
     generates:
-      - acp-wrapper
+      - bin/acp-wrapper
 
   op-read:
     desc: Build op-read, which service.sh uses to load the signing key from 1Password (Go SDK, service account)
     cmds:
-      - go build -ldflags "{{.LDFLAGS}}" -o op-read ./cmd/op-read
+      - go build -ldflags "{{.LDFLAGS}}" -o bin/op-read ./cmd/op-read
     sources:
       - cmd/op-read/**/*.go
       - internal/**/*.go
       - go.mod
       - go.sum
     generates:
-      - op-read
+      - bin/op-read
 
   post-office:
     desc: Build post-office, the agent messaging MCP server (docs/explanation/messaging-design.md §4)
     cmds:
-      - go build -ldflags "{{.LDFLAGS}}" -o post-office ./cmd/post-office
+      - go build -ldflags "{{.LDFLAGS}}" -o bin/post-office ./cmd/post-office
     sources:
       - cmd/post-office/**/*.go
       - internal/**/*.go
       - go.mod
       - go.sum
     generates:
-      - post-office
+      - bin/post-office
 
   # The brew service (`brew services start workingman`, run-as-service.md)
   # runs the formula's workingman-service, i.e. libexec/service.sh, and
@@ -87,7 +87,7 @@ tasks:
       - sh: test -f "{{.LIBEXEC}}/service.sh"
         msg: "no Homebrew workingman install ({{.LIBEXEC}}/service.sh missing): brew install slimslenderslacks/tap/workingman first, or run scripts/service.sh from the checkout instead"
     cmds:
-      - for b in orch acp-wrapper op-read post-office; do install -m 0755 "$b" "{{.LIBEXEC}}/$b"; done
+      - for b in orch acp-wrapper op-read post-office; do install -m 0755 "bin/$b" "{{.LIBEXEC}}/$b"; done
       - brew services restart workingman
       - 'echo "workingman service restarted on the local build in {{.LIBEXEC}}; logs: $(brew --prefix)/var/log/workingman/workingman.log; back to the brew build: task daemon-restart:brew"'
 
@@ -138,7 +138,8 @@ tasks:
       - git diff --exit-code -- docs/reference/packages.md docs/reference/prompt-data.md
 
   clean:
-    desc: Remove built binaries and dist/
+    desc: Remove bin/ and dist/ (and binaries left in the repo root by older builds)
     cmds:
+      - rm -rf bin
       - rm -f orch acp-wrapper op-read post-office
       - rm -rf dist

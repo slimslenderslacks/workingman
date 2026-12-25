@@ -154,10 +154,11 @@ The full walkthrough is in
 ### Building from source
 
 For contributors working on workingman itself: building needs Go and
-[Task](https://taskfile.dev). `task build` builds the four binaries into the
-checkout. To try a change against the real service, `task daemon-restart`
-(a developer task) rebuilds them, copies them into the installed workingman's
-`libexec` and runs `brew services restart workingman`;
+[Task](https://taskfile.dev). `task build` builds the four binaries into
+`bin/` (run `bin/orch`, not `./orch`). To try a change against the real
+service, `task daemon-restart` (a developer task) rebuilds them, copies them
+into the installed workingman's `libexec` and runs
+`brew services restart workingman`;
 `task daemon-restart:brew` goes back to the Homebrew build (so does
 `brew upgrade` or `brew reinstall workingman`). Alternatively, stop the brew
 service and run `scripts/service.sh` (the other host scripts also run from

@@ -62,9 +62,9 @@
 # those names. The scripts resolve their own directory through symlinks, so
 # they find each other in libexec. Binaries: ORCH_BIN, ORCH_ACP_WRAPPER,
 # ORCH_POST_OFFICE (and ORCH_OP_READ, see ssh-agent-helper.sh) if set, else
-# $BIN_DIR/<name> if executable (the checkout root, i.e. the build output, when
-# run as scripts/service.sh in a checkout; else the scripts' own directory,
-# e.g. libexec), else <name> on PATH.
+# $BIN_DIR/<name> if executable (the checkout's bin/, i.e. the build output,
+# when run as scripts/service.sh in a checkout; else the scripts' own
+# directory, e.g. libexec), else <name> on PATH.
 # See docs/reference/setup-scripts.md.
 #
 # Usage:
@@ -82,15 +82,16 @@ while [ -L "$src" ]; do
   case "$src" in /*) ;; *) src="$dir/$src" ;; esac
 done
 HERE="$(cd -P "$(dirname "$src")" && pwd)"
-# In a checkout the scripts live in scripts/ and the build output in the
-# checkout root (go.mod and cmd/ one level up); in an installed copy (e.g.
+# In a checkout the scripts live in scripts/ and the build output in bin/ at
+# the checkout root (go.mod and cmd/ one level up); in an installed copy (e.g.
 # Homebrew's libexec) the binaries sit beside the scripts. BIN_DIR is where
 # find_bin (and ssh-agent-helper.sh's op-read lookup) looks first.
 CHECKOUT=""
 if [ -f "$HERE/../go.mod" ] && [ -d "$HERE/../cmd" ]; then
   CHECKOUT="$(cd -P "$HERE/.." && pwd)"
 fi
-BIN_DIR="${CHECKOUT:-$HERE}"
+BIN_DIR="$HERE"
+[ -z "$CHECKOUT" ] || BIN_DIR="$CHECKOUT/bin"
 
 # launchd's PATH may lack Homebrew, Docker's sbx or ocm; append what exists.
 for d in /opt/homebrew/bin /usr/local/bin "$HOME/.docker/bin" "$HOME/.local/bin" /usr/bin /bin /usr/sbin /sbin; do
@@ -253,13 +254,13 @@ fi
 if [ "$CHECK_AGENT" != 1 ] && [ -n "$CHECKOUT" ]; then
   if command -v go >/dev/null 2>&1; then
     log "building orch, acp-wrapper, op-read and post-office from source..."
-    ( cd "$CHECKOUT" && for b in orch acp-wrapper op-read post-office; do go build -o "$b" "./cmd/$b"; done )
+    ( cd "$CHECKOUT" && for b in orch acp-wrapper op-read post-office; do go build -o "bin/$b" "./cmd/$b"; done )
   else
     log "warning: go not found on PATH; launching prebuilt binaries (may be stale)" >&2
   fi
 fi
 
-# find_bin NAME: $BIN_DIR/NAME if executable (a checkout's build output, or
+# find_bin NAME: $BIN_DIR/NAME if executable (a checkout's bin/, or
 # Homebrew's libexec), else NAME on PATH (Homebrew's bin), else nothing.
 find_bin() {
   if [ -x "$BIN_DIR/$1" ]; then

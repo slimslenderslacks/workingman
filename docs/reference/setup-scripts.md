@@ -44,12 +44,12 @@ How the scripts find what they need:
   `sbx-create.sh`.
 - service.sh runs `go build` for orch, acp-wrapper, op-read and post-office
   only in a source checkout (`go.mod` and `cmd/` one level up, i.e. it runs
-  as `scripts/service.sh`) with go on PATH, and builds into the checkout root.
+  as `scripts/service.sh`) with go on PATH, and builds into the checkout's `bin/`.
   A checkout without go warns and uses the prebuilt binaries. An installed
   copy never builds and never warns.
 - Binaries: `ORCH_BIN` / `ORCH_ACP_WRAPPER` / `ORCH_POST_OFFICE` /
   `ORCH_OP_READ` if set, else `<dir>/<name>` if executable, where `<dir>` is
-  the checkout root (the build output) in a checkout and `HERE` otherwise
+  the checkout's `bin/` (the build output) in a checkout and `HERE` otherwise
   (Homebrew's `libexec`), else `<name>` on PATH (Homebrew's `bin`). service.sh exits with an
   error if one is not found.
 - The scripts read nothing else from the checkout. `examples/` is only
@@ -111,7 +111,7 @@ their defaults):
 | PATH | the plist's (Homebrew's `std_service_path_env`); service.sh appends `/opt/homebrew/bin`, `/usr/local/bin`, `~/.docker/bin`, `~/.local/bin` and the system directories that exist and are missing, for sbx, ocm, ssh-agent and curl |
 | ORCH_SSH_KEY_REF / ORCH_SSH_ATKO_KEY_REF | override daemon.yaml's `ssh_key_ref` / `ssh_atko_key_ref` (see [ssh-agent-helper.sh](#private-ssh-agent-ssh-agent-helpersh)). No `ssh_key_ref` anywhere is an error pointing at `orch setup --ssh-key-ref`; no atko ref means `none` |
 | WORKINGMAN_EXTRA_CA_CERTS | overrides daemon.yaml's `extra_ca_certs`. PEM bundle of extra CAs every sandbox must trust, for a laptop whose VPN does TLS inspection; read by orch itself (`--extra-ca-certs`), so service.sh passes no flag. See [docs/explanation/sandbox-custom-ca.md](../explanation/sandbox-custom-ca.md) |
-| ORCH_BIN / ORCH_ACP_WRAPPER / ORCH_POST_OFFICE | orch, acp-wrapper (passed as `--acp-wrapper`) and post-office binaries; default `$HERE/<name>` if executable, else `<name>` on PATH |
+| ORCH_BIN / ORCH_ACP_WRAPPER / ORCH_POST_OFFICE | orch, acp-wrapper (passed as `--acp-wrapper`) and post-office binaries; default `<checkout>/bin/<name>` in a checkout or `$HERE/<name>` in an installed copy, if executable, else `<name>` on PATH |
 | ORCH_SERVICE_PO_DELAY | first post-office restart delay in seconds; default 5 |
 | ORCH_SKIP_AGENT_CHECK | 1 skips the check-signing.sh step |
 | ACP_IMAGE | slimslenderslacks/claude-code-acp:0.90.0 (pulled from Docker Hub on first use; `""` with no ACP_KIT turns ACP off) |
@@ -152,7 +152,7 @@ Environment variables:
 | --- | --- |
 | ORCH_SSH_KEY_REF | op:// reference to the openssh-format **default** key, for every repo outside the atko\* orgs (e.g. slimslenderslacks); required, startup aborts if it cannot be loaded. From daemon.yaml's `ssh_key_ref` (must be in a vault the service account can read — never Personal) |
 | ORCH_SSH_ATKO_KEY_REF | op:// reference to the openssh-format **atko** key, for repos in the atko\* (Okta) orgs: the private half of `~/.ssh/github-okta.pub`. Optional: if it cannot be loaded startup prints a warning and continues with the default key only. `none` (or unset) skips it without the warning. From daemon.yaml's `ssh_atko_key_ref` |
-| ORCH_OP_READ | op-read binary that resolves the two refs; default `$HERE/op-read` if executable, else `op-read` on PATH |
+| ORCH_OP_READ | op-read binary that resolves the two refs; default `<checkout>/bin/op-read` in a checkout or `$HERE/op-read` in an installed copy, if executable, else `op-read` on PATH |
 | OP_SERVICE_ACCOUNT_TOKEN | 1Password service account token; when unset (always, under launchd), read from the macOS keychain |
 | OP_SA_KEYCHAIN_SERVICE / OP_SA_KEYCHAIN_ACCOUNT / OP_SA_KEYCHAIN | keychain item holding the token; default service `workingman:service_account`, account `jim.clark`, default keychain search list |
 

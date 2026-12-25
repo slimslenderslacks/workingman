@@ -21,7 +21,7 @@
 # sets both before calling start_private_agent (service.sh takes them from
 # ~/.workingman/daemon.yaml, see `orch setup`). ORCH_OP_READ overrides the
 # op-read binary (tests point it at a stub); by default it is
-# $BIN_DIR/op-read when present (service.sh sets BIN_DIR: the checkout root,
+# $BIN_DIR/op-read when present (service.sh sets BIN_DIR: the checkout's bin/,
 # i.e. the build output, or else the scripts' own directory; $HERE if unset),
 # else op-read on PATH (Homebrew's bin).
 #
@@ -79,7 +79,7 @@ start_private_agent() {
   fi
 
   if [ ! -x "$ORCH_OP_READ" ]; then
-    echo "service: error: $ORCH_OP_READ not found or not executable; cannot load the signing key. Install workingman with Homebrew (it puts op-read on PATH), or in a checkout build it with 'task op-read' (or 'go build -o op-read ./cmd/op-read')." >&2
+    echo "service: error: $ORCH_OP_READ not found or not executable; cannot load the signing key. Install workingman with Homebrew (it puts op-read on PATH), or in a checkout build it with 'task op-read' (or 'go build -o bin/op-read ./cmd/op-read')." >&2
     exit 1
   fi
   unset ORCH_SSH_DEFAULT_PUB ORCH_SSH_ATKO_PUB
