@@ -59,14 +59,6 @@ var openBrowser = func(u string) error {
 	return exec.Command(name, u).Start()
 }
 
-// renamedGUI handles the old `orch gui`: it was renamed to `orch gui-login`,
-// and a bare `gui` fails with a pointer to the new name rather than staying
-// a hidden alias. Returns the process exit code.
-func renamedGUI(stderr io.Writer) int {
-	fmt.Fprintln(stderr, "orch: `orch gui` was renamed; run `orch gui-login` to open the web GUI, logged in (see `orch help`)")
-	return 2
-}
-
 // runGUI implements `orch gui-login`: it asks the running daemon's loopback API
 // for a one-time login code (60 s, single use) and opens the GUI with it, so
 // the long-lived token never appears in a URL or shell history. Returns the

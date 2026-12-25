@@ -103,9 +103,6 @@ func main() {
 	if len(args) > 0 && args[0] == "gui-login" {
 		os.Exit(runGUI(args[1:], os.Stdout, os.Stderr))
 	}
-	if len(args) > 0 && args[0] == "gui" {
-		os.Exit(renamedGUI(os.Stderr))
-	}
 	if len(args) > 0 && args[0] == "catchup" {
 		os.Exit(runCatchup(args[1:], os.Stdout, os.Stderr))
 	}
@@ -148,8 +145,9 @@ func main() {
 // the usage. The daemon+TUI mode that used to live here is gone: a bare
 // invocation with --headless (as in launchd plists installed by the retired
 // `orch service install`) warns and returns the arguments to run as
-// `orch daemon`, --headless stripped; anything else is an error. A nil
-// result means exit with the returned code.
+// `orch daemon`, --headless stripped; a leading word that is no subcommand
+// is an unknown command; anything else is an error. A nil result means exit
+// with the returned code.
 func bareCommand(args []string, stdout, stderr io.Writer) ([]string, int) {
 	if len(args) == 0 {
 		fmt.Fprint(stdout, usageHeader)
@@ -158,6 +156,10 @@ func bareCommand(args []string, stdout, stderr io.Writer) ([]string, int) {
 	if rest, headless := stripHeadless(args); headless {
 		fmt.Fprintln(stderr, "orch: warning: `orch --headless` is deprecated, running as `orch daemon` (a launchd agent from the retired `orch service install`? remove it with `orch service uninstall` and use `brew services start workingman`)")
 		return rest, 0
+	}
+	if !strings.HasPrefix(args[0], "-") {
+		fmt.Fprintf(stderr, "orch: unknown command %q (see `orch help`)\n", args[0])
+		return nil, 2
 	}
 	fmt.Fprintln(stderr, "orch: the integrated daemon+TUI mode was removed; run `orch daemon --root <dir> ...` and attach with `orch tui` or `orch gui-login` (see `orch help`)")
 	return nil, 2
