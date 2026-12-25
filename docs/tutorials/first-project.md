@@ -11,77 +11,27 @@ What the daemon does at each step is in
 
 ## 1. Start the daemon
 
-Pick a directory tree for your project files. `orch` watches this tree
-recursively, and any subdirectory with a `project.yaml` becomes a project.
-
-For day-to-day use, run the Homebrew formula's service, once `orch setup`
-has recorded your signing-key references in `~/.workingman/daemon.yaml`
-([how-to/setup.md § daemon.yaml](../how-to/setup.md#daemonyaml)):
+Start the service (after `orch setup` has recorded your signing keys, see
+[how-to/setup.md § daemon.yaml](../how-to/setup.md#daemonyaml)), then check
+that the daemon is up:
 
 ```sh
 brew services start workingman
+orch status --api
 ```
 
-It runs `workingman-service` under launchd (now and at every login), which
-does the following and then runs `orch daemon`
-([how-to/run-as-service.md](../how-to/run-as-service.md)):
-
-1. Starts post-office.
-2. Starts the private ssh-agent and loads the signing keys
-   ([how-to/ssh-signing.md](../how-to/ssh-signing.md)).
-3. Restarts sandboxd bound to that agent.
-4. Waits for the MCP gateway.
-
-ACP sandboxes are created from `ACP_IMAGE` (default
-`slimslenderslacks/claude-code-acp:0.90.0`, acp-kit's prebuilt image), which
-must be loaded into sbx first (`sbx template load`, see
-[explanation/mcp-gateway.md](../explanation/mcp-gateway.md#loading-the-image)).
-It watches `~/orch`.
-
-The daemon has no TUI of its own. Attach one from any terminal, as many times
-as you like, or open the web GUI:
+`orch status --api` prints the daemon's status. If it instead fails with
+`is the daemon running with --api?`, look in
+`$(brew --prefix)/var/log/workingman/workingman.log`. Then attach the TUI, which
+you use for the rest of this tutorial:
 
 ```sh
 orch tui
-orch gui-login
 ```
 
-Quitting the TUI leaves the daemon running.
-
-To run the bare daemon instead (no private agent, no gateway defaults):
-
-```sh
-mkdir -p ~/orch
-orch daemon --root ~/orch --audit-log ~/orch/audit.log
-```
-
-and attach with `orch tui` from another terminal. Repeat `--root` for multiple
-trees. Watch the audit log in another shell:
-
-```sh
-tail -f ~/orch/audit.log
-```
-
-orch provisions each project's workspace with `wsp` at
-`~/dev/workspaces/<branch>/`. The project's repos must be in wsp's registry
-before the planning step finishes. orch adds missing `org`/`name` repos
-itself, or you can add them by hand:
-
-```sh
-wsp registry add git@github.com:<org>/<repo>.git
-```
-
-### No wsp yet? Use stub mode
-
-To try the orchestration without wsp or repos to clone:
-
-```sh
-orch daemon --root ~/orch --workspace-manager=stub
-```
-
-Task and commit agents then run in `$TMPDIR/orch-workspaces/<branch>/`, empty
-directories the daemon creates on demand. The project and planning agents are
-unaffected, because they don't need a wsp workspace.
+The daemon watches `~/orch`: any subdirectory with a `project.yaml` becomes a
+project. What the service runs, and how to run the bare daemon or stub mode
+instead, is in [how-to/run-as-service.md](../how-to/run-as-service.md).
 
 ## 2. Create an empty project file
 
@@ -169,7 +119,7 @@ step by step.
 
 Run `brew services stop workingman`. It stops the daemon cleanly and then
 post-office and the private ssh-agent (for `scripts/service.sh` in a terminal,
-press `Ctrl-C`). A bare `orch daemon` stops on `Ctrl-C` in its terminal (or
+press `Ctrl-C`). A [bare `orch daemon`](../how-to/run-as-service.md#run-the-bare-daemon) stops on `Ctrl-C` in its terminal (or
 `kill <pid>`). Quitting `orch tui` does not stop the daemon. ACP sessions keep
 running for the next daemon to reconnect to.
 Sessions in terminal tabs (the `--wolf-host` wolf) are closed, which closes

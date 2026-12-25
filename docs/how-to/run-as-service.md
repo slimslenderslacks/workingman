@@ -108,6 +108,44 @@ already running: it stops the brew service (`brew services stop workingman`;
 start it again afterwards with `brew services start workingman`), another
 service.sh, and a leftover orch daemon or post-office.
 
+## Run the bare daemon
+
+To run `orch daemon` without the service (no post-office, no private
+ssh-agent, no gateway defaults), point it at a root and attach with `orch tui`
+from another terminal:
+
+```sh
+mkdir -p ~/orch
+orch daemon --root ~/orch --audit-log ~/orch/audit.log
+```
+
+Repeat `--root` for multiple trees. Watch the audit log in another shell:
+
+```sh
+tail -f ~/orch/audit.log
+```
+
+orch provisions each project's workspace with `wsp` at
+`~/dev/workspaces/<branch>/`. The project's repos must be in wsp's registry
+before the planning step finishes. orch adds missing `org`/`name` repos
+itself, or you can add them by hand:
+
+```sh
+wsp registry add git@github.com:<org>/<repo>.git
+```
+
+### No wsp yet? Use stub mode
+
+To try the orchestration without wsp or repos to clone:
+
+```sh
+orch daemon --root ~/orch --workspace-manager=stub
+```
+
+Task and commit agents then run in `$TMPDIR/orch-workspaces/<branch>/`, empty
+directories the daemon creates on demand. The project and planning agents are
+unaffected, because they don't need a wsp workspace.
+
 ## `orch service` is retired
 
 `orch service install` used to write a second LaunchAgent,
