@@ -20,9 +20,10 @@
 # keys, in a vault the service account can read (never Personal); the caller
 # sets both before calling start_private_agent (service.sh takes them from
 # ~/.workingman/daemon.yaml, see `orch setup`). ORCH_OP_READ overrides the
-# op-read binary (tests point it at a stub); by default it is $HERE/op-read
-# when present (a checkout's build output), else op-read on PATH (Homebrew's
-# bin).
+# op-read binary (tests point it at a stub); by default it is
+# $BIN_DIR/op-read when present (service.sh sets BIN_DIR: the checkout root,
+# i.e. the build output, or else the scripts' own directory; $HERE if unset),
+# else op-read on PATH (Homebrew's bin).
 #
 # Public-key contract (what orch and the sandboxes' signing config rely on).
 # The public half of each loaded identity is written beside the agent socket,
@@ -45,10 +46,10 @@
 # the daemon stops. start_private_agent sets no traps of its own.
 
 if [ -z "${ORCH_OP_READ:-}" ]; then
-  if [ -x "$HERE/op-read" ]; then
-    ORCH_OP_READ="$HERE/op-read"
+  if [ -x "${BIN_DIR:-$HERE}/op-read" ]; then
+    ORCH_OP_READ="${BIN_DIR:-$HERE}/op-read"
   else
-    ORCH_OP_READ="$(command -v op-read 2>/dev/null || echo "$HERE/op-read")"
+    ORCH_OP_READ="$(command -v op-read 2>/dev/null || echo "${BIN_DIR:-$HERE}/op-read")"
   fi
 fi
 

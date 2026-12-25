@@ -5,7 +5,7 @@
 #
 # It is the Homebrew formula's service (`brew services start workingman`
 # runs it under launchd with KeepAlive), and in a source checkout you run it
-# in a terminal (`./service.sh`, Ctrl-C to stop). Either way, attach with
+# in a terminal (`scripts/service.sh`, Ctrl-C to stop). Either way, attach with
 # `orch tui` (or `orch gui-login`). In order, it:
 #
 #   1. replaces a workingman that is already running: stops the brew service
@@ -17,7 +17,7 @@
 #   4. reads the launch config `orch setup` wrote (~/.workingman/daemon.yaml,
 #      through `orch setup --print-env`): the 1Password references of the
 #      signing keys and the extra CA bundle. Variables already set in the
-#      environment win, so ORCH_SSH_KEY_REF=… ./service.sh still overrides;
+#      environment win, so ORCH_SSH_KEY_REF=… scripts/service.sh still overrides;
 #   5. starts the private ssh-agent and loads the keys with op-read
 #      (ssh-agent-helper.sh), exporting SSH_AUTH_SOCK and ORCH_SSH_*_PUB;
 #   6. restarts sandboxd bound to that agent, verifies it (check-signing.sh
@@ -47,7 +47,7 @@
 # shorter.
 #
 # Installed command names. The scripts run either from a workingman checkout
-# (./service.sh etc.) or from a Homebrew install, which keeps them under their
+# (scripts/service.sh etc.) or from a Homebrew install, which keeps them under their
 # own names in libexec and links them into bin:
 #
 #   bin (on PATH)              -> libexec script
@@ -62,7 +62,9 @@
 # those names. The scripts resolve their own directory through symlinks, so
 # they find each other in libexec. Binaries: ORCH_BIN, ORCH_ACP_WRAPPER,
 # ORCH_POST_OFFICE (and ORCH_OP_READ, see ssh-agent-helper.sh) if set, else
-# $HERE/<name> if executable (a checkout's build output), else <name> on PATH.
+# $BIN_DIR/<name> if executable (the checkout root, i.e. the build output, when
+# run as scripts/service.sh in a checkout; else the scripts' own directory,
+# e.g. libexec), else <name> on PATH.
 # See docs/reference/setup-scripts.md.
 #
 # Usage:
@@ -80,6 +82,15 @@ while [ -L "$src" ]; do
   case "$src" in /*) ;; *) src="$dir/$src" ;; esac
 done
 HERE="$(cd -P "$(dirname "$src")" && pwd)"
+# In a checkout the scripts live in scripts/ and the build output in the
+# checkout root (go.mod and cmd/ one level up); in an installed copy (e.g.
+# Homebrew's libexec) the binaries sit beside the scripts. BIN_DIR is where
+# find_bin (and ssh-agent-helper.sh's op-read lookup) looks first.
+CHECKOUT=""
+if [ -f "$HERE/../go.mod" ] && [ -d "$HERE/../cmd" ]; then
+  CHECKOUT="$(cd -P "$HERE/.." && pwd)"
+fi
+BIN_DIR="${CHECKOUT:-$HERE}"
 
 # launchd's PATH may lack Homebrew, Docker's sbx or ocm; append what exists.
 for d in /opt/homebrew/bin /usr/local/bin "$HOME/.docker/bin" "$HOME/.local/bin" /usr/bin /bin /usr/sbin /sbin; do
@@ -153,7 +164,7 @@ trap 'exit 143' TERM
 
 # The private ssh-agent helpers (start_private_agent, _agent_cleanup); see
 # ssh-agent-helper.sh. cleanup() above tears the agent down.
-# shellcheck source=ssh-agent-helper.sh
+# shellcheck source=SCRIPTDIR/ssh-agent-helper.sh
 . "$HERE/ssh-agent-helper.sh"
 
 # stop_pid PID NAME: SIGTERM a process we did not start and wait for it to go
@@ -238,21 +249,21 @@ fi
 # someone remembers to `task build`. go's build cache makes this near-instant
 # when nothing changed. Abort on a build failure (set -e) rather than launch a
 # stale binary; only skip when go isn't on PATH. An installed copy (no
-# go.mod/cmd/ beside it, e.g. Homebrew's libexec) just uses the prebuilt ones.
-if [ "$CHECK_AGENT" != 1 ] && [ -f "$HERE/go.mod" ] && [ -d "$HERE/cmd" ]; then
+# go.mod/cmd/ one level up, e.g. Homebrew's libexec) just uses the prebuilt ones.
+if [ "$CHECK_AGENT" != 1 ] && [ -n "$CHECKOUT" ]; then
   if command -v go >/dev/null 2>&1; then
     log "building orch, acp-wrapper, op-read and post-office from source..."
-    ( cd "$HERE" && for b in orch acp-wrapper op-read post-office; do go build -o "$b" "./cmd/$b"; done )
+    ( cd "$CHECKOUT" && for b in orch acp-wrapper op-read post-office; do go build -o "$b" "./cmd/$b"; done )
   else
     log "warning: go not found on PATH; launching prebuilt binaries (may be stale)" >&2
   fi
 fi
 
-# find_bin NAME: $HERE/NAME if executable (a checkout's build output), else
-# NAME on PATH (Homebrew's bin), else nothing.
+# find_bin NAME: $BIN_DIR/NAME if executable (a checkout's build output, or
+# Homebrew's libexec), else NAME on PATH (Homebrew's bin), else nothing.
 find_bin() {
-  if [ -x "$HERE/$1" ]; then
-    printf '%s\n' "$HERE/$1"
+  if [ -x "$BIN_DIR/$1" ]; then
+    printf '%s\n' "$BIN_DIR/$1"
   else
     command -v "$1" 2>/dev/null || true
   fi
@@ -265,7 +276,7 @@ need=("orch:$ORCH_BIN")
 [ "$CHECK_AGENT" = 1 ] || need+=("acp-wrapper:$ORCH_ACP_WRAPPER" "post-office:$ORCH_POST_OFFICE")
 for b in "${need[@]}"; do
   if [ -z "${b#*:}" ] || [ ! -x "${b#*:}" ]; then
-    err "${b%%:*} not found (not in $HERE, not on PATH); install workingman with Homebrew, or build it with 'task build' in a checkout."
+    err "${b%%:*} not found (not in $BIN_DIR, not on PATH); install workingman with Homebrew, or build it with 'task build' in a checkout."
     exit 1
   fi
 done
@@ -446,7 +457,7 @@ log "acp-image=${ACP_IMAGE:-<none>} acp-kit=${ACP_KIT:-<none>} mcp-gateway-url=$
 # --api=loopback serves the API and the web GUI on 127.0.0.1:7078 (`orch
 # gui`); `orch tui` discovers a loopback daemon too. Any other arguments go to
 # orch after the defaults, and the last value of a flag wins, so
-# `./service.sh --api=unix` overrides it.
+# `scripts/service.sh --api=unix` overrides it.
 "$ORCH_BIN" daemon \
   --root ~/orch \
   --audit-log ~/orch/audit.log \

@@ -138,7 +138,7 @@ tries, in order:
    (Terminal.app, iTerm2) still registers, with no name; the daemon then
    falls through to the next step, and the error in step 4 says so.
 2. **The daemon's environment** (source `env`). The terminal the daemon was
-   started from, detected from its own environment (`./service.sh` passes that
+   started from, detected from its own environment (`scripts/service.sh` passes that
    environment on to `orch daemon`). Rex is checked before anything else:
    `REX_BLOCK` (which Rex sets in every terminal it opens), `TERM_PROGRAM=rex`
    or `TERM=xterm-rex` selects Rex. Rex is built on libghostty and is often
@@ -436,7 +436,7 @@ honour `Tab.Placement` (or open a tab for `panel` and say so here).
 ## Manual test plan
 
 Build with `go build -o orch ./cmd/orch`, start the daemon
-(`./service.sh`, or `./orch daemon --root … --acp-image … &`) and attach with
+(`scripts/service.sh`, or `./orch daemon --root … --acp-image … &`) and attach with
 `./orch tui` in a Ghostty tab.
 
 1. **New tab.** Select a work stream whose workspace exists and run

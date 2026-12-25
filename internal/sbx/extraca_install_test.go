@@ -127,7 +127,7 @@ func TestExtraCAScript(t *testing.T) {
 // sbx-create.sh carries the same install script, byte for byte, between its
 // WORKINGMAN_EXTRA_CA_EOF markers.
 func TestSbxCreateScriptMatchesExtraCAScript(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "sbx-create.sh"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "scripts", "sbx-create.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}

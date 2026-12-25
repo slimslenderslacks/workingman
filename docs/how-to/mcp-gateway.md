@@ -44,7 +44,7 @@ launch.
 
 ## 2. Point orch at it
 
-`workingman-service` (the `brew services` job, or `./service.sh`) does this for you. It defaults `WORKINGMAN_MCP_GATEWAY_URL` to
+`workingman-service` (the `brew services` job, or `scripts/service.sh`) does this for you. It defaults `WORKINGMAN_MCP_GATEWAY_URL` to
 `http://localhost:3333` and `WORKINGMAN_MCP_GATEWAY_SERVERS` to `github`, and
 warns if nothing answers at `<url>/healthz`. Set `WORKINGMAN_MCP_GATEWAY_URL=""`
 to run without the gateway.

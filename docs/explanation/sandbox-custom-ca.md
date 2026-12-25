@@ -497,7 +497,7 @@ tests can override. Parse the trailing `git=<n>` the way `curlStatus` does
   WORKINGMAN_EXTRA_CA_CERTS`.
 - If it is set: `the configured extra CA (<path>: <subjects>, notAfter
   <dates>) does not validate github.com's chain. It is the wrong root or
-  EXPIRED. Re-export it (§1.4) and run ./check-ca.sh <path>`. If the detail
+  EXPIRED. Re-export it (§1.4) and run scripts/check-ca.sh <path>`. If the detail
   contains `expired`, say so first.
 
 Also extend `llmTLSHint` (llmtls.go:70) for the direct-API branch. When the
@@ -512,7 +512,7 @@ path, and says expired when applicable), missing git, and non-cert failure
 
 ### 6.2 Host script `check-ca.sh` (modelled on `check-signing.sh`)
 
-`./check-ca.sh [PEM]`, where PEM defaults to `$WORKINGMAN_EXTRA_CA_CERTS`.
+`scripts/check-ca.sh [PEM]`, where PEM defaults to `$WORKINGMAN_EXTRA_CA_CERTS`.
 Add the Taskfile target `check:ca`.
 
 1. Require `sbx`, `openssl` and `base64`. Validate that PEM is PEM (give the
@@ -544,7 +544,7 @@ Add the Taskfile target `check:ca`.
    every "with" probe passed.
 
 The task agent cannot run sbx. **The operator must run
-`./check-ca.sh ~/.workingman/extra-ca.pem` on the laptop** for the
+`scripts/check-ca.sh ~/.workingman/extra-ca.pem` on the laptop** for the
 end-to-end proof. Run it once with the sample cert converted to PEM, which
 should fail as expired and wrong-root, and once with the keychain export,
 which should pass.
@@ -650,5 +650,5 @@ note that the sample `corporate-ca.cer` is DER, the wrong root and expired.
       the Taskfile `check:ca` target. Check it with `bash -n` / shellcheck.
 - [x] `setup.md` "Custom CA (VPN / TLS inspection)" section (now [how-to/custom-ca.md](../how-to/custom-ca.md)) (§6.3), including
       the expected fingerprint of `Okta Inc Decryption Root CA` from §1.2.
-- [x] Result note: the operator must run `./check-ca.sh
+- [x] Result note: the operator must run `scripts/check-ca.sh
       ~/.workingman/extra-ca.pem` on the laptop for the end-to-end proof.

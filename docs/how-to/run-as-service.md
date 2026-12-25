@@ -99,11 +99,11 @@ end
 
 ## Run it from a checkout
 
-`./service.sh` in a terminal does the same in the foreground, after
+`scripts/service.sh` in a terminal does the same in the foreground, after
 rebuilding the binaries; Ctrl-C stops it. Arguments go to `orch daemon` after
-its defaults, so `./service.sh --require-ac` pauses on battery. Variables set
+its defaults, so `scripts/service.sh --require-ac` pauses on battery. Variables set
 inline override daemon.yaml, for example
-`ORCH_SSH_KEY_REF='op://…' ./service.sh`. It replaces a workingman that is
+`ORCH_SSH_KEY_REF='op://…' scripts/service.sh`. It replaces a workingman that is
 already running: it stops the brew service (`brew services stop workingman`;
 start it again afterwards with `brew services start workingman`), another
 service.sh, and a leftover orch daemon or post-office.
@@ -125,7 +125,7 @@ run two daemons.
 
 `--require-ac` is off by default, for the brew service and for a plain
 `orch daemon`, and does nothing off macOS. To turn it on, pass it after
-`./service.sh` (the brew service's command line is the formula's). It polls `pmset -g batt` every 30s. **On battery the
+`scripts/service.sh` (the brew service's command line is the formula's). It polls `pmset -g batt` every 30s. **On battery the
 daemon pauses instead of exiting**:
 
 - No new agents are dispatched. Running sessions are left alone.

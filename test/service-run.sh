@@ -21,7 +21,7 @@ trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; [ -f "$T/service.log" ] && sed 's/^/  service.log: /' "$T/service.log" >&2; exit 1; }
 
 mkdir -p "$T/libexec" "$T/bin" "$T/home"
-cp "$HERE/service.sh" "$HERE/ssh-agent-helper.sh" "$T/libexec/"
+cp "$HERE/scripts/service.sh" "$HERE/scripts/ssh-agent-helper.sh" "$T/libexec/"
 ssh-keygen -q -t ed25519 -N '' -f "$T/key" -C test
 ssh-keygen -q -t ed25519 -N '' -f "$T/atko" -C atko
 

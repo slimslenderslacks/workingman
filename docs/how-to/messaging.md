@@ -58,7 +58,7 @@ post-office serve             # http://127.0.0.1:7077/mcp
 
 post-office is not a service of its own: `workingman-service` (service.sh)
 starts it first and restarts it with backoff if it exits, so it runs in the
-same `brew services` job as the daemon. In a source checkout, `./service.sh`
+same `brew services` job as the daemon. In a source checkout, `scripts/service.sh`
 in a terminal does the same ([run-as-service.md](run-as-service.md)).
 
 `post-office setup` (and `orch setup`, which runs it) copies the token into
@@ -78,7 +78,7 @@ sync. Until the vault and the running post-office agree, every call gets 401.
 `~/.workingman/post-office`), `--sessions-root`, `--gateways-dir` and
 `--max-wait` (the longest one tool call blocks, default 50 s). Under the brew
 service it logs to `$(brew --prefix)/var/log/workingman/workingman.log`, with
-service.sh and the daemon (`./service.sh`: the terminal). Only one copy runs
+service.sh and the daemon (`scripts/service.sh`: the terminal). Only one copy runs
 at a time (`post-office.lock`).
 
 orch itself needs nothing extra. It needs the MCP gateway

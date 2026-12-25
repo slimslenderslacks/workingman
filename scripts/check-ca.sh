@@ -26,7 +26,7 @@
 # the bundle is unexpired.
 #
 # Usage:
-#   ./check-ca.sh [PEM]     # PEM defaults to $WORKINGMAN_EXTRA_CA_CERTS
+#   scripts/check-ca.sh [PEM]     # PEM defaults to $WORKINGMAN_EXTRA_CA_CERTS
 #   task check:ca [-- PEM]
 #
 # Environment (same defaults as sbx-create.sh):
@@ -68,7 +68,7 @@ PROBE="ca-probe-$$"
 
 # --- preflight -------------------------------------------------------------
 for bin in sbx openssl base64; do command -v "$bin" >/dev/null 2>&1 || fail "'$bin' not found on PATH"; done
-[ -n "$PEM" ] || fail "no PEM given and \$WORKINGMAN_EXTRA_CA_CERTS is unset (usage: ./check-ca.sh /path/to/ca.pem)"
+[ -n "$PEM" ] || fail "no PEM given and \$WORKINGMAN_EXTRA_CA_CERTS is unset (usage: scripts/check-ca.sh /path/to/ca.pem)"
 [ -r "$PEM" ] || fail "cannot read '$PEM'"
 grep -q -- '-----BEGIN CERTIFICATE-----' "$PEM" ||
   fail "no PEM certificate in '$PEM' (DER? convert with: openssl x509 -inform DER -in '$PEM' -out '$PEM.pem')"

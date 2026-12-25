@@ -9,8 +9,8 @@ see [how-to/setup.md](../how-to/setup.md) and
 ## Installed command names
 
 `brew install slimslenderslacks/tap/workingman` installs everything below;
-the same scripts also run from a source checkout under their file names
-(`./service.sh` etc.). The formula keeps the scripts under their own names in
+the same scripts also run from a source checkout under their file names in
+`scripts/` (`scripts/service.sh` etc.). The formula keeps the scripts under their own names in
 `libexec` and links them into `bin` with `workingman-` names. It installs the
 binaries into `bin` under their own names:
 
@@ -43,12 +43,14 @@ How the scripts find what they need:
   `check-signing.sh`, and check-ca.sh reads the CA install script from
   `sbx-create.sh`.
 - service.sh runs `go build` for orch, acp-wrapper, op-read and post-office
-  only in a source checkout (`go.mod` and `cmd/` next to it) with go on PATH.
+  only in a source checkout (`go.mod` and `cmd/` one level up, i.e. it runs
+  as `scripts/service.sh`) with go on PATH, and builds into the checkout root.
   A checkout without go warns and uses the prebuilt binaries. An installed
   copy never builds and never warns.
 - Binaries: `ORCH_BIN` / `ORCH_ACP_WRAPPER` / `ORCH_POST_OFFICE` /
-  `ORCH_OP_READ` if set, else `$HERE/<name>` if executable (a checkout's build
-  output), else `<name>` on PATH (Homebrew's `bin`). service.sh exits with an
+  `ORCH_OP_READ` if set, else `<dir>/<name>` if executable, where `<dir>` is
+  the checkout root (the build output) in a checkout and `HERE` otherwise
+  (Homebrew's `libexec`), else `<name>` on PATH (Homebrew's `bin`). service.sh exits with an
   error if one is not found.
 - The scripts read nothing else from the checkout. `examples/` is only
   referenced by docs, which point at the installed copy in
@@ -66,7 +68,7 @@ How the scripts find what they need:
 One foreground process that owns the private ssh-agent, post-office and
 `orch daemon` until it gets SIGTERM. `brew services start workingman` runs it
 under launchd (job `sh.brew.workingman`, `homebrew.mxcl.workingman` with older Homebrew; KeepAlive); in a checkout, run
-`./service.sh` in a terminal and stop it with Ctrl-C. In order it:
+`scripts/service.sh` in a terminal and stop it with Ctrl-C. In order it:
 
 1. replaces a workingman that is already running, before sandboxd is touched: stops the brew service (`brew services stop workingman`, unless this run is that job), another service.sh (`~/.workingman/service.pid`; SIGTERM, then SIGKILL after ORCH_STOP_WAIT seconds, default 60), and any leftover `orch daemon` (with its retired start.sh supervisor) or `post-office serve` on 127.0.0.1:7077;
 2. in a source checkout, rebuilds the four binaries;
@@ -133,7 +135,7 @@ service.sh runs `orch daemon` (the TUI attaches with `orch tui`, the web GUI wit
 | --acp-kit | ACP_KIT (empty by default) |
 | --acp-wrapper | ORCH_ACP_WRAPPER |
 | --extra-ca-certs | not passed; defaults to `$WORKINGMAN_EXTRA_CA_CERTS` (empty = off). Validated at startup: orch exits if the file is unreadable or holds no PEM certificate, and warns (subject + notAfter) about expired ones |
-| --require-ac | not passed: the daemon runs on battery too. Pass it after `./service.sh` to pause on battery ([run-as-service.md](../how-to/run-as-service.md#pause-on-battery---require-ac)) |
+| --require-ac | not passed: the daemon runs on battery too. Pass it after `scripts/service.sh` to pause on battery ([run-as-service.md](../how-to/run-as-service.md#pause-on-battery---require-ac)) |
 
 ## Private ssh-agent (ssh-agent-helper.sh)
 

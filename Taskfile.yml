@@ -85,7 +85,7 @@ tasks:
         sh: echo "$(brew --prefix workingman 2>/dev/null)/libexec"
     preconditions:
       - sh: test -f "{{.LIBEXEC}}/service.sh"
-        msg: "no Homebrew workingman install ({{.LIBEXEC}}/service.sh missing): brew install slimslenderslacks/tap/workingman first, or run ./service.sh from the checkout instead"
+        msg: "no Homebrew workingman install ({{.LIBEXEC}}/service.sh missing): brew install slimslenderslacks/tap/workingman first, or run scripts/service.sh from the checkout instead"
     cmds:
       - for b in orch acp-wrapper op-read post-office; do install -m 0755 "$b" "{{.LIBEXEC}}/$b"; done
       - brew services restart workingman
@@ -123,7 +123,7 @@ tasks:
   check:ca:
     desc: "Prove sandboxes work with the extra CA: probes git/curl in a throwaway sandbox without and with it (task check:ca -- /path/to/ca.pem; default $WORKINGMAN_EXTRA_CA_CERTS)"
     cmds:
-      - ./check-ca.sh {{.CLI_ARGS}}
+      - scripts/check-ca.sh {{.CLI_ARGS}}
 
   docs:
     desc: Regenerate docs/reference/packages.md and prompt-data.md from the Go comments

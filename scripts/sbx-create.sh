@@ -114,7 +114,7 @@ RECORD="$STATE_DIR/$NAME.json"
 GATEWAY_URL="${GATEWAY_URL%/}"
 
 if sbx ls --json 2>/dev/null | jq -e --arg n "$NAME" '(if type == "array" then .[] else .sandboxes[]? end) | select(.name == $n)' >/dev/null; then
-  die "sandbox '$NAME' already exists; remove it first with ./sbx-rm.sh --name $NAME"
+  die "sandbox '$NAME' already exists; remove it first with workingman-sbx-rm --name $NAME (scripts/sbx-rm.sh in a checkout)"
 fi
 curl -fsS -m 5 "$GATEWAY_URL/healthz" >/dev/null || die "gateway not reachable at $GATEWAY_URL/healthz"
 

@@ -46,7 +46,8 @@ the formula.
      darwin/arm64, darwin/amd64, linux/arm64 and linux/amd64, stamping
      `main.version`, `main.commit` and `main.date` (what `orch version` prints);
    * packs one flat `workingman_<version>_<os>_<arch>.tar.gz` per platform with
-     the four binaries, the host scripts (`service.sh`, the formula's service
+     the four binaries, the host scripts from `scripts/`, at the archive root
+     (`service.sh`, the formula's service
      entrypoint, `ssh-agent-helper.sh`, `check-signing.sh`, `check-ca.sh`,
      `sbx-create.sh`, `sbx-rm.sh`), `examples/` and `README.md`;
    * writes `checksums.txt` (sha256) and a changelog from the commits since the

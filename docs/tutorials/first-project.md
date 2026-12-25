@@ -168,7 +168,7 @@ step by step.
 ## 6. Stop
 
 Run `brew services stop workingman`. It stops the daemon cleanly and then
-post-office and the private ssh-agent (for `./service.sh` in a terminal,
+post-office and the private ssh-agent (for `scripts/service.sh` in a terminal,
 press `Ctrl-C`). A bare `orch daemon` stops on `Ctrl-C` in its terminal (or
 `kill <pid>`). Quitting `orch tui` does not stop the daemon. ACP sessions keep
 running for the next daemon to reconnect to.

@@ -303,7 +303,7 @@ Likely causes, most likely first:
    `ORCH_SSH_DEFAULT_PUB`, or start through `workingman-service`, which
    writes it). The startup `host_git_ssh` event's
    `daemon_agent` field says `unavailable: …` with the detail. Restart the
-   daemon through `brew services restart workingman` (or `./service.sh`).
+   daemon through `brew services restart workingman` (or `scripts/service.sh`).
 3. **The default key is not authorised for the repo**
    (`transport=daemon-agent`, `Permission denied (publickey)` in git's
    output). The daemon offers only the default key (`IdentitiesOnly`), never
@@ -332,7 +332,7 @@ Likely causes, most likely first:
 
 To tell which:
 
-- `./check-signing.sh --check`: private agent OK, both identities present,
+- `scripts/check-signing.sh --check`: private agent OK, both identities present,
   sandbox agent empty? (cause 1). Its github.com probe runs in a sandbox with
   every forwarded key, so it does not test the daemon's pinned transport. Use
   the recipe below for that.

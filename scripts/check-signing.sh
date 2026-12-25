@@ -30,9 +30,9 @@
 #     that socket.
 #
 # Usage:
-#   ./check-signing.sh            # detect; prompt before restarting sandboxd
-#   ./check-signing.sh --check    # detect only; never restart (exit 3 if broken)
-#   ./check-signing.sh --yes      # detect; restart without prompting (for cron)
+#   scripts/check-signing.sh            # detect; prompt before restarting sandboxd
+#   scripts/check-signing.sh --check    # detect only; never restart (exit 3 if broken)
+#   scripts/check-signing.sh --yes      # detect; restart without prompting (for cron)
 set -euo pipefail
 
 AGENT_SOCK=""
@@ -98,7 +98,7 @@ restart_sandboxd() {
 # --- preflight ------------------------------------------------------------
 command -v sbx >/dev/null 2>&1 || fail "sbx not found on PATH"
 AGENT_SOCK="$(detect_agent_sock)"
-[ -n "$AGENT_SOCK" ] || fail "no private ssh-agent found: SSH_AUTH_SOCK is unset/the system agent and no running orch daemon has one. Start workingman with \`brew services start workingman\` (or ./service.sh in a checkout), which starts the private agent."
+[ -n "$AGENT_SOCK" ] || fail "no private ssh-agent found: SSH_AUTH_SOCK is unset/the system agent and no running orch daemon has one. Start workingman with \`brew services start workingman\` (or scripts/service.sh in a checkout), which starts the private agent."
 
 # Does the private agent itself hold the key right now? ssh-add -l exits
 # 0 (has identities), 1 (none — empty), or 2 (cannot connect).

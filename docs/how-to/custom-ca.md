@@ -56,7 +56,7 @@ reissued, re-export it and re-run `workingman-check-ca`.
 
 ## Enable it on this laptop
 
-* `workingman-service` (`brew services start workingman`): `orch setup` records the bundle as `extra_ca_certs` in `~/.workingman/daemon.yaml` ([setup.md § daemon.yaml](setup.md#daemonyaml)), and service.sh exports it as `WORKINGMAN_EXTRA_CA_CERTS` (orch reads it; the script echoes it). In a checkout, `WORKINGMAN_EXTRA_CA_CERTS=… ./service.sh` overrides the file.
+* `workingman-service` (`brew services start workingman`): `orch setup` records the bundle as `extra_ca_certs` in `~/.workingman/daemon.yaml` ([setup.md § daemon.yaml](setup.md#daemonyaml)), and service.sh exports it as `WORKINGMAN_EXTRA_CA_CERTS` (orch reads it; the script echoes it). In a checkout, `WORKINGMAN_EXTRA_CA_CERTS=… scripts/service.sh` overrides the file.
 * `workingman-sbx-create`: reads the same variable, or `--extra-ca-certs PEM`.
 
 orch exits at startup if the file is unreadable or holds no PEM certificate,
@@ -83,7 +83,7 @@ workingman-check-ca ~/.workingman/extra-ca.pem
 workingman-check-ca                              # uses $WORKINGMAN_EXTRA_CA_CERTS
 ```
 
-(In a source checkout: `./check-ca.sh` or `task check:ca -- <pem>`.)
+(In a source checkout: `scripts/check-ca.sh` or `task check:ca -- <pem>`.)
 
 * prints each cert's subject, issuer, notAfter and SHA-256, and flags expired ones loudly
 * creates a throwaway probe sandbox `ca-probe-<pid>` like the daemon (`sbx create claude -t $ACP_IMAGE --pull missing`, plus `--kit $ACP_KIT` when set; `workingman-sbx-create`'s defaults) and allows `github.com,api.anthropic.com` for it

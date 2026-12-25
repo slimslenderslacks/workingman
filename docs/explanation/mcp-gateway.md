@@ -282,7 +282,7 @@ the fix has a new tag, the new image is used as soon as it is pulled or
 loaded. (If the same tag had been rebuilt, the cached old image would keep
 being used.) If a tag is neither loaded nor pushed to the registry,
 `sbx create` fails at PREPARE IMAGE. To use a different image, set
-`ACP_IMAGE` before running `./service.sh`. `ACP_IMAGE=""` turns ACP off unless
+`ACP_IMAGE` before running `scripts/service.sh`. `ACP_IMAGE=""` turns ACP off unless
 `ACP_KIT` is set, in which case the kit installs `claude-acp-client` onto the
 stock template on every create.
 
