@@ -78,12 +78,13 @@ type Config struct {
 	Version string
 }
 
-// RecipientConcierge is the concierge's recipient name. Only a caller that
-// receives as it may send to ix- sandboxes (schedulable-sandboxes.md §4.4).
-const RecipientConcierge = "concierge"
+// RecipientConcierge is postoffice.RecipientConcierge, kept for this
+// package's uses.
+const RecipientConcierge = postoffice.RecipientConcierge
 
-// RecipientWorkingmanAgent is the workingman agent's recipient name.
-const RecipientWorkingmanAgent = "workingman-agent"
+// RecipientWorkingmanAgent is postoffice.RecipientWorkingmanAgent, kept for
+// this package's uses.
+const RecipientWorkingmanAgent = postoffice.RecipientWorkingmanAgent
 
 // DefaultRecipients is the recipient registry (§2.4): the Step-Up agent, the
 // workingman agent and the concierge, each keyed by its name and mapped to

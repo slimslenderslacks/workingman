@@ -56,7 +56,7 @@ graph TB
   cmd_post_office -->|3| g_postoffice
   cmd_post_office -->|1| g_onepassword
   cmd_post_office -->|2| g_foundation
-  g_core -->|2| g_postoffice
+  g_core -->|1| g_postoffice
   g_core -->|1| g_ui
   g_core -->|34| g_foundation
   g_channels -->|1| g_core
@@ -119,7 +119,7 @@ The same edges as text:
 | `cmd/post-office` | post-office | 3 | `cmd/post-office → postoffice`, `cmd/post-office → postoffice/mcpserver`, `cmd/post-office → postoffice/tokensync` |
 | `cmd/post-office` | op-read/onepassword | 1 | `cmd/post-office → onepassword` |
 | `cmd/post-office` | shared foundation | 2 | `cmd/post-office → mcpgateway`, `cmd/post-office → session` |
-| core daemon | post-office | 2 | `daemon → postoffice`, `daemon → postoffice/mcpserver` |
+| core daemon | post-office | 1 | `daemon → postoffice` |
 | core daemon | tui/gui | 1 | `daemon → api` |
 | core daemon | shared foundation | 34 | `acpchat → acpclient`, `acpchat → session`, `control → pathlock`, `control → project`, `control → sbx`, `control → task`, `daemon → acpclient`, `daemon → audit`, `daemon → channelapi`, `daemon → gitsign`, `daemon → hostgit`, `daemon → lifecycle`, `daemon → mcpgateway`, `daemon → notify`, `daemon → policy`, `daemon → project`, `daemon → sbx`, `daemon → session`, `daemon → task`, `prompts → sbx`, `prompts → task`, `runner → audit`, `runner → gitsign`, `runner → hostgit`, `runner → lifecycle`, `runner → mcpgateway`, `runner → policy`, `runner → sbx`, `runner → session`, `runner → task`, `taskgraph → project`, `taskgraph → task`, `workspace → hostgit`, `worktree → hostgit` |
 | channels | core daemon | 1 | `router → acpchat` |
@@ -134,7 +134,7 @@ The same edges as text:
 
 ## Core daemon
 
-The transitive closure of `internal/daemon` (30 packages), the core daemon as
+The transitive closure of `internal/daemon` (29 packages), the core daemon as
 [internal-package-deps.md](../research/internal-package-deps.md#the-core-daemon-closure) defines it.
 Core daemon packages are drawn one by one. Every other group, the shared
 foundation included, is one collapsed boundary node: it lists its packages that
@@ -162,7 +162,7 @@ graph LR
     internal_worktree["worktree"]
   end
   g_channels{{"channels (collapsed)<br/>attaches: router"}}
-  g_postoffice{{"post-office (collapsed)<br/>in closure: postoffice, postoffice/mcpserver"}}
+  g_postoffice{{"post-office (collapsed)<br/>in closure: postoffice"}}
   g_ui{{"tui/gui (collapsed)<br/>in closure: api<br/>attaches: conciergetui, tui"}}
   g_foundation{{"shared foundation (collapsed)<br/>in closure: acpclient, audit, channelapi, gitsign,<br/>hostgit, lifecycle, mcpgateway, notify,<br/>pathlock, policy, project, sbx,<br/>session, task"}}
 
@@ -192,7 +192,7 @@ graph LR
   internal_control -->|4 packages| g_foundation
   internal_daemon -->|13 packages| g_foundation
   internal_daemon -->|api| g_ui
-  internal_daemon -->|postoffice, postoffice/mcpserver| g_postoffice
+  internal_daemon -->|postoffice| g_postoffice
   internal_prompts -->|sbx, task| g_foundation
   g_channels -->|router| internal_acpchat
   internal_runner -->|9 packages| g_foundation
@@ -498,7 +498,6 @@ graph LR
   internal_daemon --> internal_notify
   internal_daemon --> internal_policy
   internal_daemon --> internal_postoffice
-  internal_daemon --> internal_postoffice_mcpserver
   internal_daemon --> internal_power
   internal_daemon --> internal_project
   internal_daemon --> internal_prompts
@@ -606,7 +605,7 @@ The same graph as text: each package's internal imports and importers.
 | `internal/channels/yamledit` | `channels` | `channels/signal/setup`, `channels/slack/setup` |
 | `internal/conciergetui` | `acpclient`, `api`, `terminal` | `cmd/orch` |
 | `internal/control` | `pathlock`, `project`, `sbx`, `task`, `taskgraph`, `worktree` | `daemon`, `tui` |
-| `internal/daemon` | `acpchat`, `acpclient`, `agent`, `api`, `audit`, `channelapi`, `control`, `gitsign`, `hostgit`, `lifecycle`, `mcpgateway`, `notify`, `policy`, `postoffice`, `postoffice/mcpserver`, `power`, `project`, `prompts`, `runner`, `sbx`, `scheduler`, `session`, `task`, `taskgraph`, `terminal`, `workspace`, `worktree` | `cmd/orch` |
+| `internal/daemon` | `acpchat`, `acpclient`, `agent`, `api`, `audit`, `channelapi`, `control`, `gitsign`, `hostgit`, `lifecycle`, `mcpgateway`, `notify`, `policy`, `postoffice`, `power`, `project`, `prompts`, `runner`, `sbx`, `scheduler`, `session`, `task`, `taskgraph`, `terminal`, `workspace`, `worktree` | `cmd/orch` |
 | `internal/gitsign` | `hostgit` | `cmd/acp-wrapper`, `acpwrapper`, `daemon`, `runner` |
 | `internal/hostgit` | — | `cmd/acp-wrapper`, `cmd/orch`, `daemon`, `gitsign`, `runner`, `workspace`, `worktree` |
 | `internal/launchconfig` | — | `cmd/orch` |
@@ -617,7 +616,7 @@ The same graph as text: each package's internal imports and importers.
 | `internal/pathlock` | — | `control`, `project`, `task` |
 | `internal/policy` | — | `cmd/acp-wrapper`, `acpwrapper`, `daemon`, `mcpgateway`, `runner`, `task`, `tui` |
 | `internal/postoffice` | `audit`, `channelapi` | `cmd/orch`, `cmd/post-office`, `daemon`, `postoffice/mcpserver`, `router`, `tui` |
-| `internal/postoffice/mcpserver` | `mcpgateway`, `postoffice`, `session`, `task` | `cmd/orch`, `cmd/post-office`, `daemon` |
+| `internal/postoffice/mcpserver` | `mcpgateway`, `postoffice`, `session`, `task` | `cmd/orch`, `cmd/post-office` |
 | `internal/postoffice/tokensync` | `onepassword` | `cmd/orch`, `cmd/post-office` |
 | `internal/power` | — | `cmd/orch`, `daemon` |
 | `internal/project` | `pathlock` | `acpwrapper`, `control`, `daemon`, `taskgraph`, `tui` |

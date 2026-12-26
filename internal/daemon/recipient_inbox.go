@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/postoffice"
-	"github.com/slimslenderslacks/work/internal/postoffice/mcpserver"
 	"github.com/slimslenderslacks/work/internal/runner"
 )
 
@@ -71,7 +70,7 @@ func (d *Daemon) recipientInboxes() []nudgeRecipient {
 	var out []nudgeRecipient
 	if d.concierge != nil {
 		out = append(out, nudgeRecipient{
-			name: mcpserver.RecipientConcierge, sandbox: runner.ConciergeSandbox, event: "concierge_nudge",
+			name: postoffice.RecipientConcierge, sandbox: runner.ConciergeSandbox, event: "concierge_nudge",
 			session: func() (string, time.Time, bool) {
 				s, ok := d.ConciergeSession()
 				return s.ID, s.StartedAt, ok
@@ -80,7 +79,7 @@ func (d *Daemon) recipientInboxes() []nudgeRecipient {
 	}
 	if d.workingman != nil {
 		out = append(out, nudgeRecipient{
-			name: mcpserver.RecipientWorkingmanAgent, sandbox: runner.WorkingmanAgentSandbox, event: "workingman_nudge",
+			name: postoffice.RecipientWorkingmanAgent, sandbox: runner.WorkingmanAgentSandbox, event: "workingman_nudge",
 			session: func() (string, time.Time, bool) {
 				s, ok := d.WorkingmanAgentSession()
 				return s.ID, s.StartedAt, ok
