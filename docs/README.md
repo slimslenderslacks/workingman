@@ -104,3 +104,4 @@ describe the code as it was then.
 | [mcp-async-requests.md](research/mcp-async-requests.md) | How the post-office MCP should handle requests whose answer may take hours. |
 | [orch-integration.md](research/orch-integration.md) | Where messaging plugs into orch. |
 | [concierge.md](research/concierge.md) | Design of the sandbox-concierge helper agent. |
+| [internal-package-deps.md](research/internal-package-deps.md) | Which `internal/` packages each binary and `orch` sub-command reaches (reach matrix), the core daemon closure, the component grouping, and how decoupled the daemon is from acp-wrapper, the channels, the TUI/GUI, op-read and post-office. |
