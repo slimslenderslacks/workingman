@@ -41,6 +41,15 @@ changed in the code. The "suggested" edges below are suggestions only.
   daemon closure only to read the state snapshot or a path helper from
   `internal/daemon`.
 
+The generated [package index](../reference/packages.md) now draws the
+component grouping and the core daemon closure from section 3, and is kept
+up to date by `task docs`: the
+[component graph](../reference/packages.md#component-graph), the
+[core daemon graph](../reference/packages.md#core-daemon) and the per-binary
+[reach matrix](../reference/packages.md#reach-matrix). The per-`orch`
+sub-command attribution below can't be computed from `go list`, so it stays
+here.
+
 ## Method
 
 The data comes from [internal-package-deps.go](internal-package-deps.go), a
@@ -269,7 +278,10 @@ is also exactly the closure of `orch status`, `catchup`, `harness` and
 The follow-up visualization task uses this grouping. Each of the 46 counted
 packages is in exactly one group. The script holds the same map (`groups` in
 [internal-package-deps.go](internal-package-deps.go)) and fails if a package
-is missing from it.
+is missing from it. The maintained copy is the `Groups` table in
+[`internal/tools/pkgdoc/groups.go`](../../internal/tools/pkgdoc/groups.go),
+which drives the generated
+[component graph](../reference/packages.md#component-graph).
 
 | group | packages | rule |
 |---|---|---|
@@ -485,6 +497,12 @@ a few packages each. `prompts render` genuinely needs `daemon.TaskLaunchData`,
 and `harness` needs `runner`.
 
 ## 5. Component diagram
+
+A generated version of this diagram, with edges weighted by how many package
+imports cross them, is the
+[component graph](../reference/packages.md#component-graph) in packages.md.
+The one below is hand-drawn and adds the process-level edges `go list` can't
+see.
 
 Groups as nodes, from the component edges in section 4. The shared
 foundation is drawn once at the bottom. Every group except op-read and orch cli

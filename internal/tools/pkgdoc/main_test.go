@@ -25,15 +25,15 @@ func TestParseRole(t *testing.T) {
 func TestRenderGroupsByRole(t *testing.T) {
 	pkgs := []*Package{
 		{Rel: "cmd/orch", Entry: true, Imports: []string{"internal/a"}},
-		{Rel: "internal/a", Role: "daemon", Synopsis: "Package a | b.", HasDocGo: true, Imports: []string{"internal/b-c"}},
-		{Rel: "internal/b-c", Role: todo, Synopsis: todo},
+		{Rel: "internal/a", Role: "daemon", Group: todo, Synopsis: "Package a | b.", HasDocGo: true, Imports: []string{"internal/b-c"}},
+		{Rel: "internal/b-c", Role: todo, Group: todo, Synopsis: todo},
 	}
 	var buf bytes.Buffer
 	render(&buf, pkgs)
 	out := buf.String()
 	for _, want := range []string{
-		"| `internal/a` | daemon | Package a \\| b. | — | — |",
-		"| `internal/b-c` | TODO | TODO | — | — |",
+		"| `internal/a` | daemon | TODO | Package a \\| b. | — | — |",
+		"| `internal/b-c` | TODO | TODO | TODO | — | — |",
 		`subgraph grp_daemon["daemon"]`,
 		`internal_b_c["b-c"]`,
 		"cmd_orch --> internal_a",
@@ -44,7 +44,8 @@ func TestRenderGroupsByRole(t *testing.T) {
 			t.Errorf("output missing %q\n%s", want, out)
 		}
 	}
-	index, _, _ := strings.Cut(out, "## Dependency graph")
+	_, index, _ := strings.Cut(out, "## Packages")
+	index, _, _ = strings.Cut(index, "## Dependency graph")
 	if strings.Contains(index, "cmd/orch") {
 		t.Errorf("cmd/orch should not appear in the package index")
 	}

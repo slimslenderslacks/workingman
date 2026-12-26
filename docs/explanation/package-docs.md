@@ -1,8 +1,8 @@
 # Package documentation
 
 How the packages under `internal/` are documented, and why. The generated
-index of every package — role, synopsis, exported types, and the dependency
-graph — is [packages.md](../reference/packages.md).
+index of every package — role, group, synopsis, exported types, and the
+dependency views — is [packages.md](../reference/packages.md).
 
 ## The approach
 
@@ -14,10 +14,13 @@ graph — is [packages.md](../reference/packages.md).
 2. **The summary is generated, never written by hand.**
    [`internal/tools/pkgdoc`](../../internal/tools/pkgdoc) reads
    `go list -json ./...` and parses each package with `go/doc`, then writes
-   [packages.md](../reference/packages.md): an index table and a Mermaid dependency graph
-   of internal imports, grouped by Role. The synopsis column is the first
-   sentence of each package comment, the Role column is its `Role:` line, and
-   the interface and type columns plus the graph come from the code itself.
+   [packages.md](../reference/packages.md): high-level views first (a
+   component graph, a core-daemon graph and a per-binary reach matrix, see
+   [Component groups](#component-groups)), then an index table and the full
+   Mermaid dependency graph of internal imports, grouped by Role. The synopsis
+   column is the first sentence of each package comment, the Role column is
+   its `Role:` line, and the interface and type columns plus the graphs come
+   from the code itself.
 3. **CI checks it.** `task docs:check` regenerates the file and fails if the
    committed copy differs, so the index can't fall behind the code.
 
@@ -135,6 +138,35 @@ index shows only their names; `go doc` shows the comments.
 package foo
 ```
 
-When adding a package, write its `doc.go` and run `task docs`. When changing
-a package's role, purpose or main types, update its `doc.go` in the same
-change and run `task docs`; `task docs:check` fails otherwise.
+## Component groups
+
+The high-level views in packages.md draw *components* rather than packages:
+core daemon, channels, post-office, tui/gui, acp-wrapper,
+op-read/onepassword, orch cli and shared foundation. The grouping, and the
+reasoning behind each placement, comes from
+[internal-package-deps.md](../research/internal-package-deps.md#component-grouping-package--group).
+
+Unlike the Role, the group is **not** a `doc.go` line. It lives in one table,
+`Groups` in
+[`internal/tools/pkgdoc/groups.go`](../../internal/tools/pkgdoc/groups.go),
+because it is a view of the whole module rather than a fact about one
+package, and reviewing it in one place keeps the components coherent. Each
+entry also covers its sub-packages (the longest matching entry wins), so a
+new `internal/channels/foo` joins **channels** with no edit. A new top-level
+package needs an entry: until it has one it shows in a TODO group, and
+`go test ./internal/tools/pkgdoc` fails.
+
+- **Component graph**: groups and `cmd/` binaries as nodes; each edge is
+  labelled with the number of package imports that cross it, and the table
+  under it lists them.
+- **Core daemon**: the transitive closure of `internal/daemon`, its core
+  packages drawn one by one and every other group collapsed into a boundary
+  node, so you can see where channels, the TUI/GUI and post-office attach.
+- **Reach matrix**: which internal packages each `cmd/` binary pulls in,
+  directly or transitively. `go list` can't split `orch` by sub-command; that
+  breakdown is in the research note.
+
+When adding a package, write its `doc.go`, give it a group if it is a new
+top-level package, and run `task docs`. When changing a package's role,
+purpose or main types, update its `doc.go` in the same change and run
+`task docs`; `task docs:check` fails otherwise.

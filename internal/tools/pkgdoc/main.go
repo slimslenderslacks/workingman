@@ -44,6 +44,7 @@ type Package struct {
 	Rel        string   // path relative to the module root, e.g. internal/runner
 	Synopsis   string   // first sentence of the package comment, or TODO
 	Role       string   // one of Roles, or TODO
+	Group      string   // name of the component group (see Groups), or TODO
 	HasDocGo   bool     // whether the package has a doc.go
 	Interfaces []string // exported interface types
 	Types      []string // other exported types
@@ -125,6 +126,7 @@ func collect(listed []listedPackage) ([]*Package, error) {
 		}
 		p := &Package{ImportPath: lp.ImportPath, Rel: rel, Entry: entry}
 		if internal {
+			p.Group = groupOf(rel)
 			if err := readDoc(p, lp); err != nil {
 				return nil, err
 			}
@@ -235,7 +237,21 @@ used by both; **wrapper** — the acp-wrapper host. **TODO** means the package h
 no doc.go or no valid `+"`Role:`"+` line yet.
 
 `)
+	names := groupNames()
+	fmt.Fprintf(w, "Groups are the components the high-level views draw as single nodes: %s.\n",
+		strings.Join(names[:len(names)-1], ", "))
+	fmt.Fprint(w, `A package's group comes from the `+"`Groups`"+` table in
+`+"`internal/tools/pkgdoc/groups.go`"+`.
 
+Contents: [component graph](#component-graph), [core daemon](#core-daemon),
+[reach matrix](#reach-matrix), [packages](#packages), [full dependency
+graph](#dependency-graph), [dependencies](#dependencies).
+
+`)
+
+	renderComponents(w, pkgs)
+	renderCoreDaemon(w, pkgs)
+	renderReach(w, pkgs)
 	renderIndex(w, pkgs)
 	renderGraph(w, pkgs)
 	renderDeps(w, pkgs)
@@ -244,8 +260,8 @@ no doc.go or no valid `+"`Role:`"+` line yet.
 func renderIndex(w io.Writer, pkgs []*Package) {
 	fmt.Fprintln(w, "## Packages")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "| Package | Role | Synopsis | Interfaces | Key types |")
-	fmt.Fprintln(w, "|---|---|---|---|---|")
+	fmt.Fprintln(w, "| Package | Role | Group | Synopsis | Interfaces | Key types |")
+	fmt.Fprintln(w, "|---|---|---|---|---|---|")
 	for _, p := range pkgs {
 		if p.Entry {
 			continue
@@ -254,8 +270,8 @@ func renderIndex(w io.Writer, pkgs []*Package) {
 		if !p.HasDocGo && p.Synopsis != todo {
 			synopsis += " (TODO: move package comment to doc.go)"
 		}
-		fmt.Fprintf(w, "| `%s` | %s | %s | %s | %s |\n",
-			p.Rel, p.Role, synopsis, codeList(p.Interfaces), codeList(p.Types))
+		fmt.Fprintf(w, "| `%s` | %s | %s | %s | %s | %s |\n",
+			p.Rel, p.Role, p.Group, synopsis, codeList(p.Interfaces), codeList(p.Types))
 	}
 	fmt.Fprintln(w)
 }
@@ -263,8 +279,12 @@ func renderIndex(w io.Writer, pkgs []*Package) {
 func renderGraph(w io.Writer, pkgs []*Package) {
 	fmt.Fprintln(w, "## Dependency graph")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Direct imports between internal packages; an arrow points from importer to")
-	fmt.Fprintln(w, "imported. The `cmd/` binaries are the entry points.")
+	fmt.Fprintln(w, "Every direct import between internal packages; an arrow points from importer")
+	fmt.Fprintln(w, "to imported. The `cmd/` binaries are the entry points. Packages are grouped")
+	fmt.Fprintln(w, "and styled by Role. The views above summarize this graph.")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "<details>")
+	fmt.Fprintln(w, "<summary>The full package graph</summary>")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "```mermaid")
 	fmt.Fprintln(w, "graph LR")
@@ -316,6 +336,8 @@ func renderGraph(w io.Writer, pkgs []*Package) {
 		fmt.Fprintf(w, "  class %s %s\n", strings.Join(ids, ","), g)
 	}
 	fmt.Fprintln(w, "```")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "</details>")
 	fmt.Fprintln(w)
 }
 
