@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/slimslenderslacks/work/internal/audit"
-	"github.com/slimslenderslacks/work/internal/channels"
+	"github.com/slimslenderslacks/work/internal/channelapi"
 )
 
 // Topic is the channels topic operator messages are sent on. Every open
@@ -33,9 +33,9 @@ var DefaultBackoff = []time.Duration{30 * time.Second, 2 * time.Minute, 10 * tim
 // Outbound is the channel registry as the Dispatcher uses it.
 // *channels.Registry implements it.
 type Outbound interface {
-	BroadcastRoutes(topic string) []channels.Route
-	Send(ctx context.Context, channel string, msg channels.OutboundMessage) (string, error)
-	Get(name string) (channels.Channel, bool)
+	BroadcastRoutes(topic string) []channelapi.Route
+	Send(ctx context.Context, channel string, msg channelapi.OutboundMessage) (string, error)
+	Get(name string) (channelapi.Channel, bool)
 }
 
 // Auditor records audit events; *audit.Logger implements it.
@@ -49,7 +49,7 @@ type DispatcherConfig struct {
 	Out   Outbound
 	// Index records each sent request so a reply to it reaches the router's
 	// post-office branch. May be nil (replies then go to the workingman agent).
-	Index channels.ConversationIndex
+	Index channelapi.ConversationIndex
 	Audit Auditor
 	// Poll is the fallback rescan interval; zero means DefaultDispatchPoll.
 	Poll time.Duration
@@ -193,8 +193,8 @@ func (d *Dispatcher) deliverPass(ctx context.Context) {
 // routesFor returns the routes a message of kind goes to, one per channel
 // and chat: every open channel's (see Outbound.BroadcastRoutes).
 // Notifications skip routes with notify: false.
-func (d *Dispatcher) routesFor(kind Kind) []channels.Route {
-	var out []channels.Route
+func (d *Dispatcher) routesFor(kind Kind) []channelapi.Route {
+	var out []channelapi.Route
 	seen := map[[2]string]bool{}
 	for _, rt := range d.cfg.Out.BroadcastRoutes(Topic) {
 		if kind == KindNotification && !rt.Notifies() {
@@ -230,7 +230,7 @@ func (d *Dispatcher) sendPending(ctx context.Context, m Message, rec *DeliveryRe
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ids, err := d.sendText(ctx, dl.Channel, channels.OutboundMessage{ChatID: dl.Chat, Text: text, Topic: Topic})
+			ids, err := d.sendText(ctx, dl.Channel, channelapi.OutboundMessage{ChatID: dl.Chat, Text: text, Topic: Topic})
 			dl.Attempts++
 			if err != nil {
 				dl.LastError = audit.Redact(err.Error())
@@ -249,8 +249,8 @@ func (d *Dispatcher) sendPending(ctx context.Context, m Message, rec *DeliveryRe
 				dl.MessageID = ids[0]
 			}
 			if m.Kind == KindRequest && d.cfg.Index != nil {
-				target := channels.ConversationTarget{
-					Kind:        channels.ConversationKindPostOffice,
+				target := channelapi.ConversationTarget{
+					Kind:        channelapi.ConversationKindPostOffice,
 					WorkStream:  m.From.Display(),
 					ProjectPath: m.From.Project,
 					SessionKey:  m.ID,
@@ -277,10 +277,10 @@ func (d *Dispatcher) retryAt(attempt int, now time.Time) (time.Time, bool) {
 
 // sendText sends text as one message per piece of the channel's Chunker (if
 // it has one) and returns the transport ids of the pieces.
-func (d *Dispatcher) sendText(ctx context.Context, channel string, msg channels.OutboundMessage) ([]string, error) {
+func (d *Dispatcher) sendText(ctx context.Context, channel string, msg channelapi.OutboundMessage) ([]string, error) {
 	pieces := []string{msg.Text}
 	if ch, ok := d.cfg.Out.Get(channel); ok {
-		if k, ok := ch.(channels.Chunker); ok {
+		if k, ok := ch.(channelapi.Chunker); ok {
 			if p := k.ChunkMessage(msg.Text); len(p) > 0 {
 				pieces = p
 			}
@@ -430,15 +430,15 @@ func answeredBy(res Resolution, dl Delivery) bool {
 // Resolver when it has one, else as a reply to the original message.
 func (d *Dispatcher) sendClose(ctx context.Context, dl Delivery, res Resolution, note string) error {
 	if ch, ok := d.cfg.Out.Get(dl.Channel); ok {
-		if rv, ok := ch.(channels.Resolver); ok {
+		if rv, ok := ch.(channelapi.Resolver); ok {
 			sctx, cancel := context.WithTimeout(ctx, d.cfg.SendTimeout)
 			defer cancel()
-			return rv.Resolve(sctx, dl.Chat, dl.MessageID, channels.Resolution{
+			return rv.Resolve(sctx, dl.Chat, dl.MessageID, channelapi.Resolution{
 				Outcome: string(res.Outcome), Via: res.Via(), Note: note,
 			})
 		}
 	}
-	_, err := d.sendText(ctx, dl.Channel, channels.OutboundMessage{ChatID: dl.Chat, Text: note, ReplyToID: dl.MessageID, Topic: Topic})
+	_, err := d.sendText(ctx, dl.Channel, channelapi.OutboundMessage{ChatID: dl.Chat, Text: note, ReplyToID: dl.MessageID, Topic: Topic})
 	return err
 }
 

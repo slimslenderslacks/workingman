@@ -41,7 +41,7 @@ graph TB
   g_acpwrapper["acp-wrapper<br/>1 package"]
   g_onepassword["op-read/onepassword<br/>1 package"]
   g_cli["orch cli<br/>2 packages"]
-  g_foundation["shared foundation<br/>13 packages"]
+  g_foundation["shared foundation<br/>14 packages"]
 
   cmd_acp_wrapper -->|1| g_acpwrapper
   cmd_acp_wrapper -->|4| g_foundation
@@ -56,16 +56,14 @@ graph TB
   cmd_post_office -->|3| g_postoffice
   cmd_post_office -->|1| g_onepassword
   cmd_post_office -->|2| g_foundation
-  g_core -->|1| g_channels
   g_core -->|2| g_postoffice
   g_core -->|1| g_ui
-  g_core -->|33| g_foundation
+  g_core -->|34| g_foundation
   g_channels -->|1| g_core
   g_channels -->|1| g_postoffice
-  g_channels -->|3| g_foundation
-  g_postoffice -->|1| g_channels
+  g_channels -->|4| g_foundation
   g_postoffice -->|1| g_onepassword
-  g_postoffice -->|4| g_foundation
+  g_postoffice -->|5| g_foundation
   g_ui -->|4| g_core
   g_ui -->|1| g_postoffice
   g_ui -->|7| g_foundation
@@ -77,12 +75,12 @@ graph TB
   linkStyle 6 stroke-width:2px
   linkStyle 9 stroke-width:3px
   linkStyle 10 stroke-width:2px
-  linkStyle 16 stroke-width:4px
-  linkStyle 19 stroke-width:2px
-  linkStyle 22 stroke-width:2px
-  linkStyle 23 stroke-width:2px
-  linkStyle 25 stroke-width:3px
-  linkStyle 26 stroke-width:3px
+  linkStyle 15 stroke-width:4px
+  linkStyle 18 stroke-width:2px
+  linkStyle 20 stroke-width:2px
+  linkStyle 21 stroke-width:2px
+  linkStyle 23 stroke-width:3px
+  linkStyle 24 stroke-width:3px
 
   classDef entry fill:#e8e8e8,stroke:#555,stroke-width:2px,color:#000
   class cmd_acp_wrapper,cmd_op_read,cmd_orch,cmd_post_office entry
@@ -121,16 +119,14 @@ The same edges as text:
 | `cmd/post-office` | post-office | 3 | `cmd/post-office → postoffice`, `cmd/post-office → postoffice/mcpserver`, `cmd/post-office → postoffice/tokensync` |
 | `cmd/post-office` | op-read/onepassword | 1 | `cmd/post-office → onepassword` |
 | `cmd/post-office` | shared foundation | 2 | `cmd/post-office → mcpgateway`, `cmd/post-office → session` |
-| core daemon | channels | 1 | `daemon → channels` |
 | core daemon | post-office | 2 | `daemon → postoffice`, `daemon → postoffice/mcpserver` |
 | core daemon | tui/gui | 1 | `daemon → api` |
-| core daemon | shared foundation | 33 | `acpchat → acpclient`, `acpchat → session`, `control → pathlock`, `control → project`, `control → sbx`, `control → task`, `daemon → acpclient`, `daemon → audit`, `daemon → gitsign`, `daemon → hostgit`, `daemon → lifecycle`, `daemon → mcpgateway`, `daemon → notify`, `daemon → policy`, `daemon → project`, `daemon → sbx`, `daemon → session`, `daemon → task`, `prompts → sbx`, `prompts → task`, `runner → audit`, `runner → gitsign`, `runner → hostgit`, `runner → lifecycle`, `runner → mcpgateway`, `runner → policy`, `runner → sbx`, `runner → session`, `runner → task`, `taskgraph → project`, `taskgraph → task`, `workspace → hostgit`, `worktree → hostgit` |
+| core daemon | shared foundation | 34 | `acpchat → acpclient`, `acpchat → session`, `control → pathlock`, `control → project`, `control → sbx`, `control → task`, `daemon → acpclient`, `daemon → audit`, `daemon → channelapi`, `daemon → gitsign`, `daemon → hostgit`, `daemon → lifecycle`, `daemon → mcpgateway`, `daemon → notify`, `daemon → policy`, `daemon → project`, `daemon → sbx`, `daemon → session`, `daemon → task`, `prompts → sbx`, `prompts → task`, `runner → audit`, `runner → gitsign`, `runner → hostgit`, `runner → lifecycle`, `runner → mcpgateway`, `runner → policy`, `runner → sbx`, `runner → session`, `runner → task`, `taskgraph → project`, `taskgraph → task`, `workspace → hostgit`, `worktree → hostgit` |
 | channels | core daemon | 1 | `router → acpchat` |
 | channels | post-office | 1 | `router → postoffice` |
-| channels | shared foundation | 3 | `channels → notify`, `channels/slack → mcpgateway`, `router → audit` |
-| post-office | channels | 1 | `postoffice → channels` |
+| channels | shared foundation | 4 | `channels → channelapi`, `channels → notify`, `channels/slack → mcpgateway`, `router → audit` |
 | post-office | op-read/onepassword | 1 | `postoffice/tokensync → onepassword` |
-| post-office | shared foundation | 4 | `postoffice → audit`, `postoffice/mcpserver → mcpgateway`, `postoffice/mcpserver → session`, `postoffice/mcpserver → task` |
+| post-office | shared foundation | 5 | `postoffice → audit`, `postoffice → channelapi`, `postoffice/mcpserver → mcpgateway`, `postoffice/mcpserver → session`, `postoffice/mcpserver → task` |
 | tui/gui | core daemon | 4 | `conciergetui → terminal`, `tui → control`, `tui → taskgraph`, `tui → terminal` |
 | tui/gui | post-office | 1 | `tui → postoffice` |
 | tui/gui | shared foundation | 7 | `conciergetui → acpclient`, `tui → acpclient`, `tui → policy`, `tui → project`, `tui → sbx`, `tui → session`, `tui → task` |
@@ -165,10 +161,10 @@ graph LR
     internal_workspace["workspace"]
     internal_worktree["worktree"]
   end
-  g_channels{{"channels (collapsed)<br/>in closure: channels<br/>attaches: router"}}
+  g_channels{{"channels (collapsed)<br/>attaches: router"}}
   g_postoffice{{"post-office (collapsed)<br/>in closure: postoffice, postoffice/mcpserver"}}
   g_ui{{"tui/gui (collapsed)<br/>in closure: api<br/>attaches: conciergetui, tui"}}
-  g_foundation{{"shared foundation (collapsed)<br/>in closure: acpclient, audit, gitsign, hostgit,<br/>lifecycle, mcpgateway, notify, pathlock,<br/>policy, project, sbx, session,<br/>task"}}
+  g_foundation{{"shared foundation (collapsed)<br/>in closure: acpclient, audit, channelapi, gitsign,<br/>hostgit, lifecycle, mcpgateway, notify,<br/>pathlock, policy, project, sbx,<br/>session, task"}}
 
   internal_control --> internal_taskgraph
   internal_control --> internal_worktree
@@ -194,9 +190,8 @@ graph LR
   internal_acpchat -->|acpclient, session| g_foundation
   g_ui -->|conciergetui, tui| internal_terminal
   internal_control -->|4 packages| g_foundation
-  internal_daemon -->|12 packages| g_foundation
+  internal_daemon -->|13 packages| g_foundation
   internal_daemon -->|api| g_ui
-  internal_daemon -->|channels| g_channels
   internal_daemon -->|postoffice, postoffice/mcpserver| g_postoffice
   internal_prompts -->|sbx, task| g_foundation
   g_channels -->|router| internal_acpchat
@@ -242,7 +237,7 @@ sub-commands, ...) is in [internal-package-deps.md](../research/internal-package
 | `terminal` | core daemon |   |   | ● |   |
 | `workspace` | core daemon |   |   | ● |   |
 | `worktree` | core daemon |   |   | ○ |   |
-| `channels` | channels |   |   | ● | ○ |
+| `channels` | channels |   |   | ● |   |
 | `channels/channeltest` | channels |   |   |   |   |
 | `channels/signal` | channels |   |   | ● |   |
 | `channels/signal/setup` | channels |   |   | ● |   |
@@ -265,18 +260,19 @@ sub-commands, ...) is in [internal-package-deps.md](../research/internal-package
 | `service` | orch cli |   |   | ● |   |
 | `acpclient` | shared foundation | ○ |   | ○ |   |
 | `audit` | shared foundation |   |   | ● | ○ |
+| `channelapi` | shared foundation |   |   | ○ | ○ |
 | `gitsign` | shared foundation | ● |   | ○ |   |
 | `hostgit` | shared foundation | ● |   | ● |   |
 | `lifecycle` | shared foundation | ○ |   | ○ |   |
 | `mcpgateway` | shared foundation | ● |   | ● | ● |
-| `notify` | shared foundation |   |   | ● | ○ |
+| `notify` | shared foundation |   |   | ● |   |
 | `pathlock` | shared foundation | ○ |   | ○ | ○ |
 | `policy` | shared foundation | ● |   | ○ | ○ |
 | `project` | shared foundation | ○ |   | ○ |   |
 | `sbx` | shared foundation | ○ |   | ● | ○ |
 | `session` | shared foundation | ○ |   | ● | ● |
 | `task` | shared foundation | ○ |   | ● | ○ |
-| **total** | | 12 | 1 | 45 | 13 |
+| **total** | | 12 | 1 | 46 | 12 |
 
 ## Packages
 
@@ -288,7 +284,8 @@ sub-commands, ...) is in [internal-package-deps.md](../research/internal-package
 | `internal/agent` | daemon | core daemon | Package agent defines the process model for orch's claude-code sessions: agent kinds, the launch spec, and the Launcher and Session interfaces. | `Launcher`, `Session` | `EndConditions`, `HarnessPolicy`, `Kind`, `MCPProfile`, `MountSet`, `ProcessLauncher`, `Profile`, `Registry`, `SigningScope`, `Spec`, `WorkdirShape` |
 | `internal/api` | daemon | tui/gui | Package api is the daemon's optional HTTP API: the listener, its lifecycle and authentication, the response conventions every endpoint shares, the live event stream, the write actions' rules, and the web GUI's static bundle and browser login. | `Actions`, `LogReader`, `PromptReloader`, `Prompts`, `Relays`, `Resources`, `Source`, `TUIClients`, `Upstream` | `APIInfo`, `AnswerRequest`, `AuditQuery`, `Client`, `Config`, `CursorData`, `Daemon`, `DiscoverOptions`, `ErrorBody`, `ErrorDetail`, `Event`, `Hello`, `Hub`, `List`, `LogFrame`, `LoginCode`, `MessageQuery`, `Mode`, `NewProjectRequest`, `ProjectActionRequest`, `ProjectOptions`, `ProjectQuery`, `PromptReloadRequest`, `QueueIntakeRequest`, `RelayClientMessage`, `RelayConn`, `RelayEnded`, `RelayError`, `RelayFrame`, `RelayHello`, `RelayMessage`, `RelayOptions`, `RelaySession`, `RelayState`, `RelayTurn`, `SandboxQuery`, `Server`, `SessionInfo`, `SessionQuery`, `Status`, `StatusError`, `StreamEvent`, `Subscription`, `SummonRequest`, `TUILease`, `TUIRegistration`, `TUITerminal`, `TaskActionRequest`, `TaskPatch`, `Transcript`, `WriteOptions`, `WriteRequest`, `WriteResponse`, `WriteResult` |
 | `internal/audit` | daemon | shared foundation | Package audit writes and reads the daemon's append-only audit log of timestamped key=value events, and redacts secrets from text before it is published. | — | `Event`, `Line`, `Logger` |
-| `internal/channels` | daemon | channels | Package channels is the messaging-channel foundation for the workingman daemon: the Channel interface transports implement, the Registry that runs them, and the channels.yaml config they are built from. | `Channel`, `Chunker`, `ConversationIndex`, `HomeChatter`, `Resolver`, `Typer` | `ChannelConfig`, `Config`, `ConversationTarget`, `CredentialRef`, `Credentials`, `Factory`, `FileConversationIndex`, `InboundHandler`, `InboundMessage`, `Notifier`, `NotifyConfig`, `OutboundMessage`, `Registry`, `Resolution`, `Route`, `RouterConfig`, `Secret`, `SendResult` |
+| `internal/channelapi` | shared | shared foundation | Package channelapi is the messaging-channel contract: the Channel interface and the message, route and conversation types shared by the channels, the daemon and the post-office Dispatcher. | `Channel`, `Chunker`, `ConversationIndex`, `HomeChatter`, `Resolver`, `Typer` | `ConversationTarget`, `InboundHandler`, `InboundMessage`, `OutboundMessage`, `Resolution`, `Route`, `SendResult` |
+| `internal/channels` | daemon | channels | Package channels is the messaging-channel foundation for the workingman daemon: the Channel interface transports implement, the Registry that runs them, and the channels.yaml config they are built from. | — | `Channel`, `ChannelConfig`, `Chunker`, `Config`, `ConversationIndex`, `ConversationTarget`, `CredentialRef`, `Credentials`, `Factory`, `FileConversationIndex`, `HomeChatter`, `InboundHandler`, `InboundMessage`, `Notifier`, `NotifyConfig`, `OutboundMessage`, `Registry`, `Resolution`, `Resolver`, `Route`, `RouterConfig`, `Secret`, `SendResult`, `Typer` |
 | `internal/channels/channeltest` | daemon | channels | Package channeltest provides an in-memory fake channels.Channel for tests of code that sends to, or receives from, a channel. | — | `Fake` |
 | `internal/channels/signal` | daemon | channels | Package signal is the Signal channel: a channels.Channel that talks to a signal-cli daemon running in HTTP mode. | — | `AccessConfig`, `AccessPolicy`, `Channel`, `Config`, `Decision`, `Inbound`, `Info`, `Options`, `Reason` |
 | `internal/channels/signal/setup` | daemon | channels | Package setup reads and writes the Signal channel's section of channels.yaml for `orch signal setup`, `status` and `test`. | — | `Current`, `SaveResult`, `Store`, `Update` |
@@ -381,6 +378,7 @@ graph LR
   end
   subgraph grp_shared["shared"]
     internal_acpclient["acpclient"]
+    internal_channelapi["channelapi"]
     internal_control["control"]
     internal_gitsign["gitsign"]
     internal_hostgit["hostgit"]
@@ -458,6 +456,7 @@ graph LR
   internal_acpwrapper --> internal_sbx
   internal_acpwrapper --> internal_session
   internal_acpwrapper --> internal_task
+  internal_channels --> internal_channelapi
   internal_channels --> internal_notify
   internal_channels_channeltest --> internal_channels
   internal_channels_signal --> internal_channels
@@ -490,7 +489,7 @@ graph LR
   internal_daemon --> internal_agent
   internal_daemon --> internal_api
   internal_daemon --> internal_audit
-  internal_daemon --> internal_channels
+  internal_daemon --> internal_channelapi
   internal_daemon --> internal_control
   internal_daemon --> internal_gitsign
   internal_daemon --> internal_hostgit
@@ -515,7 +514,7 @@ graph LR
   internal_gitsign --> internal_hostgit
   internal_mcpgateway --> internal_policy
   internal_postoffice --> internal_audit
-  internal_postoffice --> internal_channels
+  internal_postoffice --> internal_channelapi
   internal_postoffice_mcpserver --> internal_mcpgateway
   internal_postoffice_mcpserver --> internal_postoffice
   internal_postoffice_mcpserver --> internal_session
@@ -571,7 +570,7 @@ graph LR
   classDef tui fill:#e4f6df,stroke:#3c9a2c,color:#000
   class internal_conciergetui,internal_tui tui
   classDef shared fill:#fff1cc,stroke:#c99a06,color:#000
-  class internal_acpclient,internal_control,internal_gitsign,internal_hostgit,internal_launchconfig,internal_lifecycle,internal_mcpgateway,internal_pathlock,internal_policy,internal_postoffice,internal_postoffice_tokensync,internal_project,internal_sbx,internal_session,internal_task,internal_terminal,internal_workspace,internal_worktree shared
+  class internal_acpclient,internal_channelapi,internal_control,internal_gitsign,internal_hostgit,internal_launchconfig,internal_lifecycle,internal_mcpgateway,internal_pathlock,internal_policy,internal_postoffice,internal_postoffice_tokensync,internal_project,internal_sbx,internal_session,internal_task,internal_terminal,internal_workspace,internal_worktree shared
   classDef wrapper fill:#f3e2fb,stroke:#8e44ad,color:#000
   class internal_acpwrapper wrapper
 ```
@@ -594,7 +593,8 @@ The same graph as text: each package's internal imports and importers.
 | `internal/agent` | — | `cmd/orch`, `daemon`, `prompts`, `runner`, `terminal` |
 | `internal/api` | — | `cmd/orch`, `conciergetui`, `daemon`, `tui` |
 | `internal/audit` | — | `cmd/orch`, `daemon`, `postoffice`, `router`, `runner` |
-| `internal/channels` | `notify` | `cmd/orch`, `channels/channeltest`, `channels/signal`, `channels/signal/setup`, `channels/slack`, `channels/slack/setup`, `channels/whatsapp`, `channels/whatsapp/setup`, `channels/yamledit`, `daemon`, `postoffice`, `router` |
+| `internal/channelapi` | — | `channels`, `daemon`, `postoffice` |
+| `internal/channels` | `channelapi`, `notify` | `cmd/orch`, `channels/channeltest`, `channels/signal`, `channels/signal/setup`, `channels/slack`, `channels/slack/setup`, `channels/whatsapp`, `channels/whatsapp/setup`, `channels/yamledit`, `router` |
 | `internal/channels/channeltest` | `channels` | — |
 | `internal/channels/signal` | `channels`, `channels/whatsapp` | `cmd/orch`, `channels/signal/setup` |
 | `internal/channels/signal/setup` | `channels`, `channels/signal`, `channels/yamledit` | `cmd/orch` |
@@ -606,7 +606,7 @@ The same graph as text: each package's internal imports and importers.
 | `internal/channels/yamledit` | `channels` | `channels/signal/setup`, `channels/slack/setup` |
 | `internal/conciergetui` | `acpclient`, `api`, `terminal` | `cmd/orch` |
 | `internal/control` | `pathlock`, `project`, `sbx`, `task`, `taskgraph`, `worktree` | `daemon`, `tui` |
-| `internal/daemon` | `acpchat`, `acpclient`, `agent`, `api`, `audit`, `channels`, `control`, `gitsign`, `hostgit`, `lifecycle`, `mcpgateway`, `notify`, `policy`, `postoffice`, `postoffice/mcpserver`, `power`, `project`, `prompts`, `runner`, `sbx`, `scheduler`, `session`, `task`, `taskgraph`, `terminal`, `workspace`, `worktree` | `cmd/orch` |
+| `internal/daemon` | `acpchat`, `acpclient`, `agent`, `api`, `audit`, `channelapi`, `control`, `gitsign`, `hostgit`, `lifecycle`, `mcpgateway`, `notify`, `policy`, `postoffice`, `postoffice/mcpserver`, `power`, `project`, `prompts`, `runner`, `sbx`, `scheduler`, `session`, `task`, `taskgraph`, `terminal`, `workspace`, `worktree` | `cmd/orch` |
 | `internal/gitsign` | `hostgit` | `cmd/acp-wrapper`, `acpwrapper`, `daemon`, `runner` |
 | `internal/hostgit` | — | `cmd/acp-wrapper`, `cmd/orch`, `daemon`, `gitsign`, `runner`, `workspace`, `worktree` |
 | `internal/launchconfig` | — | `cmd/orch` |
@@ -616,7 +616,7 @@ The same graph as text: each package's internal imports and importers.
 | `internal/onepassword` | — | `cmd/op-read`, `cmd/orch`, `cmd/post-office`, `postoffice/tokensync` |
 | `internal/pathlock` | — | `control`, `project`, `task` |
 | `internal/policy` | — | `cmd/acp-wrapper`, `acpwrapper`, `daemon`, `mcpgateway`, `runner`, `task`, `tui` |
-| `internal/postoffice` | `audit`, `channels` | `cmd/orch`, `cmd/post-office`, `daemon`, `postoffice/mcpserver`, `router`, `tui` |
+| `internal/postoffice` | `audit`, `channelapi` | `cmd/orch`, `cmd/post-office`, `daemon`, `postoffice/mcpserver`, `router`, `tui` |
 | `internal/postoffice/mcpserver` | `mcpgateway`, `postoffice`, `session`, `task` | `cmd/orch`, `cmd/post-office`, `daemon` |
 | `internal/postoffice/tokensync` | `onepassword` | `cmd/orch`, `cmd/post-office` |
 | `internal/power` | — | `cmd/orch`, `daemon` |

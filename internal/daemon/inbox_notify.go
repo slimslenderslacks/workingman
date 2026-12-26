@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/slimslenderslacks/work/internal/audit"
-	"github.com/slimslenderslacks/work/internal/channels"
+	"github.com/slimslenderslacks/work/internal/channelapi"
 	"github.com/slimslenderslacks/work/internal/postoffice"
 )
 
@@ -103,7 +103,7 @@ func (d *Daemon) notifyNewInbox(store *postoffice.Store, seen map[string]bool) {
 // every open channel, not only the topic's routes (see
 // channels.Registry.Broadcast). *channels.Registry implements it.
 type ChannelBroadcaster interface {
-	Broadcast(ctx context.Context, topic, text string) ([]channels.SendResult, error)
+	Broadcast(ctx context.Context, topic, text string) ([]channelapi.SendResult, error)
 }
 
 // broadcastChannelTopic is sendChannelTopic to every open channel when the
@@ -117,7 +117,7 @@ func (d *Daemon) broadcastChannelTopic(topic, text, event, id string) {
 	}
 	ctx, cancel := context.WithTimeout(d.ctx, c.sendTimeout)
 	defer cancel()
-	results, err := safeSend(func() ([]channels.SendResult, error) { return b.Broadcast(ctx, topic, text) })
+	results, err := safeSend(func() ([]channelapi.SendResult, error) { return b.Broadcast(ctx, topic, text) })
 	d.logSendResults(results, err, event, id)
 }
 

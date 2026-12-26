@@ -32,6 +32,7 @@ var Groups = []Group{
 		"internal/session", "internal/task", "internal/project", "internal/policy", "internal/sbx",
 		"internal/pathlock", "internal/hostgit", "internal/gitsign", "internal/lifecycle",
 		"internal/mcpgateway", "internal/acpclient", "internal/audit", "internal/notify",
+		"internal/channelapi",
 	}},
 }
 

@@ -19,13 +19,6 @@ type Factory func(name string, spec ChannelConfig, creds Credentials) (Channel, 
 // started, failed to start, or has been closed.
 var ErrNotRunning = errors.New("channel not running")
 
-// SendResult is the outcome of delivering to one route.
-type SendResult struct {
-	Route     Route
-	MessageID string
-	Err       error
-}
-
 // Registry owns the configured channels: it starts and stops them with the
 // daemon context, and fans outbound messages out across them. A failing or
 // panicking channel never prevents the others from starting, stopping, or

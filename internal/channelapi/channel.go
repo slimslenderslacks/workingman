@@ -1,4 +1,4 @@
-package channels
+package channelapi
 
 import (
 	"context"
@@ -23,13 +23,13 @@ type Channel interface {
 }
 
 // InboundHandler receives messages arriving on a channel. Implementations
-// must not block for long; the Registry recovers handler panics so a bad
+// must not block for long; channels.Registry recovers handler panics so a bad
 // handler cannot take down a channel's receive loop.
 type InboundHandler func(ctx context.Context, msg InboundMessage)
 
 // InboundMessage is a message received from a chat.
 type InboundMessage struct {
-	Channel    string // channel instance name; the Registry fills it in if empty
+	Channel    string // channel instance name; channels.Registry fills it in if empty
 	ChatID     string
 	SenderID   string
 	SenderName string
@@ -95,8 +95,8 @@ type Resolver interface {
 // HomeChatter is implemented by channels that know, from their own options,
 // the chat their owner is reached at (Slack: options.channel; Signal: the
 // first allow_from number, or the account for note-to-self; WhatsApp: the
-// first self_ids / allow_from entry). The Registry falls back to it when a
-// broadcast has no route to the channel (see Registry.BroadcastRoutes).
+// first self_ids / allow_from entry). channels.Registry falls back to it when a
+// broadcast has no route to the channel (see channels.Registry.BroadcastRoutes).
 type HomeChatter interface {
 	HomeChat() string
 }

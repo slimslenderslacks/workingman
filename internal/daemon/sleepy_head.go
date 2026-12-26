@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/agent"
-	"github.com/slimslenderslacks/work/internal/channels"
+	"github.com/slimslenderslacks/work/internal/channelapi"
 	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/prompts"
@@ -198,10 +198,10 @@ func (d *Daemon) launchSleepyHead() bool {
 // inbound-message router can attach to its ACP conversation.
 type SleepyHeadSession struct {
 	// Key is the daemon's session-map key (also
-	// channels.ConversationTarget.SessionKey).
+	// channelapi.ConversationTarget.SessionKey).
 	Key string
 	// ID is the launcher's name for the session — the ACP session directory
-	// name, and channels.ConversationTarget.SessionID.
+	// name, and channelapi.ConversationTarget.SessionID.
 	ID string
 	// Dir is the session directory (<sessions-root>/<ID>); "" when it cannot be
 	// resolved.
@@ -289,10 +289,10 @@ func (d *Daemon) announceSleepyHead(missed []MissedSchedule) {
 		b.WriteString("\nOpen the sleepy-head terminal tab to catch them up.")
 	}
 	text := b.String()
-	var target *channels.ConversationTarget
+	var target *channelapi.ConversationTarget
 	if s, ok := d.SleepyHeadSession(); ok && acp {
-		target = &channels.ConversationTarget{
-			Kind:       channels.ConversationKindSleepyHead,
+		target = &channelapi.ConversationTarget{
+			Kind:       channelapi.ConversationKindSleepyHead,
 			SessionKey: s.Key,
 			SessionID:  s.ID,
 		}
