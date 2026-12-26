@@ -1,8 +1,13 @@
 # Agent extensibility: new images, new agent kinds, external prompts
 
-Status: **Draft, not implemented.** Nothing in this document exists in the
-code yet. Each phase in the [implementation plan](#p-phased-implementation-plan)
-states its scope and the code it touches.
+Status: **Partially implemented.** Phases P.0, P.1, P.3, P.4 and P.5 are
+done. P.2 is done except `orch prompts reload` and the prompt version in the TUI
+session view. P.6 (project hooks) is not implemented yet.
+Each phase in the [implementation plan](#p-phased-implementation-plan) states
+its scope and the code it touches. The user docs for what is implemented are
+[custom-prompts.md](../how-to/custom-prompts.md),
+[toolchain-image.md](../how-to/toolchain-image.md) and
+[task-gates.md](../how-to/task-gates.md).
 
 ## Summary
 

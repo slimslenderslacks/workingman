@@ -90,6 +90,15 @@ type Session struct {
 	Harness  string `json:"harness,omitempty"`
 	Template string `json:"template,omitempty"`
 
+	// PromptVersion is the short template version of the instructions the
+	// session was sent (prompts.Rendered.ShortVersion): written by the runner
+	// at launch and, once prompts reload mid-session, updated to the version
+	// delivered — what was sent, not what the agent confirmed
+	// (docs/proposals/agent-extensibility.md X.3, X.4). Write keeps it when a
+	// writer leaves it empty, so acp-wrapper's own rewrites, which know nothing
+	// of prompts, do not drop it.
+	PromptVersion string `json:"prompt_version,omitempty"`
+
 	// LogPath, when set, is the file the wrapper appends the raw ACP stream to.
 	// A reconnecting TUI can replay it to rebuild scrollback the live socket no
 	// longer carries (the socket only resumes the stream from "now").
@@ -209,13 +218,18 @@ func (s Store) SocketPath(id string) string { return filepath.Join(s.Dir(id), So
 // renames it into place, so a concurrent reader never sees a partial file. If
 // sess.SocketPath is empty it is defaulted to the store's socket path; if
 // CreatedAt is zero the caller is responsible for stamping it (Write does not
-// invent timestamps).
+// invent timestamps). An empty PromptVersion keeps the one already on disk.
 func (s Store) Write(sess Session) error {
 	if err := validID(sess.ID); err != nil {
 		return err
 	}
 	if sess.SocketPath == "" {
 		sess.SocketPath = s.SocketPath(sess.ID)
+	}
+	if sess.PromptVersion == "" {
+		if prev, err := readFile(s.Path(sess.ID)); err == nil {
+			sess.PromptVersion = prev.PromptVersion
+		}
 	}
 
 	dir := s.Dir(sess.ID)
@@ -321,6 +335,32 @@ func (s Store) CompareAndSwapPromptCount(id string, old, new int) (bool, error) 
 		return false, err
 	}
 	return true, nil
+}
+
+// SetPromptVersion records version as the session's PromptVersion: the
+// prompt a mid-session reload sent it (docs/proposals/agent-extensibility.md
+// X.3). It takes the lock CompareAndSwapPromptCount takes, so neither loses
+// the other's write. A missing session is reported as there.
+func (s Store) SetPromptVersion(id, version string) error {
+	if err := validID(id); err != nil {
+		return err
+	}
+	unlock, err := s.lock(id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	rec, err := readFile(s.Path(id))
+	if err != nil {
+		return err
+	}
+	if rec.PromptVersion == version {
+		return nil
+	}
+	rec.PromptVersion = version
+	rec.UpdatedAt = time.Now()
+	return s.Write(rec)
 }
 
 // ClaimOpeningPrompt takes the right to send a session's opening prompt by

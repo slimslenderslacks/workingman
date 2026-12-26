@@ -221,10 +221,20 @@ Set `model: default` on every task you write. This field is reserved for
 future per-task model selection; for now "default" is the only supported
 value.
 
-`harness:` is optional — leave it out. Empty means the default `claude-acp`
-harness (the only one available today); any other value fails the task's
-launch. Do not write `resolved_model:` or `resolved_harness:` either: the
-daemon records those once a task runs.
+`harness:` is optional and picks the tool chain (the sandbox image) a task
+runs in. Leave it out to use the project default: the daemon default
+`claude-acp`. The commit agent inherits a task's harness, so its
+`verify:` check runs on the same tool chain. Set `harness:` only when a
+task needs a different tool chain (for example the Node front end of a
+project whose default image is Go), choosing from these harnesses:
+
+  - `claude-acp`: Claude Code in the ACP sandbox image
+  - `codex-acp`: OpenAI Codex in the codex-acp sandbox image
+
+Any other name blocks the project before the task launches.
+
+Do not write `resolved_model:` or `resolved_harness:` either: the daemon
+records those once a task runs.
 
 You are in workspace: /orch/p
 

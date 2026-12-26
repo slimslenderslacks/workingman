@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/slimslenderslacks/work/internal/pathlock"
 	"github.com/slimslenderslacks/work/internal/policy"
@@ -266,15 +267,25 @@ type Task struct {
 	ResolvedModel string `yaml:"resolved_model,omitempty"`
 
 	// Harness optionally names the agent harness (sandbox template + kit) the
-	// task should run under. Empty means the daemon's configured default
-	// (HarnessDefault: claude over ACP on --acp-image); HarnessCodex runs
-	// Codex on --codex-image instead. An unknown name fails the launch.
+	// task should run under: a name in the daemon's harness registry
+	// (HarnessCodex runs Codex on --codex-image; a harnesses-file entry runs
+	// its image). Empty means the project's `harness:`, else the daemon's
+	// default (HarnessDefault: claude over ACP on --acp-image); see
+	// EffectiveHarness. An unknown name is caught before launch: the
+	// daemon's taskgraph load reports it and blocks the project.
 	Harness string `yaml:"harness,omitempty"`
 
 	// ResolvedHarness records the sbx template the task's sandbox was
 	// actually created from (the `sbx create -t` image, or "claude" for the
 	// stock template). Written by the acp-wrapper once the sandbox exists.
 	ResolvedHarness string `yaml:"resolved_harness,omitempty"`
+
+	// ResolvedPrompt is the short template version of the instructions the
+	// task's agent was launched with (prompts.ShortVersion). Written by the
+	// daemon at dispatch, in the same update as status: running, so the file
+	// shows which prompt each attempt ran under
+	// (docs/proposals/agent-extensibility.md X.4).
+	ResolvedPrompt string `yaml:"resolved_prompt,omitempty"`
 
 	// Source records the external signal this task exists to address, set by the
 	// review agent when it turns a PR review comment or a failed check into a
@@ -324,6 +335,14 @@ type Task struct {
 	// the shared branch (I4, I5). Cleared on `committed`.
 	Integration *Integration `yaml:"integration,omitempty"`
 
+	// Gates records the task's progress through its project's task gates
+	// (pipeline.task_gates, docs/proposals/agent-extensibility.md M.3): one
+	// entry per configured gate kind, in run order. Daemon-written; the status
+	// stays `success` while the gates run, and taskgraph.Queued admits the
+	// task to the commit queue only once every configured gate is at pass.
+	// Empty on a task whose project declares no gates.
+	Gates []Gate `yaml:"gates,omitempty"`
+
 	// TouchesActual lists changed paths outside the declared hints, recorded
 	// by the daemon after a successful integration. Informational only (H3).
 	TouchesActual []string `yaml:"touches_actual,omitempty"`
@@ -359,6 +378,204 @@ type Integration struct {
 	Published []string `yaml:"published,omitempty"` // repos already fast-forwarded (partial only)
 	Landed    []string `yaml:"landed,omitempty"`    // tasks integrated between base and onto (daemon)
 	Attempts  int      `yaml:"attempts,omitempty"`  // commit-agent retries for this task run (daemon)
+}
+
+// GateResult is where one task gate stands for the task's current run.
+type GateResult string
+
+const (
+	GatePending GateResult = "pending" // not started (or reset to re-run)
+	GateRunning GateResult = "running" // a gate session is judging the task
+	GatePass    GateResult = "pass"    // the gate passed this run
+	GateFail    GateResult = "fail"    // the gate failed the task; its findings feed the retry
+	GateBlock   GateResult = "block"   // the gate blocked the project
+)
+
+// Valid reports whether r is one of the defined gate results. An unknown
+// value is not rejected on load (it would make the whole task file
+// unreadable); it simply never counts as pass.
+func (r GateResult) Valid() bool {
+	switch r {
+	case GatePending, GateRunning, GatePass, GateFail, GateBlock:
+		return true
+	}
+	return false
+}
+
+// MaxGateFindings caps Gate.Findings, in bytes: a gate's report is kept on the
+// task file to reach the next attempt's prompt, the way integration.output
+// keeps the tail of a build check's output, so it is bounded the same way.
+const MaxGateFindings = 16 << 10
+
+// gateFindingsTruncated marks findings cut to MaxGateFindings.
+const gateFindingsTruncated = "…[truncated]\n"
+
+// Gate is one entry of a task's `gates:` block: the latest result of one task
+// gate (agent-extensibility.md M.3). Written by the daemon from the gate's
+// result file, never by an agent.
+type Gate struct {
+	Kind   string     `yaml:"kind"`             // the declared agent kind
+	Result GateResult `yaml:"result"`           // pending | running | pass | fail | block
+	Prompt string     `yaml:"prompt,omitempty"` // template_version the gate ran with
+	At     *time.Time `yaml:"at,omitempty"`     // when Result was recorded
+	// Summary (one line) and Findings (the gate's report, capped to
+	// MaxGateFindings) are set on a fail or block, and dropped when the gates
+	// reset for a re-run and once the task is committed.
+	Summary  string `yaml:"summary,omitempty"`
+	Findings string `yaml:"findings,omitempty"`
+}
+
+// CapGateFindings bounds a gate's findings to MaxGateFindings, keeping the
+// tail (where a report's conclusion and a check's failure usually are) and
+// marking the cut.
+func CapGateFindings(s string) string {
+	if len(s) <= MaxGateFindings {
+		return s
+	}
+	cut := len(s) - (MaxGateFindings - len(gateFindingsTruncated))
+	for cut < len(s) && !utf8.RuneStart(s[cut]) {
+		cut++
+	}
+	return gateFindingsTruncated + s[cut:]
+}
+
+// Gate returns the task's entry for gate kind, or nil if it has none.
+func (t *Task) Gate(kind string) *Gate {
+	for i := range t.Gates {
+		if t.Gates[i].Kind == kind {
+			return &t.Gates[i]
+		}
+	}
+	return nil
+}
+
+// GatesPassed reports whether every gate in kinds is at pass on t. With no
+// kinds (a project without task gates) it is true whatever t.Gates holds, so
+// such a task is queued exactly as before gates existed.
+func (t *Task) GatesPassed(kinds []string) bool {
+	for _, k := range kinds {
+		if g := t.Gate(k); g == nil || g.Result != GatePass {
+			return false
+		}
+	}
+	return true
+}
+
+// NextGate returns the first gate in kinds (run order) that is not at pass on
+// t, or "" when all have passed. A kind with no entry yet counts as pending.
+func (t *Task) NextGate(kinds []string) string {
+	for _, k := range kinds {
+		if g := t.Gate(k); g == nil || g.Result != GatePass {
+			return k
+		}
+	}
+	return ""
+}
+
+// ResetGates sets t.Gates to one pending entry per kind, in order, dropping
+// every earlier result, prompt version, summary and findings. It is what a
+// task's arrival at success does: the branch has changed under every gate, so
+// they all run again from the first (M.3). With no kinds it clears the block.
+// Reports whether anything changed.
+func (t *Task) ResetGates(kinds []string) bool {
+	var gates []Gate
+	for _, k := range kinds {
+		gates = append(gates, Gate{Kind: k, Result: GatePending})
+	}
+	if gatesEqual(t.Gates, gates) {
+		return false
+	}
+	t.Gates = gates
+	return true
+}
+
+// SetGate records result for gate kind at time at, with the prompt version the
+// gate ran with and, for a fail or block, its one-line summary and findings
+// (capped by CapGateFindings; a pass or a pending/running entry drops them).
+// A kind with no entry yet is appended. Reports whether anything changed.
+func (t *Task) SetGate(kind string, result GateResult, prompt string, at time.Time, summary, findings string) bool {
+	if result != GateFail && result != GateBlock {
+		summary, findings = "", ""
+	}
+	next := Gate{Kind: kind, Result: result, Prompt: prompt, Summary: summary, Findings: CapGateFindings(findings)}
+	if !at.IsZero() {
+		at := at
+		next.At = &at
+	}
+	g := t.Gate(kind)
+	if g == nil {
+		t.Gates = append(t.Gates, next)
+		return true
+	}
+	if gateEqual(*g, next) {
+		return false
+	}
+	*g = next
+	return true
+}
+
+// ResetRunningGates puts every gate at running back to pending: what a
+// restart does for a gate whose session was not adopted, and what `stopped`
+// and `cleanup` do for a gate session they kill (M.3). Reports whether
+// anything changed.
+func (t *Task) ResetRunningGates() bool {
+	changed := false
+	for i := range t.Gates {
+		if t.Gates[i].Result == GateRunning {
+			t.Gates[i].Result = GatePending
+			t.Gates[i].At = nil
+			changed = true
+		}
+	}
+	return changed
+}
+
+// FailedGates returns copies of the entries at fail, in run order: what the
+// next attempt's prompt is told about (GateFindings).
+func (t *Task) FailedGates() []Gate {
+	var out []Gate
+	for _, g := range t.Gates {
+		if g.Result == GateFail {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// PruneGateFindings drops every entry's summary and findings, keeping kind,
+// result, prompt and time: the audit record a committed task keeps of what
+// verified it (M.3). Reports whether anything changed.
+func (t *Task) PruneGateFindings() bool {
+	changed := false
+	for i := range t.Gates {
+		if t.Gates[i].Summary != "" || t.Gates[i].Findings != "" {
+			t.Gates[i].Summary, t.Gates[i].Findings = "", ""
+			changed = true
+		}
+	}
+	return changed
+}
+
+func gatesEqual(a, b []Gate) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !gateEqual(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func gateEqual(a, b Gate) bool {
+	switch {
+	case a.At == nil && b.At != nil, a.At != nil && b.At == nil:
+		return false
+	case a.At != nil && !a.At.Equal(*b.At):
+		return false
+	}
+	return a.Kind == b.Kind && a.Result == b.Result && a.Prompt == b.Prompt && a.Summary == b.Summary && a.Findings == b.Findings
 }
 
 // Source identifies the external PR signal a review-agent-created task exists to
@@ -448,6 +665,26 @@ func (t *Task) DisplayModel() string {
 		return t.Model
 	}
 	return ModelDefault
+}
+
+// PickHarness returns the first non-blank harness name in candidates, in
+// precedence order (docs/proposals/agent-extensibility.md I.2: the task's
+// harness, the project's, the kind's), or "" for the daemon's default
+// (HarnessDefault).
+func PickHarness(candidates ...string) string {
+	for _, c := range candidates {
+		if c = strings.TrimSpace(c); c != "" {
+			return c
+		}
+	}
+	return ""
+}
+
+// EffectiveHarness is the harness the task's agents (task and commit) launch
+// under: the task's own `harness:`, else projectHarness (the project's
+// `harness:`), else "" for the daemon's default.
+func (t *Task) EffectiveHarness(projectHarness string) string {
+	return PickHarness(t.Harness, projectHarness)
 }
 
 // DisplayHarness is the harness to show for the task: the sbx template its

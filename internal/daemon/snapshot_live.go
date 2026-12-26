@@ -17,6 +17,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/session"
+	"github.com/slimslenderslacks/work/internal/task"
 )
 
 const (
@@ -326,7 +327,7 @@ func (d *Daemon) buildSnapshotN(live bool, n int) *Snapshot {
 		// startup, so a live snapshot's list is the authoritative one.
 	} else {
 		snap.Notes = append(snap.Notes, "live in-memory state not included")
-		snap.Sessions = diskSessions(d.sessionsRootOrEmpty(), nil)
+		snap.Sessions = diskSessions(d.sessionsRootOrEmpty(), nil, d.promptVersionCustom)
 	}
 
 	snap.AuditEvents = auditEventsFromLines(d.audit.Recent(n), n)
@@ -355,7 +356,7 @@ func (d *Daemon) daemonInfo() *DaemonInfo {
 		StartedAt:        d.snapshot.startedAt.UTC(),
 		WorkspaceManager: info.WorkspaceManager,
 		AcpKit:           info.AcpKit,
-		AcpImage:         info.AcpImage,
+		AcpImage:         d.harnessImages(),
 		AcpWrapper:       info.AcpWrapper,
 		ExtraCACerts:     info.ExtraCACerts,
 		SessionsRoot:     root,
@@ -363,6 +364,27 @@ func (d *Daemon) daemonInfo() *DaemonInfo {
 		StateFile:        d.snapshot.path,
 		Roots:            append([]string{}, d.roots...),
 	}
+}
+
+// harnessImages is the snapshot's acp_image: the runner's registry entries
+// that have an image. Without a runner it is the --acp-image flag alone.
+func (d *Daemon) harnessImages() HarnessImages {
+	if d.runner == nil {
+		if img := d.snapshot.info.AcpImage; img != "" {
+			return HarnessImages{{Name: task.HarnessDefault, Image: img}}
+		}
+		return nil
+	}
+	g := d.runner.Registry()
+	var out HarnessImages
+	for _, name := range g.Names() {
+		h, _ := g.Lookup(name)
+		if h.Image == "" {
+			continue
+		}
+		out = append(out, HarnessImage{Name: h.Name, Agent: h.Agent, Image: h.Image, Kit: h.Kit})
+	}
+	return out
 }
 
 // splitSessionKey separates a session-map key into its project path and the
@@ -393,14 +415,16 @@ func (d *Daemon) liveSessionSnapshots() []SessionSnapshot {
 			projectPath, workStream = "", ""
 		}
 		s := SessionSnapshot{
-			Key:         key,
-			Kind:        entry.kind.String(),
-			WorkStream:  workStream,
-			ProjectPath: projectPath,
-			Task:        entry.taskName,
-			StartedAt:   entry.startedAt.UTC(),
-			Interactive: entry.kind.Interactive(),
-			Source:      "daemon",
+			Key:           key,
+			Kind:          entry.kind.String(),
+			WorkStream:    workStream,
+			ProjectPath:   projectPath,
+			Task:          entry.taskName,
+			StartedAt:     entry.startedAt.UTC(),
+			Interactive:   entry.kind.Interactive(),
+			Source:        "daemon",
+			PromptVersion: entry.config.Prompt.Version,
+			PromptCustom:  d.sessionPromptCustom(entry.config.Prompt),
 		}
 		if d.runner != nil && d.runner.UsesACP(entry.kind) {
 			id := entry.sess.Name()

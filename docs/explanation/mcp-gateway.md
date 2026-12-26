@@ -282,7 +282,7 @@ the fix has a new tag, the new image is used as soon as it is pulled or
 loaded. (If the same tag had been rebuilt, the cached old image would keep
 being used.) If a tag is neither loaded nor pushed to the registry,
 `sbx create` fails at PREPARE IMAGE. To use a different image, set
-`ACP_IMAGE` before running `./service.sh`. `ACP_IMAGE=""` turns ACP off unless
+`ACP_IMAGE` before running `scripts/service.sh`. `ACP_IMAGE=""` turns ACP off unless
 `ACP_KIT` is set, in which case the kit installs `claude-acp-client` onto the
 stock template on every create.
 
@@ -379,7 +379,7 @@ not match `--acp-image`'s tag. service.sh prints the image, kit and gateway it
 uses before starting orch.
 
 `WORKINGMAN_MCP_GATEWAY_URL` / `_SERVERS` get their defaults
-(`http://localhost:3333`, `github`) only in service.sh. Running `./orch`
+(`http://localhost:3333`, `github`) only in service.sh. Running `bin/orch`
 directly without them gives no sandbox an `MCP_URL`.
 
 ## Reuse, recreation, cleanup and restarts
@@ -630,8 +630,8 @@ values to the audit log as `mcp_gateway_config`.
 # host: the gateway (see codemode's docs/workingman.md)
 brew services start codemode
 
-# host: the orch daemon (attach with ./orch tui)
-./orch daemon --root ~/orch --acp-image slimslenderslacks/claude-code-acp:0.90.0 \
+# host: the orch daemon (attach with bin/orch tui)
+bin/orch daemon --root ~/orch --acp-image slimslenderslacks/claude-code-acp:0.90.0 \
   --mcp-gateway-url http://localhost:3333 \
   --mcp-gateway-servers github
 ```
@@ -694,7 +694,7 @@ Where to look: for ACP sessions, `acp-wrapper.log` next to orch's audit log
   was created, the reuse path re-applies the new rules, but a local or org
   **deny** rule overrides any allow. See `sbx policy log`.
 - **The agent still sees `mcp-gateway`.** Check, in order: that orch has a
-  gateway URL (`mcp_gateway_config` in the audit log; running `./orch`
+  gateway URL (`mcp_gateway_config` in the audit log; running `bin/orch`
   without service.sh leaves it empty); which kit and image it used
   (`daemon_start` / `workingman_agent_started`, and any `acp_kit_warning` —
   see [The image, and an optional kit](#the-image-and-an-optional-kit)); and whether

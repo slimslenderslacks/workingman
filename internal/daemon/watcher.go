@@ -103,6 +103,8 @@ func (d *Daemon) startupScan() {
 				defer wg.Done()
 				defer func() { <-sem }()
 				d.releaseOrphanedTasks(path)
+				d.releaseOrphanedGates(path)
+				d.releaseOrphanedHooks(path)
 				d.resumeOrphanedOutcomes(path)
 				// After the release, so a task that lost its session is
 				// judged at ready (kept), and before the first pass, so its

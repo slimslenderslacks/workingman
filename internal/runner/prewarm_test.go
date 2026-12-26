@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // prewarmSbx scripts `sbx template ls`, create and rm for PrewarmImage.
@@ -121,6 +122,65 @@ func TestTemplateListed(t *testing.T) {
 	} {
 		if got := templateListed(tc.out, tc.img); got != tc.want {
 			t.Errorf("templateListed(%q, %q) = %v, want %v", tc.out, tc.img, got, tc.want)
+		}
+	}
+}
+
+// PrewarmImages pulls every registry image sbx lacks, one at a time and each
+// image once, skipping prewarm: false entries and harnesses without an image;
+// a codex image is created as a codex sandbox.
+func TestPrewarmImagesRegistry(t *testing.T) {
+	f := &prewarmSbx{templates: "acp:1\n"}
+	r := &Runner{
+		Image: "acp:1", CodexImage: "codex:1", Prewarm: true, sbxRun: f.run,
+		HarnessFile: harnessFileOf(t, `harnesses:
+  - {name: java, agent: claude, image: java:1}
+  - {name: java-again, agent: claude, image: java:1}
+  - {name: big, agent: claude, image: big:1, prewarm: false}
+`),
+	}
+	var got []string
+	for _, h := range prewarmTargets(r.Registry().Harnesses()) {
+		got = append(got, h.Name)
+	}
+	if strings.Join(got, ",") != "claude-acp,codex-acp,java" {
+		t.Errorf("targets = %v", got)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.PrewarmImages(ctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for f.subcommands() != "template,template,rm,create,rm,template,rm,create,rm" {
+		if time.Now().After(deadline) {
+			t.Fatalf("sbx calls = %s", f.subcommands())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var creates []string
+	for _, c := range f.cmds {
+		if c[0] == "create" {
+			creates = append(creates, c[1]+" "+c[5])
+		}
+	}
+	if strings.Join(creates, ",") != "codex codex:1,claude java:1" {
+		t.Errorf("creates = %v", creates)
+	}
+}
+
+func TestPrewarmStateOf(t *testing.T) {
+	const ls = "acp:1\n"
+	for _, tc := range []struct {
+		h    Harness
+		want string
+	}{
+		{Harness{Image: "acp:1", Prewarm: true}, PrewarmCached},
+		{Harness{Image: "acp:1"}, PrewarmCached},
+		{Harness{Image: "acp:2", Prewarm: true}, PrewarmMissing},
+		{Harness{Image: "acp:2"}, PrewarmOff},
+		{Harness{Prewarm: true}, PrewarmNoImage},
+	} {
+		if got := PrewarmStateOf(tc.h, ls); got != tc.want {
+			t.Errorf("PrewarmStateOf(%+v) = %q, want %q", tc.h, got, tc.want)
 		}
 	}
 }

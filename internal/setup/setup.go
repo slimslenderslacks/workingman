@@ -46,6 +46,10 @@ type Context struct {
 	// with. See prompts.Data.
 	MaxParallelTasks int      `yaml:"max_parallel_tasks,omitempty"`
 	Repos            []string `yaml:"repos,omitempty"`
+	// Harnesses and ProjectHarness tell the planner the harness names a
+	// task's `harness:` may give and the project's default. See prompts.Data.
+	Harnesses      []string `yaml:"harnesses,omitempty"`
+	ProjectHarness string   `yaml:"project_harness,omitempty"`
 
 	// Touches/Areas are a task's declared parallelism hints
 	// (docs/explanation/parallel-task-worktrees.md H1). Touches is a pointer, as on
@@ -84,6 +88,26 @@ type Context struct {
 	// directory and candidate roots. See prompts.Data.ConciergeDir.
 	ConciergeDir   string   `yaml:"concierge_dir,omitempty"`
 	ConciergeRoots []string `yaml:"concierge_roots,omitempty"`
+
+	// Prompt is the version and sources of the instructions.md beside this
+	// file, so the agent, and the wolf inspecting a failed task's workspace,
+	// can see what it was told (docs/proposals/agent-extensibility.md X.4).
+	Prompt *Prompt `yaml:"prompt,omitempty"`
+}
+
+// Prompt is the prompt: block of .orch/context.yaml.
+type Prompt struct {
+	// Version is the short template version (prompts.ShortVersion).
+	Version string `yaml:"version"`
+	// Sources are the templates the render could reach and where each came
+	// from: embedded@<orch version>, or <dir>/<file>.
+	Sources []PromptSource `yaml:"sources,omitempty"`
+}
+
+// PromptSource is one entry of prompt.sources in .orch/context.yaml.
+type PromptSource struct {
+	Template string `yaml:"template"`
+	Source   string `yaml:"source"`
 }
 
 // InFlightTask is one entry of in_flight_tasks in .orch/context.yaml.

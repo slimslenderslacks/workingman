@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -43,6 +44,7 @@ func statusPanelTestModel() model {
 		SandboxName: "alpha-wire-api", Harness: "slimslenderslacks/claude-code-acp:0.90.0",
 		Model: "claude-opus-5-5", Mounts: []string{"/ws/alpha", "/orch/alpha:ro"},
 		MCPs: []string{"github", "gmail"}, MCPDynamic: true,
+		Prompt: "a1b2c3d4e5f6", CustomPrompt: true,
 	}}
 	m.sessSel = "s"
 	return m
@@ -72,6 +74,7 @@ func TestStatusPanelShowsSelectedAgent(t *testing.T) {
 		"sandbox: alpha-wire-api",
 		"harness: claude-code-acp:0.90.0",
 		"model: claude-opus-5-5",
+		"prompt: a1b2c3d4e5f6 · custom prompt",
 		"mounts: alpha, alpha:ro",
 		"mcps: github, gmail",
 		"dynamic: on",
@@ -83,7 +86,7 @@ func TestStatusPanelAgentOmitsEmptyFields(t *testing.T) {
 	m := focusSessionsPane(t, statusPanelTestModel())
 	m.sessions = []SessionView{{ID: "s", AgentName: "wolf", Project: "alpha", Status: "running", Interactive: true}}
 	got := panelText(m)
-	for _, gone := range []string{"sandbox:", "harness:", "mounts:", "mcps:", "dynamic:", "task:", "—  │"} {
+	for _, gone := range []string{"sandbox:", "harness:", "prompt:", "mounts:", "mcps:", "dynamic:", "task:", "—  │"} {
 		if strings.Contains(got, gone) {
 			t.Errorf("panel should leave out %q; got:\n%s", gone, got)
 		}
@@ -362,5 +365,20 @@ func TestMouseHitTestingWithStatusPanel(t *testing.T) {
 	}
 	if len(att.targets) != 0 {
 		t.Errorf("clicks on the panel attached %v", att.targets)
+	}
+}
+
+// A session on the embedded defaults shows its version without the mark,
+// and the API's session view carries both into the pane.
+func TestSessionPromptLabel(t *testing.T) {
+	if got := sessionPromptLabel(SessionView{Prompt: "a1b2c3d4e5f6"}); got != "a1b2c3d4e5f6" {
+		t.Errorf("embedded label = %q", got)
+	}
+	var w wireSession
+	if err := json.Unmarshal([]byte(`{"id":"x","kind":"workingman","prompt_version":"a1b2c3d4e5f6","prompt_custom":true}`), &w); err != nil {
+		t.Fatal(err)
+	}
+	if v := sessionViewOf(&w); v.Prompt != "a1b2c3d4e5f6" || !v.CustomPrompt {
+		t.Errorf("view = %+v", v)
 	}
 }

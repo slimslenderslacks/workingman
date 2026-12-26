@@ -18,6 +18,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/hostgit"
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
 	"github.com/slimslenderslacks/work/internal/power"
+	"github.com/slimslenderslacks/work/internal/prompts"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/scheduler"
 	"github.com/slimslenderslacks/work/internal/terminal"
@@ -48,6 +49,8 @@ const usageHeader = `usage: orch daemon --root <dir> [flags] run the daemon, API
        orch gui-login [--project id]    open the web GUI, logged in (needs --api=loopback)
        orch catchup <project-path>      fire a behind project's schedule once, now (used by sleepy-head)
        orch session prompt <id> [text]  send a prompt into a live agent session (e.g. resume one stalled after an API error)
+       orch harness ls|check <name>     list the harness registry (images, prewarm state, last check); check a harness in a throwaway sandbox
+       orch prompts <subcommand>        export, check, which, diff, render, show and reload the agent prompt templates (see orch prompts -h)
        orch concierge [--api <addr>]    chat with the sandbox-concierge agent, which opens interactive sandboxes (see orch concierge -h)
        orch whatsapp <subcommand>       set up and check the WhatsApp channel (see docs/how-to/channels.md)
        orch signal <subcommand>         set up and check the Signal channel (see docs/how-to/channels.md)
@@ -100,14 +103,17 @@ func main() {
 	if len(args) > 0 && args[0] == "gui-login" {
 		os.Exit(runGUI(args[1:], os.Stdout, os.Stderr))
 	}
-	if len(args) > 0 && args[0] == "gui" {
-		os.Exit(renamedGUI(os.Stderr))
-	}
 	if len(args) > 0 && args[0] == "catchup" {
 		os.Exit(runCatchup(args[1:], os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "session" {
 		os.Exit(runSession(args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && args[0] == "harness" {
+		os.Exit(runHarness(args[1:], os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && args[0] == "prompts" {
+		os.Exit(runPrompts(args[1:], os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "concierge" {
 		os.Exit(runConcierge(args[1:], os.Stderr))
@@ -139,8 +145,9 @@ func main() {
 // the usage. The daemon+TUI mode that used to live here is gone: a bare
 // invocation with --headless (as in launchd plists installed by the retired
 // `orch service install`) warns and returns the arguments to run as
-// `orch daemon`, --headless stripped; anything else is an error. A nil
-// result means exit with the returned code.
+// `orch daemon`, --headless stripped; a leading word that is no subcommand
+// is an unknown command; anything else is an error. A nil result means exit
+// with the returned code.
 func bareCommand(args []string, stdout, stderr io.Writer) ([]string, int) {
 	if len(args) == 0 {
 		fmt.Fprint(stdout, usageHeader)
@@ -149,6 +156,10 @@ func bareCommand(args []string, stdout, stderr io.Writer) ([]string, int) {
 	if rest, headless := stripHeadless(args); headless {
 		fmt.Fprintln(stderr, "orch: warning: `orch --headless` is deprecated, running as `orch daemon` (a launchd agent from the retired `orch service install`? remove it with `orch service uninstall` and use `brew services start workingman`)")
 		return rest, 0
+	}
+	if !strings.HasPrefix(args[0], "-") {
+		fmt.Fprintf(stderr, "orch: unknown command %q (see `orch help`)\n", args[0])
+		return nil, 2
 	}
 	fmt.Fprintln(stderr, "orch: the integrated daemon+TUI mode was removed; run `orch daemon --root <dir> ...` and attach with `orch tui` or `orch gui-login` (see `orch help`)")
 	return nil, 2
@@ -298,6 +309,11 @@ func serveDaemon(o *daemonFlags) {
 		r.Kit = o.acpKit
 		r.Image = o.acpImage
 		r.CodexImage = o.codexImage
+		harnessesPath, err := harnessesFilePath(o.harnessesFile, os.Getenv)
+		if err != nil {
+			log.Fatalf("orch: --harnesses-file: %v", err)
+		}
+		r.HarnessFile = runner.NewHarnessFile(harnessesPath, a.Log)
 		r.Prewarm = o.prewarm
 		r.AcpWrapperPath = o.acpWrapper
 		r.SessionsRoot = o.sessionsRoot
@@ -349,6 +365,23 @@ func serveDaemon(o *daemonFlags) {
 			StateDir:    daemon.ReviewGatewayStateDir(mcpgateway.StateDir(gwRoot)),
 			AgentServer: o.reviewGitHubMCP,
 		}))
+	}
+	pcfg, err := o.promptsConfig(os.Getenv)
+	if err != nil {
+		log.Fatalf("orch: --prompts-dir: %v", err)
+	}
+	if pcfg.HistoryDir, err = prompts.DefaultHistoryRoot(); err != nil {
+		log.Fatalf("orch: prompt history: %v", err)
+	}
+	dopts = append(dopts, daemon.WithPrompts(pcfg))
+	agentsDir, err := agentsDirPath(o.agentsDir, os.Getenv)
+	if err != nil {
+		log.Fatalf("orch: --agents-dir: %v", err)
+	}
+	// Like the default prompts dir, the default agents dir is used when it
+	// exists: an agents dir may not overlap a --root.
+	if o.agentsDir != "" || isDir(agentsDir) {
+		dopts = append(dopts, daemon.WithDeclaredKinds(daemon.DeclaredKindsConfig{Dir: agentsDir}))
 	}
 	dopts = append(dopts, ch.options(a)...)
 	stateFilePath, err := resolveStateFile(o.stateFile, o.sessionsRoot)

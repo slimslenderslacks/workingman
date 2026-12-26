@@ -116,10 +116,3 @@ func TestGUIAddr(t *testing.T) {
 	}
 }
 
-// The old `orch gui` name fails with a pointer to `orch gui-login`.
-func TestRenamedGUI(t *testing.T) {
-	var errb bytes.Buffer
-	if code := renamedGUI(&errb); code != 2 || !strings.Contains(errb.String(), "orch gui-login") {
-		t.Errorf("renamedGUI: %d %q", code, errb.String())
-	}
-}

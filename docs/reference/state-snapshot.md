@@ -72,8 +72,11 @@ orch status [--json] [--root DIR]... [--audit-log FILE] [--sessions-root DIR]
 - `--json` prints the same document as the state file; otherwise a readable
   summary. The text adds, per project, a `tasks:` line that names the running
   tasks and splits `success` into `integrating` and `queued`, a `queue:` line,
-  `verify checks:` counts, and per task its queue position, `waiting_on`,
-  integration report and (until it is committed) worktree.
+  `verify checks:` counts, a `task gates:` line for a project that declares
+  them, and per task its queue position, `waiting_on`, integration report,
+  gates (`gates=security-review:pass@d4e5f6a1b2c3,test-coverage:fail(no
+  tests)`: kind, result, `@` the prompt version it ran with, and a failed
+  gate's summary) and (until it is committed) worktree.
 
 ## Schema (version 1)
 
@@ -105,7 +108,8 @@ Optional fields are omitted when empty.
 | `state` | `"running"` or `"stopped"` |
 | `pid`, `started_at` | the daemon process |
 | `workspace_manager` | `--workspace-manager` (`wsp`/`stub`) |
-| `acp_kit`, `acp_image`, `acp_wrapper`, `sessions_root` | the matching flags (resolved sessions root) |
+| `acp_kit`, `acp_wrapper`, `sessions_root` | the matching flags (resolved sessions root) |
+| `acp_image` | the harness registry entries that have an image, in registry order: `[{"name": "claude-acp", "agent": "claude", "image": "<--acp-image>"}, {"name": "codex-acp", …}, …]`, plus `kit` when set. Display only; a session's `resolved_harness` is what it ran under. A daemon from before the registry wrote a single image string, which readers take as the `claude-acp` entry |
 | `audit_log`, `state_file` | absolute paths |
 | `roots` | the `--root` list |
 
@@ -128,7 +132,8 @@ Optional fields are omitted when empty.
 | `task_total` | sum of `task_counts` |
 | `max_parallel_tasks` | effective task limit (`max_parallel_tasks`, default 5). Always present |
 | `parallelism` | human-readable note on why tasks may not run in parallel (`taskgraph.ParallelismNote`): `"max_parallel_tasks=5 (default)"` (plus the exclusive-task note below when it applies), `"max_parallel_tasks=1: tasks run one at a time"` when set explicitly to 1, or, above 1, how many unfinished tasks are exclusive (`"max_parallel_tasks=3: every pending task is exclusive (no usable touches/areas hints), so they run one at a time"`). Display only; omitted when `project.yaml` doesn't load |
-| `commit_queue` | names of the tasks waiting to be integrated onto the shared branch, head first: every non-push task at `success`, plus every push task at `ready` whose deps are all committed, ordered by `succeeded_at` (unstamped first, then name). Derived from the task files, so offline snapshots have it too. Always present (`[]` when empty) |
+| `commit_queue` | names of the tasks waiting to be integrated onto the shared branch, head first: every non-push task at `success` that has passed all of `task_gates`, plus every push task at `ready` whose deps are all committed, ordered by `succeeded_at` (unstamped first, then name). Derived from the task files, so offline snapshots have it too. Always present (`[]` when empty) |
+| `task_gates` | `pipeline.task_gates` from `project.yaml`, blanks and repeats dropped: the gate kinds a `success` task must pass, in run order, before it joins `commit_queue` ([agent-extensibility.md M.3](../proposals/agent-extensibility.md#m3-the-task-gate-in-detail)). Omitted when the project declares none |
 | `verify_checks` | `{run, failed, skipped}`: the pre-integration build check (`verify:`) since the daemon started. `run` counts every check that ran, `failed` those of them that failed, `skipped` integrations that skipped it (fast path or docs-only). Daemon snapshots only, and only for a project that sets `verify:` |
 | `tasks[]` | one per task, sorted by name, below. A not-yet-named planning seed appears under its filename stem |
 | `updated_at` | mtime of `project.yaml` |
@@ -138,7 +143,7 @@ Optional fields are omitted when empty.
 
 | field | notes |
 |---|---|
-| `name`, `status`, `attempts` | as in the task file. `success` means queued for integration, not done |
+| `name`, `status`, `attempts` | as in the task file. `success` means queued for integration (or held at a task gate first), not done |
 | `failure_reason`, `blocked_reason` | as in the task file |
 | `depends_on` | always present (`[]` when none) |
 | `touches`, `areas` | the planner's independence hints, as on disk. `touches` is omitted when absent and `[]` when it declares that it touches nothing |
@@ -150,6 +155,7 @@ Optional fields are omitted when empty.
 | `queue_position` | 1-based position in `commit_queue`; omitted when not queued |
 | `waiting_on` | dependencies at `success`: finished, not integrated yet, so this task cannot start. Omitted when empty |
 | `integration` | `{result, repo, files, attempts, landed}`: the latest failed attempt to land the task. `result` is `conflict`, `verify_failed`, `error` or `partial`; `files` are the conflicting paths; `attempts` the commit-agent retries; `landed` the tasks integrated since the task's `base`. A `ready` task with `integration` set is a conflict re-run |
+| `gates` | `[{kind, result, prompt, at, summary}]`: the task's `gates:` block, in run order. `result` is `pending`, `running`, `pass`, `fail` or `block`; `prompt` the `template_version` the gate ran with; `at` when the result was recorded; `summary` a failed or blocking gate's one-line reason. A `success` task with a gate not at `pass` is held out of the queue; a `ready` task with a `fail` entry is re-running after that gate failed it. The gate's `findings` stay in the task file (the API's task view carries them). Omitted when the task has none |
 
 ### `projects[].live` (daemon snapshots only)
 
@@ -181,6 +187,8 @@ Optional fields are omitted when empty.
 | `source` | `"daemon"` or `"disk"` |
 | `sandbox_name` | the `sbx` sandbox (ACP sessions) |
 | `tab_name` | session name of the terminal tab a non-ACP session runs in (see `docs/explanation/terminal-control.md`) |
+| `prompt_version` | the short (12-character) template version of the `instructions.md` the session was sent: from the launch for a daemon session, updated by a mid-session reload; from `session.json` for a disk session. Absent when no version was recorded. `orch prompts show <version>` prints its templates (see [Customise agent prompts](../how-to/custom-prompts.md#versioning-and-audit)) |
+| `prompt_custom` | true when the session's prompt is not embedded-only: at least one of its templates came from a `--prompts-dir` layer, so the defaults that `docs/reference/agents.md` describes may not apply. Daemon sessions take it from their render's sources; an adopted or disk session from its version's prompt-history manifest. Absent (false) when unknown, as in an offline snapshot. `orch status` prints `prompt=<version> (custom prompt)` |
 | `acp` | ACP-backed sessions: `{session_id, session_dir, socket_path, status}`; `socket_path` is `<session_dir>/agent.sock`, `status` is from `session.json` |
 | `stalled` | true while the daemon holds the session open after its opening turn ended in an auth/API error (expired token, `Authentication required`, API 5xx, overloaded, rate limit), waiting for another client to send a resume turn. Always false in an offline snapshot. See [Stalled sessions](#stalled-sessions) |
 | `stalled_reason` | stalled sessions: the error's category, `auth`, `rate_limit`, `overloaded` or `api_error` |
@@ -408,7 +416,7 @@ The full contract, including events of later phases, is D3 in
                 "work_stream": "my-feature", "task": "build", "source": "daemon",
                 "worktree": "/Users/me/ws/my-feature/.worktrees/build",
                 "started_at": "2026-10-02T23:20:00Z", "interactive": false,
-                "sandbox_name": "my-feature-build",
+                "sandbox_name": "my-feature-build", "prompt_version": "3c77f862320b",
                 "acp": {"session_id": "task-my-feature-build-1",
                         "session_dir": "/Users/me/.workingman/sessions/task-my-feature-build-1",
                         "socket_path": "/Users/me/.workingman/sessions/task-my-feature-build-1/agent.sock",

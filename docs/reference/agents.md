@@ -1,5 +1,18 @@
 # Agents
 
+> **Default prompts:** this page describes the default prompts, the
+> templates in the top-level [`prompts/`](../../prompts) directory that are
+> embedded in `orch`. An operator can override any of them from host prompt
+> directories (`orch daemon --prompts-dir`, `$WORKINGMAN_PROMPTS_DIR`,
+> `~/.config/workingman/prompts`), so a running daemon may give an agent
+> different instructions from the ones described here.
+> [docs/how-to/custom-prompts.md](../how-to/custom-prompts.md) explains how,
+> `orch prompts which` shows which layer each template comes from, and a
+> session's `.orch/context.yaml` (`prompt:`) records the version and sources
+> it ran with. `orch status`, the API's session view and the TUI's agent
+> panel mark a session that is not on the embedded defaults alone as
+> **custom prompt**.
+>
 > **Package map:** [docs/reference/packages.md](packages.md) is the generated index of
 > every `internal/` package — its role (daemon / tui / shared / wrapper),
 > synopsis, exported types and the import graph. Read it first to find your way
@@ -87,10 +100,13 @@ starts:
 
 - `.orch/context.yaml` — the structured data (paths, branch, task, blocked
   reason, etc.) from `prompts.Data`/`setup.Context`.
-- `.orch/instructions.md` — the rendered `internal/prompts/templates/<kind>.tmpl`.
+- `.orch/instructions.md` — the rendered `prompts/<kind>.tmpl`. The data a
+  template can read (every `prompts.Data` field and the kinds that read it),
+  the helpers it can call and the `{{block}}` hook names are in the generated
+  [prompt-data.md](prompt-data.md).
 
 The seven lifecycle templates also pull in one shared snippet,
-`templates/escalation.tmpl` (`{{template "escalation" .}}`): if the agent
+`prompts/escalation.tmpl` (`{{template "escalation" .}}`): if the agent
 cannot finish, it must tell the human operator through post-office
 (`send_notification`, or `send_request` with `wait_seconds: 0`) what it was
 trying to do, what failed and what it already tried, rather than fail
@@ -247,9 +263,13 @@ nothing else. Finishes by setting `status: working` with `updated_by: agent`.
    something (see [Messaging capability](#messaging-capability-post-office)).
    The template also carries the fixed status enums for both
    project and task, and `model: default` on every new task. An optional
-   per-task `harness:` picks the agent harness; empty (the norm) means the
-   daemon's default `claude-acp` (claude over ACP on `--acp-image`), the
-   only one implemented — `Runner.resolveHarness` rejects any other name.
+   per-task `harness:` picks the agent harness (the tool chain image). The
+   prompt lists the registry's harnesses that can launch (`.Harnesses`: name,
+   description, tools) and the project's `harness:` (`.ProjectHarness`), and
+   tells the planner to leave `harness:` out for the project default (else
+   the daemon's `claude-acp`) and set it only when a task needs a different
+   tool chain, choosing from that list; an unknown name blocks the project
+   before launch ([agent-extensibility.md I.2](../proposals/agent-extensibility.md#i2-how-a-project-task-or-kind-picks-a-harness)).
 
 **Completion signal / lifecycle.** `afterPlanningSession` releases the planning
 slot, then mirrors the project

@@ -341,7 +341,7 @@ spec:
 
 `schedulableRoleInstructions(sandbox string) string` lives in a new file,
 `internal/daemon/schedulable.go`. It renders the template
-`internal/prompts/templates/schedulable.tmpl` (`prompts.Schedulable`, golden
+`prompts/schedulable.tmpl` (`prompts.Schedulable`, golden
 `internal/prompts/testdata/schedulable.golden`). It is plain text, under 4 KiB,
 the same for every harness (it names post-office tools, never a CLI flag). The
 same text reaches every harness, through its hook or the first notification
@@ -671,7 +671,7 @@ schedulable, is rejected.
 
 ## 8. Concierge prompt (task `concierge-prompt-schedulable`)
 
-Code: `internal/prompts/templates/concierge.tmpl` and its golden test. New
+Code: `prompts/concierge.tmpl` and its golden test. New
 `prompts.Data` field: none needed (`choices.json` carries `schedulable` and
 `projects`). Rules to add:
 

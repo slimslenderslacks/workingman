@@ -1432,6 +1432,19 @@ func sessionHarnessLabel(h string) string {
 	return h
 }
 
+// sessionPromptLabel is a session's prompt version, marked "custom prompt"
+// when it is not embedded-only, so a session running an override stands out
+// from the defaults the docs describe.
+func sessionPromptLabel(s SessionView) string {
+	switch {
+	case s.Prompt == "":
+		return ""
+	case s.CustomPrompt:
+		return s.Prompt + " · custom prompt"
+	}
+	return s.Prompt
+}
+
 // sessionMountsLabel renders mounted host paths as comma-joined base names,
 // keeping a read-only mount's ":ro" suffix so it stays distinguishable.
 func sessionMountsLabel(mounts []string) string {
@@ -2583,6 +2596,10 @@ func renderTaskRow(t TaskView, c taskColumns, state taskRowState, pending int, i
 //     have not landed yet, so it cannot start;
 //   - "conflict in a.go, b.go (attempt 2/3)" for a task re-running, or
 //     blocked, after its integration failed;
+//   - "gate test-coverage running (2/2)" for a success task held at one of
+//     its project's task gates, not yet in the queue;
+//   - "gate security-review failed: <summary> (attempt 2/4)" for a task
+//     re-running after a gate failed it;
 //   - "exclusive: invalid hint: ..." for a ready task whose touches or areas
 //     scheduling ignores, so it runs alone.
 //
@@ -2593,8 +2610,13 @@ func taskRowHint(t TaskView, integrating string) string {
 		return "integrating"
 	case t.QueuePos > 0:
 		return fmt.Sprintf("queue #%d", t.QueuePos)
+	case t.Status == task.StatusSuccess && heldGate(t) >= 0:
+		i := heldGate(t)
+		return gateHint(t.Gates[i]) + fmt.Sprintf(" (%d/%d)", i+1, len(t.Gates))
 	case t.Integration != nil && t.Status != task.StatusCommitted:
 		return integrationHint(t)
+	case t.Status != task.StatusCommitted && failedGate(t) >= 0:
+		return gateHint(t.Gates[failedGate(t)]) + fmt.Sprintf(" (attempt %d/%d)", t.Attempts+1, task.MaxAttempts+1)
 	case len(t.WaitingOn) > 0:
 		names := make([]string, len(t.WaitingOn))
 		for i, n := range t.WaitingOn {
@@ -2608,6 +2630,44 @@ func taskRowHint(t TaskView, integrating string) string {
 		return "exclusive: " + t.ExclusiveReason
 	}
 	return ""
+}
+
+// heldGate is the index of the first of t's gates not at pass, the one the
+// task is held at; -1 when there is none.
+func heldGate(t TaskView) int {
+	for i, g := range t.Gates {
+		if g.Result != string(task.GatePass) {
+			return i
+		}
+	}
+	return -1
+}
+
+// failedGate is the index of the first of t's gates at fail, -1 when none.
+func failedGate(t TaskView) int {
+	for i, g := range t.Gates {
+		if g.Result == string(task.GateFail) {
+			return i
+		}
+	}
+	return -1
+}
+
+// gateHint is one gate's state for a row hint: "gate a running",
+// "gate a failed: no tests".
+func gateHint(g TaskGate) string {
+	what := g.Result
+	switch task.GateResult(g.Result) {
+	case task.GateFail:
+		what = "failed"
+	case task.GateBlock:
+		what = "blocked"
+	}
+	out := "gate " + g.Kind + " " + what
+	if s := strings.Join(strings.Fields(g.Summary), " "); s != "" {
+		out += ": " + s
+	}
+	return out
 }
 
 // integrationHint describes a task's last failed integration for its row

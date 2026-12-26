@@ -10,6 +10,7 @@ import (
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/project"
+	"github.com/slimslenderslacks/work/internal/prompts"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/sbx"
 	"github.com/slimslenderslacks/work/internal/session"
@@ -78,6 +79,27 @@ func (d *Daemon) reconcileSessions() {
 		}
 		kind, ok := agent.ParseKind(rec.Kind)
 		if !ok {
+			// Possibly a gate whose kind is no longer registered: adopted as
+			// unknown when its task has a gates: entry for it (K.3). With no
+			// task, possibly a project hook's, adopted as unknown when its
+			// project's hook state has it running.
+			if rec.TaskPath == "" {
+				d.adoptHookSession(store, rec, unknownGateKind)
+			} else {
+				d.adoptGateSession(store, rec, unknownGateKind)
+			}
+			continue
+		}
+		if kind.Profile().Shape == agent.ShapeTaskGate {
+			// The generic branch for the task-gate shape: adopted in its
+			// gate slot with the gate's end callback (gate_restart.go).
+			d.adoptGateSession(store, rec, kind)
+			continue
+		}
+		if kind.Profile().Shape == agent.ShapeProjectHook {
+			// The same for the project-hook shape: adopted in its hook slot
+			// with the hook's end callback (hook_restart.go).
+			d.adoptHookSession(store, rec, kind)
 			continue
 		}
 		if kind == agent.WorkingmanAgent {
@@ -316,7 +338,37 @@ func (d *Daemon) reconciledConfig(rec session.Session, kind agent.Kind) runner.S
 	if rec.Template != "" {
 		cfg.Harness = rec.Template
 	}
+	cfg.Prompt.Version = rec.PromptVersion
+	cfg.Prompt.Data = d.reconciledPromptData(rec, kind)
 	return cfg
+}
+
+// reconciledPromptData rebuilds the template data of an adopted persistent
+// session as a relaunch would, so that a prompt reload can re-render it
+// (docs/proposals/agent-extensibility.md X.3); nil when it cannot, and the
+// reload then falls back to next-launch (prompt_reload_skipped). Only the
+// kinds whose plan depends on the daemon's configuration alone are rebuilt:
+// a sleepy-head's depends on the schedules that were behind when it
+// launched, and the wolf pins. A session whose working dir is not the plan's
+// was launched under another configuration and is not rebuilt either.
+func (d *Daemon) reconciledPromptData(rec session.Session, kind agent.Kind) *prompts.Data {
+	var plan runner.Plan
+	var err error
+	switch {
+	case kind == agent.WorkingmanAgent && d.workingman != nil:
+		plan, err = d.workingmanPlan()
+	case kind == agent.StepUpAgent && d.stepUp != nil:
+		plan, err = d.stepUpPlan()
+	case kind == agent.ConciergeAgent && d.concierge != nil:
+		plan, err = d.conciergePlan()
+	default:
+		return nil
+	}
+	if err != nil || plan.WorkingDir == "" || (len(rec.Workspaces) > 0 && rec.Workspaces[0] != plan.WorkingDir) {
+		return nil
+	}
+	data := d.runner.PromptData(plan, plan.WorkingDir, "")
+	return &data
 }
 
 // reconciledSandboxProbe reports whether the named sbx sandbox still exists.

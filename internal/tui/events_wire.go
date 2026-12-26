@@ -116,6 +116,14 @@ type wireTask struct {
 		Files    []string `json:"files"`
 		Attempts int      `json:"attempts"`
 	} `json:"integration"`
+	Gates []struct {
+		Kind     string     `json:"kind"`
+		Result   string     `json:"result"`
+		Prompt   string     `json:"prompt"`
+		At       *time.Time `json:"at"`
+		Summary  string     `json:"summary"`
+		Findings string     `json:"findings"`
+	} `json:"gates"`
 	Output struct {
 		Summary string `json:"summary"`
 		Commits []struct {
@@ -139,7 +147,11 @@ type wireSession struct {
 	Harness     string    `json:"harness"`
 	Model       string    `json:"model"`
 	TabName     string    `json:"tab_name"`
-	Sandbox     *struct {
+	// PromptVersion and PromptCustom are the session's prompt version and
+	// whether it is not embedded-only.
+	PromptVersion string `json:"prompt_version"`
+	PromptCustom  bool   `json:"prompt_custom"`
+	Sandbox       *struct {
 		Name       string   `json:"name"`
 		Workspaces []string `json:"workspaces"`
 	} `json:"sandbox"`

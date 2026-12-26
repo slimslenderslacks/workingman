@@ -76,6 +76,34 @@ type Plan struct {
 	// or a failed build check (docs/explanation/parallel-task-worktrees.md I4). Only the
 	// task prompt reads it.
 	Integration *task.Integration
+	// GateFindings are the task file's gates: entries at fail or block, set
+	// for a TaskAgent re-run that a task gate sent back
+	// (docs/proposals/agent-extensibility.md M.3). Only the task prompt reads
+	// them.
+	GateFindings []task.Gate
+	// TaskGates are the project's configured task gates, in run order. Only
+	// the planning prompt reads them.
+	TaskGates []string
+	// GateResultPath, for a task gate (a declared kind of shape task-gate),
+	// is the file under the orch dir it writes its verdict to
+	// (GateResultPath, docs/proposals/agent-extensibility.md M.3). Only the
+	// gate's prompt reads it; the daemon reads the file when the gate ends.
+	GateResultPath string
+	// HookResultPath, for a project hook (a declared kind of shape
+	// project-hook), is the file under the orch dir it writes its verdict to
+	// (HookResultPath, docs/proposals/agent-extensibility.md M.2). Only the
+	// hook's prompt reads it; the daemon reads the file when the hook ends.
+	HookResultPath string
+	// HookPoint, for a project hook, is the hook point it runs at
+	// (after_plan, after_integrate, before_idle), and HookTask, at
+	// after_integrate, the name of the task just integrated. Only the hook's
+	// prompt reads them.
+	HookPoint string
+	HookTask  string
+	// Critique, for a PlanningAgent relaunched because an after_plan hook
+	// asked for a revision (M.2), is that hook's critique. Only the planning
+	// prompt reads it.
+	Critique *prompts.PlanCritique
 	// Verify is the project's pre-integration build check command (R1) and
 	// DocsOnly the daemon's verdict that the task changed documentation only,
 	// so the check is skipped. Only the commit prompt reads them.
@@ -107,6 +135,9 @@ type Plan struct {
 	// UnintegratedTasks is the archive agent's list of task work not on the
 	// shared branch (X6); see prompts.Data.UnintegratedTasks.
 	UnintegratedTasks []prompts.UnintegratedTask
+	// GatedTasks is the wolf's list of tasks with gate results (M.3); see
+	// prompts.Data.GatedTasks.
+	GatedTasks []prompts.GatedTask
 
 	// StaticMCPs are the MCP server names this agent's sandbox should be able
 	// to reach. Forwarded by the daemon from the task's static_mcps field for
@@ -141,8 +172,9 @@ type Plan struct {
 	// Harness forwards the task's harness field: which agent harness (kit +
 	// sbx template) the session's sandbox is built from. Empty or
 	// task.HarnessDefault selects the Runner's configured Kit/Image (claude);
-	// task.HarnessCodex selects CodexImage (Codex); any other name fails the
-	// launch (see Runner.resolveHarness). See task.Task.Harness.
+	// task.HarnessCodex selects CodexImage (Codex); another name selects that
+	// entry of the harnesses file, and an unknown one fails the launch (see
+	// Runner.Registry). See task.Task.Harness.
 	Harness string
 
 	// Replan asks the planning agent to re-plan the project's existing tasks
@@ -545,6 +577,15 @@ type Runner struct {
 	Audit      *audit.Logger
 	Command    CommandBuilder // defaults to DefaultCommandBuilder when nil
 
+	// Prompts is the template store each launch renders its instructions.md
+	// from; nil means prompts.DefaultStore, the embedded defaults
+	// (docs/proposals/agent-extensibility.md X.3).
+	Prompts *prompts.Store
+	// PromptDirs are the host prompt directories Prompts reads. A launch
+	// whose sandbox would mount one of them, or a directory holding one, is
+	// refused (docs/proposals/agent-extensibility.md X.8).
+	PromptDirs []string
+
 	// Sandbox, when non-nil, is called before each non-project agent launch
 	// to ensure a sandbox exists; the launch command is then wrapped with
 	// `sbx exec -it <name>` so claude runs inside it. Leave nil to skip
@@ -617,6 +658,11 @@ type Runner struct {
 	// `sbx run` starts. Empty means DefaultCodexImage. Kit is never layered
 	// onto it (the kit installs claude-acp-client).
 	CodexImage string
+
+	// HarnessFile is the harnesses file (orch daemon --harnesses-file): the
+	// Registry's entries beyond the claude-acp and codex-acp built-ins. Nil
+	// means none, and the Registry is the two built-ins alone.
+	HarnessFile *HarnessFile
 
 	// ExtraCACerts, when set, is the absolute path of a PEM bundle of extra
 	// CAs (a TLS-inspecting VPN's root) that every sandbox must trust — see
@@ -765,8 +811,8 @@ func (r *Runner) Start(ctx context.Context, p Plan) (agent.Session, error) {
 
 // StartConfigured is Start that also reports the launched session's
 // SessionConfig — the harness, model, mounts and MCP gateway it was actually
-// set up with — so the daemon can surface them alongside the session. The
-// config is the zero value for a session that runs on the host.
+// set up with, and the prompt it was sent — so the daemon can surface them
+// alongside the session. A session that runs on the host has only the prompt.
 //
 // The launch is timed as a lifecycle trace (internal/lifecycle): ctx's, or a
 // new one. A failed launch, or one that runs no acp-wrapper, ends it here; an
@@ -783,69 +829,31 @@ func (r *Runner) StartConfigured(ctx context.Context, p Plan) (agent.Session, Se
 func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, SessionConfig, error) {
 	var cfg SessionConfig
 	tr := lifecycle.From(ctx)
-	if p.Kind == agent.WorkingmanAgent {
-		// It only makes sense as a persistent ACP session in a sandbox of its
-		// own: the legacy terminal-tab path has no read-only mounts, so refusing is the
-		// safe answer rather than silently launching it with write access.
-		if !r.UsesACP(p.Kind) {
-			return nil, cfg, fmt.Errorf("runner: the workingman agent needs an ACP launcher (--acp-image)")
-		}
-		if p.SessionName == "" {
-			p.SessionName = WorkingmanAgentSession
-		}
-		p.Persistent = true
-		if p.WorkingDir != "" {
-			if err := os.MkdirAll(p.WorkingDir, 0o755); err != nil {
-				return nil, cfg, fmt.Errorf("runner: workingman scratch dir: %w", err)
-			}
-		}
+	prof := p.Kind.Profile()
+	if prof.RequiresACP && !r.UsesACP(p.Kind) {
+		// The workingman, Step-Up and concierge agents only make sense as
+		// persistent ACP sessions in sandboxes of their own: their read-only
+		// mounts, request dirs and gateways only exist on the ACP path, so
+		// refusing is the safe answer rather than silently launching one with
+		// write access, or unable to do its job.
+		return nil, cfg, fmt.Errorf("runner: the %s agent needs an ACP launcher (--acp-image)", p.Kind)
 	}
-	if p.Kind == agent.StepUpAgent {
-		// Same reasoning as the workingman agent: its mounts and its static
-		// post-office gateway only exist on the ACP path.
-		if !r.UsesACP(p.Kind) {
-			return nil, cfg, fmt.Errorf("runner: the step-up agent needs an ACP launcher (--acp-image)")
-		}
+	if prof.Session != "" && r.UsesACP(p.Kind) {
+		// A daemon-owned singleton: one persistent session under a fixed name.
+		// Sleepy-head is conversational like the wolf: the wrapper must outlive
+		// the TUI watcher that drives the opening prompt, since the agent then
+		// waits for the user's answer. Each one's .orch/ handoff lives in a
+		// scratch dir of its own.
 		if p.SessionName == "" {
-			p.SessionName = StepUpSession
+			p.SessionName = prof.Session
 		}
 		if len(p.StaticMCPs) == 0 {
-			p.StaticMCPs = StepUpMCPs
+			p.StaticMCPs = slices.Clone(prof.MCP.Servers)
 		}
-		p.Persistent = true
-		if p.WorkingDir != "" {
+		p.Persistent = prof.Persistent
+		if prof.Workdir == agent.WorkdirScratch && p.WorkingDir != "" {
 			if err := os.MkdirAll(p.WorkingDir, 0o755); err != nil {
-				return nil, cfg, fmt.Errorf("runner: step-up scratch dir: %w", err)
-			}
-		}
-	}
-	if p.Kind == agent.ConciergeAgent {
-		// Its request/result mounts and its server-less dynamic gateway only
-		// exist on the ACP path, and without them it could not launch anything.
-		if !r.UsesACP(p.Kind) {
-			return nil, cfg, fmt.Errorf("runner: the concierge agent needs an ACP launcher (--acp-image)")
-		}
-		if p.SessionName == "" {
-			p.SessionName = ConciergeSession
-		}
-		p.Persistent = true
-		if p.WorkingDir != "" {
-			if err := os.MkdirAll(p.WorkingDir, 0o755); err != nil {
-				return nil, cfg, fmt.Errorf("runner: concierge scratch dir: %w", err)
-			}
-		}
-	}
-	if p.Kind == agent.SleepyHeadAgent && r.UsesACP(p.Kind) {
-		// Conversational like the wolf: the wrapper must outlive the TUI watcher
-		// that drives the opening prompt, since the agent then waits for the
-		// user's answer. Its .orch/ handoff lives in a scratch dir of its own.
-		if p.SessionName == "" {
-			p.SessionName = SleepyHeadSession
-		}
-		p.Persistent = true
-		if p.WorkingDir != "" {
-			if err := os.MkdirAll(p.WorkingDir, 0o755); err != nil {
-				return nil, cfg, fmt.Errorf("runner: sleepy-head scratch dir: %w", err)
+				return nil, cfg, fmt.Errorf("runner: %s scratch dir: %w", p.Kind, err)
 			}
 		}
 	}
@@ -880,55 +888,14 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 	span = tr.Begin("instructions_write")
 	useACP := r.UsesACP(p.Kind)
 
-	data := prompts.Data{
-		Kind:                    p.Kind,
-		Workspace:               workingDir,
-		Branch:                  p.Branch,
-		ProjectPath:             p.ProjectPath,
-		ProjectName:             projectNameFromPath(p.ProjectPath),
-		TasksDir:                p.TasksDir,
-		TaskPath:                p.TaskPath,
-		TaskName:                p.TaskName,
-		FailedTasks:             p.FailedTasks,
-		BlockedReason:           p.BlockedReason,
-		InFlightTasks:           p.InFlightTasks,
-		UnintegratedTasks:       p.UnintegratedTasks,
-		BlockedSessionPath:      p.BlockedSessionPath,
-		BlockedSessionSummary:   p.BlockedSessionSummary,
-		BlockedSessionAttempted: p.BlockedSessionAttempted,
-		Replan:                  p.Replan,
-		IntakeFiles:             p.IntakeFiles,
-		ProjectChanges:          p.ProjectChanges,
-		Worktree:                planningWorktree,
-		MaxParallelTasks:        p.MaxParallelTasks,
-		Repos:                   promptRepos(p.Repos),
-		HasTouches:              p.Touches != nil,
-		Touches:                 derefTouches(p.Touches),
-		Areas:                   p.Areas,
-		TaskWorktree:            p.TaskWorktree,
-		TaskBranch:              p.TaskBranch,
-		TaskBase:                promptCommits(p.TaskBase),
-		Attempt:                 p.Attempt,
-		Resumed:                 p.Resumed,
-		Integration:             promptIntegration(p.Integration),
-		Verify:                  p.Verify,
-		DocsOnly:                p.DocsOnly,
-		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.ConciergeAgent),
-		Roots:                   p.Observe.Roots,
-		SnapshotFile:            p.Observe.SnapshotFile,
-		AuditLog:                p.Observe.AuditLog,
-		SessionsRoot:            p.Observe.SessionsRoot,
-		StepUpDir:               p.Observe.StepUpDir,
-		ConciergeDir:            p.Observe.ConciergeDir,
-		ConciergeRoots:          p.Observe.ConciergeRoots,
-		BehindProjects:          p.BehindProjects,
-		ReplanInstruction:       p.ReplanInstruction,
-	}
-	instructions, err := prompts.Render(p.Kind, data)
+	data := r.PromptData(p, workingDir, planningWorktree)
+	rendered, err := r.prompts().Render(p.Kind, data)
 	if err != nil {
 		span.End(err)
 		return nil, cfg, err
 	}
+	prompt := sessionPrompt(rendered)
+	prompt.Data = &data
 
 	ctxFile := setup.Context{
 		Kind:                    p.Kind.String(),
@@ -951,6 +918,8 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		Worktree:                planningWorktree,
 		MaxParallelTasks:        p.MaxParallelTasks,
 		Repos:                   setupRepos(p.Kind, p.Repos),
+		Harnesses:               setupHarnesses(data.Harnesses),
+		ProjectHarness:          data.ProjectHarness,
 		Touches:                 p.Touches,
 		Areas:                   p.Areas,
 		TaskWorktree:            p.TaskWorktree,
@@ -960,7 +929,7 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		Resumed:                 p.Resumed,
 		Verify:                  p.Verify,
 		DocsOnly:                p.DocsOnly,
-		Sandboxed:               useACP && (p.Kind == agent.WolfAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.ConciergeAgent),
+		Sandboxed:               useACP && p.Kind.Profile().Interactive,
 		Roots:                   p.Observe.Roots,
 		SnapshotFile:            p.Observe.SnapshotFile,
 		AuditLog:                p.Observe.AuditLog,
@@ -968,8 +937,9 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		StepUpDir:               p.Observe.StepUpDir,
 		ConciergeDir:            p.Observe.ConciergeDir,
 		ConciergeRoots:          p.Observe.ConciergeRoots,
+		Prompt:                  setupPrompt(rendered),
 	}
-	if err := setup.Apply(workingDir, ctxFile, instructions, p.Skills); err != nil {
+	if err := setup.Apply(workingDir, ctxFile, rendered.Text, p.Skills); err != nil {
 		span.End(err)
 		return nil, cfg, err
 	}
@@ -984,7 +954,12 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 	// terminal-tab path below; so does the wolf when WolfOnHost is set (see
 	// UsesACP).
 	if useACP {
-		return r.startACP(ctx, p, workingDir, planningWorktree)
+		sess, cfg, err := r.startACP(ctx, p, workingDir, planningWorktree, prompt.Version)
+		if err != nil {
+			return nil, cfg, err
+		}
+		cfg.Prompt = prompt
+		return sess, cfg, nil
 	}
 
 	build := r.Command
@@ -996,6 +971,9 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 	sandboxName := SandboxNameFor(p.Kind, p.ProjectPath, p.TaskName)
 	if r.Sandbox != nil && sandboxName != "" {
 		workspaces := sandboxWorkspaces(p, workingDir, planningWorktree)
+		if err := r.checkPromptMounts(workspaces); err != nil {
+			return nil, cfg, err
+		}
 		gw, err := r.mcpGateway(r.MCPServersFor(p), r.MCPGatewayDynamic(p.Kind))
 		if err != nil {
 			return nil, cfg, err
@@ -1065,7 +1043,117 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 			"workspace", workingDir,
 		)
 	}
+	cfg.Prompt = prompt
 	return sess, cfg, nil
+}
+
+// PromptData is the template data a launch of p renders its instructions.md
+// from, given the working dir and the planning or wolf worktree the launch
+// resolved. The daemon uses it to rebuild an adopted session's data as a
+// relaunch would (docs/proposals/agent-extensibility.md X.3).
+func (r *Runner) PromptData(p Plan, workingDir, worktree string) prompts.Data {
+	useACP := r.UsesACP(p.Kind)
+	harnesses, projectHarness := r.planningHarnesses(p, useACP)
+	return prompts.Data{
+		Kind:                    p.Kind,
+		Workspace:               workingDir,
+		Branch:                  p.Branch,
+		ProjectPath:             p.ProjectPath,
+		ProjectName:             projectNameFromPath(p.ProjectPath),
+		TasksDir:                p.TasksDir,
+		TaskPath:                p.TaskPath,
+		TaskName:                p.TaskName,
+		FailedTasks:             p.FailedTasks,
+		BlockedReason:           p.BlockedReason,
+		GatedTasks:              p.GatedTasks,
+		InFlightTasks:           p.InFlightTasks,
+		UnintegratedTasks:       p.UnintegratedTasks,
+		BlockedSessionPath:      p.BlockedSessionPath,
+		BlockedSessionSummary:   p.BlockedSessionSummary,
+		BlockedSessionAttempted: p.BlockedSessionAttempted,
+		Replan:                  p.Replan,
+		IntakeFiles:             p.IntakeFiles,
+		ProjectChanges:          p.ProjectChanges,
+		Worktree:                worktree,
+		MaxParallelTasks:        p.MaxParallelTasks,
+		Repos:                   promptRepos(p.Repos),
+		Harnesses:               harnesses,
+		TaskGates:               p.TaskGates,
+		ProjectHarness:          projectHarness,
+		HasTouches:              p.Touches != nil,
+		Touches:                 derefTouches(p.Touches),
+		Areas:                   p.Areas,
+		TaskWorktree:            p.TaskWorktree,
+		TaskBranch:              p.TaskBranch,
+		TaskBase:                promptCommits(p.TaskBase),
+		Attempt:                 p.Attempt,
+		Resumed:                 p.Resumed,
+		Integration:             promptIntegration(p.Integration),
+		GateFindings:            PromptGates(p.GateFindings),
+		GateResultPath:          p.GateResultPath,
+		HookResultPath:          p.HookResultPath,
+		HookPoint:               p.HookPoint,
+		HookTask:                p.HookTask,
+		Critique:                p.Critique,
+		Extra:                   declaredExtra(p.Kind),
+		Verify:                  p.Verify,
+		DocsOnly:                p.DocsOnly,
+		Sandboxed:               useACP && p.Kind.Profile().Interactive,
+		Roots:                   p.Observe.Roots,
+		SnapshotFile:            p.Observe.SnapshotFile,
+		AuditLog:                p.Observe.AuditLog,
+		SessionsRoot:            p.Observe.SessionsRoot,
+		StepUpDir:               p.Observe.StepUpDir,
+		ConciergeDir:            p.Observe.ConciergeDir,
+		ConciergeRoots:          p.Observe.ConciergeRoots,
+		BehindProjects:          p.BehindProjects,
+		ReplanInstruction:       p.ReplanInstruction,
+	}
+}
+
+// prompts is the store launches render from: r.Prompts, else the package
+// default.
+func (r *Runner) prompts() *prompts.Store {
+	if r.Prompts != nil {
+		return r.Prompts
+	}
+	return prompts.DefaultStore()
+}
+
+// PromptVersion is the short template version a launch of kind would render
+// under now — what the daemon records as a task's resolved_prompt before the
+// launch itself renders. Empty when the store has no template for kind.
+func (r *Runner) PromptVersion(kind agent.Kind) string {
+	v, err := r.prompts().Version(kind)
+	if err != nil {
+		return ""
+	}
+	return prompts.ShortVersion(v)
+}
+
+// sessionPrompt is the SessionPrompt of one render.
+func sessionPrompt(r prompts.Rendered) SessionPrompt {
+	sp := SessionPrompt{
+		Version:         r.ShortVersion(),
+		TemplateVersion: r.TemplateVersion,
+		RenderedSHA:     r.RenderedSHA,
+	}
+	for _, src := range r.Sources {
+		sp.Sources = append(sp.Sources, src.Template+":"+src.Source)
+	}
+	return sp
+}
+
+// NewSessionPrompt is the SessionPrompt of one render, without its Data.
+func NewSessionPrompt(r prompts.Rendered) SessionPrompt { return sessionPrompt(r) }
+
+// setupPrompt is the prompt: block of .orch/context.yaml for one render.
+func setupPrompt(r prompts.Rendered) *setup.Prompt {
+	out := &setup.Prompt{Version: r.ShortVersion()}
+	for _, src := range r.Sources {
+		out.Sources = append(out.Sources, setup.PromptSource{Template: src.Template, Source: src.Source})
+	}
+	return out
 }
 
 // InteractiveSpec describes an ad-hoc interactive sandbox session opened on the
@@ -1442,7 +1530,7 @@ func (r *Runner) setupInteractive(ctx context.Context, spec InteractiveSpec, h H
 //
 // Unlike the terminal-tab path, this does NOT call r.Sandbox or wrap the command in
 // `sbx exec` — the wrapper owns sandbox creation end-to-end.
-func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorktree string) (agent.Session, SessionConfig, error) {
+func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorktree, promptVersion string) (agent.Session, SessionConfig, error) {
 	tr := lifecycle.From(ctx)
 	sandboxName := ACPSandboxNameFor(p.Kind, p.ProjectPath, p.TaskName)
 	tr.SetSandbox(sandboxName)
@@ -1460,8 +1548,11 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 	}
 	sessionID := acpSessionID(p)
 	workspaces := sandboxWorkspaces(p, workingDir, planningWorktree)
-	if p.Kind == agent.WorkingmanAgent || p.Kind == agent.SleepyHeadAgent || p.Kind == agent.StepUpAgent || p.Kind == agent.ConciergeAgent {
+	if p.Kind.Profile().Mounts.Has(agent.MountObserve) {
 		workspaces = workingmanWorkspaces(workingDir, p.WritableMounts, p.ReadOnlyMounts)
+	}
+	if err := r.checkPromptMounts(workspaces); err != nil {
+		return nil, SessionConfig{}, err
 	}
 
 	// Allocate the session id and write the initial session.json. acp-wrapper
@@ -1471,20 +1562,21 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 	store := session.Store{Root: sessionsRoot}
 	now := time.Now()
 	rec := session.Session{
-		ID:          sessionID,
-		SandboxName: sandboxName,
-		Status:      session.StatusStarting,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-		SocketPath:  store.SocketPath(sessionID),
-		Workspaces:  workspaces,
-		Kit:         h.Kit,
-		Harness:     h.Name,
-		Template:    h.Template(),
-		ProjectPath: p.ProjectPath,
-		TaskPath:    p.TaskPath,
-		Kind:        p.Kind.String(),
-		Persistent:  p.Persistent,
+		ID:            sessionID,
+		SandboxName:   sandboxName,
+		Status:        session.StatusStarting,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		SocketPath:    store.SocketPath(sessionID),
+		Workspaces:    workspaces,
+		Kit:           h.Kit,
+		Harness:       h.Name,
+		Template:      h.Template(),
+		ProjectPath:   p.ProjectPath,
+		TaskPath:      p.TaskPath,
+		Kind:          p.Kind.String(),
+		Persistent:    p.Persistent,
+		PromptVersion: promptVersion,
 	}
 	span := tr.Begin("session_record")
 	err = store.Write(rec)
@@ -1524,8 +1616,8 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 }
 
 // SessionConfig is how a launched agent session was set up, as the TUI's
-// sessions pane shows it. The zero value describes a session that runs on the
-// host (no sandbox): it has no harness, mounts or MCP gateway.
+// sessions pane shows it. A session that runs on the host (no sandbox) has no
+// harness, mounts or MCP gateway: only its Prompt is set.
 type SessionConfig struct {
 	// Harness is the sbx template the session's sandbox was created from —
 	// what acp-wrapper records as a task's resolved_harness (see
@@ -1542,6 +1634,27 @@ type SessionConfig struct {
 	// are empty/false when the session has no gateway.
 	MCPs       []string
 	MCPDynamic bool
+	// Prompt is the instructions the session was launched with. Unlike the
+	// fields above it is set for a host session too.
+	Prompt SessionPrompt
+}
+
+// SessionPrompt is the version and audit trail of a session's rendered
+// instructions.md (docs/proposals/agent-extensibility.md X.4).
+type SessionPrompt struct {
+	// Version is the short template version (prompts.ShortVersion), the form
+	// session.json, the task file, the snapshot and the API show.
+	Version string
+	// TemplateVersion is the full template version and RenderedSHA the
+	// sha256 of the rendered text.
+	TemplateVersion string
+	RenderedSHA     string
+	// Sources are the reachable templates, each "<template>:<source>".
+	Sources []string
+	// Data is the template data the session was rendered with, which a
+	// mid-session reload re-renders with; nil when it is not known (an
+	// adopted session whose launch cannot be rebuilt).
+	Data *prompts.Data
 }
 
 // ACPSessionConfig is the SessionConfig of an ACP session launched (or, for a
@@ -1596,12 +1709,20 @@ const (
 // is AgentClaude. RoleHook says whether the harness's attach arguments can
 // carry InteractiveSpec.RoleInstructions; without one the daemon has the
 // concierge deliver the text (docs/explanation/schedulable-sandboxes.md §5.2).
+//
+// Description and Tools describe a harnesses-file entry for the concierge
+// and planner (empty for the built-ins); Prewarm says whether its image is
+// pulled ahead of the first launch.
 type Harness struct {
 	Name     string
 	Agent    string
 	Kit      string
 	Image    string
 	RoleHook bool
+
+	Description string
+	Tools       []string
+	Prewarm     bool
 }
 
 // IsCodex reports whether the harness runs Codex rather than claude.
@@ -1640,41 +1761,20 @@ func (h Harness) Template() string {
 	return h.sbxAgent()
 }
 
-// HarnessNames lists the harnesses resolveHarness knows, default first.
-var HarnessNames = []string{task.HarnessDefault, task.HarnessCodex}
-
 // resolveHarness maps a requested harness name (a task's `harness:`, empty for
-// the default) to the template and kit to launch with: the claude ACP harness
-// (the Runner's configured Image, plus Kit if set) by default, or the Codex
-// one (CodexImage, else DefaultCodexImage, never a kit). Adding a harness is
-// adding an entry here; the launch paths follow Harness.Agent.
+// the default) to the template and kit to launch with, from the Registry: the
+// claude ACP harness (the Runner's configured Image, plus Kit if set) by
+// default, the Codex one (CodexImage, else DefaultCodexImage, never a kit),
+// or an entry of the harnesses file. The launch paths follow Harness.Agent.
 func (r *Runner) resolveHarness(name string) (Harness, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		name = task.HarnessDefault
-	}
-	switch name {
-	case task.HarnessDefault:
-		if strings.TrimSpace(r.Kit) == "" && strings.TrimSpace(r.Image) == "" {
-			return Harness{}, fmt.Errorf("runner: acp launch requires Image (the prebuilt ACP sandbox image) or Kit")
-		}
-		return Harness{Name: name, Agent: AgentClaude, Kit: r.Kit, Image: r.Image, RoleHook: true}, nil
-	case task.HarnessCodex:
-		img := strings.TrimSpace(r.CodexImage)
-		if img == "" {
-			img = DefaultCodexImage
-		}
-		return Harness{Name: name, Agent: AgentCodex, Image: img, RoleHook: true}, nil
-	default:
-		return Harness{}, fmt.Errorf("runner: unknown harness %q (available: %s)", name, strings.Join(HarnessNames, ", "))
-	}
+	return r.Registry().Lookup(name)
 }
 
 // InteractiveHarness resolves a harness name as LaunchInteractive does: no
 // harness is today's `:session` kit and image, even when unset.
 func (r *Runner) InteractiveHarness(name string) (Harness, error) {
 	if strings.TrimSpace(name) == "" {
-		return Harness{Name: task.HarnessDefault, Agent: AgentClaude, Kit: r.Kit, Image: r.Image, RoleHook: true}, nil
+		return Harness{Name: task.HarnessDefault, Agent: AgentClaude, Kit: r.Kit, Image: r.Image, RoleHook: true, Prewarm: true}, nil
 	}
 	return r.resolveHarness(name)
 }
@@ -1714,8 +1814,8 @@ func (r *Runner) signingArgs(repos []gitsign.Repo) []string {
 // kind has none and signs with the default identity.
 func signingRepos(p Plan, workingDir, planningWorktree string) []gitsign.Repo {
 	var shared string
-	switch p.Kind {
-	case agent.TaskAgent:
+	switch p.Kind.Profile().Signing {
+	case agent.SigningTaskWorkspace:
 		shared = workingDir
 		if p.TaskWorktree != "" {
 			// <shared>/.worktrees/<task> (worktree.DirName).
@@ -1725,9 +1825,9 @@ func signingRepos(p Plan, workingDir, planningWorktree string) []gitsign.Repo {
 			}
 			shared = filepath.Dir(parent)
 		}
-	case agent.CommitAgent, agent.ArchiveAgent:
+	case agent.SigningWorkspace:
 		shared = workingDir
-	case agent.PlanningAgent, agent.WolfAgent:
+	case agent.SigningSourceWorktree:
 		shared = planningWorktree
 	}
 	if shared == "" {
@@ -1792,13 +1892,14 @@ func (r *Runner) acpWrapperCommand(h Harness, sessionID, sandboxName, sessionsRo
 	if ca := strings.TrimSpace(r.ExtraCACerts); ca != "" {
 		args = append(args, "--extra-ca-certs", ca)
 	}
+	prof := kindProfile(kind)
 	if persistent {
 		// Conversational session (the wolf): survive client disconnects — the TUI
 		// and channels come and go — and end on the conditions below instead.
 		args = append(args, "--persistent")
 		// The unblock end condition is blocked-project specific, so only the wolf
 		// gets it (and only with a project file to watch).
-		if kind == agent.WolfAgent.String() && projectPath != "" {
+		if prof.EndOn.UnblockGrace && projectPath != "" {
 			if g := durationOrDefault(r.PersistentUnblockGrace, DefaultUnblockGrace); g > 0 {
 				args = append(args, "--unblock-grace", g.String())
 			}
@@ -1806,7 +1907,7 @@ func (r *Runner) acpWrapperCommand(h Harness, sessionID, sandboxName, sessionsRo
 		// The workingman and Step-Up agents are always-on by design — they sit
 		// idle for as long as nobody asks them anything — so they never get an
 		// idle end condition.
-		if kind != agent.WorkingmanAgent.String() && kind != agent.StepUpAgent.String() {
+		if !prof.EndOn.AlwaysOn {
 			if t := durationOrDefault(r.PersistentIdleTimeout, DefaultPersistentIdleTimeout); t > 0 {
 				args = append(args, "--idle-timeout", t.String())
 			}
@@ -1858,7 +1959,7 @@ func (r *Runner) acpWrapperCommand(h Harness, sessionID, sandboxName, sessionsRo
 	// default servers it still gets a dynamic gateway rather than none,
 	// unless --mcp-gateway-static forbids that.
 	withGateway, mcpServers, mcpDynamic := r.acpGateway(kind, mcpServers, mcpDynamic)
-	if withGateway && (kind == agent.WorkingmanAgent.String() || kind == agent.StepUpAgent.String()) {
+	if withGateway && prof.MCP.RequireOktaGateway {
 		args = append(args, "--require-okta-gateway")
 	}
 	if withGateway {
@@ -1891,7 +1992,7 @@ func (r *Runner) acpGateway(kind string, mcpServers []string, mcpDynamic bool) (
 		return false, nil, false
 	}
 	if len(mcpServers) == 0 {
-		if (kind != agent.WorkingmanAgent.String() && kind != agent.ConciergeAgent.String()) || r.MCPGatewayStatic {
+		if !kindProfile(kind).MCP.DynamicFallback || r.MCPGatewayStatic {
 			return false, nil, false
 		}
 		mcpDynamic = true
@@ -1912,11 +2013,11 @@ func (r *Runner) MCPGatewayDynamic(kind agent.Kind) bool {
 	if r.MCPGatewayStatic {
 		return false
 	}
-	if kind == agent.WorkingmanAgent {
-		return !r.WorkingmanAgentMCPStatic
+	if kind == agent.WorkingmanAgent && r.WorkingmanAgentMCPStatic {
+		return false
 	}
 	// The concierge needs mcp-find to browse the live catalog for the user.
-	return kind == agent.WolfAgent || kind == agent.TaskAgent || kind == agent.ConciergeAgent
+	return kind.Profile().MCP.Dynamic
 }
 
 // The ephemeral agent kinds in EscalationKinds additionally always get
@@ -1926,11 +2027,14 @@ func (r *Runner) MCPGatewayDynamic(kind agent.Kind) bool {
 // workingman agent gets it too: it is a post-office recipient (receives with
 // next_message, answers with reply) and its gateway stays dynamic on top.
 func (r *Runner) MCPServersFor(p Plan) []string {
+	if names, ok := declaredMCPServers(p); ok {
+		return names
+	}
 	names := nonBlank(p.StaticMCPs)
 	if len(names) == 0 {
 		names = nonBlank(r.MCPGatewayServers)
 	}
-	if strings.TrimSpace(r.MCPGatewayURL) != "" && (escalates(p.Kind) || p.Kind == agent.WorkingmanAgent) && !slices.Contains(names, PostOfficeMCP) {
+	if strings.TrimSpace(r.MCPGatewayURL) != "" && p.Kind.Profile().MCP.PostOffice && !slices.Contains(names, PostOfficeMCP) {
 		names = append(slices.Clone(names), PostOfficeMCP)
 	}
 	return names
@@ -1942,12 +2046,28 @@ const PostOfficeMCP = "post-office"
 // EscalationKinds are the ephemeral agent kinds whose prompts tell them to
 // message the human through post-office, and so whose gateway must include it.
 // The concierge is interactive but keeps its dynamic gateway (mcp-find) on top.
-var EscalationKinds = []agent.Kind{
-	agent.ReviewAgent, agent.ArchiveAgent, agent.ProjectAgent, agent.PlanningAgent,
-	agent.TaskAgent, agent.CommitAgent, agent.WolfAgent, agent.ConciergeAgent,
+// They are the kinds whose profile MCP.Escalates is set, in iota order.
+var EscalationKinds = escalationKinds()
+
+func escalationKinds() []agent.Kind {
+	var out []agent.Kind
+	for _, k := range agent.Kinds() {
+		if k.Profile().MCP.Escalates {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
-func escalates(k agent.Kind) bool { return slices.Contains(EscalationKinds, k) }
+// kindProfile is the profile of the kind named kind; the zero profile for a
+// name that is not a kind.
+func kindProfile(kind string) agent.Profile {
+	k, ok := agent.ParseKind(kind)
+	if !ok {
+		return agent.Profile{}
+	}
+	return k.Profile()
+}
 
 func nonBlank(in []string) []string {
 	var out []string
@@ -2069,7 +2189,7 @@ func (r *Runner) resolveWorkingDir(ctx context.Context, p Plan) (string, error) 
 	if p.WorkingDir != "" {
 		return p.WorkingDir, nil
 	}
-	if p.Kind == agent.TaskAgent && p.TaskWorktree != "" {
+	if p.Kind.Profile().Workdir == agent.WorkdirTaskWorktree && p.TaskWorktree != "" {
 		// The daemon provisioned the shared workspace and cut this worktree
 		// from it before the launch (W4); the agent works only in the worktree.
 		return p.TaskWorktree, nil
@@ -2084,14 +2204,16 @@ func (r *Runner) resolveWorkingDir(ctx context.Context, p Plan) (string, error) 
 }
 
 // resolvePlanningWorktree provisions the wsp worktree that backs a planning
-// agent's second sandbox mount. It returns "" for any kind that isn't planning
-// or any planning launch missing the workspace manager / Branch / Repos
+// agent's (or a project hook's) second sandbox mount. It returns "" for any
+// other kind or any planning launch missing the workspace manager / Branch / Repos
 // (legitimate in dev/tests with no wsp wired up). A planning launch that DOES
 // have the wiring but fails to provision is surfaced as an error so the
 // daemon's transitionProjectBlocked path can mark the project blocked rather
 // than silently launching without the mount.
 func (r *Runner) resolvePlanningWorktree(ctx context.Context, p Plan) (string, error) {
-	if p.Kind != agent.PlanningAgent {
+	// A project hook reads the source like planning does, through the same
+	// worktree, mounted read-only (agent.MountReadOnlySource).
+	if p.Kind != agent.PlanningAgent && p.Kind.Profile().Shape != agent.ShapeProjectHook {
 		return "", nil
 	}
 	if r.Workspaces == nil || p.Branch == "" || len(p.Repos) == 0 {
@@ -2171,7 +2293,8 @@ func (r *Runner) InteractiveTabOpen(name string) (open, known bool) {
 	return l.IsOpen(name), true
 }
 
-// SandboxNameFor derives the sbx sandbox name for a given launch:
+// SandboxNameFor derives the sbx sandbox name for a given launch from the
+// kind's profile Sandbox pattern:
 //
 //   - Project agent → "<work-stream>-project" where work-stream is the
 //     basename of the project's control dir. The project agent is autonomous
@@ -2221,33 +2344,27 @@ func SandboxNameFor(kind agent.Kind, projectPath, taskName string) string {
 	if projectPath == "" {
 		return ""
 	}
-	base := filepath.Base(filepath.Dir(projectPath))
-	var name string
-	switch kind {
-	case agent.ProjectAgent:
-		name = base + "-project"
-	case agent.PlanningAgent:
-		name = base
-	case agent.TaskAgent:
-		if taskName == "" {
-			return ""
-		}
-		name = base + "-" + taskName
-	case agent.CommitAgent:
-		if taskName == "" {
-			return ""
-		}
-		name = base + "-" + taskName + "-commit"
-	case agent.ArchiveAgent:
-		name = base + "-archive"
-	case agent.ReviewAgent:
-		// The review agent runs in the control dir (like planning) and reaches
-		// GitHub through the github MCP; it gets its own sandbox so its MCP set
-		// (github) and network policy don't collide with any other agent's.
-		name = base + "-review"
-	default:
+	prof := kind.Profile()
+	if prof.SandboxACPOnly {
 		return ""
 	}
+	return expandSandboxName(prof.Sandbox, projectPath, taskName)
+}
+
+// expandSandboxName fills a profile's sandbox name pattern in: "{stream}"
+// with the work stream of projectPath and "{task}" with taskName. A pattern
+// with neither is returned as is. "" when the pattern is empty or needs a
+// value that is missing.
+func expandSandboxName(pattern, projectPath, taskName string) string {
+	stream, task := strings.Contains(pattern, "{stream}"), strings.Contains(pattern, "{task}")
+	if !stream && !task {
+		return pattern
+	}
+	if (stream && projectPath == "") || (task && taskName == "") {
+		return ""
+	}
+	name := strings.ReplaceAll(pattern, "{stream}", filepath.Base(filepath.Dir(projectPath)))
+	name = strings.ReplaceAll(name, "{task}", taskName)
 	return sbx.SanitizeName(name)
 }
 
@@ -2273,30 +2390,7 @@ func durationOrDefault(v, def time.Duration) time.Duration {
 // sandbox. Use this one wherever the session is known to be ACP-backed (see
 // Runner.UsesACP).
 func ACPSandboxNameFor(kind agent.Kind, projectPath, taskName string) string {
-	if kind == agent.WorkingmanAgent {
-		// Project-independent: there is one workingman agent for the whole daemon.
-		return WorkingmanAgentSandbox
-	}
-	if kind == agent.SleepyHeadAgent {
-		// Project-independent too: one sleepy-head covers every behind project.
-		return SleepyHeadSandbox
-	}
-	if kind == agent.StepUpAgent {
-		// One Step-Up agent serves every sandbox.
-		return StepUpSandbox
-	}
-	if kind == agent.ConciergeAgent {
-		// One concierge builds every interactive sandbox.
-		return ConciergeSandbox
-	}
-	if kind == agent.WolfAgent {
-		if projectPath == "" {
-			return ""
-		}
-		name := filepath.Base(filepath.Dir(projectPath)) + "-wolf"
-		return sbx.SanitizeName(name)
-	}
-	return SandboxNameFor(kind, projectPath, taskName)
+	return expandSandboxName(kind.Profile().Sandbox, projectPath, taskName)
 }
 
 // resolveWolfWorktree provisions (idempotently) the wsp worktree an ACP wolf
@@ -2323,7 +2417,7 @@ func (r *Runner) resolveWolfWorktree(ctx context.Context, p Plan) string {
 
 // sandboxWorkspaces returns the host paths to mount into the sandbox. The
 // first element is the primary workspace claude `cd`s into; the rest are
-// extra mounts.
+// extra mounts, as the kind's profile Mounts list them.
 //
 // Task/commit agents need TWO mounts: the worktree (where the code lives
 // and where the agent does `git` work) and the project's orch dir (which
@@ -2350,44 +2444,49 @@ func (r *Runner) resolveWolfWorktree(ctx context.Context, p Plan) string {
 // trying to clone from GitHub (the sandbox has no auth and prior runs got
 // stuck thrashing on auth failures). Empty falls back to one mount.
 func sandboxWorkspaces(p Plan, workingDir, planningWorktree string) []string {
-	switch p.Kind {
-	case agent.TaskAgent, agent.CommitAgent, agent.ArchiveAgent:
-		out := []string{workingDir}
-		if p.Kind == agent.TaskAgent && p.TaskWorktree != "" {
-			for _, m := range p.WorktreeMounts {
-				if m != "" && m != workingDir {
-					out = append(out, m)
-				}
+	mounts := p.Kind.Profile().Mounts
+	out := []string{workingDir}
+	if mounts.Has(agent.MountWorktreeDeps) && p.TaskWorktree != "" {
+		for _, m := range p.WorktreeMounts {
+			if m != "" && m != workingDir {
+				out = append(out, m)
 			}
 		}
+	}
+	if mounts.Has(agent.MountReadOnlyWorkdir) {
+		out = readOnlyWorkdir(out, len(out))
+	}
+	if mounts.Has(agent.MountOrchDir) {
 		orchDir := filepath.Dir(p.ProjectPath)
 		if orchDir != "" && orchDir != workingDir {
 			out = append(out, orchDir)
 		}
-		if p.Kind == agent.ArchiveAgent {
-			// The archive agent also writes the backup root (<root>.backup/).
-			for _, m := range p.WritableMounts {
-				if m != "" && !slices.Contains(out, m) {
-					out = append(out, m)
-				}
+	}
+	if mounts.Has(agent.MountWritable) {
+		// The archive agent also writes the backup root (<root>.backup/).
+		for _, m := range p.WritableMounts {
+			if m != "" && !slices.Contains(out, m) {
+				out = append(out, m)
 			}
 		}
-		return out
-	case agent.PlanningAgent, agent.WolfAgent:
-		// The wolf, like planning, runs in the control dir and optionally mounts
-		// the project's source worktree as a second workspace (see
+	}
+	if mounts.Has(agent.MountSourceWorktree) {
+		// The wolf, like planning, runs in the control dir and optionally
+		// mounts the project's source worktree as a second workspace (see
 		// resolveWolfWorktree). The control dir already holds project.yaml,
-		// tasks/ and the blocked-session record, so it needs no extra orch mount.
-		out := []string{workingDir}
+		// tasks/ and the blocked-session record, so it needs no extra orch
+		// mount.
 		if planningWorktree != "" && planningWorktree != workingDir {
+			if mounts.Has(agent.MountReadOnlySource) {
+				planningWorktree = readOnlySource(planningWorktree)
+			}
 			out = append(out, planningWorktree)
 		}
-		if p.Kind == agent.WolfAgent {
-			out = appendReadOnlyMounts(out, p.ReadOnlyMounts)
-		}
-		return out
 	}
-	return []string{workingDir}
+	if mounts.Has(agent.MountReadOnly) {
+		out = appendReadOnlyMounts(out, p.ReadOnlyMounts)
+	}
+	return out
 }
 
 // promptCommits converts task commits into the prompts package's shape.
@@ -2410,6 +2509,45 @@ func promptRepos(in []workspace.Repo) []prompts.Repo {
 	out := make([]prompts.Repo, len(in))
 	for i, r := range in {
 		out[i] = prompts.Repo{DirName: r.DirName()}
+	}
+	return out
+}
+
+// Descriptions of the built-in harnesses in the planning prompt's list; a
+// harnesses-file entry carries its own.
+const (
+	claudeHarnessDescription = "Claude Code in the ACP sandbox image"
+	codexHarnessDescription  = "OpenAI Codex in the codex-acp sandbox image"
+)
+
+// planningHarnesses is the planning prompt's harness list and project
+// harness (docs/proposals/agent-extensibility.md I.2): every registry entry
+// that can launch, and the project's `harness:`, which the daemon passes as
+// a planning launch's Harness. Other kinds, and a launch outside ACP mode
+// (no sandbox image to choose), get neither.
+func (r *Runner) planningHarnesses(p Plan, useACP bool) ([]prompts.HarnessInfo, string) {
+	if p.Kind != agent.PlanningAgent || !useACP {
+		return nil, ""
+	}
+	var out []prompts.HarnessInfo
+	for _, h := range r.Registry().Harnesses() {
+		info := prompts.HarnessInfo{Name: h.Name, Description: strings.TrimSpace(h.Description), Tools: h.Tools}
+		switch h.Name {
+		case task.HarnessDefault:
+			info.Description = claudeHarnessDescription
+		case task.HarnessCodex:
+			info.Description = codexHarnessDescription
+		}
+		out = append(out, info)
+	}
+	return out, strings.TrimSpace(p.Harness)
+}
+
+// setupHarnesses lists the harness names in the planner's .orch/context.yaml.
+func setupHarnesses(in []prompts.HarnessInfo) []string {
+	var out []string
+	for _, h := range in {
+		out = append(out, h.Name)
 	}
 	return out
 }
@@ -2447,6 +2585,18 @@ func promptIntegration(in *task.Integration) *prompts.IntegrationReport {
 		Output: in.Output,
 		Landed: in.Landed,
 	}
+}
+
+// PromptGates converts task-file gates: entries to the prompts' GateReport.
+func PromptGates(in []task.Gate) []prompts.GateReport {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]prompts.GateReport, len(in))
+	for i, g := range in {
+		out[i] = prompts.GateReport{Kind: g.Kind, Result: string(g.Result), Summary: g.Summary, Findings: g.Findings}
+	}
+	return out
 }
 
 func setupInFlight(in []prompts.InFlightTask) []setup.InFlightTask {

@@ -12,41 +12,33 @@ import (
 
 var updateGolden = flag.Bool("update", false, "rewrite the golden files under testdata/")
 
-// planningGoldenCases cover each branch of planning.tmpl. Their output at the
-// default limit is pinned by testdata/planning_*.golden, captured before the
-// parallelism hints were added (docs/explanation/parallel-task-worktrees.md H4: at limit
-// 1 the planning prompt stays exactly as it was).
-var planningGoldenCases = []struct {
-	name string
-	data Data
-}{
-	{"first-plan", Data{}},
-	{"intake", Data{IntakeFiles: []string{"/orch/p/intake/a.md", "/orch/p/intake/b.md"}}},
-	{"replan", Data{Replan: true}},
-	{"project-changes", Data{ProjectChanges: []string{"description changed"}}},
-}
+// planningGoldenCases are the planning fixtures covering each branch of
+// planning.tmpl. Their output at the default limit is pinned by
+// testdata/planning_*.golden, captured before the parallelism hints were added
+// (docs/explanation/parallel-task-worktrees.md H4: at limit 1 the planning
+// prompt stays exactly as it was).
+var planningGoldenCases = []string{"first-plan", "intake", "replan", "project-changes"}
 
-func planningData(d Data) Data {
-	d.Workspace = "/orch/p"
-	d.ProjectPath = "/orch/p/project.yaml"
-	d.ProjectName = "p"
-	d.TasksDir = "/orch/p/tasks"
-	d.Worktree = "/ws/feat-x"
-	d.Repos = []Repo{{DirName: "workingman"}, {DirName: "docs"}}
+func fixture(t *testing.T, kind agent.Kind, name string) Data {
+	t.Helper()
+	d, ok := FixtureData(kind, name)
+	if !ok {
+		t.Fatalf("no %s fixture %q", kind, name)
+	}
 	return d
 }
 
 // At max_parallel_tasks 0 or 1 the planning prompt is byte-for-byte what it
 // was before the hints existed.
 func TestRenderPlanningLimitOneUnchanged(t *testing.T) {
-	for _, tc := range planningGoldenCases {
-		golden := filepath.Join("testdata", "planning_"+tc.name+".golden")
+	for _, name := range planningGoldenCases {
+		golden := filepath.Join("testdata", "planning_"+name+".golden")
 		for _, limit := range []int{1, 0} {
-			d := planningData(tc.data)
+			d := fixture(t, agent.PlanningAgent, name)
 			d.MaxParallelTasks = limit
 			out, err := Render(agent.PlanningAgent, d)
 			if err != nil {
-				t.Fatalf("%s: Render: %v", tc.name, err)
+				t.Fatalf("%s: Render: %v", name, err)
 			}
 			if *updateGolden && limit == 1 {
 				if err := os.WriteFile(golden, []byte(out), 0o644); err != nil {
@@ -59,7 +51,7 @@ func TestRenderPlanningLimitOneUnchanged(t *testing.T) {
 				t.Fatalf("%v (run go test ./internal/prompts -run LimitOne -update)", err)
 			}
 			if out != string(want) {
-				t.Errorf("%s at limit %d differs from %s:\n%s", tc.name, limit, golden, out)
+				t.Errorf("%s at limit %d differs from %s:\n%s", name, limit, golden, out)
 			}
 		}
 	}
@@ -70,8 +62,7 @@ func TestRenderPlanningLimitOneUnchanged(t *testing.T) {
 // names, the standard area tags, the extra result fields
 // to clear on a re-plan, and the rule against editing in-flight hints.
 func TestRenderPlanningLimitTwoHasHints(t *testing.T) {
-	d := planningData(Data{})
-	d.MaxParallelTasks = 2
+	d := fixture(t, agent.PlanningAgent, "parallel")
 	out, err := Render(agent.PlanningAgent, d)
 	if err != nil {
 		t.Fatal(err)
@@ -107,8 +98,7 @@ func TestRenderPlanningLimitTwoHasHints(t *testing.T) {
 		t.Errorf("hints block out of place: names=%d hints=%d static_mcps=%d", names, hints, mcps)
 	}
 
-	d = planningData(Data{Replan: true})
-	d.MaxParallelTasks = 2
+	d = fixture(t, agent.PlanningAgent, "parallel-replan")
 	out, err = Render(agent.PlanningAgent, d)
 	if err != nil {
 		t.Fatal(err)
@@ -199,13 +189,13 @@ func TestRenderWolfHintTightening(t *testing.T) {
 // it where they tell the planner to write `depends_on`. It sits outside the
 // parallelism-hints block, so it is there at every limit.
 func TestRenderPlanningAsksForDependsOnReasons(t *testing.T) {
-	for _, tc := range planningGoldenCases {
+	for _, name := range planningGoldenCases {
 		for _, limit := range []int{1, 2} {
-			d := planningData(tc.data)
+			d := fixture(t, agent.PlanningAgent, name)
 			d.MaxParallelTasks = limit
 			out, err := Render(agent.PlanningAgent, d)
 			if err != nil {
-				t.Fatalf("%s: Render: %v", tc.name, err)
+				t.Fatalf("%s: Render: %v", name, err)
 			}
 			for _, want := range []string{
 				"record a short reason (a few\nwords",
@@ -213,20 +203,20 @@ func TestRenderPlanningAsksForDependsOnReasons(t *testing.T) {
 				"Keep `depends_on` itself a plain list of names",
 			} {
 				if !strings.Contains(out, want) {
-					t.Errorf("%s at limit %d missing %q", tc.name, limit, want)
+					t.Errorf("%s at limit %d missing %q", name, limit, want)
 				}
 			}
 			var path string
 			switch {
-			case tc.data.Replan:
+			case d.Replan:
 				path = "`depends_on` (and its `depends_on_reasons` entry)"
-			case len(tc.data.IntakeFiles) > 0:
+			case len(d.IntakeFiles) > 0:
 				path = "each with its few-word\n    reason in `depends_on_reasons`"
 			default:
 				path = "`depends_on` (and a\n`depends_on_reasons` entry for each)"
 			}
 			if !strings.Contains(out, path) {
-				t.Errorf("%s at limit %d missing %q", tc.name, limit, path)
+				t.Errorf("%s at limit %d missing %q", name, limit, path)
 			}
 		}
 	}
@@ -236,13 +226,13 @@ func TestRenderPlanningAsksForDependsOnReasons(t *testing.T) {
 // tasks that trigger or inspect Bacon CI, after the post-office guidance and
 // with an example, mirroring the logseq and post-office paragraphs.
 func TestRenderPlanningBaconGuidance(t *testing.T) {
-	for _, tc := range planningGoldenCases {
+	for _, name := range planningGoldenCases {
 		for _, limit := range []int{1, 2} {
-			d := planningData(tc.data)
+			d := fixture(t, agent.PlanningAgent, name)
 			d.MaxParallelTasks = limit
 			out, err := Render(agent.PlanningAgent, d)
 			if err != nil {
-				t.Fatalf("%s: Render: %v", tc.name, err)
+				t.Fatalf("%s: Render: %v", name, err)
 			}
 			for _, want := range []string{
 				"Bacon CI (`bacon`).",
@@ -251,11 +241,11 @@ func TestRenderPlanningBaconGuidance(t *testing.T) {
 				"  static_mcps:\n    - bacon\n    - github\n",
 			} {
 				if !strings.Contains(out, want) {
-					t.Errorf("%s at limit %d missing %q", tc.name, limit, want)
+					t.Errorf("%s at limit %d missing %q", name, limit, want)
 				}
 			}
 			if po, bacon := strings.Index(out, "Messaging (`post-office`)"), strings.Index(out, "Bacon CI (`bacon`)"); po < 0 || bacon < po {
-				t.Errorf("%s at limit %d: bacon guidance (%d) should follow post-office (%d)", tc.name, limit, bacon, po)
+				t.Errorf("%s at limit %d: bacon guidance (%d) should follow post-office (%d)", name, limit, bacon, po)
 			}
 		}
 	}

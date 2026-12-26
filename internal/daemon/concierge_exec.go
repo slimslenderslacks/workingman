@@ -208,6 +208,8 @@ func (d *Daemon) newConciergeExecutor() (*conciergeExecutor, error) {
 	if root, err := d.runner.ResolveSessionsRoot(); err == nil {
 		protect = append(protect, root)
 	}
+	// Prompt dirs are never mounted into a sandbox (agent-extensibility X.8).
+	protect = append(protect, d.prompts.dirs...)
 	return &conciergeExecutor{d: d, cfg: c.cfg, dir: c.dir, home: home, protect: protect, now: now, log: d.audit}, nil
 }
 
@@ -1033,7 +1035,7 @@ type conciergeProjectsInfo struct {
 
 // conciergeSchedulableInfo is choices.json's schedulable: Available is false,
 // with Note giving the reason, when no MCP gateway is configured. Harnesses
-// are every harness a sandbox can be built from, in runner.HarnessNames
+// are every harness a sandbox can be built from, in runner.Registry.Names
 // order: schedulable never narrows them.
 type conciergeSchedulableInfo struct {
 	Available bool                          `json:"available"`
@@ -1074,16 +1076,19 @@ type conciergeSandboxInfo struct {
 // conciergePlacementNote is choices.json's placement.description.
 const conciergePlacementNote = `where the sandbox's terminal opens: "tab" for a new tab (a window in Rex), "panel" for a panel to the right of the user's orch pane (terminals that cannot split, such as Ghostty, open a tab). Omit spec.placement for placement.default; "" there is the terminal's own default: a panel in Rex, a tab elsewhere`
 
-// conciergeHarnessInfo is one harness a sandbox can be built from. Models,
-// when set, says what `model` means for it where models.options (claude's
-// aliases) does not apply.
+// conciergeHarnessInfo is one harness a sandbox can be built from: every
+// entry of the runner's Registry that can launch. Tools are what a
+// harnesses-file entry says its image adds. Models, when set, says what
+// `model` means for it where models.options (claude's aliases) does not
+// apply.
 type conciergeHarnessInfo struct {
-	Name        string `json:"name"`
-	Default     bool   `json:"default"`
-	Kit         string `json:"kit,omitempty"`
-	Image       string `json:"image,omitempty"`
-	Description string `json:"description"`
-	Models      string `json:"models,omitempty"`
+	Name        string   `json:"name"`
+	Default     bool     `json:"default"`
+	Kit         string   `json:"kit,omitempty"`
+	Image       string   `json:"image,omitempty"`
+	Description string   `json:"description"`
+	Tools       []string `json:"tools,omitempty"`
+	Models      string   `json:"models,omitempty"`
 }
 
 // conciergeCodexModels is the codex harness's Models note.
@@ -1109,20 +1114,24 @@ func (d *Daemon) Choices(ctx context.Context) conciergeChoices {
 	c.Version = 1
 	c.GeneratedAt = time.Now().UTC()
 	r := d.runner
+	var harnesses runner.Registry
 	if r != nil {
-		h, ok := r.DefaultHarness()
-		if ok {
-			c.Harnesses = append(c.Harnesses, conciergeHarnessInfo{
-				Name: h.Name, Default: true, Kit: h.Kit, Image: h.Image,
-				Description: "claude code in the ACP sandbox image",
-			})
-		}
-		if h, err := r.Harness(task.HarnessCodex); err == nil {
-			c.Harnesses = append(c.Harnesses, conciergeHarnessInfo{
-				Name: h.Name, Image: h.Image,
-				Description: "OpenAI Codex in the codex-acp sandbox image",
-				Models:      conciergeCodexModels,
-			})
+		harnesses = r.Registry()
+		for _, h := range harnesses.Harnesses() {
+			info := conciergeHarnessInfo{
+				Name: h.Name, Default: h.Name == task.HarnessDefault, Kit: h.Kit, Image: h.Image,
+				Description: h.Description, Tools: h.Tools,
+			}
+			switch h.Name {
+			case task.HarnessDefault:
+				info.Description = "claude code in the ACP sandbox image"
+			case task.HarnessCodex:
+				info.Description = "OpenAI Codex in the codex-acp sandbox image"
+			}
+			if h.IsCodex() {
+				info.Models = conciergeCodexModels
+			}
+			c.Harnesses = append(c.Harnesses, info)
 		}
 		c.MCP.GatewayConfigured = true
 		c.MCP.DefaultStatic = nonNil(r.MCPGatewayServers)
@@ -1156,10 +1165,8 @@ func (d *Daemon) Choices(ctx context.Context) conciergeChoices {
 	}
 	c.Schedulable = conciergeSchedulableInfo{Harnesses: []conciergeSchedulableHarness{}, Note: schedulableGatewayNote}
 	if r != nil {
-		for _, name := range runner.HarnessNames {
-			if err := r.CheckHarness(name); err == nil {
-				c.Schedulable.Harnesses = append(c.Schedulable.Harnesses, conciergeSchedulableHarness{Name: name, RoleHook: harnessRoleHook(r, name)})
-			}
+		for _, h := range harnesses.Harnesses() {
+			c.Schedulable.Harnesses = append(c.Schedulable.Harnesses, conciergeSchedulableHarness{Name: h.Name, RoleHook: harnessRoleHook(r, h.Name)})
 		}
 	}
 	if r != nil && strings.TrimSpace(r.MCPGatewayURL) != "" {

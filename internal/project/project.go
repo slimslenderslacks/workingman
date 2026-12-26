@@ -311,7 +311,66 @@ type Project struct {
 	// to rerun and is reported by Warnings. Read it through
 	// EffectiveConflictResolution.
 	ConflictResolution string `yaml:"conflict_resolution,omitempty"`
-	UpdatedBy          Writer `yaml:"updated_by"`
+	// Harness names the agent harness (an entry of the daemon's harness
+	// registry, e.g. a tool chain image for a Java monorepo) the project's
+	// agents launch under when nothing more specific picks one
+	// (docs/proposals/agent-extensibility.md I.2): the task and commit agents
+	// of a task with no `harness:` of its own, the planning agent, and the
+	// wolf when it runs in a sandbox. Review, archive and the daemon's
+	// persistent agents keep the daemon default. Empty means the daemon
+	// default (claude-acp). An unknown name blocks the project at planning.
+	Harness string `yaml:"harness,omitempty"`
+	// Pipeline declares the project's hooks: the declared agent kinds that run
+	// at fixed points of the task and project lifecycle
+	// (docs/proposals/agent-extensibility.md M.2). Hooks are per project only;
+	// there is no global default, so nil (or `pipeline: {}`) means no hooks and
+	// the project behaves as it always has. A pointer so an absent block stays
+	// absent on the next Save. Read the task gates through TaskGates.
+	Pipeline  *Pipeline `yaml:"pipeline,omitempty"`
+	UpdatedBy Writer    `yaml:"updated_by"`
+}
+
+// Pipeline is a project's `pipeline:` block: for each named hook point, the
+// declared agent kinds to run there, in order (agent-extensibility.md M.2).
+// Every list is acted on.
+type Pipeline struct {
+	// TaskGates run, in order and one at a time, after a task agent reports
+	// success and before the task joins the commit queue (M.3).
+	TaskGates []string `yaml:"task_gates,omitempty"`
+	// AfterPlan run, in order and one at a time, after a planning run leaves
+	// the project at working and before any of the plan's tasks is
+	// dispatched (M.2): project-hook kinds that pass, revise or block the
+	// plan.
+	AfterPlan []string `yaml:"after_plan,omitempty"`
+	// AfterIntegrate run, in order and one at a time, after each task is
+	// integrated (committed): project-hook kinds whose pass or fail is
+	// informational only (M.2).
+	AfterIntegrate []string `yaml:"after_integrate,omitempty"`
+	// BeforeIdle run, in order and one at a time, when every task is
+	// committed and before the project completes (M.2): project-hook kinds
+	// whose pass lets it go idle and whose fail adds ready tasks.
+	BeforeIdle []string `yaml:"before_idle,omitempty"`
+}
+
+// TaskGates returns the gate kinds a task of this project must pass before it
+// joins the commit queue, in the order they run: Pipeline.TaskGates with blank
+// entries and repeats of an earlier kind dropped (a task's `gates:` block holds
+// one entry per kind). Nil when the project declares no task gates.
+func (p *Project) TaskGates() []string {
+	if p.Pipeline == nil {
+		return nil
+	}
+	var out []string
+	seen := make(map[string]bool, len(p.Pipeline.TaskGates))
+	for _, k := range p.Pipeline.TaskGates {
+		k = strings.TrimSpace(k)
+		if k == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, k)
+	}
+	return out
 }
 
 // Conflict resolution modes for Project.ConflictResolution.
@@ -353,6 +412,19 @@ func (p *Project) Warnings() []string {
 	var out []string
 	if c := p.ConflictResolution; c != "" && c != ConflictResolutionRerun && c != ConflictResolutionAgent {
 		out = append(out, fmt.Sprintf("unknown conflict_resolution %q, using %q", c, ConflictResolutionRerun))
+	}
+	if p.Pipeline != nil {
+		seen := make(map[string]bool, len(p.Pipeline.TaskGates))
+		for _, k := range p.Pipeline.TaskGates {
+			k = strings.TrimSpace(k)
+			switch {
+			case k == "":
+				out = append(out, "pipeline.task_gates has a blank entry, ignoring it")
+			case seen[k]:
+				out = append(out, fmt.Sprintf("pipeline.task_gates lists %q more than once, running it once", k))
+			}
+			seen[k] = true
+		}
 	}
 	return out
 }

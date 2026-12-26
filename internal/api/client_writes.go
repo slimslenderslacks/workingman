@@ -133,6 +133,12 @@ func (c *Client) RestartInteractive(ctx context.Context, name string) (WriteResp
 	return c.Write(ctx, http.MethodPost, Prefix+"/interactive-sessions/"+url.PathEscape(name)+"/restart", WriteOptions{}, nil)
 }
 
+// ReloadPrompts applies the reload policy to the live sessions req selects:
+// POST /prompts/reload. The body is the daemon's PromptReloadResult.
+func (c *Client) ReloadPrompts(ctx context.Context, req PromptReloadRequest) (WriteResponse, error) {
+	return c.Write(ctx, http.MethodPost, Prefix+"/prompts/reload", WriteOptions{}, req)
+}
+
 // DeleteInteractive removes an exited interactive session and its sandbox:
 // DELETE /interactive-sessions/{name}.
 func (c *Client) DeleteInteractive(ctx context.Context, name string) (WriteResponse, error) {
@@ -162,6 +168,9 @@ func (p TaskPatch) MarshalJSON() ([]byte, error) {
 	}
 	if p.Areas != nil {
 		m["areas"] = *p.Areas
+	}
+	if p.Harness != nil {
+		m["harness"] = *p.Harness
 	}
 	return json.Marshal(m)
 }

@@ -20,7 +20,7 @@ The daemon runs under launchd as the Homebrew service:
   brew services start workingman
 
 which runs workingman-service: one foreground process that owns the private
-ssh-agent, post-office and ` + "`orch daemon`" + ` (in a checkout, run ./service.sh).
+ssh-agent, post-office and ` + "`orch daemon`" + ` (in a checkout, run scripts/service.sh).
 Attach with ` + "`orch tui`" + `. See docs/how-to/run-as-service.md.
 
 "orch service install" is retired. status reports whether the brew service
@@ -32,8 +32,8 @@ without the private ssh-agent.
 const serviceInstallRetired = `orch service install: retired. Run the daemon with
   brew services start workingman
 (workingman-service: the private ssh-agent, post-office and orch daemon in
-one launchd job), or ./service.sh in a checkout. Daemon flags it does not
-set go after ./service.sh. See docs/how-to/run-as-service.md.
+one launchd job), or scripts/service.sh in a checkout. Daemon flags it does not
+set go after scripts/service.sh. See docs/how-to/run-as-service.md.
 `
 
 // launchctlFn runs launchctl; tests replace it.

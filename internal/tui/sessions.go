@@ -44,6 +44,12 @@ type SessionView struct {
 	Mounts     []string
 	MCPs       []string
 	MCPDynamic bool
+	// Prompt is the short version of the instructions the session was sent
+	// (docs/proposals/agent-extensibility.md X.4), and CustomPrompt marks
+	// one that is not embedded-only: a template of it came from a
+	// --prompts-dir. Empty/false when unknown.
+	Prompt       string
+	CustomPrompt bool
 	// Terminal marks an interactive session: an agent running in a terminal
 	// tab (`:session`, a concierge sandbox) rather than over ACP. It has a
 	// SandboxName but attaching focuses its tab (TabName) instead of opening

@@ -161,7 +161,7 @@ func (d *Daemon) strandedVerdict(key string, e sessionEntry) reapVerdict {
 	// complete, and are supervised and restarted by the daemon itself. Reaping
 	// one as stale would just make the supervisor relaunch it, dropping the
 	// conversation for nothing.
-	if e.kind == agent.WorkingmanAgent || e.kind == agent.StepUpAgent {
+	if e.kind.Profile().EndOn.AlwaysOn {
 		return reapVerdict{}
 	}
 	idle := d.sessionIdle(e)
@@ -204,8 +204,23 @@ func (d *Daemon) sessionIdle(e sessionEntry) time.Duration {
 // terminal-status signal (the interactive wolf) return false and are covered
 // only by the idle timeout; so is an archive agent that could not finish.
 func (d *Daemon) stageComplete(key string, e sessionEntry) bool {
-	switch e.kind {
-	case agent.TaskAgent, agent.CommitAgent:
+	if _, _, _, ok := splitGateKey(key); ok {
+		// A task gate (or a gate adopted under an unregistered kind) is done
+		// once it has written its result file: the daemon, not the task
+		// file, records its verdict (docs/proposals/agent-extensibility.md
+		// M.3).
+		return gateResultWritten(key)
+	}
+	if _, _, _, ok := splitHookKey(key); ok {
+		// A project hook, likewise, once it has written its result file
+		// (M.2).
+		return hookResultWritten(key)
+	}
+	if done := e.kind.Profile().Done; len(done) > 0 {
+		// A task-bound kind: its stage is over once its task reaches one of
+		// its kind's done statuses. The task agent's turn is over once it
+		// records a terminal outcome; the commit agent's job is to turn
+		// success into committed.
 		if e.taskName == "" {
 			return false
 		}
@@ -217,12 +232,9 @@ func (d *Daemon) stageComplete(key string, e sessionEntry) bool {
 		if t == nil {
 			return false
 		}
-		if e.kind == agent.CommitAgent {
-			// The commit agent's job is to turn success into committed.
-			return t.Status == task.StatusCommitted
-		}
-		// The task agent's turn is over once it records a terminal outcome.
-		return t.Status == task.StatusSuccess || t.Status == task.StatusFailed
+		return slices.Contains(done, string(t.Status))
+	}
+	switch e.kind {
 	case agent.PlanningAgent:
 		// Its key carries the "#planning" marker that keeps it out of the
 		// project's main slot; strip it to reach the project file.

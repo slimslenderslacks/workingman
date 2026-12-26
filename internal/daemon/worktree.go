@@ -400,6 +400,19 @@ func (d *Daemon) finishWorktreeTask(projectPath string, p *project.Project, t *t
 		}
 	}
 
+	// The final gates: record (all pass, with the prompt version each ran)
+	// stays as the audit of what verified the task; a summary or findings
+	// left on it go (docs/proposals/agent-extensibility.md M.3), and so do
+	// the gates' result files.
+	if t.PruneGateFindings() {
+		if err := task.Update(t.Path, func(cur *task.Task) bool { return cur.PruneGateFindings() }); err != nil {
+			d.audit.Log("task_save_error", "task", t.Path, "err", err.Error())
+		}
+	}
+	if len(t.Gates) > 0 {
+		_ = os.RemoveAll(filepath.Join(filepath.Dir(projectPath), runner.GateResultsDir, t.Name))
+	}
+
 	if err := d.worktrees.Remove(d.ctx, spec); err != nil {
 		d.audit.Log("task_worktree_remove_error", "path", projectPath, "task", t.Name, "err", err.Error())
 		return true
@@ -418,6 +431,30 @@ func (d *Daemon) finishWorktreeTask(projectPath string, p *project.Project, t *t
 		}
 	}
 	return true
+}
+
+// gateWorktree points a task gate's plan at the worktree it reviews: t's
+// own, with each repo's git common dir and the staged module cache beside it
+// (the gate's profile mounts all of them read-only, K.2). A legacy task, or a
+// daemon without worktrees, leaves the plan untouched: its gate reviews the
+// shared tree, also read-only.
+func (d *Daemon) gateWorktree(p *project.Project, t *task.Task, plan *runner.Plan) error {
+	if !t.HasTaskBranch() || !d.worktreesEnabled() {
+		return nil
+	}
+	shared, err := d.runner.Workspaces.Path(p.Branch)
+	if err != nil {
+		return fmt.Errorf("resolve workspace: %w", err)
+	}
+	mounts, err := d.worktreeMounts(shared, repoDirNames(p))
+	if err != nil {
+		return err
+	}
+	plan.TaskWorktree = worktreeRoot(shared, t)
+	plan.TaskBranch = t.TaskBranch
+	plan.TaskBase = t.Base
+	plan.WorktreeMounts = mounts
+	return nil
 }
 
 // commitWorktree points a commit agent's plan at its task's worktree, which

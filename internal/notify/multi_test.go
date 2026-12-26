@@ -3,6 +3,7 @@ package notify
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -15,13 +16,23 @@ type panicSender struct{}
 
 func (panicSender) Send(_, _ string) error { panic("boom") }
 
-type slowSender struct {
-	d   time.Duration
-	rec *Recorder
+// rendezvousSender marks itself started, then waits for every sender
+// sharing started to start too, so it only returns promptly when the
+// senders run concurrently.
+type rendezvousSender struct {
+	started *sync.WaitGroup
+	rec     *Recorder
 }
 
-func (s slowSender) Send(t, m string) error {
-	time.Sleep(s.d)
+func (s rendezvousSender) Send(t, m string) error {
+	s.started.Done()
+	all := make(chan struct{})
+	go func() { s.started.Wait(); close(all) }()
+	select {
+	case <-all:
+	case <-time.After(5 * time.Second):
+		return errors.New("other sender never started; senders appear to run serially")
+	}
 	return s.rec.Send(t, m)
 }
 
@@ -104,13 +115,11 @@ func TestMultiErrorIsolation(t *testing.T) {
 
 func TestMultiSlowSenderDoesNotSerialize(t *testing.T) {
 	rec := &Recorder{}
-	m := NewMulti(slowSender{100 * time.Millisecond, rec}, slowSender{100 * time.Millisecond, rec})
-	start := time.Now()
+	var started sync.WaitGroup
+	started.Add(2)
+	m := NewMulti(rendezvousSender{&started, rec}, rendezvousSender{&started, rec})
 	if err := m.Send("t", "m"); err != nil {
 		t.Fatal(err)
-	}
-	if d := time.Since(start); d > 180*time.Millisecond {
-		t.Errorf("fan-out took %v; senders appear to run serially", d)
 	}
 	if len(rec.Calls()) != 2 {
 		t.Errorf("calls = %d, want 2", len(rec.Calls()))

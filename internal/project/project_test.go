@@ -706,3 +706,25 @@ func TestMigrateLegacyRenamesHiddenProjectFile(t *testing.T) {
 		t.Errorf("CanonicalPath = %q, want %q", got, want)
 	}
 }
+
+// harness: round-trips, and stays out of a file that does not set it.
+func TestHarnessRoundTrip(t *testing.T) {
+	p, err := Parse("p", []byte("description: x\nharness: claude-acp-java\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Harness != "claude-acp-java" {
+		t.Errorf("Harness = %q", p.Harness)
+	}
+	path := filepath.Join(t.TempDir(), FileName)
+	if err := Save(path, &Project{Description: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "harness") {
+		t.Errorf("an unset harness was written:\n%s", data)
+	}
+}

@@ -69,64 +69,25 @@ const (
 	ConciergeAgent
 )
 
-func (k Kind) String() string {
-	switch k {
-	case ProjectAgent:
-		return "project"
-	case PlanningAgent:
-		return "planning"
-	case TaskAgent:
-		return "task"
-	case WolfAgent:
-		return "wolf"
-	case CommitAgent:
-		return "commit"
-	case ArchiveAgent:
-		return "archive"
-	case ReviewAgent:
-		return "review"
-	case WorkingmanAgent:
-		return "workingman"
-	case SleepyHeadAgent:
-		return "sleepy-head"
-	case StepUpAgent:
-		return "step-up"
-	case ConciergeAgent:
-		return "concierge"
-	}
-	return "unknown"
-}
+func (k Kind) String() string { return k.Profile().Name }
 
 // ParseKind is the inverse of Kind.String(). It is used by the daemon to
 // recover a session's Kind from the on-disk record it wrote (session.Session
 // carries the string, not the iota) when reconciling session tracking after a
-// restart. Returns false for an empty or unrecognized string.
+// restart. A name that is not a built-in falls back to the declared kinds
+// (UseRegistry): it yields a dynamic kind carrying the registry's profile for
+// it (docs/proposals/agent-extensibility.md K.3). Returns false for an empty
+// or unrecognized string, including a declared kind no longer registered.
 func ParseKind(s string) (Kind, bool) {
-	switch s {
-	case "project":
-		return ProjectAgent, true
-	case "planning":
-		return PlanningAgent, true
-	case "task":
-		return TaskAgent, true
-	case "wolf":
-		return WolfAgent, true
-	case "commit":
-		return CommitAgent, true
-	case "archive":
-		return ArchiveAgent, true
-	case "review":
-		return ReviewAgent, true
-	case "workingman":
-		return WorkingmanAgent, true
-	case "sleepy-head":
-		return SleepyHeadAgent, true
-	case "step-up":
-		return StepUpAgent, true
-	case "concierge":
-		return ConciergeAgent, true
+	if s == "" {
+		return 0, false
 	}
-	return 0, false
+	for _, k := range Kinds() {
+		if k.String() == s {
+			return k, true
+		}
+	}
+	return DeclaredKinds().Kind(s)
 }
 
 // Interactive reports whether this Kind expects a human in the loop. Exactly
@@ -147,9 +108,7 @@ func ParseKind(s string) (Kind, bool) {
 // interactive but still run as persistent ACP sessions when an ACP launcher is
 // configured (the wolf unless --wolf-host selects the host escape hatch, a
 // terminal tab on the host) (see runner.Runner.UsesACP).
-func (k Kind) Interactive() bool {
-	return k == WolfAgent || k == SleepyHeadAgent || k == ConciergeAgent
-}
+func (k Kind) Interactive() bool { return k.Profile().Interactive }
 
 // Spec is the minimum a Launcher needs to start a session. Command is
 // deliberately generic so step-3 tests can use `sleep` and later steps can

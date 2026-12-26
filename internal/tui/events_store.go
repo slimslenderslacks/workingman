@@ -380,6 +380,13 @@ func taskViewOf(t *wireTask, live *wireLive) TaskView {
 	if in := t.Integration; in != nil {
 		v.Integration = &TaskIntegration{Result: in.Result, Repo: in.Repo, Files: slices.Clone(in.Files), Attempts: in.Attempts}
 	}
+	for _, g := range t.Gates {
+		tg := TaskGate{Kind: g.Kind, Result: g.Result, Prompt: g.Prompt, Summary: g.Summary, Findings: g.Findings}
+		if g.At != nil {
+			tg.At = *g.At
+		}
+		v.Gates = append(v.Gates, tg)
+	}
 	if live != nil && live.Deferred != nil {
 		for _, d := range live.Deferred.OverlapDetail {
 			if d.Task == t.Name {
@@ -509,15 +516,17 @@ func sessionViewOf(s *wireSession) SessionView {
 	v := SessionView{
 		// The daemon's session key, which the model matches against
 		// project paths, as the daemon's own session feed has it.
-		ID:          s.Key,
-		AgentName:   s.Kind,
-		TabName:     s.ID,
-		Status:      s.Status,
-		StartedAt:   s.StartedAt,
-		TaskName:    s.Task,
-		Interactive: s.Interactive,
-		Harness:     s.Harness,
-		Model:       s.Model,
+		ID:           s.Key,
+		AgentName:    s.Kind,
+		TabName:      s.ID,
+		Status:       s.Status,
+		StartedAt:    s.StartedAt,
+		TaskName:     s.Task,
+		Interactive:  s.Interactive,
+		Harness:      s.Harness,
+		Model:        s.Model,
+		Prompt:       s.PromptVersion,
+		CustomPrompt: s.PromptCustom,
 	}
 	if v.ID == "" {
 		v.ID = s.ID

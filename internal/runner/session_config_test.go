@@ -117,7 +117,8 @@ func TestStartConfiguredWorkingmanFallbackGateway(t *testing.T) {
 }
 
 // A terminal-tab launch into a sandbox reports the stock template and the
-// sandbox's mounts; one that runs on the host reports the zero config.
+// sandbox's mounts; one that runs on the host reports the zero config. Both
+// carry the prompt they were launched with.
 func TestStartConfiguredTerminalTab(t *testing.T) {
 	workingDir := t.TempDir()
 	projectPath := filepath.Join(workingDir, "project.yaml")
@@ -134,6 +135,10 @@ func TestStartConfiguredTerminalTab(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartConfigured: %v", err)
 	}
+	if cfg.Prompt.Version == "" {
+		t.Error("sandboxed config has no prompt version")
+	}
+	cfg.Prompt = SessionPrompt{}
 	want := SessionConfig{Harness: "claude", Model: "m1", Mounts: []string{workingDir}}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Errorf("sandboxed config = %+v, want %+v", cfg, want)
@@ -144,7 +149,11 @@ func TestStartConfiguredTerminalTab(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartConfigured (host): %v", err)
 	}
+	if cfg.Prompt.Version == "" {
+		t.Error("host config has no prompt version")
+	}
+	cfg.Prompt = SessionPrompt{}
 	if !reflect.DeepEqual(cfg, SessionConfig{}) {
-		t.Errorf("host config = %+v, want zero", cfg)
+		t.Errorf("host config = %+v, want zero apart from the prompt", cfg)
 	}
 }

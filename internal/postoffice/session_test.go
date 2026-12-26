@@ -140,6 +140,10 @@ func TestMaySendSessionPrompt(t *testing.T) {
 		{"allowed kind", Sender{Agent: "task", Sandbox: "wm-p-a"}, []string{"task"}, true},
 		{"allowed sandbox", Sender{Agent: "task", Sandbox: "wm-p-a"}, []string{" wm-p-a "}, true},
 		{"other allowed", Sender{Agent: "task", Sandbox: "wm-p-a"}, []string{"planning", "wm-p-b"}, false},
+		// A declared kind sends as agent <name> and gets no rights unless the
+		// allowlist names it (docs/proposals/agent-extensibility.md K.3).
+		{"declared kind", Sender{Agent: "security-review", Sandbox: "wm-p-a-security-review", Task: "a"}, nil, false},
+		{"allowed declared kind", Sender{Agent: "security-review", Sandbox: "wm-p-a-security-review"}, []string{"security-review"}, true},
 	} {
 		if got := MaySendSessionPrompt(tc.sender, tc.extra); got != tc.want {
 			t.Errorf("%s: MaySendSessionPrompt = %v, want %v", tc.name, got, tc.want)

@@ -411,3 +411,43 @@ func TestClaimOpeningPromptMissingSession(t *testing.T) {
 		t.Errorf("claim created the session dir: %v", err)
 	}
 }
+
+func TestWriteKeepsPromptVersion(t *testing.T) {
+	s := Store{Root: t.TempDir()}
+	now := time.Now().UTC().Truncate(time.Second)
+	rec := sampleSession("sess1", now)
+	rec.PromptVersion = "a1b2c3d4e5f6"
+	if err := s.Write(rec); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	data, err := os.ReadFile(s.Path("sess1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"prompt_version": "a1b2c3d4e5f6"`) {
+		t.Errorf("session.json lacks prompt_version: %s", data)
+	}
+
+	// A writer that knows nothing of prompts (acp-wrapper) keeps it.
+	rec.PromptVersion = ""
+	rec.Status = StatusExited
+	if err := s.Write(rec); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	got, err := s.Read("sess1")
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if got.PromptVersion != "a1b2c3d4e5f6" || got.Status != StatusExited {
+		t.Errorf("after rewrite: prompt_version=%q status=%q", got.PromptVersion, got.Status)
+	}
+
+	// A new version replaces it.
+	rec.PromptVersion = "0123456789ab"
+	if err := s.Write(rec); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if got, _ := s.Read("sess1"); got.PromptVersion != "0123456789ab" {
+		t.Errorf("prompt_version = %q, want the new one", got.PromptVersion)
+	}
+}

@@ -177,6 +177,9 @@ type sessionSandbox struct {
 func (r *Runner) ensureSessionSandbox(ctx context.Context, name string, workspaces []string, gw mcpgateway.Manager, h Harness, noRecreate bool, listed []sbx.Sandbox, step func(string)) (sessionSandbox, error) {
 	tr := lifecycle.From(ctx)
 	run, bin := r.tracedSbxRun(ctx), r.sbxBin()
+	if err := r.checkPromptMounts(workspaces); err != nil {
+		return sessionSandbox{}, err
+	}
 	if step == nil {
 		step = func(string) {}
 	}

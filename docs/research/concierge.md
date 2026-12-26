@@ -25,7 +25,7 @@ names below were checked against the tree at the time of writing.
 | Question | Answer |
 |---|---|
 | Agent kind | new `agent.ConciergeAgent` (`String()` = `"concierge"`), appended to the iota block |
-| Template | `internal/prompts/templates/concierge.tmpl` |
+| Template | `prompts/concierge.tmpl` |
 | Session / sandbox name | `sandbox-concierge` (`runner.ConciergeSession`, `runner.ConciergeSandbox`) |
 | Lifetime | on demand, one instance, persistent ACP session (like sleepy-head; not supervised like workingman/step-up) |
 | Summoned by | TUI `:concierge` (any pane) and `orch concierge` |
@@ -614,7 +614,7 @@ then:
   `already_open` result then carries the text as `role_instructions`, with
   the warning `<harness> has no role hook: send role_instructions to ix-foo
   as your first notification`, and the concierge sends it. The text is
-  `internal/prompts/templates/schedulable.tmpl`, rendered with the sandbox's
+  `prompts/schedulable.tmpl`, rendered with the sandbox's
   recipient name `ix-<name>` and the `concierge` recipient: check
   `next_message` at the start of each turn; with the user's agreement,
   `send_request` a proposal to `concierge` (what a run does, the cron

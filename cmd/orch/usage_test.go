@@ -13,7 +13,7 @@ func TestUsageListsSubcommandsAndFlags(t *testing.T) {
 	for _, want := range []string{
 		"orch daemon --root <dir>", "orch tui", "orch status", "orch whatsapp <subcommand>", "orch signal <subcommand>", "signal subcommands:", "orch slack <subcommand>", "slack subcommands:",
 		"setup ", "test ", "pair ",
-		"orch setup", "orch api token", "orch gui-login", "orch session prompt", "orch service",
+		"orch setup", "orch api token", "orch gui-login", "orch session prompt", "orch service", "orch prompts <subcommand>",
 	} {
 		if !strings.Contains(usageHeader, want) {
 			t.Errorf("orch -h does not mention %q:\n%s", want, usageHeader)
@@ -92,6 +92,25 @@ func TestBareCommandOtherFlagsFail(t *testing.T) {
 			if !strings.Contains(errb.String(), want) {
 				t.Errorf("bareCommand(%q) message %q does not mention %q", args, errb.String(), want)
 			}
+		}
+	}
+}
+
+// A leading word that is no subcommand — `orch gui`, removed in favour of
+// `orch gui-login`, or a typo — is an unknown command, not the removed
+// daemon+TUI mode.
+func TestBareCommandUnknownCommand(t *testing.T) {
+	for _, args := range [][]string{{"gui"}, {"gui", "--project", "p"}, {"frobnicate"}} {
+		var out, errb bytes.Buffer
+		got, code := bareCommand(args, &out, &errb)
+		if got != nil || code != 2 {
+			t.Errorf("bareCommand(%q) = %q, %d; want nil, 2", args, got, code)
+		}
+		if want := "unknown command \"" + args[0] + "\""; !strings.Contains(errb.String(), want) || !strings.Contains(errb.String(), "orch help") {
+			t.Errorf("bareCommand(%q) message %q, want %q and `orch help`", args, errb.String(), want)
+		}
+		if strings.Contains(errb.String(), "daemon+TUI") {
+			t.Errorf("bareCommand(%q) message %q talks about the daemon+TUI mode", args, errb.String())
 		}
 	}
 }

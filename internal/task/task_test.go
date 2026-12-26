@@ -407,3 +407,19 @@ func TestUpdateIfCheck(t *testing.T) {
 		t.Errorf("status = %q", tk.Status)
 	}
 }
+
+func TestEffectiveHarness(t *testing.T) {
+	for _, tc := range []struct{ task, project, want string }{
+		{"", "", ""},
+		{"", "claude-acp-java", "claude-acp-java"},
+		{"codex-acp", "claude-acp-java", "codex-acp"},
+		{" ", " claude-acp-java ", "claude-acp-java"},
+	} {
+		if got := (&Task{Harness: tc.task}).EffectiveHarness(tc.project); got != tc.want {
+			t.Errorf("EffectiveHarness(task %q, project %q) = %q, want %q", tc.task, tc.project, got, tc.want)
+		}
+	}
+	if got := PickHarness("", "", "kind-h"); got != "kind-h" {
+		t.Errorf("PickHarness = %q, want the first non-blank", got)
+	}
+}

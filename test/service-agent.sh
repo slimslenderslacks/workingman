@@ -34,7 +34,7 @@ ATKO='op://x/atko/z?ssh-format=openssh'
 # svc ARGS...: service.sh --check-agent with the stubs; the refs come from
 # daemon.yaml (the stub's launch-env) unless the caller's env sets them.
 svc() {
-  env -u ORCH_SSH_KEY_REF -u ORCH_SSH_ATKO_KEY_REF HOME="$T/home" ORCH_BIN="$T/bin/orch" ORCH_OP_READ="$T/bin/op-read" TMPDIR="$T" "$@" "$HERE/service.sh" --check-agent
+  env -u ORCH_SSH_KEY_REF -u ORCH_SSH_ATKO_KEY_REF HOME="$T/home" ORCH_BIN="$T/bin/orch" ORCH_OP_READ="$T/bin/op-read" TMPDIR="$T" "$@" "$HERE/scripts/service.sh" --check-agent
 }
 mkdir -p "$T/home"
 printf "export ORCH_SSH_KEY_REF='%s'\nexport ORCH_SSH_ATKO_KEY_REF='%s'\n" "$KEY" "$ATKO" > "$T/launch-env"
@@ -67,7 +67,7 @@ helper() {
     done
     printf "agentkeys=%s\n" "$(ssh-add -L | wc -l | tr -d " ")"
     ls "$(dirname "$SSH_AUTH_SOCK")" | sed "s/^/file=/"
-  ' _ "$HERE"
+  ' _ "$HERE/scripts"
 }
 want_default="pub=$(cut -d' ' -f1,2 "$T/key.pub")"
 want_atko="pub=$(cut -d' ' -f1,2 "$T/atko.pub")"

@@ -220,6 +220,38 @@ func TestAPIEditTask(t *testing.T) {
 	}
 }
 
+// PATCH a task's harness: a registry name is written, "harness": null clears
+// it, and an unknown one is a 400 that writes nothing.
+func TestAPIEditTaskHarness(t *testing.T) {
+	f := newAPIFixture(t)
+	h := f.writeServer(t)
+	_, build := gammaBlocked(t, f, "x")
+	etag := f.taskETag(t, "p_0.gamma", "build")
+	rec := send(t, h, f.tok, "PATCH", api.Prefix+"/projects/p_0.gamma/tasks/build", `{"harness":"codex-acp"}`, map[string]string{"If-Match": etag})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("set: %d %s", rec.Code, rec.Body)
+	}
+	if tk, _ := task.Load(build); tk.Harness != "codex-acp" {
+		t.Errorf("harness = %q, want codex-acp", tk.Harness)
+	}
+	etag = taskResult(t, rec.Body.Bytes()).Task.ETag
+	before, _ := os.ReadFile(build)
+	rec = send(t, h, f.tok, "PATCH", api.Prefix+"/projects/p_0.gamma/tasks/build", `{"harness":"claude-acp-rust"}`, map[string]string{"If-Match": etag})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `unknown harness \"claude-acp-rust\"`) {
+		t.Errorf("unknown: %d %s", rec.Code, rec.Body)
+	}
+	if after, _ := os.ReadFile(build); string(after) != string(before) {
+		t.Error("a refused harness rewrote the task")
+	}
+	rec = send(t, h, f.tok, "PATCH", api.Prefix+"/projects/p_0.gamma/tasks/build", `{"harness":null}`, map[string]string{"If-Match": etag})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("clear: %d %s", rec.Code, rec.Body)
+	}
+	if tk, _ := task.Load(build); tk.Harness != "" {
+		t.Errorf("harness = %q after clearing", tk.Harness)
+	}
+}
+
 // The host tabs (§A.4.6) call the daemon's Open* functions and open a tab in
 // its terminal.
 func TestAPIHostTabs(t *testing.T) {

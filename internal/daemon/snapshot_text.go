@@ -51,7 +51,7 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 			up = ", up " + s.GeneratedAt.Sub(d.StartedAt).Round(time.Second).String()
 		}
 		p("daemon: %s pid=%d started=%s%s\n", d.State, d.PID, d.StartedAt.Format(time.RFC3339), up)
-		p("  workspace-manager=%s acp-kit=%s acp-image=%s\n", orDash(d.WorkspaceManager), orDash(d.AcpKit), orDash(d.AcpImage))
+		p("  workspace-manager=%s acp-kit=%s acp-image=%s\n", orDash(d.WorkspaceManager), orDash(d.AcpKit), orDash(d.AcpImage.String()))
 		p("  sessions-root=%s state-file=%s\n", orDash(d.SessionsRoot), orDash(d.StateFile))
 	}
 	if t := s.Terminal; t != nil {
@@ -85,6 +85,12 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 			}
 		} else if ss.TabName != "" {
 			line += "  tab=" + ss.TabName
+		}
+		if ss.PromptVersion != "" {
+			line += "  prompt=" + ss.PromptVersion
+			if ss.PromptCustom {
+				line += " (custom prompt)"
+			}
 		}
 		if ss.Stalled {
 			line += "  STALLED(" + orDash(ss.StalledReason)
@@ -141,6 +147,9 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 		if pr.Parallelism != "" && pr.TaskTotal > pr.TaskCounts["committed"] {
 			p("    parallelism: %s\n", pr.Parallelism)
 		}
+		if len(pr.TaskGates) > 0 {
+			p("    task gates: %s\n", strings.Join(pr.TaskGates, ", "))
+		}
 		if len(pr.CommitQueue) > 0 {
 			p("    queue: %s\n", queueLine(pr))
 		}
@@ -162,6 +171,9 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 				}
 				if in := t.Integration; in != nil {
 					extra += " integration=" + integrationText(in)
+				}
+				if len(t.Gates) > 0 {
+					extra += " gates=" + gatesText(t.Gates)
 				}
 				if t.FailureReason != "" {
 					extra += " failure=" + oneLine(t.FailureReason)
@@ -315,6 +327,22 @@ func integrationText(in *IntegrationSnapshot) string {
 		return in.Result
 	}
 	return in.Result + "(" + strings.Join(detail, " ") + ")"
+}
+
+// gatesText is a task's gates: block in one token-ish string, in run order:
+// "security-review:pass@d4e5f6a1b2c3,test-coverage:fail(no tests)".
+func gatesText(gs []GateSnapshot) string {
+	parts := make([]string, len(gs))
+	for i, g := range gs {
+		parts[i] = g.Kind + ":" + g.Result
+		if g.Prompt != "" {
+			parts[i] += "@" + g.Prompt
+		}
+		if s := oneLine(g.Summary); s != "" {
+			parts[i] += "(" + s + ")"
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 func orDash(s string) string {

@@ -373,6 +373,7 @@ type TaskCapabilities struct {
 	ResolvedModel   string          `json:"resolved_model,omitempty"`
 	Harness         string          `json:"harness"`
 	ResolvedHarness string          `json:"resolved_harness,omitempty"`
+	ResolvedPrompt  string          `json:"resolved_prompt,omitempty"`
 	StaticMCPs      []string        `json:"static_mcps"`
 	Policies        []APIPolicyRule `json:"policies"`
 	SaveSandbox     bool            `json:"save_sandbox"`
@@ -408,6 +409,17 @@ type APIIntegration struct {
 	Published []string     `json:"published,omitempty"`
 	Landed    []string     `json:"landed,omitempty"`
 	Attempts  int          `json:"attempts,omitempty"`
+}
+
+// APIGate is one entry of a task's gates: block
+// (docs/proposals/agent-extensibility.md M.3), findings included.
+type APIGate struct {
+	Kind     string     `json:"kind"`
+	Result   string     `json:"result"`
+	Prompt   string     `json:"prompt,omitempty"`
+	At       *time.Time `json:"at,omitempty"`
+	Summary  string     `json:"summary,omitempty"`
+	Findings string     `json:"findings,omitempty"`
 }
 
 // TaskOutput groups what the commit agent and the daemon recorded as the
@@ -449,7 +461,10 @@ type TaskResource struct {
 	QueuePosition   int              `json:"queue_position"`
 	WaitingOn       []string         `json:"waiting_on"`
 	Integration     *APIIntegration  `json:"integration"`
-	Output          TaskOutput       `json:"output"`
+	// Gates is the task's progress through its project's task gates, in
+	// run order; [] when the task has none.
+	Gates  []APIGate  `json:"gates"`
+	Output TaskOutput `json:"output"`
 	// Session is the id of a live session working on the task, and Sandbox
 	// its sandbox, or the name a task sandbox would get (so a retained one
 	// can be found).
@@ -489,6 +504,10 @@ func (m *apiModel) task(p *ProjectSnapshot, ts TaskSnapshot) TaskResource {
 		t := append([]string{}, (*ts.Touches)...)
 		r.Touches = &t
 	}
+	r.Gates = make([]APIGate, len(ts.Gates))
+	for i, g := range ts.Gates {
+		r.Gates[i] = APIGate{Kind: g.Kind, Result: g.Result, Prompt: g.Prompt, At: utcTime(g.At), Summary: g.Summary}
+	}
 	if in := ts.Integration; in != nil {
 		r.Integration = &APIIntegration{Result: in.Result, Repo: in.Repo, Files: cloneStrings(in.Files), Landed: cloneStrings(in.Landed), Attempts: in.Attempts}
 	}
@@ -502,6 +521,7 @@ func (m *apiModel) task(p *ProjectSnapshot, ts TaskSnapshot) TaskResource {
 				ResolvedModel:   tf.ResolvedModel,
 				Harness:         tf.Harness,
 				ResolvedHarness: tf.ResolvedHarness,
+				ResolvedPrompt:  tf.ResolvedPrompt,
 				StaticMCPs:      cloneOrEmpty(tf.StaticMCPs),
 				Policies:        []APIPolicyRule{},
 				SaveSandbox:     tf.SaveSandbox,
@@ -521,6 +541,11 @@ func (m *apiModel) task(p *ProjectSnapshot, ts TaskSnapshot) TaskResource {
 				r.Integration.Onto = repoCommits(in.Onto)
 				r.Integration.Output = in.Output
 				r.Integration.Published = cloneStrings(in.Published)
+			}
+			for i := range r.Gates {
+				if g := tf.Gate(r.Gates[i].Kind); g != nil {
+					r.Gates[i].Findings = g.Findings
+				}
 			}
 			r.Output = TaskOutput{
 				Summary:       tf.Summary,

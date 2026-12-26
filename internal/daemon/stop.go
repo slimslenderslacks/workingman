@@ -20,6 +20,12 @@ import (
 // stopped project, including a daemon restart onto one and repeat fsnotify
 // events, most of which will find nothing left to stop.
 func (d *Daemon) enforceStopped(path string) {
+	// A gate entry at running with no session left to end (a restart onto a
+	// stopped project) goes back to pending here, and so does a project
+	// hook's entry at any hook point; a gate or hook session killed below
+	// puts its own back in its end callback.
+	d.releaseOrphanedGates(path)
+	d.releaseOrphanedHooks(path)
 	d.killProjectSessions(path)
 	d.dropCapDeferred(path)
 	if d.scheduler != nil {
@@ -59,6 +65,31 @@ func (d *Daemon) killProjectSessions(path string) {
 			continue
 		}
 		d.audit.Log("session_stopped", "path", path, "key", key, "kind", entry.kind.String())
+	}
+}
+
+// killGateSessions closes every task gate session of the project at path:
+// what `cleanup` does before the archive agent drains the project (M.4
+// invariant 5), since a gate holding its task at success would otherwise
+// hold the drain too. Each gate's end callback sees the cleanup, puts its
+// entry back to pending and releases the task's token (gatePreempted); the
+// gates re-run once the cleanup is over (resumeHeldGates).
+func (d *Daemon) killGateSessions(path string) {
+	d.sessionsMu.Lock()
+	entries := map[string]sessionEntry{}
+	for key, e := range d.sessions {
+		if p, _, _, ok := splitGateKey(key); ok && p == path {
+			entries[key] = e
+		}
+	}
+	d.sessionsMu.Unlock()
+
+	for key, entry := range entries {
+		if err := entry.sess.Close(); err != nil {
+			d.audit.Log("session_close_error", "key", key, "err", err.Error())
+			continue
+		}
+		d.audit.Log("session_stopped", "path", path, "key", key, "kind", entry.kind.String(), "reason", "cleanup")
 	}
 }
 

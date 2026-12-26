@@ -216,6 +216,12 @@ func (d *Daemon) dispatchProject(path string, p *project.Project) {
 		// Drain, then archive (docs/explanation/parallel-task-worktrees.md X6): the pass
 		// admits no task while the flag is set but still starts the commit
 		// queue's head, and the archive agent waits until nothing is in flight.
+		// Task gates and project hooks are pre-empted rather than drained:
+		// a gate holds its task at success, out of the commit queue (M.4
+		// invariant 5), and a hook works in the control dir the archive
+		// agent leaves clean.
+		d.killGateSessions(path)
+		d.killHookSessions(path)
 		d.schedule(path, p)
 		d.launchArchiveAgent(path, p)
 		return
@@ -244,6 +250,11 @@ func (d *Daemon) dispatchProject(path string, p *project.Project) {
 			p = updated
 		}
 	}
+	// A task held at success with gates left to run and nothing running
+	// them (a restart, `:start`, a finished cleanup) has its gates resumed.
+	d.resumeHeldGates(path, p)
+	// Likewise an integrated task still owed its after_integrate hooks.
+	d.resumeIntegrateHooks(path)
 	switch p.Status {
 	case project.StatusReady:
 		d.launchPlanningAgent(path, p)
@@ -263,6 +274,11 @@ func (d *Daemon) dispatchProject(path string, p *project.Project) {
 			d.audit.Log("intake_plan_while_working", "path", path, "files", fmt.Sprintf("%d", len(files)))
 			d.launchPlanningAgent(path, p)
 		}
+		// A plan still owed its after_plan hooks with nothing working on it
+		// (a restart, `:start`, an unblock) gets them run, or the planner the
+		// revision a hook asked for; the pass below admits no task until
+		// they pass (planHooksHold).
+		d.resumePlanHooks(path, p)
 		d.dispatchNextTask(path, p)
 	case project.StatusBlocked:
 		// Could be set by the user, the project agent, or some other agent.
@@ -405,6 +421,17 @@ func (d *Daemon) launchPlanningAgent(projectPath string, p *project.Project) {
 		d.audit.Log("planning_wait_main_slot", "path", projectPath, "holder", holder, "replan", fmt.Sprintf("%t", p.Replan))
 		return
 	}
+	if d.planHooksInFlight(projectPath) {
+		// An after_plan hook is judging the plan; the run's end dispatches
+		// the project, which brings the planner back for what is pending.
+		d.audit.Log("planning_wait_plan_hooks", "path", projectPath)
+		return
+	}
+	if why := d.projectHarnessProblem(p); why != "" {
+		d.audit.Log("planning_harness_error", "path", projectPath, "err", why)
+		d.transitionProjectBlocked(projectPath, p, why)
+		return
+	}
 	root := filepath.Dir(projectPath)
 	// A fresh scan at launch time rather than anything tracked in memory, so it
 	// survives a daemon restart between an intake file landing and the launch —
@@ -432,6 +459,11 @@ func (d *Daemon) launchPlanningAgent(projectPath string, p *project.Project) {
 		IntakeFiles:      intake,
 		ProjectChanges:   projectChanges,
 		MaxParallelTasks: d.plannerParallelism(p),
+		Harness:          planningHarness(p),
+		TaskGates:        p.TaskGates(),
+		// A revision an after_plan hook asked for (M.2), read from the hook
+		// state so it survives a restart before this launch.
+		Critique: d.planCritique(projectPath, p),
 	}
 	if len(intake) > 0 {
 		d.audit.Log("planning_intake", "path", projectPath, "status", string(p.Status), "files", fmt.Sprintf("%d", len(intake)))
@@ -474,7 +506,9 @@ func (d *Daemon) launchPlanningAgent(projectPath string, p *project.Project) {
 //     alongside tasks on a working project) → productive; reset the counter and
 //     dispatch whatever the agent left behind. That dispatch is also the
 //     follow-up: intake that landed while this run was in flight was not in its
-//     prompt, so a working project with such intake relaunches planning.
+//     prompt, so a working project with such intake relaunches planning. A
+//     project left at working with pipeline.after_plan hooks has them run
+//     first (startPlanHooks); they dispatch it once they pass.
 //   - still status:ready, non-nil waitErr → the agent process itself failed to
 //     run (the acp-wrapper exited non-zero, e.g. `sbx create` failed). That is
 //     an environment/config error that relaunching cannot fix, so block
@@ -485,9 +519,15 @@ func (d *Daemon) launchPlanningAgent(projectPath string, p *project.Project) {
 func (d *Daemon) afterPlanningSession(projectPath string, waitErr error) {
 	// Release the planning slot first: everything below may dispatch, and both
 	// a follow-up planning run and the deferred completion/taskgraph checks
-	// (see planningInFlight) need to see the slot free.
+	// (see planningInFlight) need to see the slot free. The after_plan
+	// hooks' reservation is taken before it is released, so no scheduling
+	// pass admits the plan's tasks in between (planHooksHold).
+	hooksHeld := d.holdPlanHooks(projectPath)
 	leftover := d.endPlanning(projectPath)
 	p, err := d.loadProject(projectPath)
+	if hooksHeld && (err != nil || p.Status == project.StatusReady) {
+		d.endPlanHooks(projectPath)
+	}
 	if err != nil {
 		// File gone or unreadable: nothing to relaunch or block. Clear any
 		// failure record so a future recreation starts fresh.
@@ -517,10 +557,17 @@ func (d *Daemon) afterPlanningSession(projectPath string, waitErr error) {
 			}
 			d.audit.Log("planning_intake_unprocessed", fields...)
 		}
+		p = d.clearReplan(projectPath, p)
+		// A plan left at working in a project with after_plan hooks is
+		// judged by them before any of its tasks is dispatched (M.2); their
+		// run dispatches the project when they pass.
+		if d.startPlanHooks(projectPath, p, hooksHeld) {
+			return
+		}
 		// Dispatching the new state is also what gives intake that arrived
 		// mid-run its follow-up planning run: a working project with unoffered
 		// intake routes straight back to launchPlanningAgent.
-		d.dispatchProject(projectPath, d.clearReplan(projectPath, p))
+		d.dispatchProject(projectPath, p)
 		return
 	}
 	if waitErr != nil {
@@ -863,12 +910,31 @@ func (d *Daemon) startSessionTrace(tr *lifecycle.Trace, key string, plan runner.
 		)
 		return false, err
 	}
+	d.logPromptRendered(sess.Name(), plan, cfg.Prompt)
 	if !d.trackConfiguredSession(key, sess, plan.Kind, plan.TaskName, cfg, onEnd) {
 		_ = sess.Close()
 		return false, nil
 	}
 	tr.Mark("session_tracked")
 	return true, nil
+}
+
+// logPromptRendered logs the prompt_rendered audit event of one launch: the
+// versions and sources of the instructions.md the runner rendered for it
+// (docs/proposals/agent-extensibility.md X.4).
+func (d *Daemon) logPromptRendered(sessionID string, plan runner.Plan, p runner.SessionPrompt) {
+	if p.TemplateVersion == "" {
+		return
+	}
+	d.audit.Log("prompt_rendered",
+		"kind", plan.Kind.String(),
+		"session", sessionID,
+		"project", plan.ProjectPath,
+		"task", plan.TaskName,
+		"template_version", p.TemplateVersion,
+		"rendered_sha", p.RenderedSHA,
+		"sources", strings.Join(p.Sources, ","),
+	)
 }
 
 // handleTask logs every task-file change as a `task_file_updated` audit
@@ -1262,7 +1328,7 @@ func (d *Daemon) loadTaskGraph(projectPath string, p *project.Project) (*taskgra
 	root := filepath.Dir(projectPath)
 	tasksDir := filepath.Join(root, "tasks")
 
-	g, err := taskgraph.Load(tasksDir)
+	g, err := taskgraph.Load(tasksDir, taskgraph.WithHarnesses(d.knownHarness))
 	if err != nil {
 		d.audit.Log("taskgraph_error", "path", projectPath, "err", err.Error())
 		if d.deferToPlanner(projectPath, "taskgraph_error") {
@@ -1273,6 +1339,16 @@ func (d *Daemon) loadTaskGraph(projectPath string, p *project.Project) (*taskgra
 	}
 	for _, w := range g.Warnings() {
 		d.audit.Log("taskgraph_repair", "path", projectPath, "warning", w)
+	}
+	// An unknown harness would fail the launch after the task's worktree is
+	// cut; block now, with the reason, instead (agent-extensibility.md I.2).
+	if why := d.harnessBlockReason(p, g); why != "" {
+		d.audit.Log("taskgraph_harness_error", "path", projectPath, "err", why)
+		if d.deferToPlanner(projectPath, "taskgraph_harness_error") {
+			return nil, false
+		}
+		d.transitionProjectBlocked(projectPath, p, why)
+		return nil, false
 	}
 	return g, true
 }
@@ -1319,9 +1395,12 @@ func (d *Daemon) launchTaskAgent(projectPath string, p *project.Project, t *task
 		Policies:    t.Policies,
 		SaveSandbox: t.SaveSandbox,
 		Model:       t.Model,
-		Harness:     t.Harness,
+		Harness:     taskHarness(p, t),
 		Touches:     t.Touches,
 		Areas:       t.Areas,
+		// A retry a task gate sent back is told the gate's findings
+		// (docs/proposals/agent-extensibility.md M.3).
+		GateFindings: failedGates(t),
 	}
 	key := taskSessionKey(projectPath, t.Name)
 	tr := d.newLifecycleTrace(agent.TaskAgent.String(), "", nil)

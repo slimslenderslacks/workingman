@@ -42,7 +42,7 @@ builds:
 # One archive per OS/arch, flat (no top-level directory):
 #
 #   orch acp-wrapper post-office op-read      binaries
-#   service.sh check-signing.sh check-ca.sh   host scripts (the formula puts
+#   service.sh check-signing.sh check-ca.sh   host scripts, from scripts/ (the formula puts
 #   sbx-create.sh sbx-rm.sh                    them in libexec and links them
 #   ssh-agent-helper.sh                        into bin as workingman-*; see
 #                                              the service.sh header).
@@ -58,13 +58,21 @@ archives:
     ids: [orch, acp-wrapper, post-office, op-read]
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    # The host scripts live in scripts/ but go at the archive root (the
+    # formula installs them from there), hence strip_parent.
     files:
-      - service.sh
-      - ssh-agent-helper.sh
-      - check-signing.sh
-      - check-ca.sh
-      - sbx-create.sh
-      - sbx-rm.sh
+      - src: scripts/service.sh
+        strip_parent: true
+      - src: scripts/ssh-agent-helper.sh
+        strip_parent: true
+      - src: scripts/check-signing.sh
+        strip_parent: true
+      - src: scripts/check-ca.sh
+        strip_parent: true
+      - src: scripts/sbx-create.sh
+        strip_parent: true
+      - src: scripts/sbx-rm.sh
+        strip_parent: true
       - examples/**
       - README.md
 

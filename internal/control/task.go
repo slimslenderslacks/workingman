@@ -204,7 +204,8 @@ func SaveSandbox(taskPath string, save bool, check func(data []byte) error) (noo
 }
 
 // TaskEdit is a merge-patch of a task's inputs, the only fields a front end
-// edits (§A.4.4): a nil field is left as is.
+// edits (§A.4.4, plus harness from agent-extensibility.md I.2): a nil field
+// is left as is.
 type TaskEdit struct {
 	Description *string
 	DependsOn   *[]string
@@ -213,11 +214,17 @@ type TaskEdit struct {
 	SetTouches bool
 	Touches    *[]string
 	Areas      *[]string
+	// Harness sets the task's harness; "" removes it (the task then runs
+	// under the project's harness, else the daemon default).
+	Harness *string
+	// CheckHarness, when set, refuses a harness name the daemon's registry
+	// does not know; a refused Harness is ErrInvalid. Nil accepts any name.
+	CheckHarness func(name string) error
 }
 
 // Empty reports whether the edit changes nothing.
 func (e TaskEdit) Empty() bool {
-	return e.Description == nil && e.DependsOn == nil && !e.SetTouches && e.Areas == nil
+	return e.Description == nil && e.DependsOn == nil && !e.SetTouches && e.Areas == nil && e.Harness == nil
 }
 
 // EditableStatus reports whether a task in status s may have its inputs
@@ -231,7 +238,8 @@ func EditableStatus(s task.Status) bool {
 // blocked, and (ErrGraph) when the result would not load: the task graph
 // with the edit in place is loaded with taskgraph.Load, and an unknown
 // dependency, a cycle or a bad touches glob or areas tag on this task is a
-// refusal, not a file that blocks the project with a taskgraph error.
+// refusal, not a file that blocks the project with a taskgraph error. A
+// harness that e.CheckHarness refuses is ErrInvalid.
 // noop reports an edit that changes nothing, which writes nothing.
 func EditTask(taskPath string, e TaskEdit, check func(data []byte) error) (noop bool, err error) {
 	var refusal error
@@ -268,6 +276,16 @@ func EditTask(taskPath string, e TaskEdit, check func(data []byte) error) (noop 
 				t.Areas = append([]string{}, (*e.Areas)...)
 			}
 		}
+		if e.Harness != nil {
+			h := strings.TrimSpace(*e.Harness)
+			if h != "" && e.CheckHarness != nil {
+				if err := e.CheckHarness(h); err != nil {
+					refusal = refuse(ErrInvalid, "task %s: %v", t.Name, err)
+					return false
+				}
+			}
+			t.Harness = h
+		}
 		if sameInputs(&before, t) {
 			noop = true
 			return false
@@ -298,7 +316,7 @@ func sameInputs(a, b *task.Task) bool {
 	if (a.Touches == nil) != (b.Touches == nil) || (a.Touches != nil && !eq(*a.Touches, *b.Touches)) {
 		return false
 	}
-	return a.Description == b.Description && eq(a.DependsOn, b.DependsOn) && eq(a.Areas, b.Areas)
+	return a.Description == b.Description && a.Harness == b.Harness && eq(a.DependsOn, b.DependsOn) && eq(a.Areas, b.Areas)
 }
 
 // checkGraph loads the task graph of taskPath's tasks/ directory with t in

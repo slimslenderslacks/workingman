@@ -154,14 +154,15 @@ The full walkthrough is in
 ### Building from source
 
 For contributors working on workingman itself: building needs Go and
-[Task](https://taskfile.dev). `task build` builds the four binaries into the
-checkout. To try a change against the real service, `task daemon-restart`
-(a developer task) rebuilds them, copies them into the installed workingman's
-`libexec` and runs `brew services restart workingman`;
+[Task](https://taskfile.dev). `task build` builds the four binaries into
+`bin/` (run `bin/orch`, not `./orch`). To try a change against the real
+service, `task daemon-restart` (a developer task) rebuilds them, copies them
+into the installed workingman's `libexec` and runs
+`brew services restart workingman`;
 `task daemon-restart:brew` goes back to the Homebrew build (so does
 `brew upgrade` or `brew reinstall workingman`). Alternatively, stop the brew
-service and run `./service.sh` (the other scripts also run under their `.sh`
-names), which rebuilds the binaries and runs the service in the foreground
+service and run `scripts/service.sh` (the other host scripts also run from
+`scripts/` under their `.sh` names), which rebuilds the binaries and runs the service in the foreground
 of a terminal. See [agents.md](docs/reference/agents.md) and
 `task --list` for the rest; releases are covered in
 [docs/how-to/release.md](docs/how-to/release.md).
@@ -180,7 +181,8 @@ All docs are indexed in [docs/README.md](docs/README.md), organised with
 - [How-to guides](docs/README.md#how-to-guides): setup, running as a
   service, the MCP gateway (with codemode's own setup in
   [its repo](https://github.com/slimslenderslacks/standalone-codemode/blob/main/docs/workingman.md)),
-  ssh signing, the sandbox image, custom CAs, messaging, and the
+  ssh signing, the sandbox image, custom CAs,
+  [custom prompts](docs/how-to/custom-prompts.md), messaging, and the
   [channels](docs/how-to/channels.md) (Signal, WhatsApp, Slack).
 - [Reference](docs/README.md#reference): `project.yaml`, the
   [per-agent reference](docs/reference/agents.md), setup scripts, channels

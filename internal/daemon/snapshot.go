@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -105,13 +106,67 @@ type DaemonInfo struct {
 	StartedAt        time.Time `json:"started_at"`
 	WorkspaceManager string    `json:"workspace_manager,omitempty"`
 	AcpKit           string    `json:"acp_kit,omitempty"`
-	AcpImage         string    `json:"acp_image,omitempty"`
-	AcpWrapper       string    `json:"acp_wrapper,omitempty"`
-	ExtraCACerts     string    `json:"extra_ca_certs,omitempty"`
-	SessionsRoot     string    `json:"sessions_root,omitempty"`
-	AuditLog         string    `json:"audit_log,omitempty"`
-	StateFile        string    `json:"state_file,omitempty"`
-	Roots            []string  `json:"roots"`
+	// AcpImage lists the harness registry entries that have an image, in
+	// registry order (claude-acp, codex-acp, then the harnesses file's),
+	// each with its image (agent-extensibility.md I.2). Display only: what a
+	// session ran under is its resolved_harness.
+	AcpImage     HarnessImages `json:"acp_image,omitempty"`
+	AcpWrapper   string        `json:"acp_wrapper,omitempty"`
+	ExtraCACerts string        `json:"extra_ca_certs,omitempty"`
+	SessionsRoot string        `json:"sessions_root,omitempty"`
+	AuditLog     string        `json:"audit_log,omitempty"`
+	StateFile    string        `json:"state_file,omitempty"`
+	Roots        []string      `json:"roots"`
+}
+
+// HarnessImage is one harness registry entry in DaemonInfo.AcpImage.
+type HarnessImage struct {
+	Name  string `json:"name"`
+	Agent string `json:"agent,omitempty"`
+	Image string `json:"image"`
+	Kit   string `json:"kit,omitempty"`
+}
+
+// HarnessImages is DaemonInfo.AcpImage. It also reads the single image
+// string a daemon from before the harness registry wrote, as the claude-acp
+// entry.
+type HarnessImages []HarnessImage
+
+// UnmarshalJSON reads a list of entries, or a legacy image string.
+func (l *HarnessImages) UnmarshalJSON(data []byte) error {
+	var image string
+	if err := json.Unmarshal(data, &image); err == nil {
+		*l = nil
+		if image != "" {
+			*l = HarnessImages{{Name: task.HarnessDefault, Image: image}}
+		}
+		return nil
+	}
+	var entries []HarnessImage
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return err
+	}
+	*l = entries
+	return nil
+}
+
+// Image is the image of the entry called name, "" when there is none.
+func (l HarnessImages) Image(name string) string {
+	for _, e := range l {
+		if e.Name == name {
+			return e.Image
+		}
+	}
+	return ""
+}
+
+// String is the list as name=image pairs, for orch status.
+func (l HarnessImages) String() string {
+	parts := make([]string, len(l))
+	for i, e := range l {
+		parts[i] = e.Name + "=" + e.Image
+	}
+	return strings.Join(parts, " ")
 }
 
 // ProjectSnapshot is one work stream (one project.yaml under a root).
@@ -158,6 +213,11 @@ type ProjectSnapshot struct {
 	// an offline snapshot has it too. The head is the one integrating when
 	// live.integrating names it.
 	CommitQueue []string `json:"commit_queue"`
+	// TaskGates is the project's pipeline.task_gates (project.TaskGates): the
+	// gate kinds a success task must pass, in order, before it joins
+	// CommitQueue (docs/proposals/agent-extensibility.md M.3). Omitted when
+	// the project declares none.
+	TaskGates []string `json:"task_gates,omitempty"`
 	// VerifyChecks counts the pre-integration build check outcomes since the
 	// daemon started (docs/explanation/parallel-task-worktrees.md R1). Daemon snapshots
 	// only, and only for a project that sets `verify:`.
@@ -239,6 +299,11 @@ type TaskSnapshot struct {
 	// Integration is the latest failed attempt to land the task (a conflict,
 	// a failed build check, a transient error or a partial publish).
 	Integration *IntegrationSnapshot `json:"integration,omitempty"`
+	// Gates is the task's `gates:` block: where it stands at each of its
+	// project's task gates (docs/proposals/agent-extensibility.md M.3), in run
+	// order. A failed gate's findings stay in the task file (the API's task
+	// view carries them); the snapshot keeps the one-line summary.
+	Gates []GateSnapshot `json:"gates,omitempty"`
 
 	// path is the task file, which the API reads for the fields a snapshot
 	// leaves out (task filenames may carry sort prefixes, so it cannot be
@@ -260,6 +325,28 @@ type IntegrationSnapshot struct {
 	Files    []string `json:"files,omitempty"`
 	Attempts int      `json:"attempts,omitempty"`
 	Landed   []string `json:"landed,omitempty"`
+}
+
+// GateSnapshot is one entry of a task's gates: block.
+type GateSnapshot struct {
+	Kind   string `json:"kind"`
+	Result string `json:"result"`
+	// Prompt is the template_version the gate ran with.
+	Prompt  string     `json:"prompt,omitempty"`
+	At      *time.Time `json:"at,omitempty"`
+	Summary string     `json:"summary,omitempty"`
+}
+
+// gateSnapshots copies a task's gates: block, nil when it has none.
+func gateSnapshots(gs []task.Gate) []GateSnapshot {
+	if len(gs) == 0 {
+		return nil
+	}
+	out := make([]GateSnapshot, len(gs))
+	for i, g := range gs {
+		out[i] = GateSnapshot{Kind: g.Kind, Result: string(g.Result), Prompt: g.Prompt, At: utcTime(g.At), Summary: g.Summary}
+	}
+	return out
 }
 
 // ProjectLive is the slice of a project's state that exists only in daemon
@@ -360,6 +447,16 @@ type SessionSnapshot struct {
 	// Source is "daemon" (live tracking) or "disk" (ACP session.json).
 	Source      string `json:"source"`
 	SandboxName string `json:"sandbox_name,omitempty"`
+	// PromptVersion is the short template version of the instructions the
+	// session was sent: from the launch for a live session, from session.json
+	// for a disk-sourced one (docs/proposals/agent-extensibility.md X.4).
+	PromptVersion string `json:"prompt_version,omitempty"`
+	// PromptCustom marks a session whose prompt is not embedded-only: at
+	// least one of its templates came from a --prompts-dir layer (proposal
+	// R, "custom prompt"). It is false when the sources are unknown: a
+	// disk-sourced session in an offline snapshot, or a version missing from
+	// the prompt history.
+	PromptCustom bool `json:"prompt_custom,omitempty"`
 	// TabName is the terminal-tab session name for non-ACP sessions (the
 	// --wolf-host wolf, the legacy no-ACP path).
 	TabName string `json:"tab_name,omitempty"`
@@ -549,6 +646,7 @@ func loadProjectSnapshot(path, tasksDir string) ProjectSnapshot {
 	snap.CronActive = p.Cron != "" && !p.CronExpired()
 	snap.MaxParallelTasks = p.MaxParallel()
 	snap.hasVerify = p.Verify != ""
+	snap.TaskGates = p.TaskGates()
 	for _, pr := range p.PullRequests {
 		snap.PullRequests = append(snap.PullRequests, PullRequestSummary{
 			Repo: pr.Repo, Number: pr.Number, URL: pr.URL, State: pr.State,
@@ -562,7 +660,7 @@ func loadProjectSnapshot(path, tasksDir string) ProjectSnapshot {
 	tasks := loadTasksLenient(tasksDir)
 	snap.Parallelism = taskgraph.ParallelismNote(p.MaxParallelTasks, tasks)
 	queuePos := map[string]int{}
-	for i, t := range taskgraph.Queued(tasks) {
+	for i, t := range taskgraph.Queued(tasks, snap.TaskGates...) {
 		snap.CommitQueue = append(snap.CommitQueue, t.Name)
 		queuePos[t.Name] = i + 1
 	}
@@ -586,6 +684,7 @@ func loadProjectSnapshot(path, tasksDir string) ProjectSnapshot {
 			CompletedAt:     utcTime(t.CompletedAt),
 			QueuePosition:   queuePos[t.Name],
 			WaitingOn:       taskgraph.WaitingOnIntegration(t, tasks),
+			Gates:           gateSnapshots(t.Gates),
 			path:            t.Path,
 		}
 		if t.Touches != nil {
@@ -645,6 +744,7 @@ func cloneProjectSnapshot(p ProjectSnapshot) ProjectSnapshot {
 		out.TaskCounts[k] = v
 	}
 	out.CommitQueue = cloneStrings(p.CommitQueue)
+	out.TaskGates = cloneStrings(p.TaskGates)
 	if p.VerifyChecks != nil {
 		vc := *p.VerifyChecks
 		out.VerifyChecks = &vc
@@ -655,6 +755,9 @@ func cloneProjectSnapshot(p ProjectSnapshot) ProjectSnapshot {
 		t.Areas = cloneStrings(t.Areas)
 		t.Base = append([]RepoCommit(nil), t.Base...)
 		t.WaitingOn = cloneStrings(t.WaitingOn)
+		if t.Gates != nil {
+			t.Gates = append([]GateSnapshot(nil), t.Gates...)
+		}
 		if t.Touches != nil {
 			touches := append([]string{}, (*t.Touches)...)
 			t.Touches = &touches
@@ -738,7 +841,7 @@ func BuildOfflineSnapshot(opts OfflineOptions) *Snapshot {
 		},
 	}
 	snap.Projects = newSnapshotCollector().projects(opts.Roots)
-	snap.Sessions = diskSessions(opts.SessionsRoot, nil)
+	snap.Sessions = diskSessions(opts.SessionsRoot, nil, nil)
 	if opts.AuditLog != "" {
 		lines, err := audit.TailFile(opts.AuditLog, n)
 		if err != nil {
@@ -755,8 +858,9 @@ func BuildOfflineSnapshot(opts OfflineOptions) *Snapshot {
 
 // diskSessions lists the live-looking ACP sessions recorded under the sessions
 // root (status starting/running). skip, when non-nil, names session ids to
-// leave out (those already reported from live tracking).
-func diskSessions(root string, skip map[string]bool) []SessionSnapshot {
+// leave out (those already reported from live tracking). custom, when
+// non-nil, sets PromptCustom from a session's prompt version.
+func diskSessions(root string, skip map[string]bool, custom func(version string) bool) []SessionSnapshot {
 	out := []SessionSnapshot{}
 	store, err := session.NewStore(root)
 	if err != nil {
@@ -774,17 +878,21 @@ func diskSessions(root string, skip map[string]bool) []SessionSnapshot {
 			continue
 		}
 		s := SessionSnapshot{
-			Kind:        rec.Kind,
-			ProjectPath: rec.ProjectPath,
-			StartedAt:   rec.CreatedAt.UTC(),
-			Source:      "disk",
-			SandboxName: rec.SandboxName,
+			Kind:          rec.Kind,
+			ProjectPath:   rec.ProjectPath,
+			StartedAt:     rec.CreatedAt.UTC(),
+			Source:        "disk",
+			SandboxName:   rec.SandboxName,
+			PromptVersion: rec.PromptVersion,
 			ACP: &ACPInfo{
 				SessionID:  rec.ID,
 				SessionDir: store.Dir(rec.ID),
 				SocketPath: socketOf(store, rec),
 				Status:     string(rec.Status),
 			},
+		}
+		if custom != nil && rec.PromptVersion != "" {
+			s.PromptCustom = custom(rec.PromptVersion)
 		}
 		if rec.ProjectPath != "" {
 			s.WorkStream = filepath.Base(filepath.Dir(rec.ProjectPath))

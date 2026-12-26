@@ -43,6 +43,12 @@ type Daemon struct {
 	// problemSink and problems back notifyProblem; see problem_notify.go.
 	problemSink problemSink
 	problems    problemNotes
+	// prompts is the daemon's prompt store (WithPrompts); see prompts.go.
+	prompts promptsState
+	// declared is the declared-kinds registry (WithDeclaredKinds) and
+	// declaredCfg its config; see declared_kinds.go.
+	declared    *agent.Registry
+	declaredCfg *DeclaredKindsConfig
 	scheduler   *scheduler.Scheduler
 	ctx         context.Context // assigned at Run() entry; used by session goroutines
 
@@ -87,6 +93,14 @@ type Daemon struct {
 	// it. See endPlanning and inferredIntake.
 	planningBefore  map[string][]string            // keyed by project file path
 	planningPlanned map[string]map[string][]string // keyed by project file path
+	// hookMu guards hookBusy, the runs of project hooks in flight, one per
+	// project and hook point (docs/proposals/agent-extensibility.md M.2):
+	// set before a run's first hook launches and cleared when the run ends,
+	// so two dispatches cannot run a project's hooks twice and a planner
+	// does not start under a hook judging the plan. See beginHooks. It also
+	// serializes writes of the hook state files (hook.go).
+	hookMu   sync.Mutex
+	hookBusy map[string]bool // keyed by hookRunKey
 
 	// cleanupMu guards cleanupInFlight, the set of projects whose archive
 	// (cleanup) agent has been dispatched and whose `cleanup: true` request
@@ -295,6 +309,9 @@ type Daemon struct {
 	// sessionPrompts delivers post-office prompts addressed to a session
 	// (session_prompt.go).
 	sessionPrompts sessionPromptState
+	// promptReload applies a changed prompt to the live persistent sessions
+	// (prompt_reload.go).
+	promptReload promptReloadState
 
 	// reviewGW is the daemon's own github-only MCP gateway for the PR
 	// fingerprint check; nil unless WithReviewGateway. See review_gateway.go.
@@ -487,6 +504,14 @@ func New(roots []string, a *audit.Logger, opts ...Option) (*Daemon, error) {
 		w.Close()
 		return nil, fmt.Errorf("daemon: %w", err)
 	}
+	if err := d.resolvePrompts(); err != nil {
+		w.Close()
+		return nil, fmt.Errorf("daemon: %w", err)
+	}
+	if err := d.resolveDeclaredKinds(); err != nil {
+		w.Close()
+		return nil, fmt.Errorf("daemon: %w", err)
+	}
 	if d.cronStatePath != "" {
 		if err := validateStateFile(d.cronStatePath, roots); err != nil {
 			w.Close()
@@ -573,6 +598,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.beginConcierge(ctx)
 	d.beginInboxNotify(ctx)
 	d.beginSessionPrompts(ctx)
+	d.beginPrompts(ctx)
+	d.beginDeclaredKinds(ctx)
+	d.beginPromptReload(ctx)
 	// Off the startup path: minting can take a while (or fail and back off),
 	// and nothing but the PR fingerprint check needs it.
 	d.startReviewGateway(ctx)

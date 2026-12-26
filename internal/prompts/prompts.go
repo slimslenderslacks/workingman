@@ -1,9 +1,6 @@
 package prompts
 
 import (
-	"bytes"
-	"embed"
-	"fmt"
 	"path/filepath"
 	"text/template"
 
@@ -11,9 +8,6 @@ import (
 	"github.com/slimslenderslacks/work/internal/sbx"
 	"github.com/slimslenderslacks/work/internal/task"
 )
-
-//go:embed templates/*.tmpl
-var templatesFS embed.FS
 
 // Data is the shared template input. Per-Kind templates use only the fields
 // that apply to their role and ignore the rest.
@@ -28,6 +22,11 @@ type Data struct {
 	TaskName      string   // for TaskAgent: name field of the task
 	FailedTasks   []string // for WolfAgent: paths to failed/blocked task yamls
 	BlockedReason string   // for WolfAgent: why the project was blocked
+	// GatedTasks, for the WolfAgent, lists the gate results of the tasks a
+	// gate stopped or that ended failed or blocked with gates on record: each
+	// task with its `gates:` block (docs/proposals/agent-extensibility.md
+	// M.3), so the wolf can tell a gate's verdict from the task's own failure.
+	GatedTasks []GatedTask
 	// InFlightTasks, for the WolfAgent, lists the tasks still in flight when
 	// it launched: running tasks, then the commit queue head first, with the
 	// one whose integration is running marked (docs/explanation/parallel-task-worktrees.md
@@ -55,6 +54,12 @@ type Data struct {
 	IntakeFiles    []string // for PlanningAgent: absolute paths to pending intake/*.md files awaiting tasks
 	ProjectChanges []string // for PlanningAgent: human-readable project.yaml changes since the last successful plan
 	Worktree       string   // for PlanningAgent: absolute host path to the wsp worktree mounted as a second workspace (so source can be read without cloning); empty when no wsp is wired up
+	// Critique, for the PlanningAgent, is set when this run is a revision an
+	// after_plan project hook asked for (project.yaml pipeline.after_plan,
+	// docs/proposals/agent-extensibility.md M.2): the hook reviewed the plan
+	// the last run wrote and sent it back with its critique. The prompt tells
+	// the planner to revise the plan to address it. Nil otherwise.
+	Critique *PlanCritique
 	// MaxParallelTasks, for the PlanningAgent, is the project's effective task
 	// concurrency limit (project.MaxParallel). Above 1 the prompt asks for the
 	// touches/areas parallelism hints (docs/explanation/parallel-task-worktrees.md H4); at
@@ -63,6 +68,22 @@ type Data struct {
 	// Repos are the project's repos, for the PlanningAgent: a touches glob
 	// starts with a repo's DirName (H1).
 	Repos []Repo
+	// Harnesses, for the PlanningAgent, are the harnesses a task's `harness:`
+	// may name: every entry of the daemon's harness registry that can launch,
+	// the default (claude-acp) first, then codex-acp, then the harnesses
+	// file's entries (docs/proposals/agent-extensibility.md I.2). Empty when
+	// the daemon has no registry (not in ACP mode).
+	Harnesses []HarnessInfo
+	// TaskGates, for the PlanningAgent, are the project's configured task
+	// gates (project.yaml pipeline.task_gates), in run order: the declared
+	// kinds that review every task after it reports success and before it
+	// joins the commit queue (docs/proposals/agent-extensibility.md M.2), so
+	// the planner can size tasks to pass them. Empty when none are configured.
+	TaskGates []string
+	// ProjectHarness, for the PlanningAgent, is the project.yaml `harness:`:
+	// the harness a task without its own `harness:` runs under (and the one
+	// planning itself runs in). Empty means the daemon default, claude-acp.
+	ProjectHarness string
 
 	// Touches and Areas, for the TaskAgent, are the task's declared
 	// parallelism hints (H1). HasTouches tells an explicit `touches: []`
@@ -96,6 +117,41 @@ type Data struct {
 	// conflict or a failed build check (docs/explanation/parallel-task-worktrees.md I4).
 	// The prompt tells the agent to rebase onto Branch and resolve it.
 	Integration *IntegrationReport
+	// GateFindings, for the TaskAgent, are the task gates that failed (or
+	// blocked) its last attempt, in run order, set when this run is the retry
+	// they caused (docs/proposals/agent-extensibility.md M.3): the task file's
+	// `gates:` entries at fail or block, with their summary and findings. The
+	// prompt tells the agent to address them and report success again.
+	GateFindings []GateReport
+	// GateResultPath, for a task gate (a declared kind of shape task-gate),
+	// is the file under the orch dir the gate writes its result to: pass,
+	// fail or block, with a summary and findings. The daemon reads it when
+	// the gate's session ends (docs/proposals/agent-extensibility.md M.3).
+	// A gate's template must reference it.
+	GateResultPath string
+	// HookResultPath, for a project hook (a declared kind of shape
+	// project-hook), is the file under the orch dir the hook writes its
+	// result to: for an after_plan hook pass, revise or block, with a summary
+	// and, for a revise, a critique; for an after_integrate hook pass or fail
+	// with a summary; for a before_idle hook pass or fail, with a summary
+	// and, for a fail, the tasks to add. The daemon reads it when the hook's
+	// session ends (docs/proposals/agent-extensibility.md M.2). A hook's
+	// template must reference it.
+	HookResultPath string
+	// HookPoint, for a project hook, is the hook point it runs at:
+	// after_plan, after_integrate or before_idle (project.yaml pipeline,
+	// docs/proposals/agent-extensibility.md M.2). One kind may be listed at
+	// several points; its template can tell them apart by this.
+	HookPoint string
+	// HookTask, for an after_integrate project hook, is the name of the task
+	// whose integration it runs after; its task file is in TasksDir. Empty at
+	// the other hook points.
+	HookTask string
+	// Extra, for a declared kind, is its kind file's extra: block, the
+	// free-form data its template reads as .Extra.<key>
+	// (docs/proposals/agent-extensibility.md K.2). Templates execute with
+	// missingkey=error, so a key the file does not set fails the render.
+	Extra map[string]any
 	// Verify, for the CommitAgent, is the project's pre-integration build
 	// check command (R1); empty means none. DocsOnly is the daemon's verdict
 	// that the task changed documentation only, which skips the check.
@@ -176,6 +232,13 @@ type Repo struct {
 	DirName string // workspace dir name (workspace.Repo.DirName)
 }
 
+// HarnessInfo is one harness registry entry as the planning prompt needs it.
+type HarnessInfo struct {
+	Name        string   // the name a task's `harness:` gives
+	Description string   // what the harness is for; may be empty
+	Tools       []string // the tools its image adds, e.g. java, mvn; may be empty
+}
+
 // RepoCommit is one repo's commit, as in a task file's base: or commits:.
 type RepoCommit struct {
 	Repo string // workspace dir name of the repo
@@ -191,6 +254,35 @@ type IntegrationReport struct {
 	Onto   []RepoCommit
 	Output string
 	Landed []string
+}
+
+// GateReport is one entry of a task file's gates: block as the task and wolf
+// prompts need it (task.Gate).
+type GateReport struct {
+	Kind     string // the gate's declared agent kind
+	Result   string // pending | running | pass | fail | block
+	Summary  string // one line; set on a fail or block
+	Findings string // the gate's report, capped (task.MaxGateFindings); set on a fail or block
+}
+
+// PlanCritique is an after_plan project hook's request that the plan be
+// revised, as the planning prompt needs it.
+type PlanCritique struct {
+	Kind     string // the hook's declared agent kind
+	Summary  string // one line
+	Critique string // the hook's critique, capped (task.MaxGateFindings)
+	// Revision is the revision this run is, from 1, and MaxRevisions how many
+	// the daemon allows before it blocks the project instead.
+	Revision     int
+	MaxRevisions int
+}
+
+// GatedTask is one task with gate results, for the wolf's prompt.
+type GatedTask struct {
+	Name   string
+	Path   string // absolute path to the task file
+	Status string // the task's status
+	Gates  []GateReport
 }
 
 // BehindProject is one cron project the SleepyHeadAgent must report on.
@@ -229,19 +321,47 @@ var tmplFuncs = template.FuncMap{
 	"join":       filepath.Join,
 }
 
-var tmpls = template.Must(template.New("").Funcs(tmplFuncs).ParseFS(templatesFS, "templates/*.tmpl"))
+// hookKinds are the kinds whose template has a hook block, in the order
+// [HookNames] lists them.
+var hookKinds = []agent.Kind{
+	agent.ProjectAgent,
+	agent.PlanningAgent,
+	agent.TaskAgent,
+	agent.WolfAgent,
+	agent.CommitAgent,
+	agent.ArchiveAgent,
+	agent.ReviewAgent,
+	agent.WorkingmanAgent,
+	agent.SleepyHeadAgent,
+	agent.StepUpAgent,
+	agent.ConciergeAgent,
+}
 
-// Render returns the instruction text for the given Kind.
+// HookName is the name of the empty {{block}} hook in kind's template,
+// "<kind>-extra" (docs/proposals/agent-extensibility.md X.2). A partial that
+// defines it ({{define "task-extra"}}...{{end}}) adds site guidance to that
+// kind's prompt without forking the whole template. The hook sits on a line
+// of its own between two paragraphs, so the defined text starts a line and
+// should end with a blank line; left undefined it renders nothing.
+func HookName(kind agent.Kind) string { return kind.String() + "-extra" }
+
+// HookNames lists every hook block the default templates define, for docs
+// and tooling.
+func HookNames() []string {
+	names := make([]string, len(hookKinds))
+	for i, k := range hookKinds {
+		names[i] = HookName(k)
+	}
+	return names
+}
+
+// Render returns the instruction text for the given Kind, rendered from the
+// default store (the embedded templates). [Store.Render] returns the versions
+// and sources as well.
 func Render(kind agent.Kind, data Data) (string, error) {
-	name := kind.String() + ".tmpl"
-	t := tmpls.Lookup(name)
-	if t == nil {
-		return "", fmt.Errorf("prompts: no template for kind %q (looked for %s)", kind, name)
+	r, err := defaultStore.Render(kind, data)
+	if err != nil {
+		return "", err
 	}
-	data.Kind = kind
-	var buf bytes.Buffer
-	if err := t.Execute(&buf, data); err != nil {
-		return "", fmt.Errorf("prompts: render %s: %w", name, err)
-	}
-	return buf.String(), nil
+	return r.Text, nil
 }

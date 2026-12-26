@@ -172,9 +172,10 @@ type TaskActionRequest struct {
 }
 
 // TaskPatch is the PATCH /projects/{id}/tasks/{name} body (§A.4.4): a JSON
-// merge-patch of a task's inputs, description, depends_on, touches and
-// areas, and nothing else. A field left out is left as is; "touches": null
-// removes the hint, "areas": null clears the tags.
+// merge-patch of a task's inputs, description, depends_on, touches, areas
+// and harness, and nothing else. A field left out is left as is; "touches":
+// null removes the hint, "areas": null clears the tags, "harness": null (or
+// "") removes the task's harness so it runs under the project's.
 type TaskPatch struct {
 	Description *string
 	DependsOn   *[]string
@@ -182,9 +183,10 @@ type TaskPatch struct {
 	TouchesSet bool
 	Touches    *[]string
 	Areas      *[]string
+	Harness    *string
 }
 
-// UnmarshalJSON reads a merge-patch, refusing any field but the four inputs.
+// UnmarshalJSON reads a merge-patch, refusing any field but the five inputs.
 func (p *TaskPatch) UnmarshalJSON(data []byte) error {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -219,8 +221,14 @@ func (p *TaskPatch) UnmarshalJSON(data []byte) error {
 				err = json.Unmarshal(raw, &v)
 			}
 			p.Areas = &v
+		case "harness":
+			v := ""
+			if !null(raw) {
+				err = json.Unmarshal(raw, &v)
+			}
+			p.Harness = &v
 		default:
-			return fmt.Errorf("unknown field %q: a task edit changes only description, depends_on, touches and areas", k)
+			return fmt.Errorf("unknown field %q: a task edit changes only description, depends_on, touches, areas and harness", k)
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %v", k, err)
@@ -231,7 +239,7 @@ func (p *TaskPatch) UnmarshalJSON(data []byte) error {
 
 // Empty reports whether the patch names no field.
 func (p TaskPatch) Empty() bool {
-	return p.Description == nil && p.DependsOn == nil && !p.TouchesSet && p.Areas == nil
+	return p.Description == nil && p.DependsOn == nil && !p.TouchesSet && p.Areas == nil && p.Harness == nil
 }
 
 // IfMatchRequired reports whether a project action needs If-Match (§A.4.1):
@@ -895,7 +903,7 @@ func (s *Server) handleEditTask(r *http.Request, w WriteRequest) (WriteResult, e
 	}
 	switch {
 	case patch.Empty():
-		return WriteResult{}, fmt.Errorf("%w: the patch names no field; send description, depends_on, touches or areas", ErrInvalid)
+		return WriteResult{}, fmt.Errorf("%w: the patch names no field; send description, depends_on, touches, areas or harness", ErrInvalid)
 	case strings.TrimSpace(w.IfMatch) == "":
 		return WriteResult{}, fmt.Errorf("%w: a task edit needs If-Match with the task's etag", ErrPreconditionRequired)
 	}

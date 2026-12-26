@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/project"
+	"github.com/slimslenderslacks/work/internal/prompts"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/task"
 	"github.com/slimslenderslacks/work/internal/taskgraph"
@@ -30,7 +32,10 @@ const maxTaskAttempts = task.MaxAttempts
 // the task's global token, re-reads the task file and decides the next action.
 //
 //   - status:success   → stamp succeeded_at; the task joins the commit queue,
-//     and a scheduling pass starts its integration if the queue is free
+//     and a scheduling pass starts its integration if the queue is free. In a
+//     project with task gates (pipeline.task_gates) the gates run first, one
+//     at a time, holding the task's token (startTaskGates); the task is
+//     queued once they all pass
 //   - status:failed    → restart (if attempts < maxTaskAttempts) or block
 //   - status:running   → agent exited without writing a terminal status;
 //     treated the same as failed (the agent crashed). The daemon wrote
@@ -44,8 +49,22 @@ const maxTaskAttempts = task.MaxAttempts
 //     violation and block
 func (d *Daemon) afterTaskSession(projectPath, taskPath string, p *project.Project) {
 	// Released first, whatever the outcome, so no early return below can leak
-	// it (X4), and so the task's own retry can take it again.
-	d.releaseToken(taskPath)
+	// it (X4), and so the task's own retry can take it again. The one
+	// exception is a success its project's task gates must judge: the gate
+	// runs hold the token, and the last one to end releases it (M.3).
+	gates := d.gatesToRun(projectPath, taskPath, p)
+	handedOver := false
+	if len(gates) == 0 {
+		d.releaseToken(taskPath)
+	} else {
+		// Any path below that does not hand the token to the gates gives it
+		// back (releaseToken is idempotent).
+		defer func() {
+			if !handedOver {
+				d.releaseToken(taskPath)
+			}
+		}()
+	}
 	if d.isStopped(projectPath) {
 		// enforceStopped killed this session. Put the task back to ready (the
 		// status dispatch moved it off), so a plain `:start` naturally
@@ -76,8 +95,14 @@ func (d *Daemon) afterTaskSession(projectPath, taskPath string, p *project.Proje
 	case task.StatusSuccess:
 		d.restampBase(p, t)
 		d.stampSucceeded(t)
+		if len(gates) > 0 {
+			handedOver = true // the gate runs own the token now
+			d.startTaskGates(projectPath, p, t, gates)
+			return
+		}
 		d.schedulePass(projectPath, p, passOpts{})
 	case task.StatusFailed, task.StatusRunning, task.StatusReady:
+		d.releaseToken(taskPath) // gatesToRun saw success; no gate runs now
 		d.handleTaskFailure(projectPath, taskPath, p, t)
 	case task.StatusBlocked:
 		// The agent chose to block; the wolf will investigate. Keep the
@@ -198,7 +223,9 @@ func (d *Daemon) retainSandbox(taskPath string, t *task.Task) {
 // afterCommitSession runs after a commit agent's session has ended. The
 // commit agent should have moved the task to status:committed. We reload the
 // graph and either dispatch the next ready task or transition the project to
-// done if every task is committed.
+// done if every task is committed. A committed task is then queued for the
+// project's after_integrate hooks (queueIntegrateHooks), which cannot change
+// any of that.
 //
 // For a worktree task (il set) any other outcome is routed on the commit
 // agent's integration report (docs/explanation/parallel-task-worktrees.md I4,
@@ -277,9 +304,12 @@ func (d *Daemon) afterCommitSession(projectPath, taskPath string, p *project.Pro
 	// One pass both starts the next integration and fills the task slots the
 	// newly committed task freed; its dependents are Ready now (S5). A fully
 	// committed graph completes the project, whatever its status, as it
-	// always has.
+	// always has (after its before_idle hooks, when it has any).
 	done()
 	d.schedulePass(projectPath, p, passOpts{complete: true})
+	// The project's after_integrate hooks, informational only, run after the
+	// pass, so they never delay the next integration (M.2).
+	d.queueIntegrateHooks(projectPath, p, t.Name)
 }
 
 // finishCommittedTask is the one place that tells a worktree task from a
@@ -312,13 +342,21 @@ func (d *Daemon) finishCommittedTask(projectPath string, p *project.Project, t *
 // launch that then fails can undo exactly its own write (releaseRunningTask). A
 // save failure is logged, not fatal: the launch proceeds and the task simply
 // shows ready, as it always used to.
-func (d *Daemon) markTaskRunning(t *task.Task) bool {
+//
+// prompt, when not empty, is the short version of the prompt the task's agent
+// is about to be launched with; it is written as resolved_prompt in the same
+// update (docs/proposals/agent-extensibility.md X.4). A push task, which runs
+// no agent, passes "".
+func (d *Daemon) markTaskRunning(t *task.Task, prompt string) bool {
 	marked := false
 	err := task.Update(t.Path, func(cur *task.Task) bool {
 		if cur.Status != task.StatusReady {
 			return false
 		}
 		cur.Status = task.StatusRunning
+		if prompt != "" {
+			cur.ResolvedPrompt = prompt
+		}
 		marked = true
 		return true
 	})
@@ -328,6 +366,9 @@ func (d *Daemon) markTaskRunning(t *task.Task) bool {
 	}
 	if marked {
 		t.Status = task.StatusRunning
+		if prompt != "" {
+			t.ResolvedPrompt = prompt
+		}
 		d.audit.Log("task_running", "task", t.Name)
 	}
 	return marked
@@ -468,8 +509,9 @@ func (d *Daemon) startCommitAgent(projectPath string, p *project.Project, t *tas
 		SaveSandbox: t.SaveSandbox,
 		// Commit runs under the task's model for now; it may get its own later.
 		Model: t.Model,
-		// ...and in the task's harness.
-		Harness: t.Harness,
+		// ...and in the task's harness (the project's when the task has
+		// none), so a verify: check runs on the task's tool chain.
+		Harness: taskHarness(p, t),
 		// The commit agent never pushes: a push task is executed by the daemon
 		// (startPushTask, above).
 	}
@@ -684,6 +726,7 @@ func (d *Daemon) launchWolfAgent(projectPath string, p *project.Project, reason 
 		Branch:                  p.Branch,
 		Repos:                   workspaceReposFor(p),
 		FailedTasks:             failedOrBlockedTaskPaths(tasksDir),
+		GatedTasks:              gatedTasks(tasksDir),
 		InFlightTasks:           d.inFlightTasks(projectPath),
 		BlockedReason:           reason,
 		BlockedSessionPath:      blockedSessionPath,
@@ -697,6 +740,9 @@ func (d *Daemon) launchWolfAgent(projectPath string, p *project.Project, reason 
 		// Ignored on the host terminal-tab path, where the claude process is already
 		// long-lived.
 		Persistent: true,
+		// In the project's harness, so it can run the project's tool chain
+		// while it diagnoses; the host-path wolf has no image.
+		Harness: d.wolfHarness(projectPath, p),
 	}
 	if d.snapshot.path != "" {
 		// The live answer to "is an integration in flight?" is the snapshot's
@@ -1044,6 +1090,49 @@ func failedOrBlockedTaskPaths(tasksDir string) []string {
 	for _, t := range g.Tasks() {
 		if t.Status == task.StatusFailed || t.Status == task.StatusBlocked {
 			out = append(out, filepath.Join(tasksDir, t.Name+".yaml"))
+		}
+	}
+	return out
+}
+
+// gatedTasks lists, for the wolf's prompt, the gate results of the tasks a
+// gate held up: every failed or blocked task with a gates: block, and any task
+// a gate blocked (it stays at success; docs/proposals/agent-extensibility.md
+// M.3).
+func gatedTasks(tasksDir string) []prompts.GatedTask {
+	g, err := taskgraph.Load(tasksDir)
+	if err != nil || g.Empty() {
+		return nil
+	}
+	var out []prompts.GatedTask
+	for _, t := range g.Tasks() {
+		if len(t.Gates) == 0 {
+			continue
+		}
+		if t.Status != task.StatusFailed && t.Status != task.StatusBlocked && !slices.ContainsFunc(t.Gates, func(g task.Gate) bool {
+			return g.Result == task.GateBlock
+		}) {
+			continue
+		}
+		out = append(out, prompts.GatedTask{
+			Name:   t.Name,
+			Path:   t.Path,
+			Status: string(t.Status),
+			Gates:  runner.PromptGates(t.Gates),
+		})
+	}
+	return out
+}
+
+// failedGates returns t's gates: entries at fail or block: the findings the
+// task gates sent its last attempt back with, which its next attempt's prompt
+// renders (M.3). The entries stay on the task file until the retry reports
+// success and the gates reset.
+func failedGates(t *task.Task) []task.Gate {
+	var out []task.Gate
+	for _, g := range t.Gates {
+		if g.Result == task.GateFail || g.Result == task.GateBlock {
+			out = append(out, g)
 		}
 	}
 	return out

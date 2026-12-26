@@ -331,6 +331,7 @@ func taskViewFormatted(t TaskView, tasks []TaskView, width int, now time.Time) [
 	section("Failure reason", text(t.FailureReason))
 	section("Blocked reason", text(t.BlockedReason))
 	section("Summary", text(t.Summary))
+	section("Gates", taskViewGates(t.Gates, width, now))
 
 	list := func(items []string) []string {
 		out := make([]string, len(items))
@@ -356,6 +357,51 @@ func taskViewFormatted(t TaskView, tasks []TaskView, width int, now time.Time) [
 	}
 	section("Touches", touches)
 	return lines
+}
+
+// taskViewGates is the task viewer's Gates section: one line per gate, in run
+// order, with its result, the prompt version it ran with and when, then a
+// failed gate's summary and findings indented beneath it.
+func taskViewGates(gates []TaskGate, width int, now time.Time) []string {
+	var out []string
+	for _, g := range gates {
+		line := "  • " + g.Kind + "  " + gateResultStyle(g.Result).Render(g.Result)
+		if g.Prompt != "" {
+			line += dimStyle.Render("  prompt " + g.Prompt)
+		}
+		if !g.At.IsZero() {
+			line += dimStyle.Render("  " + g.At.Local().Format("2006-01-02 15:04:05") + " (" + formatAge(now.Sub(g.At)) + " ago)")
+		}
+		out = append(out, truncate(line, width))
+		if s := strings.TrimSpace(g.Summary); s != "" {
+			out = append(out, acpWrapLines("    "+s, width)...)
+		}
+		for _, l := range strings.Split(strings.TrimRight(g.Findings, "\n"), "\n") {
+			if l == "" {
+				continue
+			}
+			for _, w := range acpWrapLines("    "+l, width) {
+				out = append(out, dimStyle.Render(w))
+			}
+		}
+	}
+	return out
+}
+
+// gateResultStyle colours a gate result in the task status palette: pass as
+// committed, running as running, fail as failed, block as blocked.
+func gateResultStyle(r string) lipgloss.Style {
+	switch task.GateResult(r) {
+	case task.GatePass:
+		return taskStatusStyle(task.StatusCommitted)
+	case task.GateRunning:
+		return taskStatusStyle(task.StatusRunning)
+	case task.GateFail:
+		return taskStatusStyle(task.StatusFailed)
+	case task.GateBlock:
+		return taskStatusStyle(task.StatusBlocked)
+	}
+	return taskStatusStyle(task.StatusReady)
 }
 
 // requestedResolved shows a requested value (def when unset) and, once known

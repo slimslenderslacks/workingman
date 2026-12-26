@@ -70,17 +70,23 @@ type SessionResource struct {
 	Interactive bool      `json:"interactive"`
 	Persistent  bool      `json:"persistent"`
 	// Source is "daemon" for a session the daemon tracks.
-	Source      string            `json:"source"`
-	Status      string            `json:"status"`
-	PromptCount int               `json:"prompt_count"`
-	Error       string            `json:"error,omitempty"`
-	Harness     string            `json:"harness,omitempty"`
-	Model       string            `json:"model,omitempty"`
-	Sandbox     *SessionSandbox   `json:"sandbox"`
-	Gateway     *SessionGateway   `json:"gateway"`
-	ACP         *SessionACP       `json:"acp"`
-	TabName     string            `json:"tab_name,omitempty"`
-	Links       map[string]string `json:"links"`
+	Source      string `json:"source"`
+	Status      string `json:"status"`
+	PromptCount int    `json:"prompt_count"`
+	Error       string `json:"error,omitempty"`
+	Harness     string `json:"harness,omitempty"`
+	Model       string `json:"model,omitempty"`
+	// PromptVersion is the short template version of the session's
+	// instructions (SessionSnapshot.PromptVersion).
+	PromptVersion string `json:"prompt_version,omitempty"`
+	// PromptCustom marks a prompt that is not embedded-only
+	// (SessionSnapshot.PromptCustom).
+	PromptCustom bool              `json:"prompt_custom,omitempty"`
+	Sandbox      *SessionSandbox   `json:"sandbox"`
+	Gateway      *SessionGateway   `json:"gateway"`
+	ACP          *SessionACP       `json:"acp"`
+	TabName      string            `json:"tab_name,omitempty"`
+	Links        map[string]string `json:"links"`
 }
 
 // sessionID is a session's API id: the ACP session id, or for a session in
@@ -219,18 +225,20 @@ func (d *Daemon) sessionResources(m *apiModel, live map[string]sbx.Sandbox) []Se
 	for _, s := range m.sessions {
 		id := sessionID(s)
 		r := SessionResource{
-			ID:          id,
-			Key:         s.Key,
-			Kind:        s.Kind,
-			Project:     m.projectIDOf(s.ProjectPath),
-			ProjectPath: s.ProjectPath,
-			Task:        s.Task,
-			Worktree:    s.Worktree,
-			StartedAt:   s.StartedAt,
-			Interactive: s.Interactive,
-			Source:      s.Source,
-			Status:      string(SessionStatusRunning),
-			TabName:     s.TabName,
+			ID:            id,
+			Key:           s.Key,
+			Kind:          s.Kind,
+			Project:       m.projectIDOf(s.ProjectPath),
+			ProjectPath:   s.ProjectPath,
+			Task:          s.Task,
+			Worktree:      s.Worktree,
+			StartedAt:     s.StartedAt,
+			Interactive:   s.Interactive,
+			Source:        s.Source,
+			Status:        string(SessionStatusRunning),
+			TabName:       s.TabName,
+			PromptVersion: s.PromptVersion,
+			PromptCustom:  s.PromptCustom,
 			Links: map[string]string{
 				"self": api.Prefix + "/sessions/" + id,
 			},
