@@ -1,5 +1,5 @@
 // A smoke test of the GUI's project actions and inbox answers
-// (internal/api/web/projects.js, inbox.js, P.4): it loads the real bundle
+// (internal/gui/web/projects.js, inbox.js, P.4): it loads the real bundle
 // into a fake browser (fakedom.js) over a fake API and checks that, for a
 // session with the write and answer scopes, the project header's Stop sends
 // POST …/actions/stop with the project's etag as If-Match, CSRF and an
@@ -11,9 +11,9 @@
 // "approve all"), replies in free text, dismisses a notification, and shows
 // the winner when another channel answered first; and that a session
 // without the scopes gets every control disabled and sends nothing. Run by
-// TestProjectViewModel (web_test.go):
+// TestProjectViewModel (gui_test.go):
 //
-//   node internal/api/testdata/actions_dom_test.js internal/api/web
+//   node internal/gui/testdata/actions_dom_test.js internal/gui/web
 "use strict";
 
 const assert = require("node:assert/strict");

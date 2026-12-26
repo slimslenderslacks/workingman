@@ -1,10 +1,10 @@
-// A smoke test of the project view (internal/api/web/projects.js): it loads
+// A smoke test of the project view (internal/gui/web/projects.js): it loads
 // the real bundle (app.js, graph.js, projects.js) into a node vm with a
 // minimal fake DOM (fakedom.js), a fake fetch serving one project, and a fake
 // EventSource, renders /projects/p_0.gui-api, then feeds a stream event and
-// checks the view follows it. Run by TestProjectViewModel (web_test.go):
+// checks the view follows it. Run by TestProjectViewModel (gui_test.go):
 //
-//   node internal/api/testdata/projects_dom_test.js internal/api/web
+//   node internal/gui/testdata/projects_dom_test.js internal/gui/web
 "use strict";
 
 const assert = require("node:assert/strict");

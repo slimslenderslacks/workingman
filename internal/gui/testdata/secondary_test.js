@@ -1,8 +1,8 @@
 // Tests for the timeline, pull-request and intake model,
-// internal/api/web/secondary.js. Run by TestProjectViewModel (web_test.go)
+// internal/gui/web/secondary.js. Run by TestProjectViewModel (gui_test.go)
 // with node, or by hand:
 //
-//   node internal/api/testdata/secondary_test.js internal/api/web/secondary.js
+//   node internal/gui/testdata/secondary_test.js internal/gui/web/secondary.js
 "use strict";
 
 const assert = require("node:assert/strict");

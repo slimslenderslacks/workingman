@@ -13,7 +13,7 @@
 // a local frame ({wm_local: "prompt", text}) where it was sent.
 //
 // Like graph.js, the file runs in the browser, where it becomes wm.tx, and
-// under node for its tests (internal/api/testdata/transcript_test.js).
+// under node for its tests (internal/gui/testdata/transcript_test.js).
 "use strict";
 
 (function (factory) {

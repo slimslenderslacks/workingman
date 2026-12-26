@@ -1,7 +1,7 @@
-// Tests for the transcript model, internal/api/web/transcript.js. Run by
-// TestProjectViewModel (web_test.go) with node, or by hand:
+// Tests for the transcript model, internal/gui/web/transcript.js. Run by
+// TestProjectViewModel (gui_test.go) with node, or by hand:
 //
-//   node internal/api/testdata/transcript_test.js internal/api/web/transcript.js
+//   node internal/gui/testdata/transcript_test.js internal/gui/web/transcript.js
 "use strict";
 
 const assert = require("node:assert/strict");

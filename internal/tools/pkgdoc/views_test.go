@@ -14,7 +14,8 @@ func TestGroupOf(t *testing.T) {
 		"internal/channels/slack/setup":       "channels",
 		"internal/router":                     "channels",
 		"internal/postoffice/tokensync":       "post-office",
-		"internal/api":                        "tui/gui",
+		"internal/api":                        "api",
+		"internal/gui":                        "tui/gui",
 		"internal/session":                    "shared foundation",
 		"internal/sessionx":                   todo,
 		"internal/brand-new":                  todo,
@@ -77,7 +78,7 @@ func TestGroupsCoverModule(t *testing.T) {
 // foundation and the TUI.
 func testModule() []*Package {
 	pkgs := []*Package{
-		{Rel: "cmd/orch", Entry: true, Imports: []string{"internal/daemon", "internal/router", "internal/tui"}},
+		{Rel: "cmd/orch", Entry: true, Imports: []string{"internal/daemon", "internal/gui", "internal/router", "internal/tui"}},
 		{Rel: "cmd/acp-wrapper", Entry: true, Imports: []string{"internal/acpwrapper"}},
 		{Rel: "internal/daemon", Imports: []string{"internal/api", "internal/channels", "internal/runner", "internal/session", "internal/task"}},
 		{Rel: "internal/runner", Imports: []string{"internal/session"}},
@@ -85,6 +86,7 @@ func testModule() []*Package {
 		{Rel: "internal/channels", Imports: []string{"internal/notify"}},
 		{Rel: "internal/router", Imports: []string{"internal/channels", "internal/runner"}},
 		{Rel: "internal/api"},
+		{Rel: "internal/gui"},
 		{Rel: "internal/tui", Imports: []string{"internal/api", "internal/runner"}},
 		{Rel: "internal/acpwrapper", Imports: []string{"internal/session"}},
 		{Rel: "internal/notify"},
@@ -112,13 +114,14 @@ func TestComponentEdges(t *testing.T) {
 		"cmd/acp-wrapper -> acp-wrapper":   1,
 		"cmd/orch -> core daemon":          1,
 		"cmd/orch -> channels":             1,
-		"cmd/orch -> tui/gui":              1,
+		"cmd/orch -> tui/gui":              2,
 		"core daemon -> channels":          1,
-		"core daemon -> tui/gui":           1,
+		"core daemon -> api":               1,
 		"core daemon -> shared foundation": 4,
 		"channels -> core daemon":          1,
 		"channels -> shared foundation":    1,
 		"tui/gui -> core daemon":           1,
+		"tui/gui -> api":                   1,
 		"acp-wrapper -> shared foundation": 1,
 	}
 	if len(got) != len(want) {
@@ -150,7 +153,9 @@ func TestRenderViews(t *testing.T) {
 		"The transitive closure of `internal/daemon` (7 packages)",
 		"internal_daemon --> internal_runner",
 		`g_channels{{"channels (collapsed)<br/>in closure: channels<br/>attaches: router"}}`,
-		`g_ui{{"tui/gui (collapsed)<br/>in closure: api<br/>attaches: tui"}}`,
+		`g_api{{"api (collapsed)<br/>in closure: api"}}`,
+		`g_ui{{"tui/gui (collapsed)<br/>attaches: tui"}}`,
+		"internal_daemon -->|api| g_api",
 		"internal_daemon -->|channels| g_channels",
 		"g_channels -->|router| internal_runner",
 		"g_ui -->|tui| internal_runner",
@@ -160,7 +165,8 @@ func TestRenderViews(t *testing.T) {
 		"| `daemon` | core daemon | ● |   |",
 		"| `session` | shared foundation | ○ | ○ |",
 		"| `control` | core daemon |   |   |",
-		"| **total** | | 9 | 2 |",
+		"| `gui` | tui/gui | ● |   |",
+		"| **total** | | 10 | 2 |",
 		// the full graph is collapsible
 		"<summary>The full package graph</summary>",
 	} {

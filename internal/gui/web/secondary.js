@@ -7,7 +7,7 @@
 // name checks. timeline.js, pulls.js and intake.js draw what these return.
 //
 // Like graph.js, the file runs in the browser, where it becomes wm.sv, and
-// under node for its tests (internal/api/testdata/secondary_test.js).
+// under node for its tests (internal/gui/testdata/secondary_test.js).
 "use strict";
 
 (function (factory) {

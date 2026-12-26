@@ -15,6 +15,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/audit"
 	"github.com/slimslenderslacks/work/internal/daemon"
+	"github.com/slimslenderslacks/work/internal/gui"
 	"github.com/slimslenderslacks/work/internal/hostgit"
 	"github.com/slimslenderslacks/work/internal/mcpgateway"
 	"github.com/slimslenderslacks/work/internal/power"
@@ -347,6 +348,7 @@ func serveDaemon(o *daemonFlags) {
 		daemon.WithMaxParallelTasks(o.maxParallelTasks),
 	}
 	if apiCfg.Enabled() {
+		apiCfg.Web = gui.Handler()
 		dopts = append(dopts, daemon.WithAPI(apiCfg))
 	}
 	if o.requireAC {

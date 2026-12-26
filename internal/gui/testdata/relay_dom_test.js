@@ -1,6 +1,6 @@
 // A test of the GUI side of session attach (P.5): the Watch and Prompt
 // controls of §G.2 and the live transcripts over the session relay
-// (internal/api/web/watch.js). It loads the real bundle into a fake browser
+// (internal/gui/web/watch.js). It loads the real bundle into a fake browser
 // (fakedom.js) whose WebSocket the test drives as the relay would, and
 // checks that the project view's strip and the sandbox card read a live
 // session over the relay instead of polling, that Watch and Prompt link to
@@ -8,9 +8,9 @@
 // into a persistent session, that an observer sends nothing, that a
 // dropped connection resumes from its last offset and a refused one falls
 // back to polling, and that a watched one-shot session ends as it would
-// unwatched. Run by TestProjectViewModel (web_test.go):
+// unwatched. Run by TestProjectViewModel (gui_test.go):
 //
-//   node internal/api/testdata/relay_dom_test.js internal/api/web
+//   node internal/gui/testdata/relay_dom_test.js internal/gui/web
 "use strict";
 
 const assert = require("node:assert/strict");

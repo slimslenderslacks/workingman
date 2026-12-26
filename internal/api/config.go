@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net"
+	"net/http"
 	"path/filepath"
 	"strings"
 )
@@ -48,6 +49,10 @@ type Config struct {
 	// InfoPath is where the chosen address is written when a loopback
 	// listener asks for port 0. Empty disables it.
 	InfoPath string
+	// Web serves every path outside /api/, behind the same Host guard and
+	// headers as the API: the GUI's bundle (internal/gui), set by cmd/orch.
+	// Nil serves 404 there.
+	Web http.Handler
 }
 
 // Enabled reports whether the configuration asks for a listener.

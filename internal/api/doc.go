@@ -1,7 +1,7 @@
 // Package api is the daemon's optional HTTP API: the listener, its lifecycle
 // and authentication, the response conventions every endpoint shares, the
-// live event stream, the write actions' rules, and the web GUI's static
-// bundle and browser login.
+// live event stream, the write actions' rules, and the web GUI's browser
+// login.
 //
 // Role: daemon
 //
@@ -16,9 +16,9 @@
 // Every request must name an allowed Host (localhost, 127.0.0.1 or [::1],
 // with the listener's port on TCP), else it gets 421; this is the guard
 // against DNS rebinding and against sandboxes reaching the API as
-// host.docker.internal. Paths outside /api/ are the GUI: a small vanilla
-// JS/CSS bundle under web/, embedded with embed.FS (no JS build step), served
-// without credentials, with index.html for every app route. A request under
+// host.docker.internal. Paths outside /api/ go to [Config.Web], the GUI's
+// static bundle (internal/gui, set by cmd/orch), served without credentials;
+// without one they are a 404. A request under
 // /api/ with a foreign Origin, or a Sec-Fetch-Site other than same-origin or
 // none, gets 403 (no CORS). It must then carry `Authorization: Bearer
 // <token>` or the wm_session cookie, else it gets 401. The token lives in
@@ -150,14 +150,15 @@
 // browser's upgrade needs Origin and ?csrf=; a client that cannot set
 // Authorization may offer bearer.<token> as a subprotocol. Audit lines:
 // api_attach, api_detach, api_attach_refused, api_prompt (never the text),
-// api_cancel and api_relay_attach_error. The GUI (web/watch.js) reads every
+// api_cancel and api_relay_attach_error. The GUI (internal/gui's watch.js) reads every
 // live transcript over the relay, with ?csrf= on the upgrade, and falls
 // back to polling /transcript where it cannot attach; its Prompt control
 // is the interactive mode.
 //
 // # Key types
 //
-//   - [Config] and [ParseConfig] — the --api / --api-listen flags.
+//   - [Config] and [ParseConfig] — the --api / --api-listen flags;
+//     [Config.Web] is the GUI bundle served outside /api/.
 //   - [Server] — the listener and its handlers, run by the daemon with
 //     [Server.Start] and [Server.Close].
 //   - [Source] — what the server reads, [Resources] included; implemented
@@ -192,6 +193,7 @@
 // No internal imports; github.com/coder/websocket serves the relay's
 // WebSockets. Used by internal/daemon (which implements [Source]
 // over its snapshot builder and publishes the events) and cmd/orch (flags,
-// `orch api token`, `orch status --api`, `orch gui-login`). See
+// `orch api token`, `orch status --api`, `orch gui-login`, and
+// [Config.Web] set to internal/gui's bundle). See
 // docs/proposals/workingman-gui.md §A.2, §A.3, §A.4 and §A.6.
 package api

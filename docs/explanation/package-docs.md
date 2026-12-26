@@ -141,7 +141,7 @@ package foo
 ## Component groups
 
 The high-level views in packages.md draw *components* rather than packages:
-core daemon, channels, post-office, tui/gui, acp-wrapper,
+core daemon, channels, post-office, api, tui/gui, acp-wrapper,
 op-read/onepassword, orch cli and shared foundation. The grouping, and the
 reasoning behind each placement, comes from
 [internal-package-deps.md](../research/internal-package-deps.md#component-grouping-package--group).

@@ -1,7 +1,7 @@
-// Tests for the project view's model, internal/api/web/graph.js. Run by
-// TestProjectViewModel (web_test.go) with node, or by hand:
+// Tests for the project view's model, internal/gui/web/graph.js. Run by
+// TestProjectViewModel (gui_test.go) with node, or by hand:
 //
-//   node internal/api/testdata/graph_test.js internal/api/web/graph.js
+//   node internal/gui/testdata/graph_test.js internal/gui/web/graph.js
 "use strict";
 
 const assert = require("node:assert/strict");

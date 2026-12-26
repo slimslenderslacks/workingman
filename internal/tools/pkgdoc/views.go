@@ -17,6 +17,7 @@ var groupStyles = map[string]string{
 	"core daemon":         "fill:#dbe9ff,stroke:#2f6fd6,color:#000",
 	"channels":            "fill:#ffe3d6,stroke:#d35400,color:#000",
 	"post-office":         "fill:#fde2ef,stroke:#c2185b,color:#000",
+	"api":                 "fill:#e6e6fa,stroke:#5b5bd6,color:#000",
 	"tui/gui":             "fill:#e4f6df,stroke:#3c9a2c,color:#000",
 	"acp-wrapper":         "fill:#f3e2fb,stroke:#8e44ad,color:#000",
 	"op-read/onepassword": "fill:#e0f4f4,stroke:#16a085,color:#000",
