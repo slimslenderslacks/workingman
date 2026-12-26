@@ -41,6 +41,10 @@ changed in the code. The "suggested" edges below are suggestions only.
   daemon closure only to read the state snapshot or a path helper from
   `internal/daemon`.
 
+The follow-up [component-decoupling.md](component-decoupling.md) explains
+the component cycles (post-office ↔ channels, core daemon ↔ channels, core
+daemon ↔ tui/gui) symbol by symbol, and proposes how to break them.
+
 The generated [package index](../reference/packages.md) now draws the
 component grouping and the core daemon closure from section 3, and is kept
 up to date by `task docs`: the

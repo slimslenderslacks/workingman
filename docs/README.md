@@ -105,3 +105,4 @@ describe the code as it was then.
 | [orch-integration.md](research/orch-integration.md) | Where messaging plugs into orch. |
 | [concierge.md](research/concierge.md) | Design of the sandbox-concierge helper agent. |
 | [internal-package-deps.md](research/internal-package-deps.md) | Which `internal/` packages each binary and `orch` sub-command reaches (reach matrix), the core daemon closure, the component grouping, and how decoupled the daemon is from acp-wrapper, the channels, the TUI/GUI, op-read and post-office. |
+| [component-decoupling.md](research/component-decoupling.md) | The component-level cycles (post-office ↔ channels, core daemon ↔ channels, core daemon ↔ tui/gui): every edge and the identifiers behind it, and proposals to break them (a `channelapi` contract package, regrouping `acpchat`, splitting the GUI bundle out of `api`). |
