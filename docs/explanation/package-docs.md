@@ -161,7 +161,8 @@ package needs an entry: until it has one it shows in a TODO group, and
   under it lists them.
 - **Core daemon**: the transitive closure of `internal/daemon`, its core
   packages drawn one by one and every other group collapsed into a boundary
-  node, so you can see where channels, the TUI/GUI and post-office attach.
+  node, so you can see where post-office, api and the TUI/GUI attach (and
+  that the channels group does not).
 - **Reach matrix**: which internal packages each `cmd/` binary pulls in,
   directly or transitively. `go list` can't split `orch` by sub-command; that
   breakdown is in the research note.

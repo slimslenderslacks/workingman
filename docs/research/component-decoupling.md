@@ -1,5 +1,97 @@
 # Component cycles and how to decouple them
 
+## Status
+
+*Added 2026-12-26 at commit `4c3e410`.* Everything after this section is the
+original analysis, kept as the historical record. It describes the code at
+`dd567d0`, before any of it was implemented.
+
+**Implemented** (proposals D, B, A, C1 and C2, the full recommended order of
+[section 7](#7-recommended-order)):
+
+| proposal | commit | what landed |
+|---|---|---|
+| **A** `internal/channelapi` | `1601c1f` | New stdlib-only foundation package holding the channel contract (`Channel` and the message/capability types, `Route`, `SendResult`, `ConversationTarget`/`ConversationIndex`, the `ConversationKind*` consts, `DefaultWolfStartInterval`, `WildcardTopic`, `FormatTopic`). `internal/channels/aliases.go` re-exports them. `postoffice/dispatch.go` and `internal/daemon` import `channelapi` instead of `channels`. |
+| **D** recipient names into `postoffice` | `7c59b70` | `RecipientConcierge` and `RecipientWorkingmanAgent` live in `postoffice/model.go`; `mcpserver` keeps aliases. `daemon/recipient_inbox.go` no longer imports `mcpserver`. |
+| **B** regroup `acpchat` | `81c5b78` | `internal/acpchat` moved from core daemon to the shared foundation in `groups.go`. No Go code changed. |
+| **C1** `internal/gui` | `4c3e410` | `web.go`, `web/` and the bundle's tests moved from `internal/api` to `internal/gui` (`gui.Handler()`). `api.Config.Web` serves non-`/api/` paths (nil serves 404); `runDaemon` in `cmd/orch/main.go` sets it. |
+| **C2** **api** group | `4c3e410` | New `api` group (`g_api`) holding `internal/api`; `internal/gui` joins tui/gui. |
+
+The commits landed in the order A, D, B, C rather than D, B, A, C. Each
+one regenerated [packages.md](../reference/packages.md).
+
+**Left for later:**
+
+- **C3**, splitting `api` into types+client and `api/server`.
+- **C4**, thinning the reverse tui/gui → core daemon edges (`terminal.Placement`
+  and `Report` into `api`, `taskgraph` into the foundation, the TUI file
+  backend into its own package). `tui → control`, `tui → taskgraph`,
+  `tui → terminal` and `conciergetui → terminal` all remain.
+- The in-channels **`whatsapp.ChunkMessage`** fix: `channels/slack` and
+  `channels/signal` still import `channels/whatsapp` for it.
+- The open questions from proposal A: the `channels` aliases were **kept**
+  (no caller was migrated to `channelapi` except `daemon` and `postoffice`),
+  so two names still exist for every contract type. `channelapi.Resolution`
+  was **not renamed** (e.g. to `CloseNotice`), so it still shares its name
+  with `postoffice.Resolution`.
+
+### Before and after, measured
+
+Cross-component package edges (foundation edges left out), from the
+generated [component graph](../reference/packages.md#component-graph) at
+each commit:
+
+| # | from → to (groups) | package edge | at `dd567d0` | at `4c3e410` | removed by |
+|---|---|---|:-:|:-:|---|
+| e1 | post-office → channels | `postoffice → channels` | ✓ | — | A, `1601c1f` (now `postoffice → channelapi`, foundation) |
+| e2 | channels → post-office | `router → postoffice` | ✓ | ✓ | (kept: domain coupling) |
+| e3 | core daemon → channels | `daemon → channels` | ✓ | — | A, `1601c1f` (now `daemon → channelapi`, foundation) |
+| e4 | channels → core daemon | `router → acpchat` | ✓ | — | B, `81c5b78` (`acpchat` is foundation) |
+| e5 | core daemon → post-office | `daemon → postoffice` | ✓ | ✓ | (kept: the store contract) |
+| e6 | core daemon → post-office | `daemon → postoffice/mcpserver` | ✓ | — | D, `7c59b70` |
+| e7 | core daemon → tui/gui | `daemon → api` | ✓ | — | C2, `4c3e410` (now core daemon → api) |
+| e8 | tui/gui → core daemon | `tui → control`, `tui → taskgraph`, `tui → terminal`, `conciergetui → terminal` | ✓ | ✓ | (C4, not done) |
+| e9 | tui/gui → post-office | `tui → postoffice` | ✓ | ✓ | |
+| — | post-office → op-read | `postoffice/tokensync → onepassword` | ✓ | ✓ | |
+| new | core daemon → api | `daemon → api` | — | ✓ | (e7 regrouped) |
+| new | tui/gui → api | `tui → api`, `conciergetui → api` | — | ✓ | (C2; was inside tui/gui) |
+
+Cycles, from strongly connected components computed over those group edges
+at each commit:
+
+| commit | group edges (non-foundation) | strongly connected sets of more than one group |
+|---|--:|---|
+| `dd567d0` (before) | 9 | {core daemon, channels, post-office, tui/gui} |
+| `1601c1f` (A) | 7 | {core daemon, tui/gui} |
+| `7c59b70` (D) | 7 | {core daemon, tui/gui} |
+| `81c5b78` (B) | 6 | {core daemon, tui/gui} |
+| `4c3e410` (C1, C2) | 7 | **none: the component graph is acyclic** |
+
+A alone broke post-office ↔ channels, core daemon ↔ channels and the
+three-group cycle through post-office, as predicted; C2 broke
+core daemon ↔ tui/gui. The end state matches [section 6](#6-end-state)
+edge for edge, without C4, so `taskgraph` is still core daemon and
+`tui → taskgraph` and `conciergetui → terminal` remain.
+
+Other effects, measured:
+
+- `internal/daemon`'s internal closure is 29 packages (30 at `dd567d0`):
+  `channels` and `postoffice/mcpserver` left, `channelapi` joined.
+- D dropped `postoffice/mcpserver` and **34** packages from outside the module
+  from `internal/daemon`'s closure (`go list -deps` at `1601c1f` vs
+  `7c59b70`): the 29 third-party ones section 5 predicted, and 5 stdlib ones
+  (`encoding/gob`, `hash/maphash`, `log/slog` and its two internal packages)
+  rather than the 2 it estimated.
+- The `post-office` binary links 12 internal packages (13 before):
+  `channels` and `notify` left, `channelapi` joined. The `tui` closure is 18
+  (19 before), for the same reason.
+- `internal/gui` is imported only by `cmd/orch`.
+
+The updated per-binary and per-sub-command numbers are in
+[internal-package-deps.md](internal-package-deps.md).
+
+## Original analysis (at `dd567d0`)
+
 Research note, written 2026-12-26 against commit `dd567d0`. It describes the
 code as it was then. It is analysis and design only: nothing in the code was
 changed, and every new package, move and edge below is a proposal.

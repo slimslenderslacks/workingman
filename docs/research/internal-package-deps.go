@@ -100,19 +100,23 @@ var entries = []entry{
 
 // groups is the component grouping docs/research/internal-package-deps.md
 // defines (package -> group). Every counted internal package must be in it.
+// It mirrors the Groups table in internal/tools/pkgdoc/groups.go, as of the
+// decoupling commits (channelapi and acpchat in the foundation, the api
+// group, gui in tui/gui).
 var groups = map[string]string{
 	"internal/daemon": "core daemon", "internal/runner": "core daemon", "internal/scheduler": "core daemon",
 	"internal/control": "core daemon", "internal/taskgraph": "core daemon", "internal/prompts": "core daemon",
 	"internal/workspace": "core daemon", "internal/worktree": "core daemon", "internal/power": "core daemon",
-	"internal/setup": "core daemon", "internal/acpchat": "core daemon", "internal/agent": "core daemon",
-	"internal/terminal": "core daemon",
+	"internal/setup": "core daemon", "internal/agent": "core daemon", "internal/terminal": "core daemon",
 
 	"internal/channels": "channels", "internal/channels/signal": "channels", "internal/channels/signal/setup": "channels",
 	"internal/channels/slack": "channels", "internal/channels/slack/setup": "channels", "internal/channels/whatsapp": "channels",
 	"internal/channels/whatsapp/bridge": "channels", "internal/channels/whatsapp/setup": "channels",
 	"internal/channels/yamledit": "channels", "internal/router": "channels",
 
-	"internal/tui": "tui/gui", "internal/conciergetui": "tui/gui", "internal/api": "tui/gui",
+	"internal/api": "api",
+
+	"internal/tui": "tui/gui", "internal/conciergetui": "tui/gui", "internal/gui": "tui/gui",
 
 	"internal/postoffice": "post-office", "internal/postoffice/mcpserver": "post-office", "internal/postoffice/tokensync": "post-office",
 
@@ -126,11 +130,11 @@ var groups = map[string]string{
 	"internal/policy": "shared foundation", "internal/sbx": "shared foundation", "internal/pathlock": "shared foundation",
 	"internal/hostgit": "shared foundation", "internal/gitsign": "shared foundation", "internal/lifecycle": "shared foundation",
 	"internal/mcpgateway": "shared foundation", "internal/acpclient": "shared foundation", "internal/audit": "shared foundation",
-	"internal/notify": "shared foundation",
+	"internal/notify": "shared foundation", "internal/channelapi": "shared foundation", "internal/acpchat": "shared foundation",
 }
 
 // groupOrder is the order the matrix lists groups in.
-var groupOrder = []string{"core daemon", "channels", "post-office", "tui/gui", "acp-wrapper", "op-read/onepassword", "orch cli", "shared foundation"}
+var groupOrder = []string{"core daemon", "channels", "post-office", "api", "tui/gui", "acp-wrapper", "op-read/onepassword", "orch cli", "shared foundation"}
 
 func groupRank(p string) int {
 	for i, g := range groupOrder {
