@@ -34,14 +34,14 @@ graph TB
   cmd_op_read(["cmd/op-read"])
   cmd_orch(["cmd/orch"])
   cmd_post_office(["cmd/post-office"])
-  g_core["core daemon<br/>13 packages"]
+  g_core["core daemon<br/>12 packages"]
   g_channels["channels<br/>11 packages"]
   g_postoffice["post-office<br/>3 packages"]
   g_ui["tui/gui<br/>3 packages"]
   g_acpwrapper["acp-wrapper<br/>1 package"]
   g_onepassword["op-read/onepassword<br/>1 package"]
   g_cli["orch cli<br/>2 packages"]
-  g_foundation["shared foundation<br/>14 packages"]
+  g_foundation["shared foundation<br/>15 packages"]
 
   cmd_acp_wrapper -->|1| g_acpwrapper
   cmd_acp_wrapper -->|4| g_foundation
@@ -58,10 +58,9 @@ graph TB
   cmd_post_office -->|2| g_foundation
   g_core -->|1| g_postoffice
   g_core -->|1| g_ui
-  g_core -->|34| g_foundation
-  g_channels -->|1| g_core
+  g_core -->|33| g_foundation
   g_channels -->|1| g_postoffice
-  g_channels -->|4| g_foundation
+  g_channels -->|5| g_foundation
   g_postoffice -->|1| g_onepassword
   g_postoffice -->|5| g_foundation
   g_ui -->|4| g_core
@@ -76,11 +75,11 @@ graph TB
   linkStyle 9 stroke-width:3px
   linkStyle 10 stroke-width:2px
   linkStyle 15 stroke-width:4px
-  linkStyle 18 stroke-width:2px
+  linkStyle 17 stroke-width:2px
+  linkStyle 19 stroke-width:2px
   linkStyle 20 stroke-width:2px
-  linkStyle 21 stroke-width:2px
+  linkStyle 22 stroke-width:3px
   linkStyle 23 stroke-width:3px
-  linkStyle 24 stroke-width:3px
 
   classDef entry fill:#e8e8e8,stroke:#555,stroke-width:2px,color:#000
   class cmd_acp_wrapper,cmd_op_read,cmd_orch,cmd_post_office entry
@@ -121,10 +120,9 @@ The same edges as text:
 | `cmd/post-office` | shared foundation | 2 | `cmd/post-office → mcpgateway`, `cmd/post-office → session` |
 | core daemon | post-office | 1 | `daemon → postoffice` |
 | core daemon | tui/gui | 1 | `daemon → api` |
-| core daemon | shared foundation | 34 | `acpchat → acpclient`, `acpchat → session`, `control → pathlock`, `control → project`, `control → sbx`, `control → task`, `daemon → acpclient`, `daemon → audit`, `daemon → channelapi`, `daemon → gitsign`, `daemon → hostgit`, `daemon → lifecycle`, `daemon → mcpgateway`, `daemon → notify`, `daemon → policy`, `daemon → project`, `daemon → sbx`, `daemon → session`, `daemon → task`, `prompts → sbx`, `prompts → task`, `runner → audit`, `runner → gitsign`, `runner → hostgit`, `runner → lifecycle`, `runner → mcpgateway`, `runner → policy`, `runner → sbx`, `runner → session`, `runner → task`, `taskgraph → project`, `taskgraph → task`, `workspace → hostgit`, `worktree → hostgit` |
-| channels | core daemon | 1 | `router → acpchat` |
+| core daemon | shared foundation | 33 | `control → pathlock`, `control → project`, `control → sbx`, `control → task`, `daemon → acpchat`, `daemon → acpclient`, `daemon → audit`, `daemon → channelapi`, `daemon → gitsign`, `daemon → hostgit`, `daemon → lifecycle`, `daemon → mcpgateway`, `daemon → notify`, `daemon → policy`, `daemon → project`, `daemon → sbx`, `daemon → session`, `daemon → task`, `prompts → sbx`, `prompts → task`, `runner → audit`, `runner → gitsign`, `runner → hostgit`, `runner → lifecycle`, `runner → mcpgateway`, `runner → policy`, `runner → sbx`, `runner → session`, `runner → task`, `taskgraph → project`, `taskgraph → task`, `workspace → hostgit`, `worktree → hostgit` |
 | channels | post-office | 1 | `router → postoffice` |
-| channels | shared foundation | 4 | `channels → channelapi`, `channels → notify`, `channels/slack → mcpgateway`, `router → audit` |
+| channels | shared foundation | 5 | `channels → channelapi`, `channels → notify`, `channels/slack → mcpgateway`, `router → acpchat`, `router → audit` |
 | post-office | op-read/onepassword | 1 | `postoffice/tokensync → onepassword` |
 | post-office | shared foundation | 5 | `postoffice → audit`, `postoffice → channelapi`, `postoffice/mcpserver → mcpgateway`, `postoffice/mcpserver → session`, `postoffice/mcpserver → task` |
 | tui/gui | core daemon | 4 | `conciergetui → terminal`, `tui → control`, `tui → taskgraph`, `tui → terminal` |
@@ -147,7 +145,6 @@ The `cmd/` binaries are left out; the reach matrix below shows what they import.
 ```mermaid
 graph LR
   subgraph g_core["core daemon"]
-    internal_acpchat["acpchat"]
     internal_agent["agent"]
     internal_control["control"]
     internal_daemon["daemon"]
@@ -161,14 +158,12 @@ graph LR
     internal_workspace["workspace"]
     internal_worktree["worktree"]
   end
-  g_channels{{"channels (collapsed)<br/>attaches: router"}}
   g_postoffice{{"post-office (collapsed)<br/>in closure: postoffice"}}
   g_ui{{"tui/gui (collapsed)<br/>in closure: api<br/>attaches: conciergetui, tui"}}
-  g_foundation{{"shared foundation (collapsed)<br/>in closure: acpclient, audit, channelapi, gitsign,<br/>hostgit, lifecycle, mcpgateway, notify,<br/>pathlock, policy, project, sbx,<br/>session, task"}}
+  g_foundation{{"shared foundation (collapsed)<br/>in closure: acpchat, acpclient, audit, channelapi,<br/>gitsign, hostgit, lifecycle, mcpgateway,<br/>notify, pathlock, policy, project,<br/>sbx, session, task"}}
 
   internal_control --> internal_taskgraph
   internal_control --> internal_worktree
-  internal_daemon --> internal_acpchat
   internal_daemon --> internal_agent
   internal_daemon --> internal_control
   internal_daemon --> internal_power
@@ -187,14 +182,12 @@ graph LR
   internal_runner --> internal_workspace
   internal_runner --> internal_worktree
   internal_terminal --> internal_agent
-  internal_acpchat -->|acpclient, session| g_foundation
   g_ui -->|conciergetui, tui| internal_terminal
   internal_control -->|4 packages| g_foundation
-  internal_daemon -->|13 packages| g_foundation
+  internal_daemon -->|14 packages| g_foundation
   internal_daemon -->|api| g_ui
   internal_daemon -->|postoffice| g_postoffice
   internal_prompts -->|sbx, task| g_foundation
-  g_channels -->|router| internal_acpchat
   internal_runner -->|9 packages| g_foundation
   internal_taskgraph -->|project, task| g_foundation
   g_ui -->|tui| internal_control
@@ -203,9 +196,7 @@ graph LR
   internal_worktree -->|hostgit| g_foundation
 
   classDef c0 fill:#dbe9ff,stroke:#2f6fd6,color:#000
-  class internal_acpchat,internal_agent,internal_control,internal_daemon,internal_power,internal_prompts,internal_runner,internal_scheduler,internal_setup,internal_taskgraph,internal_terminal,internal_workspace,internal_worktree c0
-  classDef c1 fill:#ffe3d6,stroke:#d35400,color:#000
-  class g_channels c1
+  class internal_agent,internal_control,internal_daemon,internal_power,internal_prompts,internal_runner,internal_scheduler,internal_setup,internal_taskgraph,internal_terminal,internal_workspace,internal_worktree c0
   classDef c2 fill:#fde2ef,stroke:#c2185b,color:#000
   class g_postoffice c2
   classDef c3 fill:#e4f6df,stroke:#3c9a2c,color:#000
@@ -224,7 +215,6 @@ sub-commands, ...) is in [internal-package-deps.md](../research/internal-package
 
 | Package | Group | acp-wrapper | op-read | orch | post-office |
 |---|---|:-:|:-:|:-:|:-:|
-| `acpchat` | core daemon |   |   | ○ |   |
 | `agent` | core daemon |   |   | ● |   |
 | `control` | core daemon |   |   | ○ |   |
 | `daemon` | core daemon |   |   | ● |   |
@@ -258,6 +248,7 @@ sub-commands, ...) is in [internal-package-deps.md](../research/internal-package
 | `onepassword` | op-read/onepassword |   | ● | ● | ● |
 | `launchconfig` | orch cli |   |   | ● |   |
 | `service` | orch cli |   |   | ● |   |
+| `acpchat` | shared foundation |   |   | ○ |   |
 | `acpclient` | shared foundation | ○ |   | ○ |   |
 | `audit` | shared foundation |   |   | ● | ○ |
 | `channelapi` | shared foundation |   |   | ○ | ○ |
@@ -278,7 +269,7 @@ sub-commands, ...) is in [internal-package-deps.md](../research/internal-package
 
 | Package | Role | Group | Synopsis | Interfaces | Key types |
 |---|---|---|---|---|---|
-| `internal/acpchat` | daemon | core daemon | Package acpchat lets the daemon join the ACP conversation of an agent that is already running, send it prompts and watch what it says, while a TUI stays attached to the same session. | — | `AskOption`, `Conversation`, `Event`, `EventKind`, `Options`, `PermissionDecision`, `PermissionOption`, `PermissionRequest`, `ProgressFunc` |
+| `internal/acpchat` | daemon | shared foundation | Package acpchat lets the daemon join the ACP conversation of an agent that is already running, send it prompts and watch what it says, while a TUI stays attached to the same session. | — | `AskOption`, `Conversation`, `Event`, `EventKind`, `Options`, `PermissionDecision`, `PermissionOption`, `PermissionRequest`, `ProgressFunc` |
 | `internal/acpclient` | shared | shared foundation | Package acpclient is the client side of an ACP session: it dials a session's agent.sock, speaks the Agent Client Protocol over it, and decodes the streamed agent output into Events. | — | `Client`, `ConfigOption`, `ConfigValue`, `Event`, `EventKind`, `Options`, `PlanEntry`, `PromptRecord`, `RequestHandler`, `State` |
 | `internal/acpwrapper` | wrapper | acp-wrapper | Package acpwrapper is the core of the acp-wrapper binary: it runs a Claude (or Codex) ACP agent inside an sbx sandbox and serves it to clients over a per-session unix socket, agent.sock. | — | `Agent`, `Config` |
 | `internal/agent` | daemon | core daemon | Package agent defines the process model for orch's claude-code sessions: agent kinds, the launch spec, and the Launcher and Session interfaces. | `Launcher`, `Session` | `EndConditions`, `HarnessPolicy`, `Kind`, `MCPProfile`, `MountSet`, `ProcessLauncher`, `Profile`, `Registry`, `SigningScope`, `Spec`, `WorkdirShape` |
