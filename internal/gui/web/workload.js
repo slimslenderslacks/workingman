@@ -6,7 +6,7 @@
 // of each agent kind. sandboxes.js and agents.js draw what these return.
 //
 // Like graph.js, the file runs in the browser, where it becomes wm.wl, and
-// under node for its tests (internal/api/testdata/workload_test.js).
+// under node for its tests (internal/gui/testdata/workload_test.js).
 "use strict";
 
 (function (factory) {

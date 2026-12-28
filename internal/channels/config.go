@@ -19,9 +19,6 @@ import (
 // ConfigPathEnv overrides the default config location when set.
 const ConfigPathEnv = "WORKINGMAN_CHANNELS_CONFIG"
 
-// WildcardTopic on a route matches any topic that has no exact-topic route.
-const WildcardTopic = "*"
-
 // Config is the parsed ~/.workingman/channels.yaml:
 //
 //	channels:
@@ -49,10 +46,6 @@ type Config struct {
 	Notify   NotifyConfig             `yaml:"notify,omitempty"`
 	Router   RouterConfig             `yaml:"router,omitempty"`
 }
-
-// DefaultWolfStartInterval is the default minimum gap between two "wolf is
-// running" messages for the same work stream.
-const DefaultWolfStartInterval = 10 * time.Minute
 
 // NotifyConfig tunes the daemon's own notifications over channels.
 type NotifyConfig struct {
@@ -126,24 +119,6 @@ type CredentialRef struct {
 	File string `yaml:"file,omitempty"`
 	Key  string `yaml:"key,omitempty"`
 }
-
-// Route sends messages tagged with Topic to Chat on Channel. A topic may have
-// several routes; each receives the message.
-type Route struct {
-	Topic   string `yaml:"topic"`
-	Channel string `yaml:"channel"`
-	Chat    string `yaml:"chat"`
-	// Notify, when false, keeps post-office *notifications* off this route;
-	// it still receives requests. Unset means true. Other senders ignore it.
-	Notify *bool `yaml:"notify,omitempty"`
-}
-
-// Key is the route without its options: what identifies it, for comparisons
-// and duplicate checks.
-func (r Route) Key() Route { return Route{Topic: r.Topic, Channel: r.Channel, Chat: r.Chat} }
-
-// Notifies reports whether the route receives post-office notifications.
-func (r Route) Notifies() bool { return r.Notify == nil || *r.Notify }
 
 var (
 	nameRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)

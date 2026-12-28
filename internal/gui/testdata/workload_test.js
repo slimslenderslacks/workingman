@@ -1,7 +1,7 @@
-// Tests for the workload screens' model, internal/api/web/workload.js. Run
-// by TestProjectViewModel (web_test.go) with node, or by hand:
+// Tests for the workload screens' model, internal/gui/web/workload.js. Run
+// by TestProjectViewModel (gui_test.go) with node, or by hand:
 //
-//   node internal/api/testdata/workload_test.js internal/api/web/workload.js
+//   node internal/gui/testdata/workload_test.js internal/gui/web/workload.js
 "use strict";
 
 const assert = require("node:assert/strict");

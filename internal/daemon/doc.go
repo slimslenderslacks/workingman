@@ -320,8 +320,9 @@
 // on-disk ACP session records through
 // [github.com/slimslenderslacks/work/internal/session], and workspaces
 // through [github.com/slimslenderslacks/work/internal/workspace]. It also
-// uses internal/audit (event log), internal/notify and internal/channels
-// (wolf alerts), internal/policy (sandbox rules), internal/sbx (sandbox
+// uses internal/audit (event log), internal/notify and internal/channelapi
+// (wolf alerts and the conversations they start; the channels themselves
+// come from cmd/orch), internal/policy (sandbox rules), internal/sbx (sandbox
 // liveness), internal/gitsign (git identity and signing key),
 // internal/hostgit (hardened host git, pushes), internal/terminal (host
 // tabs and their terminal's resolution), and internal/postoffice and internal/acpchat (the Step-Up driver

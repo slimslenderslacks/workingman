@@ -4,6 +4,13 @@
 //
 // Role: daemon
 //
+// The channel contract itself ([Channel], its message types and
+// capabilities, [Route], [SendResult] and [ConversationTarget] /
+// [ConversationIndex]) is defined in
+// [github.com/slimslenderslacks/work/internal/channelapi] and re-exported
+// here as aliases, so the daemon and the post-office Dispatcher can use it
+// without importing this package.
+//
 // Nothing in this package talks to a network. Concrete transports (WhatsApp,
 // Signal) live in sub-packages and plug in through a [Factory] registered per
 // channel type. The package provides:
@@ -52,11 +59,12 @@
 // # Collaborators
 //
 // Uses [github.com/slimslenderslacks/work/internal/notify] for the Sender
-// interfaces Notifier implements. Transports in internal/channels/signal and
+// interfaces Notifier implements, and internal/channelapi for the contract
+// types. Transports in internal/channels/signal and
 // internal/channels/whatsapp implement Channel and provide Factories;
 // internal/router is the InboundHandler; internal/daemon sends topic
 // notifications through the Registry and records them in the
-// ConversationIndex; cmd/orch wires it all together and the setup
+// ConversationIndex (through channelapi types only); cmd/orch wires it all together and the setup
 // sub-packages edit the config. See docs/explanation/channels.md and
 // docs/reference/channels-config.md.
 package channels

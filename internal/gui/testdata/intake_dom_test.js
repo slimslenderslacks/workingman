@@ -1,4 +1,4 @@
-// A smoke test of the GUI's first writes (internal/api/web/intake.js, P.4):
+// A smoke test of the GUI's first writes (internal/gui/web/intake.js, P.4):
 // it loads the real bundle into a fake browser (fakedom.js) over a fake API
 // and checks that, for a session with the write scope, the project view's
 // "Queue intake" and the rail's "+ New project" lead to their forms; that
@@ -8,9 +8,9 @@
 // DELETE with If-Match and reports a 412; that a stopped project offers no
 // queue; that the new-project form posts to /projects; and that a
 // read-only session gets every control disabled and sends nothing. Run by
-// TestProjectViewModel (web_test.go):
+// TestProjectViewModel (gui_test.go):
 //
-//   node internal/api/testdata/intake_dom_test.js internal/api/web
+//   node internal/gui/testdata/intake_dom_test.js internal/gui/web
 "use strict";
 
 const assert = require("node:assert/strict");

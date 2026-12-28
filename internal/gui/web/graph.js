@@ -5,7 +5,7 @@
 // stream events. projects.js draws what these return.
 //
 // The file runs in the browser, where it becomes wm.pv, and under node for
-// its tests (internal/api/testdata/graph_test.js), where it is a CommonJS
+// its tests (internal/gui/testdata/graph_test.js), where it is a CommonJS
 // module. It must stay free of anything either side lacks.
 "use strict";
 

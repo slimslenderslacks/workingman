@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/slimslenderslacks/work/internal/channels"
+	"github.com/slimslenderslacks/work/internal/channelapi"
 	"github.com/slimslenderslacks/work/internal/project"
 )
 
@@ -27,7 +27,7 @@ const (
 // ChannelSender delivers text to every route of a topic and reports the
 // transport message ID of each delivery. *channels.Registry implements it.
 type ChannelSender interface {
-	SendTopic(ctx context.Context, topic, text string) ([]channels.SendResult, error)
+	SendTopic(ctx context.Context, topic, text string) ([]channelapi.SendResult, error)
 }
 
 // channelNotify is the daemon's messaging-channel state: where wolf lifecycle
@@ -35,7 +35,7 @@ type ChannelSender interface {
 // rate limit. A nil *channelNotify (no channels configured) disables it all.
 type channelNotify struct {
 	sender      ChannelSender
-	index       channels.ConversationIndex
+	index       channelapi.ConversationIndex
 	minInterval time.Duration
 	sendTimeout time.Duration
 	now         func() time.Time
@@ -54,7 +54,7 @@ type ChannelOption func(*channelNotify)
 
 // WithWolfStartInterval sets the minimum gap between two wolf-start messages
 // for the same work stream (0 disables the limit; the default is
-// channels.DefaultWolfStartInterval).
+// channelapi.DefaultWolfStartInterval).
 func WithWolfStartInterval(d time.Duration) ChannelOption {
 	return func(c *channelNotify) {
 		if d >= 0 {
@@ -81,7 +81,7 @@ func WithChannelSendTimeout(d time.Duration) ChannelOption {
 //
 // This is separate from WithNotifier, which carries the plain (wildcard-topic)
 // notifications such as "Project blocked".
-func WithChannels(sender ChannelSender, index channels.ConversationIndex, opts ...ChannelOption) Option {
+func WithChannels(sender ChannelSender, index channelapi.ConversationIndex, opts ...ChannelOption) Option {
 	return func(d *Daemon) {
 		if sender == nil {
 			return
@@ -89,7 +89,7 @@ func WithChannels(sender ChannelSender, index channels.ConversationIndex, opts .
 		c := &channelNotify{
 			sender:      sender,
 			index:       index,
-			minInterval: channels.DefaultWolfStartInterval,
+			minInterval: channelapi.DefaultWolfStartInterval,
 			sendTimeout: defaultChannelSendTimeout,
 			now:         time.Now,
 			lastStart:   map[string]time.Time{},
@@ -143,8 +143,8 @@ func (d *Daemon) announceWolfStart(ann *wolfAnnouncement, key, projectPath, sess
 		return
 	}
 	text := wolfStartText(ws, reason, failedTaskPaths)
-	target := channels.ConversationTarget{
-		Kind:        channels.ConversationKindWolf,
+	target := channelapi.ConversationTarget{
+		Kind:        channelapi.ConversationKindWolf,
 		WorkStream:  ws,
 		ProjectPath: projectPath,
 		SessionKey:  key,
@@ -213,22 +213,22 @@ func (d *Daemon) announceWolfEnd(ann *wolfAnnouncement, projectPath string) {
 // It reports whether at least one route accepted it (or there was nothing to
 // fail); failures are audit-logged as channel_send_error and never returned
 // to dispatch.
-func (d *Daemon) sendChannelMessage(text, event, projectPath string) ([]channels.SendResult, bool) {
+func (d *Daemon) sendChannelMessage(text, event, projectPath string) ([]channelapi.SendResult, bool) {
 	return d.sendChannelTopic(wolfTopic, text, event, projectPath)
 }
 
 // sendChannelTopic is sendChannelMessage on an explicit topic.
-func (d *Daemon) sendChannelTopic(topic, text, event, projectPath string) ([]channels.SendResult, bool) {
+func (d *Daemon) sendChannelTopic(topic, text, event, projectPath string) ([]channelapi.SendResult, bool) {
 	c := d.channels
 	ctx, cancel := context.WithTimeout(d.ctx, c.sendTimeout)
 	defer cancel()
-	results, err := safeSend(func() ([]channels.SendResult, error) { return c.sender.SendTopic(ctx, topic, text) })
+	results, err := safeSend(func() ([]channelapi.SendResult, error) { return c.sender.SendTopic(ctx, topic, text) })
 	return results, d.logSendResults(results, err, event, projectPath)
 }
 
 // logSendResults audit-logs each failed route as channel_send_error and
 // reports whether at least one route accepted the message.
-func (d *Daemon) logSendResults(results []channels.SendResult, err error, event, projectPath string) bool {
+func (d *Daemon) logSendResults(results []channelapi.SendResult, err error, event, projectPath string) bool {
 	delivered := false
 	for _, r := range results {
 		if r.Err != nil {
@@ -245,7 +245,7 @@ func (d *Daemon) logSendResults(results []channels.SendResult, err error, event,
 
 // safeSend converts a panic in the sender into an error: a misbehaving
 // channel must never take the daemon down.
-func safeSend(send func() ([]channels.SendResult, error)) (res []channels.SendResult, err error) {
+func safeSend(send func() ([]channelapi.SendResult, error)) (res []channelapi.SendResult, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			res, err = nil, fmt.Errorf("panic: %v", r)

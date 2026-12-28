@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="170" viewBox="0 0 560 170" font-family="Helvetica, Arial, sans-serif" font-size="12">
+  <title>The daemon watches the project files and launches a sandboxed agent when there is work to do</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#374151"/></marker>
+    <marker id="arrow-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#15803d"/></marker>
+    <marker id="arrow-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker>
+    <style>
+      .bg { fill: #ffffff; stroke: #d1d5db; }
+      .panel { fill: #f9fafb; stroke: #9ca3af; }
+      .muted { fill: #4b5563; }
+      .ink { fill: #111827; }
+      .h2 { font-size: 13px; font-weight: bold; fill: #111827; }
+      .mono { font-family: Menlo, Consolas, monospace; font-size: 11px; fill: #111827; }
+      .small { font-size: 11px; }
+      .file { fill: #ffffff; stroke: #6b7280; }
+      .dir { fill: #e5e7eb; stroke: #6b7280; }
+      .daemon { fill: #eff6ff; stroke: #1d4ed8; stroke-width: 2; }
+      .sandbox { fill: #ffffff; stroke: #0f766e; stroke-width: 1.5; stroke-dasharray: 5 3; }
+      .chip { fill: #f0fdfa; stroke: #0f766e; }
+      .edge { stroke: #374151; stroke-width: 1.8; fill: none; }
+      .watch { stroke: #1d4ed8; stroke-width: 2; fill: none; stroke-dasharray: 6 4; }
+      .write { stroke: #15803d; stroke-width: 2.5; fill: none; }
+      .no { stroke: #b91c1c; stroke-width: 2.5; }
+    </style>
+  </defs>
+  <rect x="0.5" y="0.5" width="559" height="169" rx="10" class="bg"/>
+
+  <rect x="20" y="50" width="130" height="70" rx="8" class="panel"/>
+  <text x="36" y="80" class="h2">project</text><text x="36" y="98" class="small muted">files change</text>
+  <rect x="214" y="50" width="130" height="70" rx="8" class="daemon"/>
+  <text x="230" y="80" class="h2">daemon</text><text x="230" y="98" class="small muted">what runs next?</text>
+  <rect x="408" y="50" width="130" height="70" rx="6" class="sandbox"/>
+  <text x="424" y="80" class="h2">agent</text><text x="424" y="98" class="small muted">in its own sandbox</text>
+  <path d="M150,85 L210,85" class="watch" marker-end="url(#arrow-b)"/>
+  <text x="156" y="40" class="small" fill="#1d4ed8">watches</text>
+  <path d="M344,85 L404,85" class="edge" marker-end="url(#arrow)"/>
+  <text x="352" y="40" class="small ink">launches</text>
+  <text x="20" y="150" class="small muted">fsnotify plus polls; each launch is one acp-wrapper process that creates the sandbox.</text>
+</svg>

@@ -1,5 +1,5 @@
 // A smoke test of the GUI's task actions and host tabs
-// (internal/api/web/taskactions.js, P.4, last slice): it loads the real
+// (internal/gui/web/taskactions.js, P.4, last slice): it loads the real
 // bundle into a fake browser (fakedom.js) over a fake API and checks that,
 // for a session with the write scope, the project view's selected-task
 // strip offers Retry… for a failed task, asks first (with "reset attempts"
@@ -11,9 +11,9 @@
 // (project and task) send open-session / open-shell and show where the tab
 // opened; that the sandbox card offers the same controls; and that a
 // read-only session gets them all disabled and sends nothing. Run by
-// TestProjectViewModel (web_test.go):
+// TestProjectViewModel (gui_test.go):
 //
-//   node internal/api/testdata/task_actions_dom_test.js internal/api/web
+//   node internal/gui/testdata/task_actions_dom_test.js internal/gui/web
 "use strict";
 
 const assert = require("node:assert/strict");

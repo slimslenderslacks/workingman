@@ -12,6 +12,7 @@ import (
 
 	"github.com/slimslenderslacks/work/internal/api"
 	"github.com/slimslenderslacks/work/internal/daemon"
+	"github.com/slimslenderslacks/work/internal/gui"
 )
 
 // `orch gui-login` finds a port-0 loopback listener through api.json, mints a
@@ -23,6 +24,7 @@ func TestGUIOpensALoginURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.Web = gui.Handler()
 	src := &statusAPISource{hub: api.NewHub("1", 10), snap: &daemon.Snapshot{}}
 	srv := api.New(cfg, src)
 	if err := srv.Start(); err != nil {

@@ -1,11 +1,11 @@
-// A smoke test of the workload screens (internal/api/web/sandboxes.js and
+// A smoke test of the workload screens (internal/gui/web/sandboxes.js and
 // agents.js): it loads the real bundle into a fake browser (fakedom.js) over
 // a fake API, renders the sandbox card of a running task, the Sandboxes list
 // and the agents map, checks each wireframe's parts are there with every
 // button disabled and no write sent, and that the card follows a stream
-// event. Run by TestProjectViewModel (web_test.go):
+// event. Run by TestProjectViewModel (gui_test.go):
 //
-//   node internal/api/testdata/workload_dom_test.js internal/api/web
+//   node internal/gui/testdata/workload_dom_test.js internal/gui/web
 "use strict";
 
 const assert = require("node:assert/strict");

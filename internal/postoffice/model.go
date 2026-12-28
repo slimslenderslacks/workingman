@@ -50,6 +50,13 @@ func (k Kind) Allows(o Outcome) bool {
 // RecipientOperator is the normalised recipient for the human operator.
 const RecipientOperator = "operator"
 
+// RecipientConcierge is the concierge's recipient name. Only a caller that
+// receives as it may send to ix- sandboxes (schedulable-sandboxes.md §4.4).
+const RecipientConcierge = "concierge"
+
+// RecipientWorkingmanAgent is the workingman agent's recipient name.
+const RecipientWorkingmanAgent = "workingman-agent"
+
 // Responder kinds and channels ("via").
 const (
 	ResponderOperator = "operator"

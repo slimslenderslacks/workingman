@@ -307,8 +307,37 @@ func TestOriginChecksOnAPI(t *testing.T) {
 	}
 }
 
+// fakeWeb stands in for the GUI bundle (internal/gui) as Config.Web.
+var fakeWeb = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write([]byte("<!doctype html><title>gui</title>"))
+})
+
+// Paths outside /api/ go to Config.Web behind the same guard: the Host
+// allowlist covers the bundle too, and /api/ is never the bundle.
+func TestWebBehindGuard(t *testing.T) {
+	s, _ := newTestServer(t, &fakeSource{})
+	if rec := do(t, s.Handler("7078"), "GET", "/login", "127.0.0.1:7078", "", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("GET /login without Config.Web: %d, want 404", rec.Code)
+	}
+	s.cfg.Web = fakeWeb
+	h := s.Handler("7078")
+	// The bundle needs no credentials.
+	if rec := do(t, h, "GET", "/login", "127.0.0.1:7078", "", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<title>gui") {
+		t.Errorf("GET /login: %d %s, want the bundle", rec.Code, rec.Body)
+	}
+	// A rebinding page cannot load the login page.
+	if rec := do(t, h, "GET", "/login", "evil.example:7078", "", nil); rec.Code != http.StatusMisdirectedRequest {
+		t.Errorf("GET /login on a foreign Host: %d, want 421", rec.Code)
+	}
+	if rec := do(t, h, "GET", "/api/nope", "127.0.0.1:7078", "", nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("GET /api/nope: %d, want 401", rec.Code)
+	}
+}
+
 func TestBrowserHardeningHeaders(t *testing.T) {
 	s, tok := newTestServer(t, &fakeSource{})
+	s.cfg.Web = fakeWeb
 	h := s.Handler("7078")
 	for _, tc := range []struct {
 		path, token, csp string

@@ -1,13 +1,13 @@
 // A smoke test of the timeline, pull-request and transcript screens
-// (internal/api/web/timeline.js, pulls.js, watch.js): it loads the real
+// (internal/gui/web/timeline.js, pulls.js, watch.js): it loads the real
 // bundle into a fake browser (fakedom.js) over a fake API, renders the
 // timeline and follows an audit event, renders a project's PRs, the
 // transcript in the project view's strip, on the sandbox card and on the
 // session watch page, and checks that a transcript is labelled lost when
 // its session ends and that no write is sent. Run by TestProjectViewModel
-// (web_test.go):
+// (gui_test.go):
 //
-//   node internal/api/testdata/secondary_dom_test.js internal/api/web
+//   node internal/gui/testdata/secondary_dom_test.js internal/gui/web
 "use strict";
 
 const assert = require("node:assert/strict");

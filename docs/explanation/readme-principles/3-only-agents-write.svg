@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="200" viewBox="0 0 560 200" font-family="Helvetica, Arial, sans-serif" font-size="12">
+  <title>The daemon only watches and launches; only agents change the project</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#374151"/></marker>
+    <marker id="arrow-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#15803d"/></marker>
+    <marker id="arrow-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker>
+    <style>
+      .bg { fill: #ffffff; stroke: #d1d5db; }
+      .panel { fill: #f9fafb; stroke: #9ca3af; }
+      .muted { fill: #4b5563; }
+      .ink { fill: #111827; }
+      .h2 { font-size: 13px; font-weight: bold; fill: #111827; }
+      .mono { font-family: Menlo, Consolas, monospace; font-size: 11px; fill: #111827; }
+      .small { font-size: 11px; }
+      .file { fill: #ffffff; stroke: #6b7280; }
+      .dir { fill: #e5e7eb; stroke: #6b7280; }
+      .daemon { fill: #eff6ff; stroke: #1d4ed8; stroke-width: 2; }
+      .sandbox { fill: #ffffff; stroke: #0f766e; stroke-width: 1.5; stroke-dasharray: 5 3; }
+      .chip { fill: #f0fdfa; stroke: #0f766e; }
+      .edge { stroke: #374151; stroke-width: 1.8; fill: none; }
+      .watch { stroke: #1d4ed8; stroke-width: 2; fill: none; stroke-dasharray: 6 4; }
+      .write { stroke: #15803d; stroke-width: 2.5; fill: none; }
+      .no { stroke: #b91c1c; stroke-width: 2.5; }
+    </style>
+  </defs>
+  <rect x="0.5" y="0.5" width="559" height="199" rx="10" class="bg"/>
+
+  <rect x="215" y="20" width="130" height="60" rx="8" class="panel"/>
+  <text x="231" y="46" class="h2">project</text><text x="231" y="64" class="small muted">goals, plan, code</text>
+  <rect x="30" y="120" width="140" height="60" rx="8" class="daemon"/>
+  <text x="46" y="146" class="h2">daemon</text><text x="46" y="164" class="small muted">watch + launch</text>
+  <rect x="390" y="120" width="140" height="60" rx="6" class="sandbox"/>
+  <text x="406" y="146" class="h2">agents</text><text x="406" y="164" class="small muted">do the work</text>
+  <path d="M215,60 C150,60 110,80 105,116" class="watch" marker-end="url(#arrow-b)"/>
+  <text x="70" y="44" class="small" fill="#1d4ed8">reads only</text>
+  <path d="M170,150 L386,150" class="edge" marker-end="url(#arrow)"/>
+  <text x="250" y="142" class="small ink">launches</text>
+  <path d="M460,116 C455,80 410,60 349,52" class="write" marker-end="url(#arrow-w)"/>
+  <text x="430" y="44" class="small" fill="#15803d">writes</text>
+  <line x1="140" y1="88" x2="200" y2="104" class="no"/><line x1="140" y1="104" x2="200" y2="88" class="no"/>
+  <text x="196" y="122" class="small" fill="#b91c1c">no edits</text>
+</svg>

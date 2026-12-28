@@ -335,7 +335,7 @@ func writeInfo(path, addr string) error {
 // Handler returns the API's HTTP handler. port is the TCP port the listener
 // is bound to, which an allowed Host must name; "" for a unix socket, where
 // any port (or none) is accepted. Paths under /api/ are the API; every other
-// path is the GUI's static bundle.
+// path goes to [Config.Web], the GUI's static bundle, or is a 404 without one.
 func (s *Server) Handler(port string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc(Prefix+"/status", s.get(s.handleStatus))
@@ -346,7 +346,11 @@ func (s *Server) Handler(port string) http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, CodeNotFound, "no such endpoint: "+r.URL.Path)
 	})
-	return s.guard(port, mux, webHandler())
+	web := s.cfg.Web
+	if web == nil {
+		web = http.NotFoundHandler()
+	}
+	return s.guard(port, mux, web)
 }
 
 // CSP of API responses, which are never rendered as a page, and of the GUI,

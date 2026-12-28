@@ -1,9 +1,10 @@
-package api
+package gui
 
 import (
 	"bytes"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path"
@@ -11,11 +12,19 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/slimslenderslacks/work/internal/api"
 )
 
+func get(t *testing.T, h http.Handler, method, target string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
+	return rec
+}
+
 func TestStaticBundleServed(t *testing.T) {
-	s, _ := newTestServer(t, &fakeSource{})
-	h := s.Handler("7078")
+	h := Handler()
 	for _, tc := range []struct {
 		path, ctype, contains string
 	}{
@@ -31,7 +40,7 @@ func TestStaticBundleServed(t *testing.T) {
 		{"/projects/p_0.demo/tasks/build", "text/html", `<script src="/agents.js"`},
 		{"/transcript.js", "javascript", "wm.tx"},
 		{"/watch.js", "javascript", "transcriptView"},
-		{"/watch.js", "javascript", SubprotocolACP},
+		{"/watch.js", "javascript", api.SubprotocolACP},
 		{"/secondary.js", "javascript", "wm.sv"},
 		{"/timeline.js", "javascript", "audit"},
 		{"/pulls.js", "javascript", "pull requests"},
@@ -45,8 +54,7 @@ func TestStaticBundleServed(t *testing.T) {
 		{"/projects/p_0.demo/pulls", "text/html", `<script src="/pulls.js"`},
 		{"/sessions/task-build", "text/html", `<script src="/watch.js"`},
 	} {
-		// The bundle needs no credentials.
-		rec := do(t, h, "GET", tc.path, "127.0.0.1:7078", "", nil)
+		rec := get(t, h, "GET", tc.path)
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s: %d %s", tc.path, rec.Code, rec.Body)
 			continue
@@ -58,31 +66,29 @@ func TestStaticBundleServed(t *testing.T) {
 			t.Errorf("%s does not contain %q", tc.path, tc.contains)
 		}
 	}
-	if rec := do(t, h, "GET", "/login", "127.0.0.1:7078", "", nil); rec.Header().Get("Cache-Control") != "no-store" {
+	if rec := get(t, h, "GET", "/login"); rec.Header().Get("Cache-Control") != "no-store" {
 		t.Errorf("index Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
 	}
 	for _, p := range []string{"/missing.js", "/web/app.js", "/../app.css.map"} {
-		if rec := do(t, h, "GET", p, "127.0.0.1:7078", "", nil); rec.Code != http.StatusNotFound {
+		if rec := get(t, h, "GET", p); rec.Code != http.StatusNotFound {
 			t.Errorf("%s: %d, want 404", p, rec.Code)
 		}
 	}
 	// Only the embedded web/ directory is reachable.
-	for _, p := range []string{"/../server.go", "/server.go", "/web.go"} {
-		if rec := do(t, h, "GET", p, "127.0.0.1:7078", "", nil); strings.Contains(rec.Body.String(), "package api") {
+	for _, p := range []string{"/../gui.go", "/gui.go", "/doc.go"} {
+		if rec := get(t, h, "GET", p); strings.Contains(rec.Body.String(), "package gui") {
 			t.Errorf("%s served Go source", p)
 		}
 	}
-	if rec := do(t, h, "POST", "/", "127.0.0.1:7078", "", nil); rec.Code != http.StatusMethodNotAllowed {
-		t.Errorf("POST /: %d, want 405", rec.Code)
+	rec := get(t, h, "POST", "/")
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
+		t.Errorf("POST /: %d Allow %q, want 405 GET, HEAD", rec.Code, rec.Header().Get("Allow"))
 	}
-	// The Host allowlist covers the bundle too: a rebinding page cannot
-	// load the login page.
-	if rec := do(t, h, "GET", "/login", "evil.example:7078", "", nil); rec.Code != http.StatusMisdirectedRequest {
-		t.Errorf("GET /login on a foreign Host: %d, want 421", rec.Code)
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" || !strings.Contains(rec.Body.String(), `"code":"`+api.CodeMethodNotAllowed+`"`) {
+		t.Errorf("POST /: %s %s, want the API's JSON error", ct, rec.Body)
 	}
-	// /api/ is never the bundle.
-	if rec := do(t, h, "GET", "/api/nope", "127.0.0.1:7078", "", nil); rec.Code != http.StatusUnauthorized {
-		t.Errorf("GET /api/nope: %d, want 401", rec.Code)
+	if rec := get(t, h, "HEAD", "/login"); rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+		t.Errorf("HEAD /login: %d with %d bytes, want 200 and no body", rec.Code, rec.Body.Len())
 	}
 }
 
