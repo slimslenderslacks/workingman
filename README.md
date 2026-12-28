@@ -1,46 +1,57 @@
 # orch — autonomous agent project daemon
 
-`orch` watches a directory for a new `project.yaml` file and then works on achieving the goals
-of that project by spawning sandboxed
-agents. Agent harnesses are selected sandbox by sandbox - orch doesn't care what harness you're using. 
-The orch daemon itself is a simple state machine that starts and watches sandboxed agents. 
-If a project gets blocked, you get a notification
-on one of your configured channels, e.g. Whatsapp, Signal, Slack, etc). The goal is to let the agents
-work out the solution and reach out to you only if they need help. To that end, capabilities granted to a sandbox are kept minimal. 
-An agent named "the wolf" is summoned anytime the overall system appears to be stuck. It is the agent that should have your attention. 
+`orch` is a daemon that watches `~/orch` for project descriptions and drives
+each project to completion with agents, each running in its own sandbox.
+The daemon is a small, file-driven state machine: it launches ACP agents and
+watches what they write back. It doesn't care which harness an agent uses,
+since that is picked per sandbox. Agents work out the solution themselves and
+only come to you when they need help. When a project is blocked, you get a
+notification on a configured channel (WhatsApp, Signal or Slack). If the whole
+system looks stuck, orch summons **the wolf**, the one agent that needs your
+attention. Each sandbox gets only the capabilities its work requires, and
+agents ask when they need more.
 
 ## Features
 
-- **Agents for every task**: a project agent keeps track of your overall goals in a  
-  `project.yaml`, a planning agent writes `tasks/*.yaml` as the work progresses, task and commit
-  agents do and land actual work, and review agents watches PRs. The wolf agent
-  helps unblock your project, and the archive agent cleans up and archives
-  it, making sure you keep track of anything you've learned along the way.
-- Get started by writing your project.md description into your `~/orch/<project-name>` directory. Agents will pick it up and let you know if they need anything.
-- A **Project** is a unit of isolation. You can run any number of projects concurrently. Because every agent runs in a sandbox, the only limit is model access.
-- **A file-driven state machine**: `ready → working → done`, with `blocked`
-  handled by the wolf, plus cleanup/archive and recurring `cron:` cycles
-  (with missed-schedule catch-up by the sleepy-head agent).
-- **Sandboxed agents**: every agent is an ACP agent harness running in its own
-  Docker sbx sandbox, with commits signed through a private ssh-agent. Agents
+- **Start from a description**: write `project.md` (or a blank
+  `project.yaml`) into `~/orch/<project-name>/`; the agents pick it up and let
+  you know if they need anything.
+- **An agent for every step**: the project agent keeps track of your goals in
+  `project.yaml`, the planning agent writes `tasks/*.yaml`, task and commit
+  agents do and land the work, review agents watch PRs, and the archive agent
+  cleans up a finished project and keeps what you learned along the way.
+- **Projects are isolated**: run any number at once. Every agent runs in a
+  sandbox, so the only limit is model access.
+- **A file-driven state machine**: `ready → working → idle → merged`, with
+  `blocked` handled by the wolf, a cleanup/archive side-flow, and recurring
+  `cron:` cycles (the sleepy-head agent catches up missed schedules).
+- **Sandboxed agents**: every agent is an ACP agent harness in its own Docker
+  `sbx` sandbox, run through `acp-wrapper`. Commits are signed through a
+  private ssh-agent (`op-read` loads its key from 1Password), and agents
   never push: the daemon pushes project branches from the host.
-- **Parallel task worktrees**: independent tasks run at the same time in
-  per-task git worktrees of a multi-repo `wsp` workspace, and the commit
-  agent serializes integration. Within a project, any number of tasks can work on the same set of repos. The daemon has it's own merge queue when re-integrating parallel commits into the base feature branch.
-- **TUI and web GUI**: work-stream gallery, task table, live ACP session tabs
-  you can type to, and a local web GUI (`orch gui-login`).
-- **Post-office Inbox**: agents send you notifications and ask questions; you
-  answer in the TUI, or on **WhatsApp, Signal or Slack** channels. The Step-Up
-  agent handles requests for more sandbox access, with your approval.
-- **Workingman agent**: an always-on assistant that answers questions about
-  the orch state, and changes it when asked, from the TUI or your phone. The wolf is summoned when something goes wrong.  The **Workingman** agent can answer your questions about how your project is progressing.
-- **MCP gateway**: each sandbox reaches MCP servers (github, gmail, …) through
-  its own sub-gateway of
-  [codemode](https://github.com/slimslenderslacks/standalone-codemode), which keeps the credentials out
-  of the sandbox, and keeps us from even allowing an agent within a sandbox to configure itself to use MCPs.  MCP workloads are manasged _outside_ agent sandboxes.
-- **Concierge**: a helper agent that builds interactive sandboxes in
-  new terminal tabs (`orch concierge` / `:concierge`). Since we never run an agent on the _host_ machine, the concierge can help you get access to a sandboxed agent with access to project resources.
-- Runs as a **launchd service** (`brew services start workingman`); attach
+- **Parallel task worktrees**: independent tasks run at the same time, in
+  per-task git worktrees of a multi-repo `wsp` workspace, even when they touch
+  the same repos. The daemon's per-project commit queue serializes the commit
+  agents that integrate them into the project branch.
+- **TUI and web GUI**: `orch tui` shows a work-stream gallery, a task table
+  and live ACP session tabs you can type into; `orch gui-login` opens the
+  local web GUI.
+- **Post-office inbox**: agents send you notifications and questions through
+  the `post-office` service. You answer in the TUI or over **WhatsApp, Signal
+  or Slack** (the `orch` channel commands). The **Step-Up** agent handles
+  requests for more sandbox access, with your approval.
+- **Workingman agent**: an always-on assistant, reachable from the TUI or
+  your phone, that answers questions about how your projects are going and
+  changes orch state when you ask.
+- **MCP gateway**: each sandbox reaches MCP servers (github, gmail, …)
+  through its own sub-gateway of
+  [codemode](https://github.com/slimslenderslacks/standalone-codemode). MCP
+  workloads run _outside_ the sandboxes, so credentials stay out and agents
+  can't configure MCP servers for themselves.
+- **Concierge**: orch never runs an agent on the host, so the concierge
+  (`orch concierge` / `:concierge`) builds interactive sandboxes with access
+  to project resources and opens them in new terminal tabs.
+- **Runs as a launchd service** (`brew services start workingman`); attach
   with `orch tui` or `orch gui-login`.
 
 ## Quick start
