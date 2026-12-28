@@ -1,58 +1,84 @@
-# orch — autonomous agent project daemon
+# workingman — sandboxed agents that move projects forward
 
-`orch` is a daemon that watches `~/orch` for project descriptions and drives
-each project to completion with agents, each running in its own sandbox.
-The daemon is a small, file-driven state machine: it launches ACP agents and
-watches what they write back. It doesn't care which harness an agent uses,
-since that is picked per sandbox. Agents work out the solution themselves and
-only come to you when they need help. When a project is blocked, you get a
-notification on a configured channel (WhatsApp, Signal or Slack). If the whole
-system looks stuck, orch summons **the wolf**, the one agent that needs your
-attention. Each sandbox gets only the capabilities its work requires, and
-agents ask when they need more.
+workingman (`orch`) moves a project toward its goal by launching a series of
+agents and giving each one the capabilities it needs for its part of the job,
+in a sandbox of its own. You describe the goal. Agents plan the work, do it,
+review it and integrate it, and they ask you when they need help. A few simple
+principles hold it together.
 
-## Features
+## Principles
 
-- **Start from a description**: write `project.md` (or a blank
-  `project.yaml`) into `~/orch/<project-name>/`; the agents pick it up and let
-  you know if they need anything.
-- **An agent for every step**: the project agent keeps track of your goals in
-  `project.yaml`, the planning agent writes `tasks/*.yaml`, task and commit
-  agents do and land the work, review agents watch PRs, and the archive agent
-  cleans up a finished project and keeps what you learned along the way.
-- **Projects are isolated**: run any number at once. Every agent runs in a
-  sandbox, so the only limit is model access.
-- **A file-driven state machine**: `ready → working → idle → merged`, with
-  `blocked` handled by the wolf, a cleanup/archive side-flow, and recurring
-  `cron:` cycles (the sleepy-head agent catches up missed schedules).
-- **Sandboxed agents**: every agent is an ACP agent harness in its own Docker
-  `sbx` sandbox, run through `acp-wrapper`. Commits are signed through a
-  private ssh-agent (`op-read` loads its key from 1Password), and agents
-  never push: the daemon pushes project branches from the host.
-- **Parallel task worktrees**: independent tasks run at the same time, in
-  per-task git worktrees of a multi-repo `wsp` workspace, even when they touch
-  the same repos. The daemon's per-project commit queue serializes the commit
-  agents that integrate them into the project branch.
-- **TUI and web GUI**: `orch tui` shows a work-stream gallery, a task table
-  and live ACP session tabs you can type into; `orch gui-login` opens the
-  local web GUI.
-- **Post-office inbox**: agents send you notifications and questions through
-  the `post-office` service. You answer in the TUI or over **WhatsApp, Signal
-  or Slack** (the `orch` channel commands). The **Step-Up** agent handles
-  requests for more sandbox access, with your approval.
-- **Workingman agent**: an always-on assistant, reachable from the TUI or
-  your phone, that answers questions about how your projects are going and
-  changes orch state when you ask.
-- **MCP gateway**: each sandbox reaches MCP servers (github, gmail, …)
-  through its own sub-gateway of
-  [codemode](https://github.com/slimslenderslacks/standalone-codemode). MCP
-  workloads run _outside_ the sandboxes, so credentials stay out and agents
-  can't configure MCP servers for themselves.
-- **Concierge**: orch never runs an agent on the host, so the concierge
-  (`orch concierge` / `:concierge`) builds interactive sandboxes with access
-  to project resources and opens them in new terminal tabs.
-- **Runs as a launchd service** (`brew services start workingman`); attach
-  with `orch tui` or `orch gui-login`.
+### 1. A project collects context
+
+Goals, repositories, documents, the plan and new requests are all files in the
+project: `project.md` / `project.yaml`, `intake/`, `tasks/` and a git
+workspace. Nothing else holds a project's state, so a restarted daemon picks
+up where it left off.
+
+![A project is a set of files: project.md, project.yaml, intake/, tasks/ and a workspace of repos](docs/explanation/readme-principles/1-project-context.svg)
+
+### 2. The daemon watches the context and launches agents
+
+The daemon watches every project's files and decides what should run next. Its
+only way to move a project forward is to launch an agent, each one through
+`acp-wrapper` into its own `sbx` sandbox.
+
+![The daemon watches the project files and launches a sandboxed agent](docs/explanation/readme-principles/2-daemon-watches-launches.svg)
+
+### 3. Only agents change the project
+
+The daemon never writes goals, plans or code; it only does bookkeeping such as
+marking a task `running` and pushing the branch from the host. Agents (and
+you) write the files, and the daemon reacts to what they write.
+
+![The daemon reads the project and launches agents; only agents write to it](docs/explanation/readme-principles/3-only-agents-write.svg)
+
+### 4. Every agent gets its own sandbox, so every agent gets its own capabilities
+
+At launch the daemon decides what each agent can do: its image, harness
+(Claude Code or Codex), model, MCP servers (credentials stay on the host),
+network policies and mounts. Siblings in the same project can differ. An agent
+that needs more asks for it, through the Step-Up agent and your approval.
+(Skills are installed by the same launch step, but no task field selects them
+yet.)
+
+![Three sandboxes with different harnesses, models, mounts, MCP servers and network rules](docs/explanation/readme-principles/4-capabilities-per-sandbox.svg)
+
+### 5. A simple task model lets planning agents create work
+
+A task is one YAML file: a description, `depends_on`, optional `touches`
+hints, its capabilities and a `status`. Because the model is that small,
+agents can write tasks for other agents. The planning agent turns goals and
+intake into `tasks/*.yaml`, and the review agent turns PR comments into more.
+The daemon runs each task once its dependencies are committed, in parallel
+when they don't overlap, and a commit agent integrates each one.
+
+![A planning agent writes task files; the daemon launches an agent per ready task](docs/explanation/readme-principles/5-planners-create-tasks.svg)
+
+## How the pieces fit
+
+- **Daemon**: watches project and task files and decides what's next. Its only
+  way to move a project is to launch an agent with `acp-wrapper`, and at
+  launch it decides what that agent can do (image, MCP servers, network
+  policy, mounts).
+- **Post-office**: a capability granted at launch, as an MCP server on the
+  sandbox's gateway; it can't be added later. The sender's identity comes from
+  the sandbox, never from a tool parameter. Delivery is asynchronous and
+  durable, and a receiver reads its mail during a turn. It is the only way
+  agents talk to each other, and how they send requests and notifications to
+  you. Step-Up, the workingman agent, the concierge, interactive sandboxes and
+  live task sessions (as session prompts) can receive mail.
+- **Channels** (WhatsApp, Signal, Slack): for humans only, running in the
+  daemon process. They are an extra delivery surface for your post-office
+  mail, alongside the TUI inbox (the first answer wins, and mail addressed to
+  agents never goes to channels to be answered). They also let you join a live
+  conversation with the persistent agents, the wolf and the workingman agent,
+  over the session's `agent.sock`, as the TUI does.
+
+More: [concepts](docs/explanation/concepts.md) ·
+[agent-to-agent](docs/explanation/agent-to-agent.md) ·
+[channels](docs/explanation/channels.md) ·
+[MCP gateway](docs/explanation/mcp-gateway.md)
 
 ## Quick start
 
