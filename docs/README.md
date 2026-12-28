@@ -68,6 +68,7 @@ links to the tutorials, how-tos and explanations for each.
 | Doc | What it covers |
 |---|---|
 | [concepts.md](explanation/concepts.md) | The core concepts: a project is files, the daemon watches them and launches sandboxed agents that write back; agent capabilities and how agents ask for more; the ACP data plane, projects and their worktrees, planning and tasks, the agents that move work between them, and why this helps plan coding work. Start here. |
+| [daemon-post-office-channels.md](explanation/daemon-post-office-channels.md) | A short map of how post-office and channels augment the daemon: the daemon launches agents, post-office lets agents ask the operator or each other, channels let the human answer and join live sessions from a phone. |
 | [design.md](explanation/design.md) | The original spec for the orchestrator daemon. Background; the implementation has moved past it in places. |
 | [state-machine.md](explanation/state-machine.md) | The project and task status machines the daemon actually drives, plus cleanup/archive and `stopped`. |
 | [parallel-task-worktrees.md](explanation/parallel-task-worktrees.md) | Running a project's tasks in parallel in per-task git worktrees, with the commit agent serializing integration. |
