@@ -1466,6 +1466,52 @@ untrusted and the prompt says to copy it as data). It is always-on (exempt from
 the idle reaper), stops with the daemon, and is adopted by `reconcileSessions`
 after a crash.
 
+## 13. Merge agent
+
+**Kind:** `agent.MergeAgent` (`String()` = `"merge"`). **Template:** `merge.tmpl`.
+**Interactive:** no (one turn, like the review agent).
+
+**What it is.** The agent that decides whether a project absorbs a moved
+upstream base branch. It never merges anything itself: it asks the operator
+(post-office `send_request`) for approval and, once approved, writes one `ready`
+task with `fetch_base: true` whose work is the merge (the daemon fetches
+`origin/<base>` before the task launches, see the task agent's `FetchBase`). On
+denial, expiry or cancellation it writes nothing. Whatever the answer it also
+tells the operator when what landed upstream contradicts the project's goal or
+plan.
+
+**When the daemon launches it (`merge.go`).** A project that is `working` and
+has not set `merge_upstream: false` gets a `#merge-poll` schedule (every 15
+minutes, armed on every dispatch of the project, so also after a restart).
+Each tick runs on the host, with the daemon's git credentials, per repo:
+`worktree.FetchBase` of origin's base branch (the repo's `base_branch`, else
+origin's default branch, else `main`; one remote-tracking ref, nothing else
+moves) and `IsAncestor` of its tip in the project branch. Repos created empty
+(`new_repos`) and repos without a project branch yet are skipped; a failed
+fetch is audited (`merge_fetch_failed`) and retried next tick. When some tip is
+not contained, the agent is launched in the project's control dir with the
+repos and commits that moved (`prompts.Data.UpstreamMoves`, `.BaseBranch`), the
+github MCP (read-only by its prompt) and the post-office.
+
+**Dedupe.** The launch records `repo -> origin commit` in `project.yaml`'s
+`merge_asked` first, so an origin commit is asked about once: not again after
+the operator answered or denied, nor after a daemon restart; asked again only
+when origin's base moves to another commit. A launch that fails takes its record
+back. The tick also stands aside (`merge_poll_skip`, with the reason) while a
+merge agent session is live (it may be waiting on the operator), while a task
+with `fetch_base` is `ready`, `running` or `success`, and while a planner runs.
+
+**Session slot.** Its own, `<project.yaml>#merge`: it does not hold the
+project's bare slot, so a pending question never stops task admission
+(`projectBusy` ignores it). `:stop` kills it and drops the poll; the reaper
+covers it by idle timeout; `reconcileSessions` adopts it after a restart; the
+snapshot shows `merge_agent_in_flight`. When its session ends
+(`merge_session_ended`, or `merge_error`) the project is re-dispatched so the
+merge task it wrote is scheduled.
+
+**Opt-out.** `merge_upstream: false` in `project.yaml` turns the check off; the
+interval is fixed (there is no per-project interval, as for the review poll).
+
 ---
 
 ## Messaging capability (`post-office`)

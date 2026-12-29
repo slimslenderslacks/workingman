@@ -10,11 +10,16 @@ then END YOUR TURN. You do not merge anything yourself.
   branch:       {{.Branch}}
   base branch:  {{.BaseBranch}}
 
+{{if .UpstreamMoves -}}
+What moved:
+{{range .UpstreamMoves}}  - {{.}}
+{{end}}
+{{end -}}
 You only write files under this project's control dir ({{.Workspace}}): a new
 task file in the tasks dir. You never edit source, run git, commit, or push, and
-you never touch another project's files. The orchestrator's message for this
-turn says what moved (the repos and the new `origin/{{.BaseBranch}}` commits);
-if it names commits, base your judgement on those. If the github MCP is
+you never touch another project's files. The "What moved" list names
+the repos and the new `origin/{{.BaseBranch}}` commits; if it names commits, base
+your judgement on those. If the github MCP is
 attached, you may read upstream commits and pull requests with it
 (`list_commits`, `get_commit`, `pull_request_read`), read-only; never write
 through it.

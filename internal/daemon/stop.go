@@ -31,6 +31,7 @@ func (d *Daemon) enforceStopped(path string) {
 	if d.scheduler != nil {
 		d.scheduler.Unregister(path)
 		d.scheduler.Unregister(reviewPollKey(path))
+		d.scheduler.Unregister(mergePollKey(path))
 	}
 	d.clearReviewState(path)
 }

@@ -128,6 +128,12 @@ type Plan struct {
 	// Only the planning prompt reads it: above 1 it asks for the hints (H4).
 	MaxParallelTasks int
 
+	// BaseBranch and UpstreamMoves are the MergeAgent's: the base branch whose
+	// origin/<BaseBranch> moved past the project branch, and a line per repo
+	// naming the new origin commit. Only the merge prompt reads them.
+	BaseBranch    string
+	UpstreamMoves []string
+
 	ProjectPath string
 	TasksDir    string
 	TaskPath    string
@@ -1110,6 +1116,8 @@ func (r *Runner) PromptData(p Plan, workingDir, worktree string) prompts.Data {
 		Attempt:                 p.Attempt,
 		Resumed:                 p.Resumed,
 		FetchBase:               p.FetchBase,
+		BaseBranch:              p.BaseBranch,
+		UpstreamMoves:           p.UpstreamMoves,
 		Integration:             promptIntegration(p.Integration),
 		GateFindings:            PromptGates(p.GateFindings),
 		GateResultPath:          p.GateResultPath,

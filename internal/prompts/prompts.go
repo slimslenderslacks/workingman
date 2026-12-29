@@ -19,6 +19,7 @@ type Data struct {
 	TasksDir      string   // absolute path to the tasks/ directory
 	BaseBranch    string   // for MergeAgent: the base branch whose origin/<BaseBranch> the project branch merges from
 	Branch        string   // target branch (also the workspace name)
+	UpstreamMoves []string // for MergeAgent: one line per repo whose origin/<BaseBranch> moved past the project branch, naming the repo and the new origin commit
 	TaskPath      string   // for TaskAgent: path to this task's yaml
 	TaskName      string   // for TaskAgent: name field of the task
 	FailedTasks   []string // for WolfAgent: paths to failed/blocked task yamls

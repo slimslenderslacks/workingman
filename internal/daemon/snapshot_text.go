@@ -208,6 +208,9 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 			if l.ReviewAgentInFlight {
 				parts = append(parts, "review-agent-in-flight")
 			}
+			if l.MergeAgentInFlight {
+				parts = append(parts, "merge-agent-in-flight")
+			}
 			for _, c := range []struct {
 				n    int
 				name string

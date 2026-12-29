@@ -36,6 +36,7 @@ any field; one the daemon does not fill for that kind is its zero value.
 | `.TasksDir` | `string` | `planning`, `archive`, `review`, `merge` | absolute path to the tasks/ directory |
 | `.BaseBranch` | `string` | `merge` | for MergeAgent: the base branch whose origin/&lt;BaseBranch&gt; the project branch merges from |
 | `.Branch` | `string` | `task`, `wolf`, `commit`, `review`, `merge` | target branch (also the workspace name) |
+| `.UpstreamMoves` | `[]string` | `merge` | for MergeAgent: one line per repo whose origin/&lt;BaseBranch&gt; moved past the project branch, naming the repo and the new origin commit |
 | `.TaskPath` | `string` | `task`, `commit` | for TaskAgent: path to this task's yaml |
 | `.TaskName` | `string` | `task` | for TaskAgent: name field of the task |
 | `.FailedTasks` | `[]string` | `wolf` | for WolfAgent: paths to failed/blocked task yamls |

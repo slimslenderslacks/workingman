@@ -208,6 +208,11 @@ func (d *Daemon) reconcileSessions() {
 			onEnd = func(waitErr error) { d.afterPlanningSession(projectPath, waitErr) }
 		case agent.WolfAgent:
 			key = wolfSessionKey(projectPath)
+		case agent.MergeAgent:
+			// Its own slot, like the planner's; the asked record that dedupes
+			// its launch lives in project.yaml, so it survived the restart.
+			key = mergeSessionKey(projectPath)
+			onEnd = func(waitErr error) { d.afterMergeSession(projectPath, waitErr) }
 		case agent.ArchiveAgent:
 			// The archive agent's dedup is the in-flight reservation, not its
 			// session key (see beginCleanup), and the reservation died with the
@@ -338,7 +343,7 @@ func (d *Daemon) reconciledConfig(rec session.Session, kind agent.Kind) runner.S
 		h = runner.Harness{Name: rec.Harness}
 	}
 	plan := runner.Plan{Kind: kind}
-	if kind == agent.ReviewAgent {
+	if kind == agent.ReviewAgent || kind == agent.MergeAgent {
 		plan.StaticMCPs = d.reviewAgentMCPs()
 	}
 	if rec.TaskPath != "" {

@@ -511,6 +511,8 @@ func (d *Daemon) projectLive(projectPath string, sessions []SessionSnapshot) *Pr
 			live.WolfInFlight = true
 		case agent.ReviewAgent.String():
 			live.ReviewAgentInFlight = true
+		case agent.MergeAgent.String():
+			live.MergeAgentInFlight = true
 		case agent.TaskAgent.String():
 			if s.Task != "" {
 				live.RunningTasks = append(live.RunningTasks, s.Task)
