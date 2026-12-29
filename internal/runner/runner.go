@@ -71,6 +71,10 @@ type Plan struct {
 	// this launch rather than cutting a new one, so it may hold an earlier
 	// run's changes. Only the task prompt reads it.
 	Resumed bool
+	// FetchBase is true when the daemon fetched origin's base branch into the
+	// task's repos just before this launch (the task's fetch_base marker).
+	// Only the task prompt reads it.
+	FetchBase bool
 	// Integration is the task's latest integration report (the task file's
 	// integration:), set for a TaskAgent re-run after an integration conflict
 	// or a failed build check (docs/explanation/parallel-task-worktrees.md I4). Only the
@@ -1088,6 +1092,7 @@ func (r *Runner) PromptData(p Plan, workingDir, worktree string) prompts.Data {
 		TaskBase:                promptCommits(p.TaskBase),
 		Attempt:                 p.Attempt,
 		Resumed:                 p.Resumed,
+		FetchBase:               p.FetchBase,
 		Integration:             promptIntegration(p.Integration),
 		GateFindings:            PromptGates(p.GateFindings),
 		GateResultPath:          p.GateResultPath,

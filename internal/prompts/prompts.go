@@ -112,6 +112,11 @@ type Data struct {
 	// worktree for this run (a stop/start, a restart, a wolf reset), so it may
 	// hold an earlier run's changes even when Attempt is 0.
 	Resumed bool
+	// FetchBase, for the TaskAgent, is true when the daemon has just fetched
+	// origin's base branch into the task's repos on the host (the task's
+	// fetch_base marker), so origin/<base> is current and the agent must not
+	// fetch (it has no network access to do so).
+	FetchBase bool
 	// Integration, for the TaskAgent, is set when this run is a re-run after
 	// the commit agent could not integrate the task's branch: a rebase
 	// conflict or a failed build check (docs/explanation/parallel-task-worktrees.md I4).

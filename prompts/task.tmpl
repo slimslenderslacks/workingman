@@ -21,7 +21,13 @@ uncommitted: the commit agent commits whatever you leave and integrates the
 branch onto `{{.Branch}}`. Do not check out, create, move, reset or delete
 any other branch or ref — in particular never touch `{{.Branch}}` — and do not
 push.
-{{if or .HasTouches .Areas}}
+{{if .FetchBase}}
+The daemon has already fetched the latest `origin` base branch into every repo
+on the host, so `origin/<base branch>` is up to date in each repo directory
+(for example `git log origin/main`, `git merge origin/main`). You do NOT need
+to run `git fetch` or `git pull`, and cannot: the sandbox has no network
+access to the remote.
+{{end}}{{if or .HasTouches .Areas}}
 Your task declares the files and shared areas it expects to change:
 {{if .Touches}}
   touches:{{range .Touches}}
