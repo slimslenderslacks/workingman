@@ -1070,6 +1070,9 @@ func TestRenderGithubIssue(t *testing.T) {
 		"## Issue body",
 		"send_request",
 		"rather than guessing",
+		"`workingman:ready`", "`workingman:working`",
+		"CLAIM", "add_issue_comment", "issue_write",
+		"claim token", "NOT create the project", "OLDEST comment",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("github-issue prompt missing %q in:\n%s", want, out)

@@ -1447,14 +1447,28 @@ ACP mode); `off` disables it. Logged as `concierge_flag`. Related:
 
 **What it is.** An always-on watcher, supervised exactly like the workingman
 agent (`superviseAgent`, restart backoff, `github_issue_agent_*` audit events).
-It looks for new issues in the *tracked repositories* and, for each, creates a
-project: a new directory `<first-root>/<repo>-issue-<n>/` holding a `project.md`
+It looks for issues labelled `workingman:ready` in the *tracked repositories*
+and, for each it successfully claims (see *Label protocol*), creates a project: a new directory `<first-root>/<repo>-issue-<n>/` holding a `project.md`
 that links the issue and quotes its title and body, which the project agent and
 planner then turn into tasks. It never clones, edits or builds anything, and it
 tells the planner and every task agent to ask the operator (post-office
 `send_request`) rather than guess. Which issues it has handled is kept in
-`seen-issues.json` in its scratch dir; the first turn only records the existing
-backlog.
+`seen-issues.json` in its scratch dir. There is no backlog skip: the
+`workingman:ready` label is the opt-in.
+
+**Label protocol.** Only issues carrying `workingman:ready` are candidates.
+Before creating a project the agent must claim the issue, which is all of: add
+`workingman:working`, remove `workingman:ready`, and comment that a workingman
+instance has claimed it (the comment carries a random claim token). It re-reads
+the labels immediately before claiming and verifies afterwards that `ready` is
+gone, `working` is present and its own claim comment is the oldest one, so two
+instances never both claim an issue. If any step fails or the race is lost, no
+project is created: the agent undoes a partial claim (restoring `ready`,
+removing `working`, noting the release in a comment), skips the issue without
+marking it seen, and retries on a later turn; if it cannot undo, it notifies the
+operator. Claiming needs `issue_write` and `add_issue_comment`, which the
+agent's `github` MCP server (reached through the gateway) already provides; the
+prompt otherwise keeps it read-only.
 
 **Tracked repositories.** (How-to: [setup](../how-to/setup.md#tracked-github-repositories-github-issue-agent).) `github_repos` in `~/.workingman/daemon.yaml`
 (`orch setup --github-repos owner/name,owner/name`; an empty value clears the
