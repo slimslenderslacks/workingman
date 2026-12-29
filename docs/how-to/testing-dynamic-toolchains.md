@@ -191,6 +191,12 @@ Where to read "what image did the task get": the task file's `resolved_harness:`
 | 9 | **Multi-repo union**: a project with repos A (`ripgrep`) and B (`jq`) | `orch toolchain key repoA-dir repoB-dir` = tag of `packages: jq ripgrep`; a task over both resolves one image with both; `show` lists the union. Give A and B different `nixpkgs:` pins → launch **falls back** with a pin-conflict message (see §4) |
 | 10 | **Concurrent launches** of two tasks needing the same new tag | one build (one log, one `built and pushed`), both wait for it |
 
+**Side by side in one plan.** With the daemon on `--dynamic-toolchains`, add
+`toolchain: static` to a task file (or ask the planner for it) to keep that task
+on the harness's static image, and `toolchain: dynamic` or nothing for a
+resolved one. Run the same task both ways and compare `resolved_harness:`. See
+[per-task choice](../explanation/dynamic-toolchains.md#per-task-choice-toolchain).
+
 The repo dirs the daemon reads are the repo directories inside the **task
 worktree** (`<task worktree>/<repo shortname>`), so the file must be
 **committed on the task branch** and in the worktree the task is launched from;

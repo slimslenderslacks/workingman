@@ -75,6 +75,57 @@ is available, `build` ensures it exists. `orch toolchain add [--repo dir]
 attr...` records packages. Note that the CLI calls the kit flag `--acp-kit`; the
 daemon's `--acp-kit` is a different flag (the sbx kit).
 
+## Per-task choice: `toolchain:`
+
+A task file may carry an optional `toolchain:` field, `static` or `dynamic`
+(anything else is rejected when the task loads):
+
+| `toolchain:` | `--dynamic-toolchains` on | `--dynamic-toolchains` off |
+|---|---|---|
+| absent | dynamic (the daemon default) | static |
+| `dynamic` | dynamic | static |
+| `static` | static: the harness's pre-built image, no resolution | static |
+
+The field never turns the feature on: without the daemon flag every task is
+static whatever it says. With the flag on, `static` opts one task out, which
+makes it possible to run tasks on both kinds of image in one plan and compare
+them side by side. The planning agent's prompt describes the field, tells it
+to leave it out unless a task needs the choice, and notes that it only takes
+effect under `--dynamic-toolchains`. A hand-written task file can set it too.
+
+Example plan mixing both (task files, abridged):
+
+```yaml
+# tasks/count-todos.yaml: needs rg, which the static image lacks
+name: count-todos
+description: Count the TODO lines with `rg` and write the count to todos.txt.
+toolchain: dynamic
+status: ready
+attempts: 0
+model: default
+```
+
+```yaml
+# tasks/fix-readme.yaml: same plan, stock image as the control
+name: fix-readme
+description: Fix the typos in README.md.
+toolchain: static
+status: ready
+attempts: 0
+model: default
+```
+
+```yaml
+# tasks/bump-version.yaml: no toolchain: the daemon default decides
+name: bump-version
+description: Bump the version in VERSION.
+status: ready
+attempts: 0
+model: default
+```
+
+Each task's `resolved_harness:` shows the image it actually got.
+
 ## Prerequisites
 
 - **podman** (it can come from nix) on the daemon host, and an acp-kit checkout
