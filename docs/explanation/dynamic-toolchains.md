@@ -1,0 +1,101 @@
+# Dynamic toolchains
+
+By default every ACP sandbox is created from one of two static images
+(`--acp-image` for claude-code, `--codex-image` for codex), so the repos being
+worked on cannot change which tools the agent has. With dynamic toolchains the
+repos say what they need and the daemon provides an image that has it.
+
+The feature is **off by default** and applies to the built-in harnesses
+(`claude-acp`, `codex-acp`) in ACP mode. A harness registered in
+`harnesses.yaml` keeps its own image (see
+[toolchain-image.md](../how-to/toolchain-image.md)).
+
+## The lifecycle
+
+1. **Repo toolchain file.** Each repo may hold `.workingman-toolchain.yaml` at
+   its root: an optional nixpkgs pin and a list of nixpkgs attributes
+   ([reference](../reference/toolchain-file.md)).
+2. **Merge across the workspace.** At launch the daemon loads the file of each
+   repo of the task (in the task worktree), and `Merge`s them: the packages are
+   the sorted union and the pin is the one any repo sets. Two different pins are
+   an error. No file in any repo gives an empty spec.
+3. **Image key.** The key is
+   `docker.io/slimslenderslacks/toolchain-<harness>:<tag>`. The tag is the first
+   12 hex characters of a sha256 over the builder schema version, the harness,
+   acp-kit's `nix/IMAGE_VERSION` and the digest of the merged spec. It changes
+   only when the package set, the pin, the harness, the acp-kit version or the
+   schema version changes. Package order, duplicates, comments and formatting do
+   not matter.
+4. **Cache and registry check.** The daemon looks in its local store
+   (`images.json` in the store directory) for the ref recorded as pushed, then
+   asks the registry with `podman manifest inspect`. A hit means no build. A
+   "manifest unknown" answer means the image does not exist; any other failure
+   (network, authentication) is an error, not a reason to rebuild.
+5. **Build and push.** Otherwise the daemon runs acp-kit's
+   `nix/build-image --container podman` for the harness, with `--nixpkgs` and
+   `--packages` when the spec has them (with no packages it builds the base
+   image: nix, the bridge, no packages), then `podman push`. Builds are logged
+   to `<store>/logs/<tag>.log`. Concurrent launches that need the same image
+   share one build.
+6. **Create the sandbox.** The resolved ref replaces the harness's image in
+   `sbx create -t <ref>`. sbx pulls from a public registry, which is why the
+   image is pushed to `docker.io/slimslenderslacks`.
+7. **Fallback.** If anything in 2 to 6 fails (bad file, pin conflict, podman
+   missing, registry or build or push failure, timeout) the daemon logs
+   `runner: toolchain: harness <h>: <error>; falling back to image "<static>"`
+   and launches from the static image. A launch is never worse than without the
+   feature. A failed build is not recorded as pushed, so the next launch retries.
+
+## The record-as-you-go loop
+
+With the feature on, a task agent's prompt says its sandbox is on the nix base
+image and that it may `nix profile install nixpkgs#<attr>`. An install lasts
+only for that sandbox, so the agent also records each package it relies on in
+the repo's `.workingman-toolchain.yaml`, with `orch toolchain add --repo <dir>
+<attr>...` or by hand, and commits the file with its work. The next launch for
+that repo sees a different digest, resolves a new image that already has the
+package, and so the repo gradually records its own requirements.
+
+## Flags
+
+All are `orch daemon` flags and only matter in ACP mode.
+
+| Flag | Meaning |
+|---|---|
+| `--dynamic-toolchains` | Turn the feature on (default `$WORKINGMAN_DYNAMIC_TOOLCHAINS=1`). |
+| `--toolchain-kit-dir` | An acp-kit checkout holding `nix/build-image` (default `$WORKINGMAN_ACP_KIT`). Required with `--dynamic-toolchains`; the daemon exits at startup without it. |
+| `--toolchain-podman` | The podman binary (default `$WORKINGMAN_PODMAN`, else `podman` on `PATH`). |
+| `--toolchain-store` | Store and build logs (default `~/.workingman/toolchain`). |
+| `--toolchain-timeout` | Bound on one launch's resolution, build and push included (default 45m) before falling back. |
+
+`orch toolchain key|show|build [--harness claude-code|codex] [--acp-kit dir]
+[--podman bin] [--store dir] [repo-dir...]` does the same resolution by hand:
+`key` prints the ref, `show` also prints the merged spec and whether the image
+is available, `build` ensures it exists. `orch toolchain add [--repo dir]
+attr...` records packages. Note that the CLI calls the kit flag `--acp-kit`; the
+daemon's `--acp-kit` is a different flag (the sbx kit).
+
+## Prerequisites
+
+- **podman** (it can come from nix) on the daemon host, and an acp-kit checkout
+  with `nix/build-image`. The build downloads from `cache.nixos.org` and
+  nixpkgs, so the build host needs that network access.
+- **Registry login.** The daemon pushes with the host's podman credentials, so
+  run `podman login docker.io` as the user that runs the daemon, with an
+  account that can push to `slimslenderslacks`. Without it the push fails and
+  launches fall back to the static images. The pushed repositories must be
+  public, or sbx cannot pull them.
+- The pin, if any, is a nixpkgs channel or commit. Use the same one across a
+  workspace's repos.
+
+## Troubleshooting
+
+Look for `runner: toolchain:` lines in `daemon.log` for the reason of a
+fallback, and at `<store>/logs/<tag>.log` for the build output. `orch toolchain
+show` in the workspace tells what the daemon would use and if it exists.
+
+## Testing
+
+`internal/toolchain/e2e_test.go` drives the whole path with a fake podman and
+registry: cold build, warm hit, changed package, changed harness or acp-kit
+version, the base image, and each failure falling back.

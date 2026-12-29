@@ -5,7 +5,10 @@ JDK and Maven, Node and pnpm, a Python with uv). Registered as a harness, it
 lets a project or a task run its agents in a sandbox that can build and test
 the code it is working on.
 
-**workingman does not build, publish or own these images.** They are
+**workingman does not build, publish or own these hand-maintained images.**
+(The separate [dynamic toolchains](../explanation/dynamic-toolchains.md)
+feature, off by default, does build and push per-workspace nix images for the
+built-in harnesses; it does not apply to harnesses registered here.) They are
 maintained outside workingman: in acp-kit, which owns the base image and its
 `IMAGE_VERSION`, or in another repo's CI. workingman consumes them the way it
 consumes `--acp-image`. It provides the contract below, the registry entry
