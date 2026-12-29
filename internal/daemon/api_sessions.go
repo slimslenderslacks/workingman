@@ -690,6 +690,7 @@ func (s apiSource) Agents(context.Context) ([]any, error) {
 		{agent.WorkingmanAgent, workingmanSessionKey, d.workingman != nil && acp},
 		{agent.SleepyHeadAgent, sleepyHeadSessionKey, d.runner != nil},
 		{agent.StepUpAgent, stepUpSessionKey, d.stepUp != nil && acp},
+		{agent.GithubIssueAgent, githubIssueSessionKey, d.githubIssue != nil && acp},
 	}
 	var out []any
 	for _, a := range agents {

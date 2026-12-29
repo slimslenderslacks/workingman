@@ -1422,6 +1422,52 @@ ACP mode); `off` disables it. Logged as `concierge_flag`. Related:
 
 ---
 
+## 12. GitHub-issue agent
+
+**Kind:** `agent.GithubIssueAgent` (`String()` = `"github-issue"`). **Template:**
+`github-issue.tmpl`. **Interactive:** no (the daemon drives it).
+
+**What it is.** An always-on watcher, supervised exactly like the workingman
+agent (`superviseAgent`, restart backoff, `github_issue_agent_*` audit events).
+It looks for new issues in the *tracked repositories* and, for each, creates a
+project: a new directory `<first-root>/<repo>-issue-<n>/` holding a `project.md`
+that links the issue and quotes its title and body, which the project agent and
+planner then turn into tasks. It never clones, edits or builds anything, and it
+tells the planner and every task agent to ask the operator (post-office
+`send_request`) rather than guess. Which issues it has handled is kept in
+`seen-issues.json` in its scratch dir; the first turn only records the existing
+backlog.
+
+**Tracked repositories.** `github_repos` in `~/.workingman/daemon.yaml`
+(`orch setup --github-repos owner/name,owner/name`; an empty value clears the
+list). `orch setup --print-env` exports it as `WORKINGMAN_GITHUB_REPOS`, which
+`orch daemon --github-repos` defaults to. Entries are validated (`owner/name`,
+GitHub's characters only, no duplicates). They reach the agent as
+`prompts.Data.IssueRepos` (`issue_repos` in `.orch/context.yaml`).
+
+**Flag.** `orch daemon --github-issue-agent[=auto|on|off]`. `auto` (the default)
+turns it on only when tracked repositories are configured, agents run over ACP
+and an MCP gateway is set (`--mcp-gateway-url`); `on` forces it (a startup error
+without ACP or repositories); `off` disables it. Logged as
+`github_issue_agent_flag`.
+
+**Turns.** Nobody types into it: the daemon attaches (`driveGithubIssue`) and
+prompts it when it starts and then every 10 minutes.
+
+**Reach (least privilege).** Its own sandbox (`github-issue`, session
+`github-issue-agent`), static MCP servers `github` and `post-office` through the
+gateway, and exactly two mounts: its scratch dir (`<sessions-root>/../github-issue-agent`,
+outside every `--root`) and the **first** `--root`, read-write. Creating a
+project is a plain `mkdir` + `project.md` there, which the daemon picks up like
+any other new project; the agent has no other roots, no daemon state, no API and
+no request channel to the daemon, so the worst a confused or prompt-injected
+agent can do is create junk projects under that one root (issue text is
+untrusted and the prompt says to copy it as data). It is always-on (exempt from
+the idle reaper), stops with the daemon, and is adopted by `reconcileSessions`
+after a crash.
+
+---
+
 ## Messaging capability (`post-office`)
 
 Not a kind of agent but a capability any sandboxed agent can be given: the

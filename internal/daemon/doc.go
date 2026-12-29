@@ -186,6 +186,10 @@
 //     (post-office as its only, static MCP server; no orch roots), its
 //     supervision, and the driver that prompts it whenever the post-office
 //     store holds work for it.
+//   - github_issue.go: the always-on GitHub-issue agent
+//     ([WithGithubIssueAgent]): supervised like the workingman agent, mounting
+//     only its scratch dir and the first orch root, and prompted by the daemon
+//     every interval to turn new issues in the tracked repos into projects.
 //   - step_up_exec.go, step_up_rules.go: the Step-Up executor, which applies
 //     the agent's change requests (requests/<op-id>.yaml) as `sbx policy`
 //     commands after checking each against the limits of

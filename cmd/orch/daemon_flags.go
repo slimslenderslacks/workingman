@@ -12,6 +12,7 @@ import (
 
 	"github.com/slimslenderslacks/work/internal/daemon"
 	"github.com/slimslenderslacks/work/internal/hostgit"
+	"github.com/slimslenderslacks/work/internal/launchconfig"
 	"github.com/slimslenderslacks/work/internal/postoffice"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/sbx"
@@ -37,6 +38,8 @@ type daemonFlags struct {
 	channelsConfig       string
 	workingmanMode       workingmanFlag
 	stepUpMode           workingmanFlag
+	githubIssueMode      workingmanFlag
+	githubRepos          string
 	prewarm              bool
 	conciergeMode        workingmanFlag
 	conciergeDir         string
@@ -83,6 +86,8 @@ func defineDaemonFlags(fs *flag.FlagSet) *daemonFlags {
 	fs.StringVar(&o.channelsConfig, "channels-config", "", "messaging-channels config (default ~/.workingman/channels.yaml, or $WORKINGMAN_CHANNELS_CONFIG). A missing file disables channels and the daemon behaves exactly as without them")
 	fs.Var(&o.workingmanMode, "workingman-agent", `run the workingman agent: a persistent assistant in its own sandbox that answers questions about the orch state and, on request, edits the orch roots (projects, tasks, intake). "auto" (default) turns it on in ACP mode (--acp-image or --acp-kit), with or without channels; --workingman-agent / =on forces it on (requires ACP mode); =off disables it`)
 	fs.Var(&o.stepUpMode, "step-up-agent", `run the Step-Up agent: a persistent agent in its own sandbox that takes other agents' requests for more sandbox capability (such as a network route) through post-office, asks the operator and replies. "auto" (default) turns it on in ACP mode (--acp-image or --acp-kit) when post-office answers on `+postoffice.DefaultAddr+`; --step-up-agent / =on forces it on (requires ACP mode); =off disables it`)
+	fs.Var(&o.githubIssueMode, "github-issue-agent", `run the GitHub-issue agent: a persistent agent in its own sandbox that watches the tracked repositories (--github-repos) for new issues and starts a project for each. It has the github and post-office MCP servers and write access to the first --root only. "auto" (default) turns it on in ACP mode (--acp-image or --acp-kit) when tracked repositories are configured and an MCP gateway is set; --github-issue-agent / =on forces it on (requires ACP mode and tracked repositories); =off disables it`)
+	fs.StringVar(&o.githubRepos, "github-repos", os.Getenv(launchconfig.EnvGitHubRepos), "comma-separated GitHub repositories (owner/name) the GitHub-issue agent tracks (default $"+launchconfig.EnvGitHubRepos+", which the launch script fills from daemon.yaml's github_repos; set it with orch setup --github-repos)")
 	fs.BoolVar(&o.prewarm, "prewarm-image", os.Getenv("WORKINGMAN_PREWARM_IMAGE") != "0", "at startup, in the background and one at a time, pull every harness registry image (--acp-image, --codex-image and the --harnesses-file entries) that `sbx template ls` does not list into sbx's image store (with a throwaway `sbx create`), so the first sandbox launch after a new image tag does not wait for the pull; an entry with `prewarm: false` opts out (default true; false when $WORKINGMAN_PREWARM_IMAGE=0). See orch harness ls")
 	fs.Var(&o.conciergeMode, "concierge", `enable the sandbox-concierge agent: summoned with :concierge in the TUI or `+"`orch concierge`"+`, it comes up as an ACP tab and helps build interactive sandboxes (harness, model, MCPs, directories) that open in new terminal tabs. "auto" (default) turns it on in ACP mode (--acp-image or --acp-kit); --concierge / =on forces it on (requires ACP mode); =off disables it. See docs/research/concierge.md`)
 	fs.StringVar(&o.conciergeDir, "concierge-dir", "", "the concierge's request/result directory (default <sessions-root>/../concierge); must be outside every --root")

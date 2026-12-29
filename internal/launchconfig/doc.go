@@ -12,8 +12,9 @@
 //	  ssh_key_ref: op://<vault>/SSH github/private key?ssh-format=openssh
 //	  ssh_atko_key_ref: op://<vault>/SSH github okta/private key?ssh-format=openssh  # or none
 //	  extra_ca_certs: /Users/<me>/.workingman/extra-ca.pem
+//	  github_repos: [acme/widgets, acme/gadgets]   # tracked by the GitHub-issue agent
 //
-// The values are 1Password references and a path, never key material, so
+// The values are 1Password references, paths and repository names, never key material, so
 // nothing in the file is secret; it is 0600 anyway. Every field is optional.
 //
 // # Shell contract
@@ -24,8 +25,9 @@
 //
 //	eval "$(orch setup --print-env)"
 //
-// The variables are [EnvSSHKeyRef], [EnvSSHAtkoKeyRef] and [EnvExtraCACerts],
-// the names ssh-agent-helper.sh and orch already read. Unset fields print
+// The variables are [EnvSSHKeyRef], [EnvSSHAtkoKeyRef], [EnvExtraCACerts]
+// and [EnvGitHubRepos] (comma-separated), the names ssh-agent-helper.sh and
+// orch already read. Unset fields print
 // nothing, so the script's own defaults or errors apply. [Load] validates
 // every value (see [ValidateRef]) and rejects unknown keys, so a value that
 // reaches the shell is always a well-formed reference or an absolute path.
@@ -33,7 +35,8 @@
 // # Key types
 //
 //   - [Config] — the file's contents; [Load], [Save], [Path].
-//   - [ValidateRef] — the op:// shape check `orch setup` applies to its flags.
+//   - [ValidateRef], [ValidateRepos] — the op:// and owner/name shape checks
+//     `orch setup` applies to its flags; [SplitRepos] parses the env form.
 //
 // # Collaborators
 //

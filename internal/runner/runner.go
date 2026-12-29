@@ -283,6 +283,9 @@ type Observe struct {
 	// (~/.workingman/step-up): requests/ is mounted read-write and results/
 	// read-only. Empty for every other agent.
 	StepUpDir string
+	// IssueRepos are the repositories (owner/name) the GitHub-issue agent
+	// watches. Empty for every other agent.
+	IssueRepos []string
 	// ConciergeDir is the concierge agent's directory (<dir>/requests mounted
 	// read-write, <dir>/results and <dir>/info read-only), and ConciergeRoots
 	// the candidate roots mounted read-only. Empty for every other agent.
@@ -952,6 +955,7 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		AuditLog:                p.Observe.AuditLog,
 		SessionsRoot:            p.Observe.SessionsRoot,
 		StepUpDir:               p.Observe.StepUpDir,
+		IssueRepos:              p.Observe.IssueRepos,
 		ConciergeDir:            p.Observe.ConciergeDir,
 		ConciergeRoots:          p.Observe.ConciergeRoots,
 		Prompt:                  setupPrompt(rendered),
@@ -1122,6 +1126,7 @@ func (r *Runner) PromptData(p Plan, workingDir, worktree string) prompts.Data {
 		AuditLog:                p.Observe.AuditLog,
 		SessionsRoot:            p.Observe.SessionsRoot,
 		StepUpDir:               p.Observe.StepUpDir,
+		IssueRepos:              p.Observe.IssueRepos,
 		ConciergeDir:            p.Observe.ConciergeDir,
 		ConciergeRoots:          p.Observe.ConciergeRoots,
 		BehindProjects:          p.BehindProjects,

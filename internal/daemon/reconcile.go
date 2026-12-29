@@ -127,6 +127,19 @@ func (d *Daemon) reconcileSessions() {
 			}
 			continue
 		}
+		if kind == agent.GithubIssueAgent {
+			// Like the Step-Up agent: adopted only by a daemon that supervises
+			// one, under its fixed key, with the supervisor told when it ends.
+			if d.githubIssue == nil {
+				continue
+			}
+			sess := newReconciledSession(rec.ID, store, d.SandboxAlive)
+			if d.trackConfiguredSession(githubIssueSessionKey, sess, kind, "", d.reconciledConfig(rec, kind), func(error) { d.githubIssue.signalEnded() }) {
+				d.audit.Log("session_reconciled", "key", githubIssueSessionKey, "kind", rec.Kind, "id", rec.ID)
+				poke(d.githubIssue.started)
+			}
+			continue
+		}
 		if kind == agent.SleepyHeadAgent {
 			// Project-independent and not detachable, so a live one is a leftover
 			// from a daemon that died without closing it. Adopt it under its key
@@ -359,6 +372,8 @@ func (d *Daemon) reconciledPromptData(rec session.Session, kind agent.Kind) *pro
 		plan, err = d.workingmanPlan()
 	case kind == agent.StepUpAgent && d.stepUp != nil:
 		plan, err = d.stepUpPlan()
+	case kind == agent.GithubIssueAgent && d.githubIssue != nil:
+		plan, err = d.githubIssuePlan()
 	case kind == agent.ConciergeAgent && d.concierge != nil:
 		plan, err = d.conciergePlan()
 	default:

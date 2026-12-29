@@ -291,6 +291,10 @@ type Daemon struct {
 	// stepUp is the Step-Up agent supervision state; nil unless
 	// WithStepUpAgent. See step_up.go.
 	stepUp *stepUpAgent
+
+	// githubIssue is the GitHub-issue agent supervision state; nil unless
+	// WithGithubIssueAgent. See github_issue.go.
+	githubIssue *githubIssueAgent
 	// concierge is the concierge launch surface; nil unless WithConcierge.
 	concierge *conciergeAgent
 
@@ -496,6 +500,10 @@ func New(roots []string, a *audit.Logger, opts ...Option) (*Daemon, error) {
 		w.Close()
 		return nil, fmt.Errorf("daemon: %w", err)
 	}
+	if err := d.resolveGithubIssue(); err != nil {
+		w.Close()
+		return nil, fmt.Errorf("daemon: %w", err)
+	}
 	if err := d.resolveStepUp(); err != nil {
 		w.Close()
 		return nil, fmt.Errorf("daemon: %w", err)
@@ -595,6 +603,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// can't delay it (nor it them).
 	d.beginWorkingmanAgent(ctx)
 	d.beginStepUpAgent(ctx)
+	d.beginGithubIssueAgent(ctx)
 	d.beginConcierge(ctx)
 	d.beginInboxNotify(ctx)
 	d.beginSessionPrompts(ctx)
@@ -737,14 +746,14 @@ func (d *Daemon) shutdown() {
 // --wolf-host wolf and the legacy terminal-tab path (no AcpLauncher configured) are
 // unaffected — those sessions are still closed on shutdown as before.
 //
-// The workingman, Step-Up and sleepy-head agents are the exceptions among the
+// The workingman, Step-Up, GitHub-issue and sleepy-head agents are the exceptions among the
 // ACP kinds: they are owned by the daemon (mounts derived from this run's
 // state) rather than by any project, so they stop with the daemon and the next
 // boot starts a fresh one — for sleepy-head, only if something is still behind.
 // (reconcileSessions still adopts a live one a daemon that died without
 // closing it left behind, so no second wrapper starts beside it.)
 func (d *Daemon) detachable(kind agent.Kind) bool {
-	if kind == agent.WorkingmanAgent || kind == agent.SleepyHeadAgent || kind == agent.StepUpAgent {
+	if kind == agent.WorkingmanAgent || kind == agent.SleepyHeadAgent || kind == agent.StepUpAgent || kind == agent.GithubIssueAgent {
 		return false
 	}
 	return d.runner != nil && d.runner.UsesACP(kind)
