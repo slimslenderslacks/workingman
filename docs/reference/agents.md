@@ -35,13 +35,14 @@ design rationale and config reference live under [docs/](../README.md),
 sorted by [Diataxis](https://diataxis.fr) kind; the table below points to the
 ones for each agent, and the sections link to them rather than repeat them.
 
-The orchestrator launches eleven kinds of `claude` sessions. Seven run over a
+The orchestrator launches thirteen kinds of `claude` sessions. Eight run over a
 project's lifecycle: **project → planning → task → commit**, with **wolf**,
-**archive**, and **review** stepping in for blocks, cleanup, and PR watching
-respectively. The other four belong to no project: two the daemon keeps running
-all the time (**workingman**, **Step-Up**) and two that come and go
-(**sleepy-head**, started when cron ticks were missed, and the **concierge**,
-summoned by a human).
+**archive**, **review** and **merge** stepping in for blocks, cleanup, PR
+watching and a moved upstream base respectively. The other five belong to no
+project: three the daemon keeps running all the time (**workingman**,
+**Step-Up** and **github-issue**) and two that come and go (**sleepy-head**,
+started when cron ticks were missed, and the **concierge**, summoned by a
+human).
 
 | § | Kind (`String()`) | Interactive | Lifetime | Tutorial / how-to | Explanation / reference |
 |---|---|---|---|---|---|
@@ -56,6 +57,8 @@ summoned by a human).
 | [9](#9-step-up-agent) | `step-up` | no | always on, supervised | [messaging](../how-to/messaging.md#step-up), [smoke test](../tutorials/messaging-smoke-test.md) | [messaging-design](../explanation/messaging-design.md) §8 |
 | [10](#10-sleepy-head-agent) | `sleepy-head` | yes | persistent, until un-summoned | [run-as-service](../how-to/run-as-service.md#missed-schedules-and-sleepy-head) | [state-machine](../explanation/state-machine.md#missed-schedules-sleepy-head-and-catch-up) |
 | [11](#11-concierge-agent) | `concierge` | yes | persistent, until un-summoned | [concierge-demo](../tutorials/concierge-demo.md) | [concierge](../research/concierge.md) |
+| [12](#12-github-issue-agent) | `github-issue` | no | always on, supervised | [setup](../how-to/setup.md#tracked-github-repositories-github-issue-agent) | [project-yaml](project-yaml.md) |
+| [13](#13-merge-agent) | `merge` | no | one turn | [merge-upstream](../how-to/merge-upstream.md) | [project-yaml](project-yaml.md#upstream-merge-fields), [parallel-task-worktrees](../explanation/parallel-task-worktrees.md) |
 
 `docs/explanation/design.md` has the original spec; the agents have moved past
 it in places (most notably: an ACP/sandbox launch path superseding the
@@ -342,6 +345,21 @@ concrete model id claude-agent-acp reports in `usage_update._meta
 ["_claude/model"]`) on the first usage report, re-asserted after the agent
 exits. `model:`/`harness:` stay the requested values; the TUI shows the
 resolved ones when present.
+
+**`fetch_base`.** A task that carries `fetch_base: true` (the merge agent
+writes one, §13; a planner or wolf may too) makes the daemon refresh
+`origin/<base>` for it. In `prepareTaskWorktree`, once per launch of that task
+(retries and resumed runs included), on the host with the daemon's git
+credentials, after the worktree is ready and immediately before the task agent
+starts, `fetchTaskBase` fetches origin's base branch (the repo's `base_branch`,
+else origin's default branch, else `main`) into
+`refs/remotes/origin/<base>` of every repo of the shared workspace, which the
+task's worktree shares. Nothing else moves. A failed fetch refuses the launch
+(project blocks with the reason). The task agent therefore does **not** fetch:
+`task.tmpl` tells it `origin/<base>` is current and that it has no network
+access anyway; it only merges, resolves conflicts and runs tests. It does not
+push either: as for every task, pushing is left to the daemon after the commit
+agent has run. See [merge-upstream](../how-to/merge-upstream.md).
 
 **Prompt structure (`task.tmpl`).** Short and direct — this is the exact text
 this very orchestrator run received (see `.orch/instructions.md` in this
@@ -1438,7 +1456,7 @@ tells the planner and every task agent to ask the operator (post-office
 `seen-issues.json` in its scratch dir; the first turn only records the existing
 backlog.
 
-**Tracked repositories.** `github_repos` in `~/.workingman/daemon.yaml`
+**Tracked repositories.** (How-to: [setup](../how-to/setup.md#tracked-github-repositories-github-issue-agent).) `github_repos` in `~/.workingman/daemon.yaml`
 (`orch setup --github-repos owner/name,owner/name`; an empty value clears the
 list). `orch setup --print-env` exports it as `WORKINGMAN_GITHUB_REPOS`, which
 `orch daemon --github-repos` defaults to. Entries are validated (`owner/name`,
@@ -1472,7 +1490,7 @@ after a crash.
 **Interactive:** no (one turn, like the review agent).
 
 **What it is.** The agent that decides whether a project absorbs a moved
-upstream base branch. It never merges anything itself: it asks the operator
+upstream base branch. How-to: [merge-upstream](../how-to/merge-upstream.md). It never merges anything itself: it asks the operator
 (post-office `send_request`) for approval and, once approved, writes one `ready`
 task with `fetch_base: true` whose work is the merge (the daemon fetches
 `origin/<base>` before the task launches, see the task agent's `FetchBase`). On
@@ -1509,8 +1527,18 @@ snapshot shows `merge_agent_in_flight`. When its session ends
 (`merge_session_ended`, or `merge_error`) the project is re-dispatched so the
 merge task it wrote is scheduled.
 
+**Who fetches, and when.** Two fetches exist, both done by the daemon on the
+host, neither by an agent. The poll above fetches to *detect* a move. The merge
+task's own fetch happens once per launch of a task carrying `fetch_base: true`,
+just before its task agent starts, fetching `origin/<base>` into the worktree
+the task is given (§3, `fetch_base`). That task agent does not fetch: it only
+merges, resolves conflicts and runs the tests. And it does not push: as with
+any task, the commit agent integrates the branch and any push is left to the
+daemon afterwards.
+
 **Opt-out.** `merge_upstream: false` in `project.yaml` turns the check off; the
 interval is fixed (there is no per-project interval, as for the review poll).
+Fields: [project-yaml](project-yaml.md#upstream-merge-fields).
 
 ---
 

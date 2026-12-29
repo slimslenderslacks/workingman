@@ -39,6 +39,7 @@ differ between `workingman-start-okta` and `workingman-start-personal` live in
 ssh_key_ref: op://workingman/SSH github/private key?ssh-format=openssh
 ssh_atko_key_ref: op://workingman/SSH github okta/private key?ssh-format=openssh   # or: none
 extra_ca_certs: /Users/me/.workingman/extra-ca.pem
+github_repos: [owner/name, owner/other]   # optional, see below
 ```
 
 * `--ssh-key-ref op://vault/item/[section/]field` sets `ssh_key_ref`, the default signing key
@@ -49,6 +50,9 @@ extra_ca_certs: /Users/me/.workingman/extra-ca.pem
 * `extra_ca_certs` is not a flag: it is the `extra-ca.pem` path when that step wrote or
   kept a usable bundle, and is cleared by `--no-ca` or when there is no bundle. A failed
   CA step leaves it as it was.
+
+* `--github-repos owner/name,owner/name` sets `github_repos`, the repositories the
+  github-issue agent tracks (see below); an empty value clears the list.
 
 The references are only copied: setup checks their `op://` shape, not that 1Password
 has the item. They are references, never key material, so nothing in the file is
@@ -65,10 +69,25 @@ eval "$(orch setup --print-env)"
 ```
 
 Output is one `export NAME='value'` line per set field, single-quoted for POSIX sh:
-`ORCH_SSH_KEY_REF`, `ORCH_SSH_ATKO_KEY_REF`, `WORKINGMAN_EXTRA_CA_CERTS`. Unset fields
+`ORCH_SSH_KEY_REF`, `ORCH_SSH_ATKO_KEY_REF`, `WORKINGMAN_EXTRA_CA_CERTS`,
+`WORKINGMAN_GITHUB_REPOS`. Unset fields
 print nothing, so the script's own defaults or errors apply. With no `daemon.yaml` it
 prints nothing (a note on stderr) and exits 0; an invalid file exits 1 with nothing on
 stdout. `--print-env` accepts only `--sessions-root` beside it.
+
+### Tracked GitHub repositories (github-issue agent)
+
+`github_repos` lists the repositories whose new issues become projects. When it
+is non-empty, agents run over ACP and an MCP gateway is configured
+(`--mcp-gateway-url`), the daemon supervises the always-on
+[github-issue agent](../reference/agents.md#12-github-issue-agent): every 10
+minutes it looks for new issues in those repos and, for each, creates
+`<first --root>/<repo>-issue-<n>/project.md` quoting the issue, which the
+project and planning agents then turn into tasks. Entries must be `owner/name`
+with no duplicates. `orch daemon --github-repos` defaults to
+`WORKINGMAN_GITHUB_REPOS`; `--github-issue-agent=auto|on|off` overrides the
+automatic choice (`on` without repos or ACP is a startup error). The issues
+already open when it first runs are recorded, not turned into projects.
 
 On a laptop whose VPN inspects TLS, also see [Use a custom CA (VPN / TLS inspection)](custom-ca.md) and `workingman-check-ca`.
 
