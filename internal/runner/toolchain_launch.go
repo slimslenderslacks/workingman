@@ -31,14 +31,28 @@ func toolchainHarness(h Harness) (string, bool) {
 	return "", false
 }
 
+// useToolchain reports whether a task with toolchain mode m resolves its
+// image dynamically. DynamicToolchains is the feature flag: off, every task
+// is static (and one asking for dynamic is warned about); on, only an
+// explicit static skips resolution.
+func (r *Runner) useToolchain(m task.ToolchainMode) bool {
+	if !r.DynamicToolchains || r.Toolchains == nil {
+		if m == task.ToolchainDynamic {
+			log.Printf("runner: toolchain: task asks for toolchain: dynamic but dynamic toolchains are off; using the static image")
+		}
+		return false
+	}
+	return m != task.ToolchainStatic
+}
+
 // withToolchain returns h with Image replaced by the toolchain image of the
 // repos in repoDirs: their toolchain files merged and built (or found in the
 // registry) by Toolchains, or the nix base image when no repo has a file. The
 // feature is off unless DynamicToolchains and Toolchains are set. Any failure
 // (bad file, pin conflict, build, push, timeout) is logged and h returned
 // unchanged, so a launch never does worse than the static image.
-func (r *Runner) withToolchain(ctx context.Context, h Harness, repoDirs []string) Harness {
-	if !r.DynamicToolchains || r.Toolchains == nil {
+func (r *Runner) withToolchain(ctx context.Context, h Harness, mode task.ToolchainMode, repoDirs []string) Harness {
+	if !r.useToolchain(mode) {
 		return h
 	}
 	name, ok := toolchainHarness(h)
@@ -82,7 +96,7 @@ func (r *Runner) withToolchain(ctx context.Context, h Harness, repoDirs []string
 // is on and p's harness is a built-in one, so withToolchain applies to it.
 // Only task agents are told, as only they work in the repos.
 func (r *Runner) dynamicToolchain(p Plan) bool {
-	if !r.DynamicToolchains || r.Toolchains == nil || p.Kind != agent.TaskAgent {
+	if p.Kind != agent.TaskAgent || !r.DynamicToolchains || r.Toolchains == nil || p.Toolchain == task.ToolchainStatic {
 		return false
 	}
 	h, err := r.resolveHarness(p.Harness)

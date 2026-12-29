@@ -220,11 +220,14 @@ type TaskEdit struct {
 	// CheckHarness, when set, refuses a harness name the daemon's registry
 	// does not know; a refused Harness is ErrInvalid. Nil accepts any name.
 	CheckHarness func(name string) error
+	// Toolchain sets the task's toolchain mode ("static", "dynamic"); ""
+	// removes it (the daemon default). Any other value is ErrInvalid.
+	Toolchain *string
 }
 
 // Empty reports whether the edit changes nothing.
 func (e TaskEdit) Empty() bool {
-	return e.Description == nil && e.DependsOn == nil && !e.SetTouches && e.Areas == nil && e.Harness == nil
+	return e.Description == nil && e.DependsOn == nil && !e.SetTouches && e.Areas == nil && e.Harness == nil && e.Toolchain == nil
 }
 
 // EditableStatus reports whether a task in status s may have its inputs
@@ -286,6 +289,14 @@ func EditTask(taskPath string, e TaskEdit, check func(data []byte) error) (noop 
 			}
 			t.Harness = h
 		}
+		if e.Toolchain != nil {
+			m, err := task.ParseToolchainMode(*e.Toolchain)
+			if err != nil {
+				refusal = refuse(ErrInvalid, "task %s: %v", t.Name, err)
+				return false
+			}
+			t.Toolchain = m
+		}
 		if sameInputs(&before, t) {
 			noop = true
 			return false
@@ -316,7 +327,7 @@ func sameInputs(a, b *task.Task) bool {
 	if (a.Touches == nil) != (b.Touches == nil) || (a.Touches != nil && !eq(*a.Touches, *b.Touches)) {
 		return false
 	}
-	return a.Description == b.Description && a.Harness == b.Harness && eq(a.DependsOn, b.DependsOn) && eq(a.Areas, b.Areas)
+	return a.Description == b.Description && a.Harness == b.Harness && a.Toolchain == b.Toolchain && eq(a.DependsOn, b.DependsOn) && eq(a.Areas, b.Areas)
 }
 
 // checkGraph loads the task graph of taskPath's tasks/ directory with t in

@@ -56,7 +56,7 @@ func TestWithToolchain(t *testing.T) {
 		root := t.TempDir()
 		a := tcRepo(t, root, "a", "packages: [go_1_23]\n")
 		fb := &fakeToolchainBuilder{}
-		h := tcRunner(fb, true).withToolchain(ctx, claude, []string{a})
+		h := tcRunner(fb, true).withToolchain(ctx, claude, task.ToolchainDefault, []string{a})
 		if fb.harness != "claude-code" || !reflect.DeepEqual(fb.spec.Packages, []string{"go_1_23"}) {
 			t.Fatalf("Ensure(%q, %+v)", fb.harness, fb.spec)
 		}
@@ -75,7 +75,7 @@ func TestWithToolchain(t *testing.T) {
 		c := tcRepo(t, root, "c", "")
 		fb := &fakeToolchainBuilder{}
 		codex := Harness{Name: task.HarnessCodex, Agent: AgentCodex, Image: "static/codex:1"}
-		h := tcRunner(fb, true).withToolchain(ctx, codex, []string{a, b, c})
+		h := tcRunner(fb, true).withToolchain(ctx, codex, task.ToolchainDefault, []string{a, b, c})
 		if fb.harness != "codex" || !reflect.DeepEqual(fb.spec.Packages, []string{"go_1_23", "nodejs_22", "ripgrep"}) {
 			t.Fatalf("Ensure(%q, %+v)", fb.harness, fb.spec)
 		}
@@ -88,7 +88,7 @@ func TestWithToolchain(t *testing.T) {
 		root := t.TempDir()
 		a := tcRepo(t, root, "a", "")
 		fb := &fakeToolchainBuilder{}
-		h := tcRunner(fb, true).withToolchain(ctx, claude, []string{a})
+		h := tcRunner(fb, true).withToolchain(ctx, claude, task.ToolchainDefault, []string{a})
 		if fb.calls != 1 || len(fb.spec.Packages) != 0 || fb.spec.Nixpkgs != "" {
 			t.Fatalf("want one Ensure with the empty spec, got %d %+v", fb.calls, fb.spec)
 		}
@@ -101,7 +101,7 @@ func TestWithToolchain(t *testing.T) {
 		root := t.TempDir()
 		a := tcRepo(t, root, "a", "packages: [go_1_23]\n")
 		fb := &fakeToolchainBuilder{err: &toolchain.BuildError{Kind: toolchain.KindBuild, Err: errors.New("boom")}}
-		if h := tcRunner(fb, true).withToolchain(ctx, claude, []string{a}); !reflect.DeepEqual(h, claude) {
+		if h := tcRunner(fb, true).withToolchain(ctx, claude, task.ToolchainDefault, []string{a}); !reflect.DeepEqual(h, claude) {
 			t.Fatalf("got %+v, want unchanged", h)
 		}
 	})
@@ -114,7 +114,7 @@ func TestWithToolchain(t *testing.T) {
 		fb := &fakeToolchainBuilder{}
 		r := tcRunner(fb, true)
 		for _, dirs := range [][]string{{bad}, {p1, p2}} {
-			if h := r.withToolchain(ctx, claude, dirs); !reflect.DeepEqual(h, claude) {
+			if h := r.withToolchain(ctx, claude, task.ToolchainDefault, dirs); !reflect.DeepEqual(h, claude) {
 				t.Fatalf("%v: got %+v, want unchanged", dirs, h)
 			}
 		}
@@ -127,7 +127,7 @@ func TestWithToolchain(t *testing.T) {
 		root := t.TempDir()
 		a := tcRepo(t, root, "a", "packages: [go_1_23]\n")
 		fb := &fakeToolchainBuilder{}
-		if h := tcRunner(fb, false).withToolchain(ctx, claude, []string{a}); !reflect.DeepEqual(h, claude) || fb.calls != 0 {
+		if h := tcRunner(fb, false).withToolchain(ctx, claude, task.ToolchainDefault, []string{a}); !reflect.DeepEqual(h, claude) || fb.calls != 0 {
 			t.Fatalf("got %+v, %d calls", h, fb.calls)
 		}
 	})
@@ -135,7 +135,7 @@ func TestWithToolchain(t *testing.T) {
 	t.Run("custom harness unchanged", func(t *testing.T) {
 		fb := &fakeToolchainBuilder{}
 		custom := Harness{Name: "mine", Agent: AgentClaude, Image: "x/y:1"}
-		if h := tcRunner(fb, true).withToolchain(ctx, custom, nil); !reflect.DeepEqual(h, custom) || fb.calls != 0 {
+		if h := tcRunner(fb, true).withToolchain(ctx, custom, task.ToolchainDefault, nil); !reflect.DeepEqual(h, custom) || fb.calls != 0 {
 			t.Fatalf("got %+v, %d calls", h, fb.calls)
 		}
 	})
@@ -167,5 +167,52 @@ func TestDynamicToolchainPrompt(t *testing.T) {
 	r.Toolchains = nil
 	if r.dynamicToolchain(p) {
 		t.Error("no builder: want false")
+	}
+}
+
+func TestWithToolchainMode(t *testing.T) {
+	ctx := context.Background()
+	claude := Harness{Name: task.HarnessDefault, Agent: AgentClaude, Image: "static/claude:1"}
+	root := t.TempDir()
+	a := tcRepo(t, root, "a", "packages: [go_1_23]\n")
+
+	cases := []struct {
+		name      string
+		on        bool
+		mode      task.ToolchainMode
+		err       error
+		wantCalls int
+		wantStat  bool // image stays the static one
+	}{
+		{"flag off, dynamic request", false, task.ToolchainDynamic, nil, 0, true},
+		{"flag off, empty", false, task.ToolchainDefault, nil, 0, true},
+		{"flag on, static", true, task.ToolchainStatic, nil, 0, true},
+		{"flag on, dynamic", true, task.ToolchainDynamic, nil, 1, false},
+		{"flag on, empty", true, task.ToolchainDefault, nil, 1, false},
+		{"flag on, dynamic, failure falls back", true, task.ToolchainDynamic, errors.New("boom"), 1, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fb := &fakeToolchainBuilder{err: c.err}
+			h := tcRunner(fb, c.on).withToolchain(ctx, claude, c.mode, []string{a})
+			if fb.calls != c.wantCalls {
+				t.Fatalf("resolver calls = %d, want %d", fb.calls, c.wantCalls)
+			}
+			if got := h.Image == claude.Image; got != c.wantStat {
+				t.Fatalf("image = %q, static = %v, want static = %v", h.Image, got, c.wantStat)
+			}
+		})
+	}
+}
+
+func TestDynamicToolchainStaticTask(t *testing.T) {
+	r := tcRunner(&fakeToolchainBuilder{}, true)
+	p := Plan{Kind: agent.TaskAgent, Toolchain: task.ToolchainStatic}
+	if r.dynamicToolchain(p) {
+		t.Fatal("a static task is not a toolchain sandbox")
+	}
+	p.Toolchain = task.ToolchainDynamic
+	if !r.dynamicToolchain(p) {
+		t.Fatal("a dynamic task is a toolchain sandbox")
 	}
 }

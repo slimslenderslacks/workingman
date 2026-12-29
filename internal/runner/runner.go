@@ -120,6 +120,9 @@ type Plan struct {
 	// task prompt and its .orch/context.yaml read them.
 	Touches *[]string
 	Areas   []string
+	// Toolchain is the task's `toolchain:` mode (static, dynamic or empty
+	// for the daemon default); see Runner.useToolchain.
+	Toolchain task.ToolchainMode
 	// MaxParallelTasks is the project's effective task concurrency limit.
 	// Only the planning prompt reads it: above 1 it asks for the hints (H4).
 	MaxParallelTasks int
@@ -1555,7 +1558,7 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 	if err != nil {
 		return nil, SessionConfig{}, err
 	}
-	h = r.withToolchain(ctx, h, planRepoDirs(p, workingDir, planningWorktree))
+	h = r.withToolchain(ctx, h, p.Toolchain, planRepoDirs(p, workingDir, planningWorktree))
 
 	sessionsRoot, err := r.sessionsRoot()
 	if err != nil {

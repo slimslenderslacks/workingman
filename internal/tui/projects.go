@@ -209,6 +209,8 @@ type TaskView struct {
 	ResolvedModel    string
 	RequestedHarness string
 	ResolvedHarness  string
+	// RequestedToolchain is the task file's `toolchain:` ("" = daemon default).
+	RequestedToolchain string
 	// Description, FailureReason, BlockedReason and Summary mirror the task
 	// file's long text fields.
 	Description   string
@@ -548,16 +550,17 @@ func tasksFor(tasksDir string, gates ...string) (map[task.Status]int, []TaskView
 			Exclusive:       t.Exclusive(),
 			ExclusiveReason: taskgraph.ExclusiveReason(t),
 
-			RequestedModel:   t.Model,
-			ResolvedModel:    t.ResolvedModel,
-			RequestedHarness: t.Harness,
-			ResolvedHarness:  t.ResolvedHarness,
-			Description:      t.Description,
-			FailureReason:    t.FailureReason,
-			BlockedReason:    t.BlockedReason,
-			Summary:          t.Summary,
-			TaskBranch:       t.TaskBranch,
-			CreatedFiles:     append([]string(nil), t.CreatedFiles...),
+			RequestedModel:     t.Model,
+			ResolvedModel:      t.ResolvedModel,
+			RequestedHarness:   t.Harness,
+			ResolvedHarness:    t.ResolvedHarness,
+			RequestedToolchain: string(t.Toolchain),
+			Description:        t.Description,
+			FailureReason:      t.FailureReason,
+			BlockedReason:      t.BlockedReason,
+			Summary:            t.Summary,
+			TaskBranch:         t.TaskBranch,
+			CreatedFiles:       append([]string(nil), t.CreatedFiles...),
 		})
 		v := &tasks[len(tasks)-1]
 		if t.SucceededAt != nil {
@@ -877,7 +880,7 @@ func taskViewEqual(a, b TaskView) bool {
 		return false
 	}
 	if a.RequestedModel != b.RequestedModel || a.ResolvedModel != b.ResolvedModel ||
-		a.RequestedHarness != b.RequestedHarness || a.ResolvedHarness != b.ResolvedHarness ||
+		a.RequestedHarness != b.RequestedHarness || a.RequestedToolchain != b.RequestedToolchain || a.ResolvedHarness != b.ResolvedHarness ||
 		a.Description != b.Description || a.FailureReason != b.FailureReason ||
 		a.BlockedReason != b.BlockedReason || a.Summary != b.Summary || a.TaskBranch != b.TaskBranch ||
 		!slices.Equal(a.CreatedFiles, b.CreatedFiles) ||

@@ -291,3 +291,18 @@ func TestEditTaskHarness(t *testing.T) {
 		t.Error("an edit naming only harness is Empty")
 	}
 }
+
+func TestEditTaskToolchain(t *testing.T) {
+	pp := writeYAML(t, t.TempDir(), "widget", "description: x\nstatus: working\n")
+	tp := writeTask(t, pp, "build.yaml", "name: build\ndescription: build it\nstatus: ready\n")
+	bad, dyn, none := "bogus", "dynamic", ""
+	if _, err := EditTask(tp, TaskEdit{Toolchain: &bad}, nil); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bogus toolchain: %v", err)
+	}
+	if _, err := EditTask(tp, TaskEdit{Toolchain: &dyn}, nil); err != nil || loadTask(t, tp).Toolchain != "dynamic" {
+		t.Fatalf("set dynamic: %v", err)
+	}
+	if _, err := EditTask(tp, TaskEdit{Toolchain: &none}, nil); err != nil || loadTask(t, tp).Toolchain != "" {
+		t.Fatalf("clear: %v", err)
+	}
+}
