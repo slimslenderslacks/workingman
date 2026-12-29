@@ -172,3 +172,29 @@ func TestRenderPlanningTaskGates(t *testing.T) {
 		t.Errorf("planning without gates mentions them:\n%s", out)
 	}
 }
+
+// The toolchain guidance appears only when the sandbox is a dynamic-toolchain
+// one.
+func TestRenderTaskDynamicToolchain(t *testing.T) {
+	on, err := Render(agent.TaskAgent, fixture(t, agent.TaskAgent, "dynamic-toolchain"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"nix profile install nixpkgs#<attr>",
+		"`.workingman-toolchain.yaml` at\nthe root of the repo it concerns",
+		"orch toolchain add --repo <repo-dir> <attr>...",
+		"Commit that file",
+	} {
+		if !strings.Contains(on, want) {
+			t.Errorf("missing %q in:\n%s", want, on)
+		}
+	}
+	off, err := Render(agent.TaskAgent, WorktreeData())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(off, "nix profile") || strings.Contains(off, "workingman-toolchain") {
+		t.Errorf("toolchain guidance without DynamicToolchain:\n%s", off)
+	}
+}

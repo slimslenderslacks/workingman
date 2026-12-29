@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/task"
 	"github.com/slimslenderslacks/work/internal/toolchain"
 )
@@ -75,6 +76,21 @@ func (r *Runner) withToolchain(ctx context.Context, h Harness, repoDirs []string
 	}
 	h.Image = res.Ref
 	return h
+}
+
+// dynamicToolchain reports whether p's sandbox is a toolchain one: the feature
+// is on and p's harness is a built-in one, so withToolchain applies to it.
+// Only task agents are told, as only they work in the repos.
+func (r *Runner) dynamicToolchain(p Plan) bool {
+	if !r.DynamicToolchains || r.Toolchains == nil || p.Kind != agent.TaskAgent {
+		return false
+	}
+	h, err := r.resolveHarness(p.Harness)
+	if err != nil {
+		return false
+	}
+	_, ok := toolchainHarness(h)
+	return ok
 }
 
 // planRepoDirs are the directories of the plan's repos in the tree the agent

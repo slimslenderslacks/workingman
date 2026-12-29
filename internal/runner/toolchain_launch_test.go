@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/task"
 	"github.com/slimslenderslacks/work/internal/toolchain"
 	"github.com/slimslenderslacks/work/internal/workspace"
@@ -147,5 +148,24 @@ func TestPlanRepoDirs(t *testing.T) {
 	p := Plan{TaskWorktree: root, Repos: []workspace.Repo{{Shortname: "a"}, {Shortname: "missing"}}}
 	if got := planRepoDirs(p, "/nowhere", ""); !reflect.DeepEqual(got, []string{a}) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestDynamicToolchainPrompt(t *testing.T) {
+	p := Plan{Kind: agent.TaskAgent}
+	r := tcRunner(&fakeToolchainBuilder{}, false)
+	if r.dynamicToolchain(p) {
+		t.Error("feature off: want false")
+	}
+	r = tcRunner(&fakeToolchainBuilder{}, true)
+	if !r.dynamicToolchain(p) {
+		t.Error("feature on, built-in harness: want true")
+	}
+	if r.dynamicToolchain(Plan{Kind: agent.PlanningAgent}) {
+		t.Error("only task agents are told")
+	}
+	r.Toolchains = nil
+	if r.dynamicToolchain(p) {
+		t.Error("no builder: want false")
 	}
 }

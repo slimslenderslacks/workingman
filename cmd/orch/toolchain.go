@@ -17,6 +17,7 @@ import (
 const toolchainUsage = `usage: orch toolchain key   [flags] [repo-dir...]  print the image ref for the repos' merged toolchain files
        orch toolchain show  [flags] [repo-dir...]  print the merged spec, the ref, and whether the image is available
        orch toolchain build [flags] [repo-dir...]  ensure the image exists: build with podman and push it if it does not
+       orch toolchain add   [--repo dir] attr...   record packages in the repo's toolchain file (see orch toolchain add -h)
 
 The repo dirs are the repos of a workspace (default: the current directory).
 Their .workingman-toolchain.yaml files are merged, as the daemon does.
@@ -40,6 +41,8 @@ func runToolchain(args []string, stdout, stderr io.Writer) int {
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, toolchainUsage)
 		return 0
+	case "add":
+		return runToolchainAdd(args[1:], stdout, stderr)
 	case "key", "show", "build":
 	default:
 		fmt.Fprintf(stderr, "orch toolchain: unknown subcommand %q\n\n%s", sub, toolchainUsage)

@@ -34,6 +34,8 @@ func Fixtures(kind agent.Kind) []Fixture {
 			{"no-worktree", Data{Workspace: "/ws", ProjectPath: "/ws/project.yaml", TasksDir: "/ws/tasks"}},
 		}
 	case agent.TaskAgent:
+		toolchain := WorktreeData()
+		toolchain.DynamicToolchain = true
 		retry := WorktreeData()
 		retry.Attempt = 1
 		resumed := WorktreeData()
@@ -53,6 +55,7 @@ func Fixtures(kind agent.Kind) []Fixture {
 		hints.Areas = []string{"go-deps"}
 		return []Fixture{
 			{"first-attempt", WorktreeData()},
+			{"dynamic-toolchain", toolchain},
 			{"retry", retry},
 			{"resumed", resumed},
 			{"integration-conflict", conflict},

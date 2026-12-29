@@ -90,7 +90,23 @@ cannot change {{if $.TaskWorktree}}your branch{{else}}the workspace{{end}}, so a
 formatter's diff) is yours to make. Once you report success, every gate runs
 again, from the first, on the updated work.
 {{end}}
-{{block "task-extra" .}}{{end -}}
+{{if .DynamicToolchain}}
+This sandbox runs on a nix base image with a per-repo toolchain, so you can
+install what you need: `nix profile install nixpkgs#<attr>` (for example
+`nix profile install nixpkgs#ripgrep`; `nix search nixpkgs <name>` finds the
+attribute). An install lasts only for this sandbox. For every package your
+work relies on, also record its attribute in `.workingman-toolchain.yaml` at
+the root of the repo it concerns, so the next sandbox for this repo already
+has it: run `orch toolchain add --repo <repo-dir> <attr>...` if `orch` is on
+your PATH, or add the attribute by hand to the sorted `packages:` list of that
+file (create it if missing):
+
+  packages:
+    - ripgrep
+
+Commit that file with the rest of your work. Record only packages the work
+needs, not one-off tools.
+{{end}}{{block "task-extra" .}}{{end -}}
 When done, edit the task file to set `status: success` (or `status: failed`
 with a `failure_reason` if you cannot complete it). The daemon will trigger
 the commit agent on success and will restart the task on failure (up to a

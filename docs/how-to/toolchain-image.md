@@ -257,3 +257,18 @@ in `choices.json`, and can open an interactive sandbox from any of them.
 
 `resolved_harness:` in the task file records the image the task's sandbox was
 actually created from.
+
+## Let agents record the packages they need
+
+With `--dynamic-toolchains`, a task agent's prompt tells it that the sandbox
+runs on the nix base image: it may `nix profile install nixpkgs#<attr>` what
+it needs, and must record each such package in `.workingman-toolchain.yaml`
+at the root of the repo the package concerns, committed with the task's work.
+`orch toolchain add [--repo dir] attr...` does that edit through
+`toolchain.AppendPackages`, so the file stays validated, sorted and
+deduplicated; the agent may also edit the file by hand.
+
+This is the intended loop: the task's commit changes the file, its digest
+changes, and the next launch for that repo resolves a new image that already
+has the packages. Repos accumulate their own requirements and nobody installs
+the same tool twice.

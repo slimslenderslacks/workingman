@@ -1096,6 +1096,7 @@ func (r *Runner) PromptData(p Plan, workingDir, worktree string) prompts.Data {
 		HasTouches:              p.Touches != nil,
 		Touches:                 derefTouches(p.Touches),
 		Areas:                   p.Areas,
+		DynamicToolchain:        r.dynamicToolchain(p),
 		TaskWorktree:            p.TaskWorktree,
 		TaskBranch:              p.TaskBranch,
 		TaskBase:                promptCommits(p.TaskBase),
