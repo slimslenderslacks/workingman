@@ -17,6 +17,7 @@ var ephemeralKinds = []agent.Kind{
 	agent.TaskAgent,
 	agent.CommitAgent,
 	agent.WolfAgent,
+	agent.MergeAgent,
 }
 
 // interactiveKinds are helper agents a human talks to; they get no snippet.

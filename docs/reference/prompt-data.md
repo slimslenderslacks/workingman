@@ -30,11 +30,12 @@ any field; one the daemon does not fill for that kind is its zero value.
 | Field | Type | Read by | Description |
 |---|---|---|---|
 | `.Kind` | `agent.Kind` | — | — |
-| `.Workspace` | `string` | `project`, `planning`, `task`, `wolf`, `commit`, `archive`, `review`, `workingman`, `sleepy-head`, `step-up`, `concierge`, `github-issue` | absolute path to the workspace root |
-| `.ProjectPath` | `string` | `project`, `planning`, `task`, `wolf`, `archive`, `review` | absolute path to project.yaml |
-| `.ProjectName` | `string` | `project`, `planning`, `review` | work-stream name: basename of the dir holding project.yaml |
-| `.TasksDir` | `string` | `planning`, `archive`, `review` | absolute path to the tasks/ directory |
-| `.Branch` | `string` | `task`, `wolf`, `commit`, `review` | target branch (also the workspace name) |
+| `.Workspace` | `string` | `project`, `planning`, `task`, `wolf`, `commit`, `archive`, `review`, `workingman`, `sleepy-head`, `step-up`, `concierge`, `github-issue`, `merge` | absolute path to the workspace root |
+| `.ProjectPath` | `string` | `project`, `planning`, `task`, `wolf`, `archive`, `review`, `merge` | absolute path to project.yaml |
+| `.ProjectName` | `string` | `project`, `planning`, `review`, `merge` | work-stream name: basename of the dir holding project.yaml |
+| `.TasksDir` | `string` | `planning`, `archive`, `review`, `merge` | absolute path to the tasks/ directory |
+| `.BaseBranch` | `string` | `merge` | for MergeAgent: the base branch whose origin/&lt;BaseBranch&gt; the project branch merges from |
+| `.Branch` | `string` | `task`, `wolf`, `commit`, `review`, `merge` | target branch (also the workspace name) |
 | `.TaskPath` | `string` | `task`, `commit` | for TaskAgent: path to this task's yaml |
 | `.TaskName` | `string` | `task` | for TaskAgent: name field of the task |
 | `.FailedTasks` | `[]string` | `wolf` | for WolfAgent: paths to failed/blocked task yamls |
@@ -231,6 +232,7 @@ BehindProject is one cron project the SleepyHeadAgent must report on.
 | `step-up` | `step-up-extra` | `prompts/step-up.tmpl` |
 | `concierge` | `concierge-extra` | `prompts/concierge.tmpl` |
 | `github-issue` | `github-issue-extra` | `prompts/github-issue.tmpl` |
+| `merge` | `merge-extra` | `prompts/merge.tmpl` |
 
 ## Required fields
 
@@ -245,6 +247,7 @@ an error or silence it.
 | `wolf` | `.BlockedSessionPath` |
 | `commit` | `.TaskPath`, `.TaskBranch` |
 | `github-issue` | `.Roots`, `.IssueRepos` |
+| `merge` | `.ProjectPath`, `.TasksDir`, `.Branch`, `.BaseBranch` |
 
 ## Schedulable prompt data
 

@@ -6,7 +6,7 @@ import (
 )
 
 func TestProfileNamesRoundTrip(t *testing.T) {
-	want := []string{"project", "planning", "task", "wolf", "commit", "archive", "review", "workingman", "sleepy-head", "step-up", "concierge"}
+	want := []string{"project", "planning", "task", "wolf", "commit", "archive", "review", "workingman", "sleepy-head", "step-up", "concierge", "github-issue", "merge"}
 	var got []string
 	for _, k := range Kinds() {
 		got = append(got, k.String())
@@ -44,16 +44,16 @@ func TestProfileTable(t *testing.T) {
 		want []Kind
 	}{
 		{"interactive", func(p Profile) bool { return p.Interactive }, []Kind{WolfAgent, SleepyHeadAgent, ConciergeAgent}},
-		{"persistent", func(p Profile) bool { return p.Persistent }, []Kind{WolfAgent, WorkingmanAgent, SleepyHeadAgent, StepUpAgent, ConciergeAgent}},
-		{"requires ACP", func(p Profile) bool { return p.RequiresACP }, []Kind{WorkingmanAgent, StepUpAgent, ConciergeAgent}},
-		{"scratch", func(p Profile) bool { return p.Workdir == WorkdirScratch }, []Kind{WorkingmanAgent, SleepyHeadAgent, StepUpAgent, ConciergeAgent}},
+		{"persistent", func(p Profile) bool { return p.Persistent }, []Kind{WolfAgent, WorkingmanAgent, SleepyHeadAgent, StepUpAgent, ConciergeAgent, GithubIssueAgent}},
+		{"requires ACP", func(p Profile) bool { return p.RequiresACP }, []Kind{WorkingmanAgent, StepUpAgent, ConciergeAgent, GithubIssueAgent}},
+		{"scratch", func(p Profile) bool { return p.Workdir == WorkdirScratch }, []Kind{WorkingmanAgent, SleepyHeadAgent, StepUpAgent, ConciergeAgent, GithubIssueAgent}},
 		{"dynamic", func(p Profile) bool { return p.MCP.Dynamic }, []Kind{TaskAgent, WolfAgent, WorkingmanAgent, ConciergeAgent}},
 		{"dynamic fallback", func(p Profile) bool { return p.MCP.DynamicFallback }, []Kind{WorkingmanAgent, ConciergeAgent}},
-		{"escalates", func(p Profile) bool { return p.MCP.Escalates }, []Kind{ProjectAgent, PlanningAgent, TaskAgent, WolfAgent, CommitAgent, ArchiveAgent, ReviewAgent, ConciergeAgent}},
-		{"post-office", func(p Profile) bool { return p.MCP.PostOffice }, []Kind{ProjectAgent, PlanningAgent, TaskAgent, WolfAgent, CommitAgent, ArchiveAgent, ReviewAgent, WorkingmanAgent, ConciergeAgent}},
-		{"okta-gateway", func(p Profile) bool { return p.MCP.RequireOktaGateway }, []Kind{WorkingmanAgent, StepUpAgent}},
+		{"escalates", func(p Profile) bool { return p.MCP.Escalates }, []Kind{ProjectAgent, PlanningAgent, TaskAgent, WolfAgent, CommitAgent, ArchiveAgent, ReviewAgent, ConciergeAgent, MergeAgent}},
+		{"post-office", func(p Profile) bool { return p.MCP.PostOffice }, []Kind{ProjectAgent, PlanningAgent, TaskAgent, WolfAgent, CommitAgent, ArchiveAgent, ReviewAgent, WorkingmanAgent, ConciergeAgent, GithubIssueAgent, MergeAgent}},
+		{"okta-gateway", func(p Profile) bool { return p.MCP.RequireOktaGateway }, []Kind{WorkingmanAgent, StepUpAgent, GithubIssueAgent}},
 		{"unblock grace", func(p Profile) bool { return p.EndOn.UnblockGrace }, []Kind{WolfAgent}},
-		{"always on", func(p Profile) bool { return p.EndOn.AlwaysOn }, []Kind{WorkingmanAgent, StepUpAgent}},
+		{"always on", func(p Profile) bool { return p.EndOn.AlwaysOn }, []Kind{WorkingmanAgent, StepUpAgent, GithubIssueAgent}},
 		{"signs", func(p Profile) bool { return p.Signing != SigningNone }, []Kind{PlanningAgent, TaskAgent, WolfAgent, CommitAgent, ArchiveAgent}},
 		{"harness from task", func(p Profile) bool { return p.Harness == HarnessFromTask }, []Kind{TaskAgent, CommitAgent}},
 		{"harness from project", func(p Profile) bool { return p.Harness == HarnessFromProject }, []Kind{PlanningAgent, WolfAgent}},

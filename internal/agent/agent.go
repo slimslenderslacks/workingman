@@ -76,6 +76,16 @@ const (
 	// runs in a sandbox of its own; its gateway serves github and post-office.
 	// Appended so the iota values of the existing kinds don't shift.
 	GithubIssueAgent
+	// MergeAgent decides whether a project should absorb the latest upstream
+	// base branch. The daemon gives it one turn when origin/<base> has moved
+	// past the project branch's merge-base: it asks the operator (post-office
+	// send_request) for approval and, once approved, writes a ready task with
+	// the fetch_base marker whose work is the merge itself; it also tells the
+	// operator when what landed upstream conflicts with the project's goals.
+	// It is autonomous (one turn per poll, run under ACP like review), scoped
+	// to one project's control dir, and never touches source or git. Appended
+	// so the iota values of the existing kinds don't shift.
+	MergeAgent
 )
 
 func (k Kind) String() string { return k.Profile().Name }

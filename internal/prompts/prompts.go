@@ -17,6 +17,7 @@ type Data struct {
 	ProjectPath   string   // absolute path to project.yaml
 	ProjectName   string   // work-stream name: basename of the dir holding project.yaml
 	TasksDir      string   // absolute path to the tasks/ directory
+	BaseBranch    string   // for MergeAgent: the base branch whose origin/<BaseBranch> the project branch merges from
 	Branch        string   // target branch (also the workspace name)
 	TaskPath      string   // for TaskAgent: path to this task's yaml
 	TaskName      string   // for TaskAgent: name field of the task
@@ -348,6 +349,7 @@ var hookKinds = []agent.Kind{
 	agent.StepUpAgent,
 	agent.ConciergeAgent,
 	agent.GithubIssueAgent,
+	agent.MergeAgent,
 }
 
 // HookName is the name of the empty {{block}} hook in kind's template,

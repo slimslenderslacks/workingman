@@ -369,4 +369,11 @@ var profiles = [...]Profile{
 		Reload:         "notify",
 		Requires:       []string{".Roots", ".IssueRepos"},
 	},
+	MergeAgent: {
+		Name:     "merge",
+		Workdir:  WorkdirControlDir,
+		Sandbox:  "{stream}-merge",
+		MCP:      MCPProfile{Escalates: true, PostOffice: true},
+		Requires: []string{".ProjectPath", ".TasksDir", ".Branch", ".BaseBranch"},
+	},
 }

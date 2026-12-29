@@ -49,6 +49,8 @@ func TestKindOrdinals(t *testing.T) {
 		{SleepyHeadAgent, 8},
 		{StepUpAgent, 9},
 		{ConciergeAgent, 10},
+		{GithubIssueAgent, 11},
+		{MergeAgent, 12},
 	}
 	for _, tc := range cases {
 		if int(tc.kind) != tc.want {
@@ -61,7 +63,7 @@ func TestKindOrdinals(t *testing.T) {
 // the daemon recovers a session's Kind from the on-disk string it wrote, so a
 // missing case would silently drop that agent kind on restart reconciliation.
 func TestParseKindRoundTrip(t *testing.T) {
-	for _, k := range []Kind{ProjectAgent, PlanningAgent, TaskAgent, WolfAgent, CommitAgent, ArchiveAgent, ReviewAgent, WorkingmanAgent, SleepyHeadAgent, StepUpAgent, ConciergeAgent} {
+	for _, k := range []Kind{ProjectAgent, PlanningAgent, TaskAgent, WolfAgent, CommitAgent, ArchiveAgent, ReviewAgent, WorkingmanAgent, SleepyHeadAgent, StepUpAgent, ConciergeAgent, GithubIssueAgent, MergeAgent} {
 		got, ok := ParseKind(k.String())
 		if !ok || got != k {
 			t.Errorf("ParseKind(%q) = (%v, %v), want (%v, true)", k.String(), got, ok, k)
@@ -92,6 +94,7 @@ func TestKindInteractive(t *testing.T) {
 		// The review agent is autonomous: it runs under ACP with `--print` so it
 		// reaches github through its MCP gateway, like planning.
 		{ReviewAgent, false},
+		{MergeAgent, false},
 		// The workingman agent is autonomous-ACP too (no human drives its
 		// prompt; questions arrive over channels) — just persistent.
 		{WorkingmanAgent, false},

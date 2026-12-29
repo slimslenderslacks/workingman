@@ -47,6 +47,7 @@ func TestHookBlockInjectsText(t *testing.T) {
 		agent.SleepyHeadAgent:  "When you have finished, summarize",
 		agent.StepUpAgent:      "## Style",
 		agent.ConciergeAgent:   "The conversation stays open afterwards",
+		agent.MergeAgent:       "\n## If you cannot finish",
 		agent.GithubIssueAgent: "When a change is outside what files and the github MCP",
 	}
 	data := Data{Workspace: "/ws", TaskWorktree: "/wt", TaskBranch: "wm/b/t", TasksDir: "/ws/tasks"}

@@ -115,6 +115,10 @@ func Fixtures(kind agent.Kind) []Fixture {
 		return []Fixture{
 			{"default", Data{Workspace: "/orch/myproj", ProjectPath: "/orch/myproj/project.yaml", ProjectName: "myproj", TasksDir: "/orch/myproj/tasks", Branch: "feat/x"}},
 		}
+	case agent.MergeAgent:
+		return []Fixture{
+			{"default", Data{Workspace: "/orch/myproj", ProjectPath: "/orch/myproj/project.yaml", ProjectName: "myproj", TasksDir: "/orch/myproj/tasks", Branch: "feat/x", BaseBranch: "main"}},
+		}
 	case agent.WorkingmanAgent:
 		return []Fixture{
 			{"observing", Data{

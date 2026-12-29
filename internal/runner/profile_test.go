@@ -39,7 +39,7 @@ func TestProfileNamesMatchConstants(t *testing.T) {
 func TestEscalationKinds(t *testing.T) {
 	want := []agent.Kind{
 		agent.ProjectAgent, agent.PlanningAgent, agent.TaskAgent, agent.WolfAgent,
-		agent.CommitAgent, agent.ArchiveAgent, agent.ReviewAgent, agent.ConciergeAgent,
+		agent.CommitAgent, agent.ArchiveAgent, agent.ReviewAgent, agent.ConciergeAgent, agent.MergeAgent,
 	}
 	if !slices.Equal(EscalationKinds, want) {
 		t.Fatalf("EscalationKinds = %v, want %v", EscalationKinds, want)
