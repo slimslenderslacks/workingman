@@ -25,6 +25,7 @@ var interactiveKinds = []agent.Kind{
 	agent.SleepyHeadAgent,
 	agent.StepUpAgent,
 	agent.ConciergeAgent,
+	agent.GithubIssueAgent,
 }
 
 func escalationText(t *testing.T) string {

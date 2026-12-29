@@ -18,6 +18,7 @@ func TestProfileNamesMatchConstants(t *testing.T) {
 		{agent.SleepyHeadAgent, SleepyHeadSession, SleepyHeadSandbox},
 		{agent.StepUpAgent, StepUpSession, StepUpSandbox},
 		{agent.ConciergeAgent, ConciergeSession, ConciergeSandbox},
+		{agent.GithubIssueAgent, GithubIssueSession, GithubIssueSandbox},
 	} {
 		p := c.kind.Profile()
 		if p.Session != c.session || p.Sandbox != c.sandbox {
@@ -29,6 +30,9 @@ func TestProfileNamesMatchConstants(t *testing.T) {
 	}
 	if got := agent.StepUpAgent.Profile().MCP.Servers; !slices.Equal(got, StepUpMCPs) {
 		t.Errorf("step-up profile servers = %v, want StepUpMCPs %v", got, StepUpMCPs)
+	}
+	if got := agent.GithubIssueAgent.Profile().MCP.Servers; !slices.Equal(got, GithubIssueMCPs) {
+		t.Errorf("github-issue profile servers = %v, want GithubIssueMCPs %v", got, GithubIssueMCPs)
 	}
 }
 

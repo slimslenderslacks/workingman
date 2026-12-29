@@ -194,6 +194,13 @@ type Data struct {
 	// workingman agent, but has no Roots.
 	StepUpDir string
 
+	// IssueRepos is for the GithubIssueAgent: the tracked repositories
+	// (owner/name) whose new issues it turns into projects. It also gets Roots
+	// (the orch roots, read-write: it creates each project's directory and
+	// project.md in the first one) and Workspace (its scratch dir, which holds
+	// its seen-issues state file).
+	IssueRepos []string
+
 	// The fields below are for the ConciergeAgent. ConciergeDir is the daemon's
 	// concierge directory (docs/research/concierge.md §4.3): requests/ is mounted
 	// read-write, results/ and info/ (choices.json) read-only. ConciergeRoots
@@ -340,6 +347,7 @@ var hookKinds = []agent.Kind{
 	agent.SleepyHeadAgent,
 	agent.StepUpAgent,
 	agent.ConciergeAgent,
+	agent.GithubIssueAgent,
 }
 
 // HookName is the name of the empty {{block}} hook in kind's template,

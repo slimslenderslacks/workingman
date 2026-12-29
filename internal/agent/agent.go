@@ -67,6 +67,15 @@ const (
 	// sandbox of its own, with no project and no task. Appended so the iota
 	// values of the existing kinds don't shift. See docs/research/concierge.md.
 	ConciergeAgent
+	// GithubIssueAgent is the always-on watcher of GitHub issues: it polls the
+	// tracked repos (named in its prompt) for issues it has not seen before and
+	// turns each new one into a project — a new work stream under an orch
+	// root, seeded with the issue's link, title and body — that works on it.
+	// Like the workingman and step-up agents it is daemon-owned, persistent and
+	// autonomous (no human drives its prompt), has no project and no task, and
+	// runs in a sandbox of its own; its gateway serves github and post-office.
+	// Appended so the iota values of the existing kinds don't shift.
+	GithubIssueAgent
 )
 
 func (k Kind) String() string { return k.Profile().Name }

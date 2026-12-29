@@ -355,4 +355,18 @@ var profiles = [...]Profile{
 		MCP:            MCPProfile{Dynamic: true, DynamicFallback: true, Escalates: true, PostOffice: true},
 		Reload:         "notify",
 	},
+	GithubIssueAgent: {
+		Name:           "github-issue",
+		Persistent:     true,
+		RequiresACP:    true,
+		Session:        "github-issue-agent",
+		Workdir:        WorkdirScratch,
+		Mounts:         MountObserve,
+		Sandbox:        "github-issue",
+		SandboxACPOnly: true,
+		MCP:            MCPProfile{Servers: []string{"github", "post-office"}, PostOffice: true, RequireOktaGateway: true},
+		EndOn:          EndConditions{AlwaysOn: true},
+		Reload:         "notify",
+		Requires:       []string{".Roots", ".IssueRepos"},
+	},
 }

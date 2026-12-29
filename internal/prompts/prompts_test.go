@@ -521,6 +521,7 @@ func TestRenderAllKinds(t *testing.T) {
 		agent.SleepyHeadAgent,
 		agent.StepUpAgent,
 		agent.ConciergeAgent,
+		agent.GithubIssueAgent,
 	} {
 		if _, err := Render(k, Data{Workspace: "/ws"}); err != nil {
 			t.Errorf("Render(%s): %v", k, err)
@@ -1047,5 +1048,30 @@ func TestRenderWorkingmanResumeGuidance(t *testing.T) {
 	}
 	if !strings.Contains(bare, "`prompt_session`") {
 		t.Error("the resume instructions do not depend on the snapshot")
+	}
+}
+
+// TestRenderGithubIssue: the GitHub-issue agent's instructions name the tracked
+// repos, the orch root and state file, and tell the planner to ask the
+// operator rather than guess.
+func TestRenderGithubIssue(t *testing.T) {
+	d, _ := FixtureData(agent.GithubIssueAgent, "default")
+	out, err := Render(agent.GithubIssueAgent, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"acme/widgets", "acme/gadgets",
+		"  - /orch\n", "  - /orch2\n",
+		"/home/.workingman/github-issue-agent/seen-issues.json",
+		"project.md",
+		"Issue: <issue URL>",
+		"## Issue body",
+		"send_request",
+		"rather than guessing",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("github-issue prompt missing %q in:\n%s", want, out)
+		}
 	}
 }

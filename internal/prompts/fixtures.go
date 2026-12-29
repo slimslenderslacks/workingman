@@ -143,6 +143,14 @@ func Fixtures(kind agent.Kind) []Fixture {
 				StepUpDir:    "/home/.workingman/step-up",
 			}},
 		}
+	case agent.GithubIssueAgent:
+		return []Fixture{
+			{"default", Data{
+				Workspace:  "/home/.workingman/github-issue-agent",
+				Roots:      []string{"/orch", "/orch2"},
+				IssueRepos: []string{"acme/widgets", "acme/gadgets"},
+			}},
+		}
 	case agent.ConciergeAgent:
 		return []Fixture{
 			{"default", ConciergeData()},

@@ -320,6 +320,19 @@ const (
 // anything else.
 var StepUpMCPs = []string{"post-office"}
 
+// GithubIssueSandbox is the sbx sandbox name — and GithubIssueSession the ACP
+// session id — of the GitHub-issue agent. There is exactly one, independent of
+// any project path.
+const (
+	GithubIssueSandbox = "github-issue"
+	GithubIssueSession = "github-issue-agent"
+)
+
+// GithubIssueMCPs are the GitHub-issue agent's gateway servers: github, to
+// read the tracked repos' issues, and post-office, to ask the operator. The
+// gateway is static (MCPGatewayDynamic is false for it).
+var GithubIssueMCPs = []string{"github", "post-office"}
+
 // CommandBuilder produces the argv that the launcher runs inside the
 // workspace. Production builds a claude invocation; tests can return
 // `sleep 1` or similar.
