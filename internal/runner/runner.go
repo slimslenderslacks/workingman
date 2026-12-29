@@ -664,6 +664,19 @@ type Runner struct {
 	// means none, and the Registry is the two built-ins alone.
 	HarnessFile *HarnessFile
 
+	// DynamicToolchains turns on per-launch toolchain images for the built-in
+	// harnesses (orch daemon --dynamic-toolchains): before creating a sandbox
+	// the toolchain files of the task's repos are merged and resolved to an
+	// image by Toolchains, which replaces the harness's Image (the value `sbx
+	// create -t` gets). Off by default; any failure falls back to the static
+	// image. Needs Toolchains.
+	DynamicToolchains bool
+	// Toolchains builds or finds the toolchain image. Nil disables the feature.
+	Toolchains ToolchainBuilder
+	// ToolchainTimeout bounds one launch-time resolution. Zero means
+	// toolchain.DefaultBuildTimeout.
+	ToolchainTimeout time.Duration
+
 	// ExtraCACerts, when set, is the absolute path of a PEM bundle of extra
 	// CAs (a TLS-inspecting VPN's root) that every sandbox must trust — see
 	// docs/explanation/sandbox-custom-ca.md. orch validates it at startup (sbx.LoadExtraCA).
@@ -1541,6 +1554,7 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 	if err != nil {
 		return nil, SessionConfig{}, err
 	}
+	h = r.withToolchain(ctx, h, planRepoDirs(p, workingDir, planningWorktree))
 
 	sessionsRoot, err := r.sessionsRoot()
 	if err != nil {

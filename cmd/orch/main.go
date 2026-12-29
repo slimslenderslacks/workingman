@@ -320,6 +320,13 @@ func serveDaemon(o *daemonFlags) {
 		}
 		r.HarnessFile = runner.NewHarnessFile(harnessesPath, a.Log)
 		r.Prewarm = o.prewarm
+		if o.dynamicToolchains {
+			b, err := newToolchainBuilder(o)
+			if err != nil {
+				log.Fatalf("orch: --dynamic-toolchains: %v", err)
+			}
+			r.DynamicToolchains, r.Toolchains, r.ToolchainTimeout = true, b, o.toolchainTimeout
+		}
 		r.AcpWrapperPath = o.acpWrapper
 		r.SessionsRoot = o.sessionsRoot
 		r.WolfOnHost = o.wolfHost

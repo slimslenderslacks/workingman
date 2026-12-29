@@ -15,6 +15,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/postoffice"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/sbx"
+	"github.com/slimslenderslacks/work/internal/toolchain"
 )
 
 // daemonFlags is the flag set of `orch daemon`.
@@ -38,6 +39,11 @@ type daemonFlags struct {
 	workingmanMode       workingmanFlag
 	stepUpMode           workingmanFlag
 	prewarm              bool
+	dynamicToolchains    bool
+	toolchainKitDir      string
+	toolchainPodman      string
+	toolchainStore       string
+	toolchainTimeout     time.Duration
 	conciergeMode        workingmanFlag
 	conciergeDir         string
 	conciergeRoots       stringList
@@ -72,6 +78,11 @@ func defineDaemonFlags(fs *flag.FlagSet) *daemonFlags {
 	fs.StringVar(&o.stubRoot, "stub-workspace-root", "", `when --workspace-manager=stub, directory where workspaces are created (default: $TMPDIR/orch-workspaces)`)
 	fs.StringVar(&o.acpKit, "acp-kit", "", "optional sbx kit layered onto every ACP sandbox at create time (a local kit dir or published ref). Not needed with --acp-image, whose image already has the ACP entrypoint; with no --acp-image it installs that entrypoint onto the stock claude template. Setting either flag turns ACP mode on")
 	fs.StringVar(&o.acpImage, "acp-image", "", "prebuilt container image every ACP sandbox is created from, passed to `sbx create -t`, e.g. slimslenderslacks/claude-code-acp:0.90.0 (which bakes the ACP bridge and its claude-acp-client entrypoint). When set (or --acp-kit is), the planning/task/commit agents, the wolf and the workingman agent launch as acp-wrapper-backed ACP sessions instead of in terminal tabs running 'sbx exec claude -p'")
+	fs.BoolVar(&o.dynamicToolchains, "dynamic-toolchains", os.Getenv("WORKINGMAN_DYNAMIC_TOOLCHAINS") == "1", "build each ACP launch's sandbox image from the .workingman-toolchain.yaml files of the task's repos (merged; the nix base image when none has one) for the claude-acp and codex-acp harnesses, falling back to their static image with a warning if resolution fails (default $WORKINGMAN_DYNAMIC_TOOLCHAINS=1, else off). Needs --toolchain-kit-dir and podman. Only used in ACP mode")
+	fs.StringVar(&o.toolchainKitDir, "toolchain-kit-dir", os.Getenv("WORKINGMAN_ACP_KIT"), "acp-kit checkout holding nix/build-image, for --dynamic-toolchains (default $WORKINGMAN_ACP_KIT)")
+	fs.StringVar(&o.toolchainPodman, "toolchain-podman", os.Getenv("WORKINGMAN_PODMAN"), "podman binary for --dynamic-toolchains (default $WORKINGMAN_PODMAN, else podman on PATH)")
+	fs.StringVar(&o.toolchainStore, "toolchain-store", "", "toolchain image store and build logs for --dynamic-toolchains (default ~/.workingman/toolchain)")
+	fs.DurationVar(&o.toolchainTimeout, "toolchain-timeout", toolchain.DefaultBuildTimeout, "bound on one launch's toolchain image resolution (build and push) before falling back to the static image")
 	fs.StringVar(&o.codexImage, "codex-image", runner.DefaultCodexImage, "image of the opt-in codex-acp harness (OpenAI Codex): a task's `harness: codex-acp` or a concierge request for it creates its sandbox with `sbx create codex -t <image>` and runs acp-kit's codex-acp-client (ACP sessions, via `acp-wrapper --agent codex`) or its `codex` shim (concierge tabs). Only used in ACP mode (--acp-image or --acp-kit)")
 	fs.StringVar(&o.harnessesFile, "harnesses-file", "", "the harness registry file: harnesses beyond the claude-acp and codex-acp built-ins, each a name, agent (claude or codex), image, kit, description and tools, that a task's `harness:` or a concierge request may name (default ~/.config/workingman/harnesses.yaml, honouring $XDG_CONFIG_HOME). Re-read when it changes; an invalid file is logged as harness_registry_invalid and the last good entries are kept. A missing file adds nothing. Only used in ACP mode (--acp-image or --acp-kit). See docs/proposals/agent-extensibility.md I.1")
 	fs.StringVar(&o.extraCACerts, "extra-ca-certs", os.Getenv(sbx.ExtraCAEnv), "PEM bundle of extra CAs every sandbox must trust, for a laptop whose VPN re-signs HTTPS with a corporate root (default $WORKINGMAN_EXTRA_CA_CERTS). Validated at startup: orch exits if the file is unreadable or holds no PEM certificate, and warns (subject + notAfter) about expired certs. Passed to every sandbox-creating path; empty changes nothing. See docs/explanation/sandbox-custom-ca.md")
@@ -282,4 +293,26 @@ func configPath(flag, name, what string, getenv func(string) string) (string, er
 		home = h
 	}
 	return filepath.Join(home, ".config", "workingman", name), nil
+}
+
+// newToolchainBuilder is the Builder behind --dynamic-toolchains.
+func newToolchainBuilder(o *daemonFlags) (*toolchain.Builder, error) {
+	if strings.TrimSpace(o.toolchainKitDir) == "" {
+		return nil, errors.New("--toolchain-kit-dir (or $WORKINGMAN_ACP_KIT) is required")
+	}
+	dir := o.toolchainStore
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		dir = filepath.Join(home, ".workingman", "toolchain")
+	}
+	return &toolchain.Builder{
+		KitDir:  o.toolchainKitDir,
+		Podman:  o.toolchainPodman,
+		Store:   &toolchain.Store{Dir: dir},
+		Timeout: o.toolchainTimeout,
+		LogDir:  filepath.Join(dir, "logs"),
+	}, nil
 }
