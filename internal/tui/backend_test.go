@@ -61,6 +61,7 @@ func (b *fakeBackend) Review(p string) (string, bool, error) {
 	name, err := b.act("review", p)
 	return name, false, err
 }
+func (b *fakeBackend) Merge(p string) (string, error)   { return b.act("merge", p) }
 func (b *fakeBackend) Cleanup(p string) (string, error) { return b.act("cleanup", p) }
 func (b *fakeBackend) Hide(p string) (string, error)    { return b.act("hide", p) }
 func (b *fakeBackend) Show(p string) (string, error)    { return b.act("show", p) }

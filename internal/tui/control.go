@@ -6,7 +6,7 @@ import (
 	"github.com/slimslenderslacks/work/internal/control"
 )
 
-// The project-file writes behind :stop, :start, :wolf, :review, :cleanup,
+// The project-file writes behind :stop, :start, :wolf, :review, :merge, :cleanup,
 // :hide and :show live in internal/control, together with their
 // preconditions and refusal text, so every front end refuses the same actions
 // with the same words. These wrappers keep the TUI's names for them;
@@ -22,6 +22,8 @@ func requestCleanup(projectPath string) (string, error) {
 }
 func requestHide(projectPath string) (string, error) { return control.Hide(projectPath) }
 func requestShow(projectPath string) (string, error) { return control.Show(projectPath) }
+
+func requestMerge(projectPath string) (string, error) { return control.Merge(projectPath) }
 
 func requestReview(projectPath string) (name string, kicked bool, err error) {
 	return control.Review(projectPath)
@@ -39,6 +41,7 @@ func (fileActions) SummonWolf(p string) (string, error) { return summonWolf(p) }
 func (fileActions) Review(p string) (string, bool, error) {
 	return requestReview(p)
 }
+func (fileActions) Merge(p string) (string, error)   { return requestMerge(p) }
 func (fileActions) Cleanup(p string) (string, error) { return requestCleanup(p) }
 func (fileActions) Hide(p string) (string, error)    { return requestHide(p) }
 func (fileActions) Show(p string) (string, error)    { return requestShow(p) }

@@ -6,7 +6,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/project"
@@ -86,15 +88,109 @@ func (d *Daemon) syncMergePoll(projectPath string, p *project.Project) {
 	}()
 }
 
-// onMergePoll is the merge poll's callback. It re-reads the project and
-// unregisters itself once the project is no longer working or has opted out.
-// Otherwise it stands aside while a merge is already in hand — a merge agent
-// in flight (possibly waiting on the operator), or a merge task that is ready,
-// running or awaiting integration — and else fetches each repo's origin base
-// and launches the merge agent when the project branch lacks origin's tip it
-// has not been launched for yet.
+// Merge-poll results, as recorded in mergePollState.Result. A skip carries its
+// reason after the colon ("skipped:planning_in_flight"), an error its message.
+const (
+	mergeResultLaunched   = "launched"
+	mergeResultUpToDate   = "up-to-date"
+	mergeResultSkipped    = "skipped:"
+	mergeResultErrorStart = "error:"
+)
+
+// Triggers of a merge poll run.
+const (
+	mergeTriggerScheduled = "scheduled"
+	mergeTriggerManual    = "manual"
+)
+
+// mergePollState is what the daemon remembers of a project's merge poll: when
+// it last ran, why (scheduled tick or a `merge_now` request) and with what
+// result. It is in memory only: a restart re-arms the poll, which checks at
+// once.
+type mergePollState struct {
+	LastRun time.Time
+	Trigger string
+	Result  string
+}
+
+// MergePollStatus is mergePollState plus the poll's next scheduled run, for
+// the snapshot. The zero value means the poll never ran and is not armed.
+type MergePollStatus struct {
+	LastRun time.Time
+	Trigger string
+	Result  string
+	Next    time.Time // zero when the poll is not armed (or the scheduler not started)
+}
+
+// mergePollStatus returns the project's merge-poll state.
+func (d *Daemon) mergePollStatus(projectPath string) MergePollStatus {
+	d.mergePollMu.Lock()
+	st := d.mergePollStates[projectPath]
+	d.mergePollMu.Unlock()
+	out := MergePollStatus{LastRun: st.LastRun, Trigger: st.Trigger, Result: st.Result}
+	if d.scheduler != nil {
+		out.Next = d.scheduler.Next(mergePollKey(projectPath))
+	}
+	return out
+}
+
+// recordMergePoll stores the outcome of a poll run.
+func (d *Daemon) recordMergePoll(projectPath, trigger, result string) {
+	d.mergePollMu.Lock()
+	defer d.mergePollMu.Unlock()
+	if d.mergePollStates == nil {
+		d.mergePollStates = map[string]mergePollState{}
+	}
+	d.mergePollStates[projectPath] = mergePollState{LastRun: time.Now(), Trigger: trigger, Result: result}
+}
+
+// onMergePoll is the merge poll's scheduled callback; see runMergePoll.
 func (d *Daemon) onMergePoll(projectPath string) {
+	d.runMergePoll(projectPath, mergeTriggerScheduled)
+}
+
+// forceMergeNow honors a `merge_now` request: it clears the one-shot flag (as
+// the daemon, so the clearing write can't retrigger dispatch), audits the
+// request, and runs the merge poll for the project at once, off the calling
+// goroutine since the fetch is network work. The flag is cleared before the
+// run, as for review_now: the periodic poll is unaffected, so a request lost
+// to a crash falls back to the normal cadence. The outcome — including a skip
+// and its reason — is recorded and audited by the run.
+func (d *Daemon) forceMergeNow(projectPath string, p *project.Project) {
+	if _, err := d.updateProject(projectPath, p, func(cur *project.Project) bool {
+		if !cur.MergeNow {
+			return false
+		}
+		cur.MergeNow = false
+		return true
+	}); err != nil {
+		d.audit.Log("project_save_error", "path", projectPath, "err", err.Error())
+	}
+	d.audit.Log("merge_now_requested", "path", projectPath)
+	if !d.beginHandler() {
+		return
+	}
+	go func() {
+		defer d.handlers.Done()
+		d.runMergePoll(projectPath, mergeTriggerManual)
+	}()
+}
+
+// runMergePoll runs one merge poll and records its result. It re-reads the
+// project and, for a scheduled run, unregisters the poll once the project is
+// no longer working or has opted out. Otherwise it stands aside while a merge
+// is already in hand — a merge agent in flight (possibly waiting on the
+// operator), a planner, or a merge task that is ready, running or awaiting
+// integration — and else fetches each repo's origin base and launches the
+// merge agent when the project branch lacks origin's tip it has not been
+// launched for yet. A manual run is subject to the same guards; where it is
+// turned away the reason is its recorded result.
+func (d *Daemon) runMergePoll(projectPath, trigger string) {
+	manual := trigger == mergeTriggerManual
 	if d.scheduler == nil || d.runner == nil {
+		if manual {
+			d.finishMergePoll(projectPath, trigger, mergeResultSkipped+"no_runner")
+		}
 		return
 	}
 	mu, _ := d.mergePollLocks.LoadOrStore(projectPath, &sync.Mutex{})
@@ -106,21 +202,55 @@ func (d *Daemon) onMergePoll(projectPath string) {
 			d.audit.Log("project_load_error", "path", projectPath, "err", err.Error())
 		}
 		d.scheduler.Unregister(mergePollKey(projectPath))
+		if manual {
+			d.finishMergePoll(projectPath, trigger, mergeResultErrorStart+err.Error())
+		}
 		return
 	}
-	if p.Status != project.StatusWorking || !p.MergeUpstreamEnabled() {
-		d.scheduler.Unregister(mergePollKey(projectPath))
+	if p.Status != project.StatusWorking || !p.MergeUpstreamEnabled() || !d.worktreesEnabled() {
+		reason := "not_working:" + string(p.Status)
+		switch {
+		case p.Status == project.StatusWorking && !p.MergeUpstreamEnabled():
+			reason = "merge_upstream_disabled"
+		case p.Status == project.StatusWorking:
+			reason = "worktrees_disabled"
+		}
+		if !manual {
+			d.scheduler.Unregister(mergePollKey(projectPath))
+		}
+		d.finishMergePoll(projectPath, trigger, mergeResultSkipped+reason)
 		return
 	}
 	if reason := d.mergeInHand(projectPath); reason != "" {
 		d.audit.Log("merge_poll_skip", "path", projectPath, "reason", reason)
+		d.finishMergePoll(projectPath, trigger, mergeResultSkipped+reason)
 		return
 	}
-	moves := d.upstreamMoves(projectPath, p)
+	moves, failure := d.upstreamMoves(projectPath, p)
 	if len(moves) == 0 {
+		if failure != "" {
+			d.finishMergePoll(projectPath, trigger, mergeResultErrorStart+failure)
+		} else {
+			d.finishMergePoll(projectPath, trigger, mergeResultUpToDate)
+		}
 		return
 	}
-	d.launchMergeAgent(projectPath, p, moves)
+	d.finishMergePoll(projectPath, trigger, d.launchMergeAgent(projectPath, p, moves))
+}
+
+// finishMergePoll records a poll's result. A manual run also audits it, as
+// merge_now_skipped when the guards turned the request away and merge_now_done
+// otherwise (an error counts as done: the check ran and failed).
+func (d *Daemon) finishMergePoll(projectPath, trigger, result string) {
+	d.recordMergePoll(projectPath, trigger, result)
+	if trigger != mergeTriggerManual {
+		return
+	}
+	event := "merge_now_done"
+	if strings.HasPrefix(result, mergeResultSkipped) {
+		event = "merge_now_skipped"
+	}
+	d.audit.Log(event, "path", projectPath, "result", result)
 }
 
 // mergeInHand returns why no new merge request should be raised for the
@@ -183,16 +313,16 @@ func mergeTaskOutstanding(projectPath string) string {
 // out those the merge agent was already launched for at that very commit. A
 // repo that is not provisioned yet, has no project branch yet, is being
 // created empty, or whose fetch fails is skipped (the failure is audited; the
-// next poll retries).
-func (d *Daemon) upstreamMoves(projectPath string, p *project.Project) []upstreamMove {
+// next poll retries); the first such failure is returned for the poll's
+// recorded result.
+func (d *Daemon) upstreamMoves(projectPath string, p *project.Project) (moves []upstreamMove, failure string) {
 	if p.Branch == "" || !d.worktreesEnabled() {
-		return nil
+		return nil, ""
 	}
 	shared, err := d.runner.Workspaces.Path(p.Branch)
 	if err != nil {
-		return nil
+		return nil, ""
 	}
-	var moves []upstreamMove
 	for _, r := range workspaceReposFor(p) {
 		if r.Create {
 			continue // a brand-new repo has no upstream history to fall behind
@@ -212,11 +342,13 @@ func (d *Daemon) upstreamMoves(projectPath string, p *project.Project) []upstrea
 		tip, err := d.worktrees.FetchBase(d.ctx, dir, base)
 		if err != nil {
 			d.audit.Log("merge_fetch_failed", "path", projectPath, "repo", repo, "ref", "origin/"+base, "err", err.Error())
+			failure = firstNonEmpty(failure, repo+": fetch origin/"+base+": "+err.Error())
 			continue
 		}
 		contained, err := d.worktrees.IsAncestor(d.ctx, dir, tip, p.Branch)
 		if err != nil {
 			d.audit.Log("merge_check_failed", "path", projectPath, "repo", repo, "ref", "origin/"+base, "err", err.Error())
+			failure = firstNonEmpty(failure, repo+": check origin/"+base+": "+err.Error())
 			continue
 		}
 		if contained {
@@ -228,19 +360,20 @@ func (d *Daemon) upstreamMoves(projectPath string, p *project.Project) []upstrea
 		d.audit.Log("merge_behind", "path", projectPath, "repo", repo, "ref", "origin/"+base, "commit", tip)
 		moves = append(moves, upstreamMove{repo: repo, base: base, tip: tip})
 	}
-	return moves
+	return moves, failure
 }
 
 // launchMergeAgent records the moves as asked (so a poll, a restart or the
 // agent's own end does not raise the same request again) and starts the merge
 // agent in the project's control directory, in its own session slot. A launch
-// that fails takes the record back, so the next poll retries. On session end
+// that fails takes the record back, so the next poll retries. It returns the
+// poll result to record. On session end
 // the project is re-dispatched, which admits the merge task the agent may have
 // written.
-func (d *Daemon) launchMergeAgent(projectPath string, p *project.Project, moves []upstreamMove) {
+func (d *Daemon) launchMergeAgent(projectPath string, p *project.Project, moves []upstreamMove) string {
 	if d.mergeSessionLive(projectPath) {
 		d.audit.Log("session_skip_duplicate", "path", projectPath, "kind", agent.MergeAgent.String())
-		return
+		return mergeResultSkipped + "merge_agent_in_flight"
 	}
 	if _, err := d.updateProject(projectPath, p, func(cur *project.Project) bool {
 		if cur.MergeAsked == nil {
@@ -252,7 +385,7 @@ func (d *Daemon) launchMergeAgent(projectPath string, p *project.Project, moves 
 		return true
 	}); err != nil {
 		d.audit.Log("project_save_error", "path", projectPath, "err", err.Error())
-		return
+		return mergeResultErrorStart + err.Error()
 	}
 	d.audit.Log("merge_dispatch", "path", projectPath, "branch", p.Branch, "repos", fmt.Sprint(len(moves)))
 	started, err := d.startSessionTracked(mergeSessionKey(projectPath), d.mergeAgentPlan(projectPath, p, moves), func(waitErr error) {
@@ -260,7 +393,19 @@ func (d *Daemon) launchMergeAgent(projectPath string, p *project.Project, moves 
 	})
 	if err != nil || !started {
 		d.unmarkMergeAsked(projectPath, p, moves)
+		if err != nil {
+			return mergeResultErrorStart + err.Error()
+		}
+		return mergeResultSkipped + "merge_agent_not_started"
 	}
+	return mergeResultLaunched
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 // mergeAgentPlan is the runner plan launchMergeAgent starts the merge agent

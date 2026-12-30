@@ -71,7 +71,7 @@
 // row of work-stream cards above it, and hidden by the full-screen views.
 //
 // Overlays sit on top of the columns: "z" zooms the focused pane, ":" opens
-// the command picker (dir, session, wolf, orch, workspace, review, cleanup, stop,
+// the command picker (dir, session, wolf, orch, workspace, review, merge, cleanup, stop,
 // start, hide, show), and "a"
 // opens the full-window ACP tab view, one tab per live ACP session with its
 // transcript (prompts, streamed text, tool calls, plans). Conversational

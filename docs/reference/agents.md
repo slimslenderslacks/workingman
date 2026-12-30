@@ -1529,6 +1529,19 @@ not contained, the agent is launched in the project's control dir with the
 repos and commits that moved (`prompts.Data.UpstreamMoves`, `.BaseBranch`), the
 github MCP (read-only by its prompt) and the post-office.
 
+**Which projects, and when.** The poll covers exactly the projects that are
+`working`, have not set `merge_upstream: false`, and run with worktrees enabled
+(`syncMergePoll`); any other project has the schedule dropped. The schedule is
+`@every 15m` (`mergePollSpec`), and a newly armed poll also checks once at once.
+Besides the tick, `merge_now: true` in `project.yaml` (the one-shot flag behind
+the TUI's `:merge`, or set by the workingman agent) runs the same check
+immediately, whatever the project's status, under the same guards. The daemon
+clears the flag before the run; a request the guards turn away is not dropped
+silently: the reason (`skipped:not_working:<status>`, `skipped:merge_upstream_disabled`,
+`skipped:merge_agent_in_flight`, ...) is the poll's last result in the snapshot's
+`merge_poll` (see [state-snapshot](state-snapshot.md)) and is audited as
+`merge_now_requested` then `merge_now_done` or `merge_now_skipped`.
+
 **Dedupe.** The launch records `repo -> origin commit` in `project.yaml`'s
 `merge_asked` first, so an origin commit is asked about once: not again after
 the operator answered or denied, nor after a daemon restart; asked again only

@@ -6,6 +6,7 @@
   "description": "pipeline",
   "review": false,
   "review_now": false,
+  "merge_now": false,
   "cleanup": false,
   "archive": false,
   "replan": false,
