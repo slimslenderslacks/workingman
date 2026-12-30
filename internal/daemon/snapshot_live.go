@@ -549,5 +549,15 @@ func (d *Daemon) projectLive(projectPath string, sessions []SessionSnapshot) *Pr
 		}
 		live.CronSchedule = d.scheduler.Spec(projectPath)
 	}
+	if ms := d.mergePollStatus(projectPath); !ms.LastRun.IsZero() || !ms.Next.IsZero() {
+		info := &MergePollInfo{Trigger: ms.Trigger, Result: ms.Result}
+		if !ms.LastRun.IsZero() {
+			info.LastRun = utcTime(&ms.LastRun)
+		}
+		if !ms.Next.IsZero() {
+			info.NextRun = utcTime(&ms.Next)
+		}
+		live.MergePoll = info
+	}
 	return live
 }

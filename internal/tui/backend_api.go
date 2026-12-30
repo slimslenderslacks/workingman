@@ -324,6 +324,13 @@ func (b *APIBackend) SummonWolf(p string) (string, error) { return b.simpleActio
 // Cleanup is POST /projects/{id}/actions/cleanup.
 func (b *APIBackend) Cleanup(p string) (string, error) { return b.simpleAction(p, api.ActionCleanup) }
 
+// Merge is POST /projects/{id}/actions/merge.
+func (b *APIBackend) Merge(p string) (string, error) { return b.simpleAction(p, actionMerge) }
+
+// actionMerge is the project action behind :merge. It is not yet among the
+// api package's Action constants.
+const actionMerge = "merge"
+
 // Hide is POST /projects/{id}/actions/hide.
 func (b *APIBackend) Hide(p string) (string, error) { return b.simpleAction(p, api.ActionHide) }
 

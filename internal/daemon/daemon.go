@@ -57,6 +57,10 @@ type Daemon struct {
 	// fetch the same repo's base ref concurrently (git rejects the second ref
 	// update, and the poll would skip its launch).
 	mergePollLocks sync.Map
+	// mergePollStates is the last outcome of each project's merge poll, under
+	// mergePollMu (see mergePollStatus).
+	mergePollMu     sync.Mutex
+	mergePollStates map[string]mergePollState
 
 	sessionsMu sync.Mutex
 	// sessions is keyed by the project file path for the project and review

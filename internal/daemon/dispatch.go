@@ -205,6 +205,11 @@ func (d *Daemon) dispatchProject(path string, p *project.Project) {
 	if !d.registerCronIfAny(path, p) {
 		return
 	}
+	// A `:merge` request is served whatever the status: the merge poll's own
+	// guards decide, and record why a request they turn away did not run.
+	if p.MergeNow {
+		d.forceMergeNow(path, p)
+	}
 	// A cleanup request outranks status routing, so `:cleanup` works on a
 	// project sitting in any status (see project.Project.Cleanup). We return
 	// instead of also running the status's normal agent: that agent would be
