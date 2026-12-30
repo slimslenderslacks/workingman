@@ -1,14 +1,9 @@
 package daemon
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -495,7 +490,7 @@ type promptWorker struct {
 	gone   bool                 // the attachment saw the session end
 	// foreign is true between another client's turn text and its end.
 	foreign bool
-	log     *turnLog
+	log     *acpchat.TurnLog
 }
 
 // head returns the first queued prompt or, when there is none, the reload
@@ -761,13 +756,13 @@ func (w *promptWorker) busy(rec session.Session) bool {
 	if path == "" {
 		path = filepath.Join(w.p.sessions.Dir(w.id), "stream.log") // acpwrapper.LogName
 	}
-	if w.log == nil || w.log.path != path {
-		w.log = &turnLog{path: path, pending: map[string]int{}}
+	if w.log == nil || w.log.Path() != path {
+		w.log = acpchat.NewTurnLog(path)
 	}
-	if err := w.log.update(); err != nil {
+	if err := w.log.Update(); err != nil {
 		return true
 	}
-	return w.log.ended == 0 || w.log.open() > 0
+	return w.log.Busy()
 }
 
 // sessionPromptMeta is the injected prompt's _meta: who sent it, and that it
@@ -795,112 +790,4 @@ func bumpPromptCount(store session.Store, id string) error {
 		}
 	}
 	return fmt.Errorf("prompt_count of %s kept changing", id)
-}
-
-// turnLog follows a session's stream.log to tell whether a turn is open: a
-// recorded client prompt (acpclient.PromptRecordMethod) is open until the
-// agent answers its request id with a stopReason or an error. The bridge
-// does not rewrite ids, so two clients can use the same one; pending counts
-// per id, and an answer closes one. It reads only what was appended since
-// the last update, and starts over if the file shrinks.
-type turnLog struct {
-	path    string
-	off     int64
-	partial []byte
-	pending map[string]int // open prompts by request id
-	ended   int            // prompt answers seen: turns that ended
-}
-
-func (l *turnLog) open() int {
-	n := 0
-	for _, c := range l.pending {
-		n += c
-	}
-	return n
-}
-
-func (l *turnLog) update() error {
-	f, err := os.Open(l.path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if fi, err := f.Stat(); err == nil && fi.Size() < l.off {
-		*l = turnLog{path: l.path, pending: map[string]int{}}
-	}
-	if _, err := f.Seek(l.off, io.SeekStart); err != nil {
-		return err
-	}
-	br := bufio.NewReader(f)
-	for {
-		chunk, err := br.ReadBytes('\n')
-		l.off += int64(len(chunk))
-		if len(chunk) > 0 {
-			if chunk[len(chunk)-1] != '\n' {
-				l.partial = append(l.partial, chunk...)
-			} else {
-				line := chunk
-				if len(l.partial) > 0 {
-					line = append(l.partial, chunk...)
-					l.partial = nil
-				}
-				l.line(line)
-			}
-		}
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-	}
-}
-
-// line applies one stream.log line.
-func (l *turnLog) line(line []byte) {
-	if bytes.Contains(line, []byte(acpclient.PromptRecordMethod)) {
-		var rec struct {
-			Method string `json:"method"`
-			Params struct {
-				Request struct {
-					ID json.RawMessage `json:"id"`
-				} `json:"request"`
-			} `json:"params"`
-		}
-		if json.Unmarshal(line, &rec) == nil && rec.Method == acpclient.PromptRecordMethod && len(rec.Params.Request.ID) > 0 {
-			l.pending[string(rec.Params.Request.ID)]++
-			return
-		}
-	}
-	var fr struct {
-		ID     json.RawMessage `json:"id"`
-		Method string          `json:"method"`
-		Result *struct {
-			StopReason string `json:"stopReason"`
-		} `json:"result"`
-		Error json.RawMessage `json:"error"`
-	}
-	if json.Unmarshal(line, &fr) != nil || len(fr.ID) == 0 || fr.Method != "" {
-		return
-	}
-	id := string(fr.ID)
-	switch {
-	case fr.Result != nil && fr.Result.StopReason != "":
-		// A prompt's answer, recorded or not (logs from before prompts were
-		// recorded hold only the answers).
-		l.ended++
-	case len(fr.Error) > 0 && l.pending[id] > 0:
-		l.ended++
-	default:
-		return
-	}
-	if l.pending[id] > 0 {
-		l.pending[id]--
-		if l.pending[id] == 0 {
-			delete(l.pending, id)
-		}
-	}
 }

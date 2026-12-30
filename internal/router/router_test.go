@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/slimslenderslacks/work/internal/acpchat"
+	"github.com/slimslenderslacks/work/internal/acpclient"
 	"github.com/slimslenderslacks/work/internal/channels"
 	"github.com/slimslenderslacks/work/internal/channels/channeltest"
 )
@@ -1288,5 +1291,112 @@ func TestReplyToSleepyHeadAnnouncement(t *testing.T) {
 	contains(t, got[1], "sleepy-head has ended")
 	if len(h.agentFake().Asks()) != 0 {
 		t.Fatal("an unroutable sleepy-head reply must not be asked of the workingman agent")
+	}
+}
+
+// --- a wolf busy with another client's turn ---
+
+// busyFlag is a Config.SessionBusy the test flips.
+type busyFlag struct{ v atomic.Bool }
+
+func (b *busyFlag) busy(Session) bool { return b.v.Load() }
+
+func busyHarness(t *testing.T, b *busyFlag) (*harness, *fakeAgent) {
+	h := newHarness(t, func(c *Config) {
+		c.SessionBusy = b.busy
+		c.BusyPoll = 10 * time.Millisecond
+	})
+	_, wolf := h.addWolf("alpha")
+	h.say("/wolf alpha")
+	h.wait(1)
+	return h, wolf
+}
+
+func TestBusyWolfQueuesThenAsks(t *testing.T) {
+	b := &busyFlag{}
+	b.v.Store(true)
+	h, wolf := busyHarness(t, b)
+	h.say("from channel")
+	got := h.wait(2)
+	contains(t, got[1], "busy with another turn")
+	contains(t, got[1], "queued")
+	if len(h.settle()) != 2 || len(wolf.Asks()) != 0 {
+		t.Fatalf("message must be held while busy: sent=%q asks=%q", h.sent(), wolf.Asks())
+	}
+	b.v.Store(false)
+	got = h.wait(3)
+	contains(t, got[2], "echo: from channel")
+	if a := wolf.Asks(); len(a) != 1 || a[0] != "from channel" {
+		t.Fatalf("asks = %q", a)
+	}
+}
+
+func TestIdleWolfAsksWithoutAck(t *testing.T) {
+	h, wolf := busyHarness(t, &busyFlag{})
+	h.say("hi")
+	got := h.wait(2)
+	if len(got) != 2 || !strings.Contains(got[1], "echo: hi") || len(wolf.Asks()) != 1 {
+		t.Fatalf("got %q asks %q", got, wolf.Asks())
+	}
+}
+
+func TestBusyWolfGivesUpAtTurnTimeout(t *testing.T) {
+	b := &busyFlag{}
+	b.v.Store(true)
+	h := newHarness(t, func(c *Config) {
+		c.SessionBusy = b.busy
+		c.BusyPoll = 10 * time.Millisecond
+		c.TurnTimeout = 80 * time.Millisecond
+	})
+	_, wolf := h.addWolf("alpha")
+	h.say("/wolf alpha")
+	h.wait(1)
+	h.say("hello")
+	got := h.wait(3)
+	contains(t, got[2], "still busy")
+	if len(wolf.Asks()) != 0 {
+		t.Fatalf("asked a busy session: %q", wolf.Asks())
+	}
+}
+
+func TestBusyWolfRouterCloseWhileQueued(t *testing.T) {
+	b := &busyFlag{}
+	b.v.Store(true)
+	h, wolf := busyHarness(t, b)
+	h.say("hello")
+	h.wait(2)
+	h.r.Close()
+	b.v.Store(false)
+	if len(h.settle()) != 2 || len(wolf.Asks()) != 0 {
+		t.Fatalf("a cancelled queued message was sent: sent=%q asks=%q", h.sent(), wolf.Asks())
+	}
+}
+
+// TestStreamLogBusy: the default busy check reads the session's stream.log —
+// a foreign turn open before the first chunk of ours keeps the message queued.
+func TestStreamLogBusy(t *testing.T) {
+	dir := t.TempDir()
+	s := Session{Ref: dir}
+	if streamLogBusy(s) {
+		t.Fatal("session without a log must not be busy")
+	}
+	if streamLogBusy(Session{Ref: "wolf-1"}) {
+		t.Fatal("a Ref that is not a path must not be busy")
+	}
+	log := filepath.Join(dir, "stream.log")
+	prompt := string(acpclient.PromptRecordLine([]byte(`{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"sessionId":"a","prompt":[{"type":"text","text":"go"}]}}` + "\n")))
+	answer := `{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}` + "\n"
+	write := func(s string) {
+		if err := os.WriteFile(log, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(prompt)
+	if !streamLogBusy(s) {
+		t.Fatal("open foreign prompt: want busy")
+	}
+	write(prompt + answer)
+	if streamLogBusy(s) {
+		t.Fatal("answered prompt: want idle")
 	}
 }
