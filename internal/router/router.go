@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +21,7 @@ const (
 	DefaultTurnTimeout       = 5 * time.Minute
 	DefaultThinkingAfter     = 10 * time.Second
 	DefaultTypingEvery       = 20 * time.Second
+	DefaultBusyPoll          = time.Second
 	DefaultQueueSize         = 5
 	DefaultPermissionTimeout = 2 * time.Minute
 	DefaultAttachTimeout     = 15 * time.Second
@@ -143,6 +146,13 @@ type Config struct {
 	PermissionTimeout time.Duration
 	AttachTimeout     time.Duration
 	SendTimeout       time.Duration
+	// SessionBusy reports whether a wolf session is mid-turn for another client
+	// (the TUI, say), so a message can be held until it is idle. Defaults to
+	// the session's stream.log (see acpchat.SessionBusy); a session whose log
+	// cannot be located or does not exist yet is never busy.
+	SessionBusy func(Session) bool
+	// BusyPoll is how often a message held for a busy session re-checks it.
+	BusyPoll time.Duration
 	// MaxReplyRunes truncates a reply (after redaction) beyond this length.
 	MaxReplyRunes int
 }
@@ -162,6 +172,10 @@ func (c *Config) applyDefaults() {
 	def(&c.PermissionTimeout, DefaultPermissionTimeout)
 	def(&c.AttachTimeout, DefaultAttachTimeout)
 	def(&c.SendTimeout, DefaultSendTimeout)
+	def(&c.BusyPoll, DefaultBusyPoll)
+	if c.SessionBusy == nil {
+		c.SessionBusy = streamLogBusy
+	}
 	if c.QueueSize <= 0 {
 		c.QueueSize = DefaultQueueSize
 	}
@@ -497,4 +511,18 @@ func (r *Router) unbindIf(c *chat, b *Session) {
 		c.wolf = nil
 	}
 	r.mu.Unlock()
+}
+
+// streamLogBusy is the default Config.SessionBusy: the busy rule of the
+// session's stream.log. A Ref that is not a directory path, or a session
+// without a log, is not busy.
+func streamLogBusy(s Session) bool {
+	if !strings.ContainsAny(s.Ref, `/\`) {
+		return false
+	}
+	path := filepath.Join(s.Ref, "stream.log")
+	if _, err := os.Stat(path); err != nil {
+		return false
+	}
+	return acpchat.SessionBusy(path)
 }
