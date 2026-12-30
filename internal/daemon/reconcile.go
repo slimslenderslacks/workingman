@@ -127,6 +127,19 @@ func (d *Daemon) reconcileSessions() {
 			}
 			continue
 		}
+		if kind == agent.GithubIssueAgent {
+			// Like the Step-Up agent: adopted only by a daemon that supervises
+			// one, under its fixed key, with the supervisor told when it ends.
+			if d.githubIssue == nil {
+				continue
+			}
+			sess := newReconciledSession(rec.ID, store, d.SandboxAlive)
+			if d.trackConfiguredSession(githubIssueSessionKey, sess, kind, "", d.reconciledConfig(rec, kind), func(error) { d.githubIssue.signalEnded() }) {
+				d.audit.Log("session_reconciled", "key", githubIssueSessionKey, "kind", rec.Kind, "id", rec.ID)
+				poke(d.githubIssue.started)
+			}
+			continue
+		}
 		if kind == agent.SleepyHeadAgent {
 			// Project-independent and not detachable, so a live one is a leftover
 			// from a daemon that died without closing it. Adopt it under its key
@@ -195,6 +208,11 @@ func (d *Daemon) reconcileSessions() {
 			onEnd = func(waitErr error) { d.afterPlanningSession(projectPath, waitErr) }
 		case agent.WolfAgent:
 			key = wolfSessionKey(projectPath)
+		case agent.MergeAgent:
+			// Its own slot, like the planner's; the asked record that dedupes
+			// its launch lives in project.yaml, so it survived the restart.
+			key = mergeSessionKey(projectPath)
+			onEnd = func(waitErr error) { d.afterMergeSession(projectPath, waitErr) }
 		case agent.ArchiveAgent:
 			// The archive agent's dedup is the in-flight reservation, not its
 			// session key (see beginCleanup), and the reservation died with the
@@ -325,7 +343,7 @@ func (d *Daemon) reconciledConfig(rec session.Session, kind agent.Kind) runner.S
 		h = runner.Harness{Name: rec.Harness}
 	}
 	plan := runner.Plan{Kind: kind}
-	if kind == agent.ReviewAgent {
+	if kind == agent.ReviewAgent || kind == agent.MergeAgent {
 		plan.StaticMCPs = d.reviewAgentMCPs()
 	}
 	if rec.TaskPath != "" {
@@ -359,6 +377,8 @@ func (d *Daemon) reconciledPromptData(rec session.Session, kind agent.Kind) *pro
 		plan, err = d.workingmanPlan()
 	case kind == agent.StepUpAgent && d.stepUp != nil:
 		plan, err = d.stepUpPlan()
+	case kind == agent.GithubIssueAgent && d.githubIssue != nil:
+		plan, err = d.githubIssuePlan()
 	case kind == agent.ConciergeAgent && d.concierge != nil:
 		plan, err = d.conciergePlan()
 	default:

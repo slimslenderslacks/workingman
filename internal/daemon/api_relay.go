@@ -50,11 +50,12 @@ func acpchatRelayAttach(ctx context.Context, ref string, opts acpchat.Options) (
 }
 
 // typedInto reports whether a human may prompt a persistent session of this
-// kind: the TUI's rule (wolf, workingman, sleepy-head). The Step-Up agent is
-// persistent too, but it is the escalation path and takes no typed turns.
+// kind: the TUI's rule (wolf, workingman, sleepy-head). The Step-Up and
+// GitHub-issue agents are persistent too, but the daemon drives them and they
+// take no typed turns.
 func typedInto(kind string) bool {
 	k, ok := agent.ParseKind(kind)
-	return ok && k != agent.StepUpAgent
+	return ok && k != agent.StepUpAgent && k != agent.GithubIssueAgent
 }
 
 // relayCreates reports whether the relay creates the ACP session of a kind

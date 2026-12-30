@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -577,4 +578,95 @@ func worktreeReal(p string) string {
 		return r
 	}
 	return filepath.Clean(p)
+}
+
+// fetchRecorder is a worktree.RunFunc that serves `git fetch origin` (the
+// stub workspace repos have no remote) and delegates everything else to real
+// git. It records each fetch, and whether the task agent had started by then.
+type fetchRecorder struct {
+	e       *wtEnv
+	mu      sync.Mutex
+	fetches []string
+	started []int // task agent starts seen at each fetch
+	fail    error
+}
+
+func (f *fetchRecorder) run(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	if len(args) > 0 && args[0] == "fetch" {
+		f.e.mu.Lock()
+		n := f.e.starts[agent.TaskAgent]
+		f.e.mu.Unlock()
+		f.mu.Lock()
+		f.fetches = append(f.fetches, strings.Join(args[1:], " "))
+		f.started = append(f.started, n)
+		f.mu.Unlock()
+		return nil, f.fail
+	}
+	if len(args) > 1 && args[0] == "rev-parse" && strings.Contains(args[len(args)-1], "refs/remotes/origin/") {
+		return []byte("0123456789abcdef0123456789abcdef01234567\n"), nil
+	}
+	return worktree.ExecGit(ctx, dir, args...)
+}
+
+// TestFetchBaseRunsBeforeLaunch: a task with fetch_base has origin's base
+// branch fetched on the host before its agent starts, once per launch, and a
+// task without the marker triggers no fetch.
+func TestFetchBaseRunsBeforeLaunch(t *testing.T) {
+	e := newWtEnv(t)
+	fr := &fetchRecorder{e: e}
+	e.opts = append(e.opts, func(d *Daemon) { d.worktrees = worktree.Manager{Run: fr.run} })
+	mustSaveTask(t, e.taskPath("with"), &task.Task{Name: "with", Status: task.StatusReady, FetchBase: true})
+	mustSaveTask(t, e.taskPath("without"), &task.Task{Name: "without", Status: task.StatusReady, DependsOn: []string{"with"}})
+	e.byTask = func(kind agent.Kind, name string) string {
+		if kind == agent.TaskAgent {
+			return setStatus(e.taskPath(name), "success")
+		}
+		return e.commitWorktreeScript(name)
+	}
+
+	e.start()
+	e.saveProject()
+	snap := e.wait("project_idle")
+
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	if len(fr.fetches) != 1 {
+		t.Fatalf("fetches = %v, want exactly one (one repo, one fetch_base task)", fr.fetches)
+	}
+	if want := "--no-tags origin +refs/heads/main:refs/remotes/origin/main"; fr.fetches[0] != want {
+		t.Errorf("fetch = %q, want %q", fr.fetches[0], want)
+	}
+	if fr.started[0] != 0 {
+		t.Errorf("task agent had started %d times when the fetch ran, want 0", fr.started[0])
+	}
+	if !strings.Contains(snap, "base_fetched") || !strings.Contains(snap, "task=with") {
+		t.Errorf("audit missing base_fetched for task with:\n%s", snap)
+	}
+}
+
+// TestFetchBaseFailureBlocksLaunch: a failed fetch refuses the launch with the
+// reason instead of starting the agent.
+func TestFetchBaseFailureBlocksLaunch(t *testing.T) {
+	e := newWtEnv(t)
+	fr := &fetchRecorder{e: e, fail: errors.New("could not resolve host")}
+	e.opts = append(e.opts, func(d *Daemon) { d.worktrees = worktree.Manager{Run: fr.run} })
+	mustSaveTask(t, e.taskPath("api"), &task.Task{Name: "api", Status: task.StatusReady, FetchBase: true})
+
+	e.start()
+	e.saveProject()
+	snap := e.wait("project_blocked")
+	for _, want := range []string{"base_fetch_failed", "could not resolve host", "why=worktree_failed"} {
+		if !strings.Contains(snap, want) {
+			t.Errorf("audit missing %q:\n%s", want, snap)
+		}
+	}
+	e.mu.Lock()
+	n := e.starts[agent.TaskAgent]
+	e.mu.Unlock()
+	if n != 0 {
+		t.Errorf("task agent launched %d times despite the failed fetch", n)
+	}
+	if tk := e.loadTask("api"); tk.Status != task.StatusReady || tk.Attempts != 0 {
+		t.Errorf("task = %s attempts %d, want ready/0", tk.Status, tk.Attempts)
+	}
 }

@@ -71,6 +71,10 @@ type Plan struct {
 	// this launch rather than cutting a new one, so it may hold an earlier
 	// run's changes. Only the task prompt reads it.
 	Resumed bool
+	// FetchBase is true when the daemon fetched origin's base branch into the
+	// task's repos just before this launch (the task's fetch_base marker).
+	// Only the task prompt reads it.
+	FetchBase bool
 	// Integration is the task's latest integration report (the task file's
 	// integration:), set for a TaskAgent re-run after an integration conflict
 	// or a failed build check (docs/explanation/parallel-task-worktrees.md I4). Only the
@@ -126,6 +130,12 @@ type Plan struct {
 	// MaxParallelTasks is the project's effective task concurrency limit.
 	// Only the planning prompt reads it: above 1 it asks for the hints (H4).
 	MaxParallelTasks int
+
+	// BaseBranch and UpstreamMoves are the MergeAgent's: the base branch whose
+	// origin/<BaseBranch> moved past the project branch, and a line per repo
+	// naming the new origin commit. Only the merge prompt reads them.
+	BaseBranch    string
+	UpstreamMoves []string
 
 	ProjectPath string
 	TasksDir    string
@@ -282,6 +292,9 @@ type Observe struct {
 	// (~/.workingman/step-up): requests/ is mounted read-write and results/
 	// read-only. Empty for every other agent.
 	StepUpDir string
+	// IssueRepos are the repositories (owner/name) the GitHub-issue agent
+	// watches. Empty for every other agent.
+	IssueRepos []string
 	// ConciergeDir is the concierge agent's directory (<dir>/requests mounted
 	// read-write, <dir>/results and <dir>/info read-only), and ConciergeRoots
 	// the candidate roots mounted read-only. Empty for every other agent.
@@ -318,6 +331,19 @@ const (
 // static gateway (MCPGatewayDynamic is false for it), so it cannot mcp-add
 // anything else.
 var StepUpMCPs = []string{"post-office"}
+
+// GithubIssueSandbox is the sbx sandbox name — and GithubIssueSession the ACP
+// session id — of the GitHub-issue agent. There is exactly one, independent of
+// any project path.
+const (
+	GithubIssueSandbox = "github-issue"
+	GithubIssueSession = "github-issue-agent"
+)
+
+// GithubIssueMCPs are the GitHub-issue agent's gateway servers: github, to
+// read the tracked repos' issues, and post-office, to ask the operator. The
+// gateway is static (MCPGatewayDynamic is false for it).
+var GithubIssueMCPs = []string{"github", "post-office"}
 
 // CommandBuilder produces the argv that the launcher runs inside the
 // workspace. Production builds a claude invocation; tests can return
@@ -951,6 +977,7 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		AuditLog:                p.Observe.AuditLog,
 		SessionsRoot:            p.Observe.SessionsRoot,
 		StepUpDir:               p.Observe.StepUpDir,
+		IssueRepos:              p.Observe.IssueRepos,
 		ConciergeDir:            p.Observe.ConciergeDir,
 		ConciergeRoots:          p.Observe.ConciergeRoots,
 		Prompt:                  setupPrompt(rendered),
@@ -1105,6 +1132,9 @@ func (r *Runner) PromptData(p Plan, workingDir, worktree string) prompts.Data {
 		TaskBase:                promptCommits(p.TaskBase),
 		Attempt:                 p.Attempt,
 		Resumed:                 p.Resumed,
+		FetchBase:               p.FetchBase,
+		BaseBranch:              p.BaseBranch,
+		UpstreamMoves:           p.UpstreamMoves,
 		Integration:             promptIntegration(p.Integration),
 		GateFindings:            PromptGates(p.GateFindings),
 		GateResultPath:          p.GateResultPath,
@@ -1121,6 +1151,7 @@ func (r *Runner) PromptData(p Plan, workingDir, worktree string) prompts.Data {
 		AuditLog:                p.Observe.AuditLog,
 		SessionsRoot:            p.Observe.SessionsRoot,
 		StepUpDir:               p.Observe.StepUpDir,
+		IssueRepos:              p.Observe.IssueRepos,
 		ConciergeDir:            p.Observe.ConciergeDir,
 		ConciergeRoots:          p.Observe.ConciergeRoots,
 		BehindProjects:          p.BehindProjects,

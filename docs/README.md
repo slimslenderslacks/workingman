@@ -46,6 +46,7 @@ links to the tutorials, how-tos and explanations for each.
 | ↳ [channels/signal.md](how-to/channels/signal.md) | Set up the Signal channel through signal-cli and bind the workingman agent and the wolf to it. |
 | ↳ [channels/whatsapp-bridge.md](how-to/channels/whatsapp-bridge.md) | Pair a personal WhatsApp number through the Baileys bridge backend, and what it risks. |
 | ↳ [channels/slack-mcp.md](how-to/channels/slack-mcp.md) | Set up the Slack channel over the Slack MCP with `orch slack`: config, what is different about Slack, how the channel uses the MCP, smoke test. |
+| [merge-upstream.md](how-to/merge-upstream.md) | Keep a project current with its upstream base branch: when the merge agent asks, what the daemon fetches and when, what the merge task does and does not do, opting out. |
 | [run-as-service.md](how-to/run-as-service.md) | Run workingman as a macOS launchd service (`brew services start workingman`, which runs `service.sh`), pause on battery (`--require-ac`), catch up missed schedules with sleepy-head. |
 | [release.md](how-to/release.md) | For maintainers: tag a release, the `HOMEBREW_TAP_GITHUB_TOKEN` secret, what the GoReleaser workflow and formula bump do. |
 

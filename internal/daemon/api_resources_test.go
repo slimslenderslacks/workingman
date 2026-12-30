@@ -762,10 +762,10 @@ func TestAPIAgents(t *testing.T) {
 	for _, a := range l.Items {
 		kinds = append(kinds, a.Kind)
 	}
-	if strings.Join(kinds, ",") != "workingman,sleepy-head,step-up" {
+	if strings.Join(kinds, ",") != "workingman,sleepy-head,step-up,github-issue" {
 		t.Errorf("agents = %v", kinds)
 	}
-	if l.Items[0].Enabled || l.Items[2].Enabled || !l.Items[1].Enabled {
+	if l.Items[0].Enabled || l.Items[2].Enabled || l.Items[3].Enabled || !l.Items[1].Enabled {
 		t.Errorf("enabled = %+v (only sleepy-head runs without explicit options)", l.Items)
 	}
 }

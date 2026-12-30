@@ -90,7 +90,7 @@ func (d *Daemon) ListSessions() []SessionInfo {
 		if entry.kind == agent.SleepyHeadAgent {
 			project = agent.SleepyHeadAgent.String()
 		}
-		if entry.kind == agent.WorkingmanAgent || entry.kind == agent.StepUpAgent {
+		if entry.kind == agent.WorkingmanAgent || entry.kind == agent.StepUpAgent || entry.kind == agent.GithubIssueAgent {
 			// Not a work stream: its key is not a project path, so Dir/Base of it
 			// would label the row ".". Show the agent's own name instead.
 			project = entry.kind.String()

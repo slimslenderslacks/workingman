@@ -107,6 +107,16 @@
 //     publishes (publishAhead) first; a refused or rejected push blocks the
 //     project instead of launching, and what was published is kept for the
 //     snapshot's review_poll.last_publish.
+//   - merge.go: the upstream-merge check. A #merge-poll (every 15m) of a
+//     working project fetches each repo's origin base branch on the host
+//     (worktree.FetchBase) and, when the project branch does not contain its
+//     tip, launches the merge agent in its own #merge slot (which never makes
+//     the project busy) with the repos and commits that moved. Deduped per
+//     origin commit in project.yaml's merge_asked, so the operator is not
+//     re-asked after answering or a restart; skipped while a merge agent runs
+//     or a merge task (fetch_base) is ready, running or at success. A project
+//     opts out with merge_upstream: false. Its session end re-dispatches the
+//     project so the merge task the agent wrote is scheduled.
 //   - review_gateway.go: the daemon's own github-only MCP gateway
 //     ([WithReviewGateway]) for the PR fingerprint check, an
 //     mcpgateway.DaemonGateway: minted at Run (a stale one a crashed run
@@ -186,6 +196,10 @@
 //     (post-office as its only, static MCP server; no orch roots), its
 //     supervision, and the driver that prompts it whenever the post-office
 //     store holds work for it.
+//   - github_issue.go: the always-on GitHub-issue agent
+//     ([WithGithubIssueAgent]): supervised like the workingman agent, mounting
+//     only its scratch dir and the first orch root, and prompted by the daemon
+//     every interval to turn new issues in the tracked repos into projects.
 //   - step_up_exec.go, step_up_rules.go: the Step-Up executor, which applies
 //     the agent's change requests (requests/<op-id>.yaml) as `sbx policy`
 //     commands after checking each against the limits of

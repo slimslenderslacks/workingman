@@ -396,6 +396,14 @@ type Task struct {
 	// by the daemon after a successful integration. Informational only (H3).
 	TouchesActual []string `yaml:"touches_actual,omitempty"`
 
+	// FetchBase asks the daemon to fetch the latest origin base branch of every
+	// repo (refs/remotes/origin/<base>) into the task's worktree repos, on the
+	// host with the daemon's git credentials, immediately before each launch of
+	// the task agent (retries included). The task agent then needs no network
+	// access to merge or rebase onto origin/<base>. A failed fetch blocks the
+	// launch. omitempty so a task without it writes no key.
+	FetchBase bool `yaml:"fetch_base,omitempty"`
+
 	// Path is the absolute file path the task was loaded from. It is set by
 	// Load and excluded from YAML so it round-trips cleanly. Callers use it
 	// when they need to read or write the task file again (e.g. the daemon

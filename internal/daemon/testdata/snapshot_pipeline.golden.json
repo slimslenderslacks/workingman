@@ -147,6 +147,7 @@
     "wolf_in_flight": false,
     "cleanup_in_flight": false,
     "review_agent_in_flight": false,
+    "merge_agent_in_flight": false,
     "planning_failures": 0,
     "project_failures": 0,
     "review_fix_cycles": 0,

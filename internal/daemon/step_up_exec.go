@@ -556,7 +556,7 @@ func (e *stepUpExecutor) target(forRequest string, now time.Time) (stepUpTarget,
 	}
 	t := stepUpTarget{sandbox: m.From.Sandbox, project: m.From.Project}
 	switch t.sandbox {
-	case "", runner.StepUpSandbox, runner.WorkingmanAgentSandbox, runner.SleepyHeadSandbox, reviewGatewayKey, "orch-slack":
+	case "", runner.StepUpSandbox, runner.WorkingmanAgentSandbox, runner.GithubIssueSandbox, runner.SleepyHeadSandbox, reviewGatewayKey, "orch-slack":
 		return stepUpTarget{}, rejectf("sandbox %q of for_request %s is not a task sandbox", t.sandbox, forRequest)
 	}
 	sess, ok, err := e.liveSession(t.sandbox)

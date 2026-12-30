@@ -800,3 +800,34 @@ func GitRepos(shared string) ([]string, error) {
 	}
 	return repos, nil
 }
+
+// FallbackBaseBranch is the base branch FetchBase uses when a repo names none
+// and origin's default branch cannot be resolved.
+const FallbackBaseBranch = "main"
+
+// DefaultBranch returns origin's default branch of the repo at dir (what
+// refs/remotes/origin/HEAD points at), or FallbackBaseBranch when origin/HEAD
+// is not set.
+func (m Manager) DefaultBranch(ctx context.Context, dir string) string {
+	out, err := m.git(ctx, dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return FallbackBaseBranch
+	}
+	if b := strings.TrimPrefix(out, "origin/"); b != "" && b != out {
+		return b
+	}
+	return FallbackBaseBranch
+}
+
+// FetchBase fetches branch from origin into refs/remotes/origin/<branch> in the
+// repo at dir, and returns the commit it now points at. It uses an explicit
+// refspec, so it updates exactly that one remote-tracking ref whatever the
+// repo's configured fetch refspec, and it never touches a local branch or the
+// working tree. Every worktree of the repo shares the ref.
+func (m Manager) FetchBase(ctx context.Context, dir, branch string) (string, error) {
+	spec := "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
+	if _, err := m.git(ctx, dir, "fetch", "--no-tags", "origin", spec); err != nil {
+		return "", err
+	}
+	return m.RevParse(ctx, dir, "refs/remotes/origin/"+branch)
+}

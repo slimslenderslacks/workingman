@@ -118,6 +118,10 @@ func Fixtures(kind agent.Kind) []Fixture {
 		return []Fixture{
 			{"default", Data{Workspace: "/orch/myproj", ProjectPath: "/orch/myproj/project.yaml", ProjectName: "myproj", TasksDir: "/orch/myproj/tasks", Branch: "feat/x"}},
 		}
+	case agent.MergeAgent:
+		return []Fixture{
+			{"default", Data{Workspace: "/orch/myproj", ProjectPath: "/orch/myproj/project.yaml", ProjectName: "myproj", TasksDir: "/orch/myproj/tasks", Branch: "feat/x", BaseBranch: "main"}},
+		}
 	case agent.WorkingmanAgent:
 		return []Fixture{
 			{"observing", Data{
@@ -144,6 +148,14 @@ func Fixtures(kind agent.Kind) []Fixture {
 				SnapshotFile: "/home/.workingman/state/snapshot.json",
 				SessionsRoot: "/home/.workingman/sessions",
 				StepUpDir:    "/home/.workingman/step-up",
+			}},
+		}
+	case agent.GithubIssueAgent:
+		return []Fixture{
+			{"default", Data{
+				Workspace:  "/home/.workingman/github-issue-agent",
+				Roots:      []string{"/orch", "/orch2"},
+				IssueRepos: []string{"acme/widgets", "acme/gadgets"},
 			}},
 		}
 	case agent.ConciergeAgent:

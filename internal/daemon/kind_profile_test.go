@@ -52,11 +52,12 @@ func TestKindHarness(t *testing.T) {
 // TestProfileReloadDefaults pins the built-in reload policies P.2 shipped.
 func TestProfileReloadDefaults(t *testing.T) {
 	want := map[agent.Kind]prompts.ReloadPolicy{
-		agent.WorkingmanAgent: prompts.ReloadNotify,
-		agent.StepUpAgent:     prompts.ReloadNotify,
-		agent.ConciergeAgent:  prompts.ReloadNotify,
-		agent.SleepyHeadAgent: prompts.ReloadNotify,
-		agent.WolfAgent:       prompts.ReloadPin,
+		agent.WorkingmanAgent:  prompts.ReloadNotify,
+		agent.StepUpAgent:      prompts.ReloadNotify,
+		agent.ConciergeAgent:   prompts.ReloadNotify,
+		agent.GithubIssueAgent: prompts.ReloadNotify,
+		agent.SleepyHeadAgent:  prompts.ReloadNotify,
+		agent.WolfAgent:        prompts.ReloadPin,
 	}
 	for _, k := range agent.Kinds() {
 		w, ok := want[k]

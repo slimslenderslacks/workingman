@@ -639,7 +639,7 @@ func (m *apiModel) sandboxOwners() map[string]sandboxOwner {
 		id := m.id(*p)
 		// The project's own agents first: a task called "project" or
 		// "review" must not take its sandbox name over.
-		for _, kind := range []agent.Kind{agent.ProjectAgent, agent.PlanningAgent, agent.ReviewAgent, agent.ArchiveAgent} {
+		for _, kind := range []agent.Kind{agent.ProjectAgent, agent.PlanningAgent, agent.ReviewAgent, agent.MergeAgent, agent.ArchiveAgent} {
 			add(runner.SandboxNameFor(kind, p.Path, ""), sandboxOwner{project: id, role: kind.String()})
 		}
 		add(runner.ACPSandboxNameFor(agent.WolfAgent, p.Path, ""), sandboxOwner{project: id, role: agent.WolfAgent.String()})
@@ -690,6 +690,7 @@ func (s apiSource) Agents(context.Context) ([]any, error) {
 		{agent.WorkingmanAgent, workingmanSessionKey, d.workingman != nil && acp},
 		{agent.SleepyHeadAgent, sleepyHeadSessionKey, d.runner != nil},
 		{agent.StepUpAgent, stepUpSessionKey, d.stepUp != nil && acp},
+		{agent.GithubIssueAgent, githubIssueSessionKey, d.githubIssue != nil && acp},
 	}
 	var out []any
 	for _, a := range agents {

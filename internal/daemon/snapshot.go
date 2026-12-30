@@ -372,6 +372,9 @@ type ProjectLive struct {
 	CleanupInFlight bool `json:"cleanup_in_flight"`
 	// ReviewAgentInFlight is true while a review agent run is active.
 	ReviewAgentInFlight bool `json:"review_agent_in_flight"`
+	// MergeAgentInFlight is true while a merge agent run is active (it may be
+	// waiting on the operator's answer).
+	MergeAgentInFlight bool `json:"merge_agent_in_flight"`
 	// Failure counters (consecutive, reset on progress).
 	PlanningFailures int `json:"planning_failures"`
 	ProjectFailures  int `json:"project_failures"`

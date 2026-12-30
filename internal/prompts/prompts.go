@@ -17,7 +17,9 @@ type Data struct {
 	ProjectPath   string   // absolute path to project.yaml
 	ProjectName   string   // work-stream name: basename of the dir holding project.yaml
 	TasksDir      string   // absolute path to the tasks/ directory
+	BaseBranch    string   // for MergeAgent: the base branch whose origin/<BaseBranch> the project branch merges from
 	Branch        string   // target branch (also the workspace name)
+	UpstreamMoves []string // for MergeAgent: one line per repo whose origin/<BaseBranch> moved past the project branch, naming the repo and the new origin commit
 	TaskPath      string   // for TaskAgent: path to this task's yaml
 	TaskName      string   // for TaskAgent: name field of the task
 	FailedTasks   []string // for WolfAgent: paths to failed/blocked task yamls
@@ -119,6 +121,11 @@ type Data struct {
 	// worktree for this run (a stop/start, a restart, a wolf reset), so it may
 	// hold an earlier run's changes even when Attempt is 0.
 	Resumed bool
+	// FetchBase, for the TaskAgent, is true when the daemon has just fetched
+	// origin's base branch into the task's repos on the host (the task's
+	// fetch_base marker), so origin/<base> is current and the agent must not
+	// fetch (it has no network access to do so).
+	FetchBase bool
 	// Integration, for the TaskAgent, is set when this run is a re-run after
 	// the commit agent could not integrate the task's branch: a rebase
 	// conflict or a failed build check (docs/explanation/parallel-task-worktrees.md I4).
@@ -195,6 +202,13 @@ type Data struct {
 	// may read. It also reads SnapshotFile, AuditLog and SessionsRoot, like the
 	// workingman agent, but has no Roots.
 	StepUpDir string
+
+	// IssueRepos is for the GithubIssueAgent: the tracked repositories
+	// (owner/name) whose new issues it turns into projects. It also gets Roots
+	// (the orch roots, read-write: it creates each project's directory and
+	// project.md in the first one) and Workspace (its scratch dir, which holds
+	// its seen-issues state file).
+	IssueRepos []string
 
 	// The fields below are for the ConciergeAgent. ConciergeDir is the daemon's
 	// concierge directory (docs/research/concierge.md §4.3): requests/ is mounted
@@ -342,6 +356,8 @@ var hookKinds = []agent.Kind{
 	agent.SleepyHeadAgent,
 	agent.StepUpAgent,
 	agent.ConciergeAgent,
+	agent.GithubIssueAgent,
+	agent.MergeAgent,
 }
 
 // HookName is the name of the empty {{block}} hook in kind's template,

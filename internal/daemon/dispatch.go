@@ -250,6 +250,8 @@ func (d *Daemon) dispatchProject(path string, p *project.Project) {
 			p = updated
 		}
 	}
+	// Arm (or disarm) the upstream-merge poll to match the project's status.
+	d.syncMergePoll(path, p)
 	// A task held at success with gates left to run and nothing running
 	// them (a restart, `:start`, a finished cleanup) has its gates resumed.
 	d.resumeHeldGates(path, p)

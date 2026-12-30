@@ -67,6 +67,25 @@ const (
 	// sandbox of its own, with no project and no task. Appended so the iota
 	// values of the existing kinds don't shift. See docs/research/concierge.md.
 	ConciergeAgent
+	// GithubIssueAgent is the always-on watcher of GitHub issues: it polls the
+	// tracked repos (named in its prompt) for issues it has not seen before and
+	// turns each new one into a project — a new work stream under an orch
+	// root, seeded with the issue's link, title and body — that works on it.
+	// Like the workingman and step-up agents it is daemon-owned, persistent and
+	// autonomous (no human drives its prompt), has no project and no task, and
+	// runs in a sandbox of its own; its gateway serves github and post-office.
+	// Appended so the iota values of the existing kinds don't shift.
+	GithubIssueAgent
+	// MergeAgent decides whether a project should absorb the latest upstream
+	// base branch. The daemon gives it one turn when origin/<base> has moved
+	// past the project branch's merge-base: it asks the operator (post-office
+	// send_request) for approval and, once approved, writes a ready task with
+	// the fetch_base marker whose work is the merge itself; it also tells the
+	// operator when what landed upstream conflicts with the project's goals.
+	// It is autonomous (one turn per poll, run under ACP like review), scoped
+	// to one project's control dir, and never touches source or git. Appended
+	// so the iota values of the existing kinds don't shift.
+	MergeAgent
 )
 
 func (k Kind) String() string { return k.Profile().Name }

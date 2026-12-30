@@ -36,17 +36,19 @@ func TestHookNamesAreDefined(t *testing.T) {
 func TestHookBlockInjectsText(t *testing.T) {
 	// after is the start of the text that follows each hook.
 	after := map[agent.Kind]string{
-		agent.ProjectAgent:    "\n## If you cannot finish",
-		agent.PlanningAgent:   "\n## If you cannot finish",
-		agent.TaskAgent:       "When done, edit the task file",
-		agent.WolfAgent:       "\n## If you cannot finish",
-		agent.CommitAgent:     "\n## If you cannot finish",
-		agent.ArchiveAgent:    "\n## If you cannot finish",
-		agent.ReviewAgent:     "\n## If you cannot finish",
-		agent.WorkingmanAgent: "When a change is outside what files can do",
-		agent.SleepyHeadAgent: "When you have finished, summarize",
-		agent.StepUpAgent:     "## Style",
-		agent.ConciergeAgent:  "The conversation stays open afterwards",
+		agent.ProjectAgent:     "\n## If you cannot finish",
+		agent.PlanningAgent:    "\n## If you cannot finish",
+		agent.TaskAgent:        "When done, edit the task file",
+		agent.WolfAgent:        "\n## If you cannot finish",
+		agent.CommitAgent:      "\n## If you cannot finish",
+		agent.ArchiveAgent:     "\n## If you cannot finish",
+		agent.ReviewAgent:      "\n## If you cannot finish",
+		agent.WorkingmanAgent:  "When a change is outside what files can do",
+		agent.SleepyHeadAgent:  "When you have finished, summarize",
+		agent.StepUpAgent:      "## Style",
+		agent.ConciergeAgent:   "The conversation stays open afterwards",
+		agent.MergeAgent:       "\n## If you cannot finish",
+		agent.GithubIssueAgent: "When a change is outside what files and the github MCP",
 	}
 	data := Data{Workspace: "/ws", TaskWorktree: "/wt", TaskBranch: "wm/b/t", TasksDir: "/ws/tasks"}
 	const extra = "SITE GUIDANCE: follow the house style.\n\n"

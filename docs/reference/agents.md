@@ -35,13 +35,14 @@ design rationale and config reference live under [docs/](../README.md),
 sorted by [Diataxis](https://diataxis.fr) kind; the table below points to the
 ones for each agent, and the sections link to them rather than repeat them.
 
-The orchestrator launches eleven kinds of `claude` sessions. Seven run over a
+The orchestrator launches thirteen kinds of `claude` sessions. Eight run over a
 project's lifecycle: **project → planning → task → commit**, with **wolf**,
-**archive**, and **review** stepping in for blocks, cleanup, and PR watching
-respectively. The other four belong to no project: two the daemon keeps running
-all the time (**workingman**, **Step-Up**) and two that come and go
-(**sleepy-head**, started when cron ticks were missed, and the **concierge**,
-summoned by a human).
+**archive**, **review** and **merge** stepping in for blocks, cleanup, PR
+watching and a moved upstream base respectively. The other five belong to no
+project: three the daemon keeps running all the time (**workingman**,
+**Step-Up** and **github-issue**) and two that come and go (**sleepy-head**,
+started when cron ticks were missed, and the **concierge**, summoned by a
+human).
 
 | § | Kind (`String()`) | Interactive | Lifetime | Tutorial / how-to | Explanation / reference |
 |---|---|---|---|---|---|
@@ -56,6 +57,8 @@ summoned by a human).
 | [9](#9-step-up-agent) | `step-up` | no | always on, supervised | [messaging](../how-to/messaging.md#step-up), [smoke test](../tutorials/messaging-smoke-test.md) | [messaging-design](../explanation/messaging-design.md) §8 |
 | [10](#10-sleepy-head-agent) | `sleepy-head` | yes | persistent, until un-summoned | [run-as-service](../how-to/run-as-service.md#missed-schedules-and-sleepy-head) | [state-machine](../explanation/state-machine.md#missed-schedules-sleepy-head-and-catch-up) |
 | [11](#11-concierge-agent) | `concierge` | yes | persistent, until un-summoned | [concierge-demo](../tutorials/concierge-demo.md) | [concierge](../research/concierge.md) |
+| [12](#12-github-issue-agent) | `github-issue` | no | always on, supervised | [setup](../how-to/setup.md#tracked-github-repositories-github-issue-agent) | [project-yaml](project-yaml.md) |
+| [13](#13-merge-agent) | `merge` | no | one turn | [merge-upstream](../how-to/merge-upstream.md) | [project-yaml](project-yaml.md#upstream-merge-fields), [parallel-task-worktrees](../explanation/parallel-task-worktrees.md) |
 
 `docs/explanation/design.md` has the original spec; the agents have moved past
 it in places (most notably: an ACP/sandbox launch path superseding the
@@ -346,6 +349,21 @@ concrete model id claude-agent-acp reports in `usage_update._meta
 ["_claude/model"]`) on the first usage report, re-asserted after the agent
 exits. `model:`/`harness:` stay the requested values; the TUI shows the
 resolved ones when present.
+
+**`fetch_base`.** A task that carries `fetch_base: true` (the merge agent
+writes one, §13; a planner or wolf may too) makes the daemon refresh
+`origin/<base>` for it. In `prepareTaskWorktree`, once per launch of that task
+(retries and resumed runs included), on the host with the daemon's git
+credentials, after the worktree is ready and immediately before the task agent
+starts, `fetchTaskBase` fetches origin's base branch (the repo's `base_branch`,
+else origin's default branch, else `main`) into
+`refs/remotes/origin/<base>` of every repo of the shared workspace, which the
+task's worktree shares. Nothing else moves. A failed fetch refuses the launch
+(project blocks with the reason). The task agent therefore does **not** fetch:
+`task.tmpl` tells it `origin/<base>` is current and that it has no network
+access anyway; it only merges, resolves conflicts and runs tests. It does not
+push either: as for every task, pushing is left to the daemon after the commit
+agent has run. See [merge-upstream](../how-to/merge-upstream.md).
 
 **Prompt structure (`task.tmpl`).** Short and direct — this is the exact text
 this very orchestrator run received (see `.orch/instructions.md` in this
@@ -1423,6 +1441,122 @@ prints that `ix-<name>` still exists and must be removed with `sbx rm`.
 ACP mode (`--acp-image` or `--acp-kit`); `on` forces it (a startup error outside
 ACP mode); `off` disables it. Logged as `concierge_flag`. Related:
 `--concierge-dir`, `--concierge-dir-root` (repeatable).
+
+---
+
+## 12. GitHub-issue agent
+
+**Kind:** `agent.GithubIssueAgent` (`String()` = `"github-issue"`). **Template:**
+`github-issue.tmpl`. **Interactive:** no (the daemon drives it).
+
+**What it is.** An always-on watcher, supervised exactly like the workingman
+agent (`superviseAgent`, restart backoff, `github_issue_agent_*` audit events).
+It looks for issues labelled `workingman:ready` in the *tracked repositories*
+and, for each it successfully claims (see *Label protocol*), creates a project: a new directory `<first-root>/<repo>-issue-<n>/` holding a `project.md`
+that links the issue and quotes its title and body, which the project agent and
+planner then turn into tasks. It never clones, edits or builds anything, and it
+tells the planner and every task agent to ask the operator (post-office
+`send_request`) rather than guess. Which issues it has handled is kept in
+`seen-issues.json` in its scratch dir. There is no backlog skip: the
+`workingman:ready` label is the opt-in.
+
+**Label protocol.** Only issues carrying `workingman:ready` are candidates.
+Before creating a project the agent must claim the issue, which is all of: add
+`workingman:working`, remove `workingman:ready`, and comment that a workingman
+instance has claimed it (the comment carries a random claim token). It re-reads
+the labels immediately before claiming and verifies afterwards that `ready` is
+gone, `working` is present and its own claim comment is the oldest one, so two
+instances never both claim an issue. If any step fails or the race is lost, no
+project is created: the agent undoes a partial claim (restoring `ready`,
+removing `working`, noting the release in a comment), skips the issue without
+marking it seen, and retries on a later turn; if it cannot undo, it notifies the
+operator. Claiming needs `issue_write` and `add_issue_comment`, which the
+agent's `github` MCP server (reached through the gateway) already provides; the
+prompt otherwise keeps it read-only.
+
+**Tracked repositories.** (How-to: [setup](../how-to/setup.md#tracked-github-repositories-github-issue-agent).) `github_repos` in `~/.workingman/daemon.yaml`
+(`orch setup --github-repos owner/name,owner/name`; an empty value clears the
+list). `orch setup --print-env` exports it as `WORKINGMAN_GITHUB_REPOS`, which
+`orch daemon --github-repos` defaults to. Entries are validated (`owner/name`,
+GitHub's characters only, no duplicates). They reach the agent as
+`prompts.Data.IssueRepos` (`issue_repos` in `.orch/context.yaml`).
+
+**Flag.** `orch daemon --github-issue-agent[=auto|on|off]`. `auto` (the default)
+turns it on only when tracked repositories are configured, agents run over ACP
+and an MCP gateway is set (`--mcp-gateway-url`); `on` forces it (a startup error
+without ACP or repositories); `off` disables it. Logged as
+`github_issue_agent_flag`.
+
+**Turns.** Nobody types into it: the daemon attaches (`driveGithubIssue`) and
+prompts it when it starts and then every 10 minutes.
+
+**Reach (least privilege).** Its own sandbox (`github-issue`, session
+`github-issue-agent`), static MCP servers `github` and `post-office` through the
+gateway, and exactly two mounts: its scratch dir (`<sessions-root>/../github-issue-agent`,
+outside every `--root`) and the **first** `--root`, read-write. Creating a
+project is a plain `mkdir` + `project.md` there, which the daemon picks up like
+any other new project; the agent has no other roots, no daemon state, no API and
+no request channel to the daemon, so the worst a confused or prompt-injected
+agent can do is create junk projects under that one root (issue text is
+untrusted and the prompt says to copy it as data). It is always-on (exempt from
+the idle reaper), stops with the daemon, and is adopted by `reconcileSessions`
+after a crash.
+
+## 13. Merge agent
+
+**Kind:** `agent.MergeAgent` (`String()` = `"merge"`). **Template:** `merge.tmpl`.
+**Interactive:** no (one turn, like the review agent).
+
+**What it is.** The agent that decides whether a project absorbs a moved
+upstream base branch. How-to: [merge-upstream](../how-to/merge-upstream.md). It never merges anything itself: it asks the operator
+(post-office `send_request`) for approval and, once approved, writes one `ready`
+task with `fetch_base: true` whose work is the merge (the daemon fetches
+`origin/<base>` before the task launches, see the task agent's `FetchBase`). On
+denial, expiry or cancellation it writes nothing. Whatever the answer it also
+tells the operator when what landed upstream contradicts the project's goal or
+plan.
+
+**When the daemon launches it (`merge.go`).** A project that is `working` and
+has not set `merge_upstream: false` gets a `#merge-poll` schedule (every 15
+minutes, armed on every dispatch of the project, so also after a restart).
+Each tick runs on the host, with the daemon's git credentials, per repo:
+`worktree.FetchBase` of origin's base branch (the repo's `base_branch`, else
+origin's default branch, else `main`; one remote-tracking ref, nothing else
+moves) and `IsAncestor` of its tip in the project branch. Repos created empty
+(`new_repos`) and repos without a project branch yet are skipped; a failed
+fetch is audited (`merge_fetch_failed`) and retried next tick. When some tip is
+not contained, the agent is launched in the project's control dir with the
+repos and commits that moved (`prompts.Data.UpstreamMoves`, `.BaseBranch`), the
+github MCP (read-only by its prompt) and the post-office.
+
+**Dedupe.** The launch records `repo -> origin commit` in `project.yaml`'s
+`merge_asked` first, so an origin commit is asked about once: not again after
+the operator answered or denied, nor after a daemon restart; asked again only
+when origin's base moves to another commit. A launch that fails takes its record
+back. The tick also stands aside (`merge_poll_skip`, with the reason) while a
+merge agent session is live (it may be waiting on the operator), while a task
+with `fetch_base` is `ready`, `running` or `success`, and while a planner runs.
+
+**Session slot.** Its own, `<project.yaml>#merge`: it does not hold the
+project's bare slot, so a pending question never stops task admission
+(`projectBusy` ignores it). `:stop` kills it and drops the poll; the reaper
+covers it by idle timeout; `reconcileSessions` adopts it after a restart; the
+snapshot shows `merge_agent_in_flight`. When its session ends
+(`merge_session_ended`, or `merge_error`) the project is re-dispatched so the
+merge task it wrote is scheduled.
+
+**Who fetches, and when.** Two fetches exist, both done by the daemon on the
+host, neither by an agent. The poll above fetches to *detect* a move. The merge
+task's own fetch happens once per launch of a task carrying `fetch_base: true`,
+just before its task agent starts, fetching `origin/<base>` into the worktree
+the task is given (§3, `fetch_base`). That task agent does not fetch: it only
+merges, resolves conflicts and runs the tests. And it does not push: as with
+any task, the commit agent integrates the branch and any push is left to the
+daemon afterwards.
+
+**Opt-out.** `merge_upstream: false` in `project.yaml` turns the check off; the
+interval is fixed (there is no per-project interval, as for the review poll).
+Fields: [project-yaml](project-yaml.md#upstream-merge-fields).
 
 ---
 

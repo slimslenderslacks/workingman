@@ -16,10 +16,10 @@ const (
 
 func TestSaveLoadRoundTrip(t *testing.T) {
 	path := Path(t.TempDir())
-	if c, exists, err := Load(path); err != nil || exists || c != (Config{}) {
+	if c, exists, err := Load(path); err != nil || exists || !c.Equal(Config{}) {
 		t.Fatalf("missing file: %+v, %v, %v", c, exists, err)
 	}
-	want := Config{SSHKeyRef: okRef, SSHAtkoKeyRef: atkoRef, ExtraCACerts: "/Users/me/.workingman/extra-ca.pem"}
+	want := Config{SSHKeyRef: okRef, SSHAtkoKeyRef: atkoRef, ExtraCACerts: "/Users/me/.workingman/extra-ca.pem", GitHubRepos: []string{"acme/widgets", "acme/gadgets"}}
 	if err := Save(path, want); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		t.Errorf("mode %v, want 0600", fi.Mode().Perm())
 	}
 	got, exists, err := Load(path)
-	if err != nil || !exists || got != want {
+	if err != nil || !exists || !got.Equal(want) {
 		t.Errorf("Load = %+v, %v, %v; want %+v", got, exists, err, want)
 	}
 
@@ -42,7 +42,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if data, _ := os.ReadFile(path); len(data) != 0 {
 		t.Errorf("empty config wrote %q", data)
 	}
-	if got, exists, err := Load(path); err != nil || !exists || got != (Config{}) {
+	if got, exists, err := Load(path); err != nil || !exists || !got.Equal(Config{}) {
 		t.Errorf("empty Load = %+v, %v, %v", got, exists, err)
 	}
 }
@@ -116,5 +116,48 @@ func TestWriteEnvEvaluatesInSh(t *testing.T) {
 	}
 	if got := b.String(); got != "export ORCH_SSH_KEY_REF='"+okRef+"'\n" {
 		t.Errorf("unset fields printed: %q", got)
+	}
+}
+
+func TestValidateRepos(t *testing.T) {
+	for _, ok := range [][]string{nil, {"acme/widgets"}, {"a-b/c_d.e", "Acme/Other"}} {
+		if err := ValidateRepos(ok); err != nil {
+			t.Errorf("ValidateRepos(%v) = %v", ok, err)
+		}
+	}
+	for _, bad := range [][]string{
+		{"widgets"}, {"/widgets"}, {"acme/"}, {"acme/a/b"}, {"acme/wid gets"}, {"acme/../x"}, {"../x"},
+		{"acme/w;rm"}, {"acme/widgets", "ACME/Widgets"}, {"https://github.com/acme/widgets"},
+	} {
+		if err := ValidateRepos(bad); err == nil {
+			t.Errorf("ValidateRepos(%v) accepted", bad)
+		}
+	}
+}
+
+func TestGitHubReposLoadAndEnv(t *testing.T) {
+	path := Path(t.TempDir())
+	if err := os.WriteFile(path, []byte("github_repos:\n  - acme/widgets\n  - acme/gadgets\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := c.WriteEnv(&out); err != nil {
+		t.Fatal(err)
+	}
+	if want := "export WORKINGMAN_GITHUB_REPOS='acme/widgets,acme/gadgets'\n"; out.String() != want {
+		t.Errorf("env = %q, want %q", out.String(), want)
+	}
+	if got := SplitRepos(" acme/widgets, ,acme/gadgets,"); len(got) != 2 || got[1] != "acme/gadgets" {
+		t.Errorf("SplitRepos = %v", got)
+	}
+	if err := os.WriteFile(path, []byte("github_repos: [nope]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Load(path); err == nil || !strings.Contains(err.Error(), "github_repos") {
+		t.Errorf("Load of a bad repo = %v", err)
 	}
 }

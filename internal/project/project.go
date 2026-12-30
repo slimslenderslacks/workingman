@@ -286,6 +286,20 @@ type Project struct {
 	// `:show`n again. Defaults to false; `omitempty` keeps the key out of files
 	// that have never been hidden.
 	Hide bool `yaml:"hide,omitempty"`
+	// MergeUpstream is the project's opt-out of the upstream-merge check: the
+	// daemon periodically fetches each repo's origin base branch while the
+	// project is working and, when the project branch no longer contains its
+	// tip, launches the merge agent to ask the operator whether to merge it in
+	// (see MergeUpstreamEnabled). Absent means enabled; `merge_upstream: false`
+	// turns the check off for a project that must stay on the base it started
+	// from. A pointer so an absent key stays absent on the next Save.
+	MergeUpstream *bool `yaml:"merge_upstream,omitempty"`
+	// MergeAsked records, per repo (its workspace dir name), the origin base
+	// commit the merge agent was last launched for, so the operator is asked
+	// once per upstream move — not again after answering, nor after a daemon
+	// restart — until origin's base moves on. Written only by the daemon;
+	// `omitempty` keeps it out of files that never had a merge check.
+	MergeAsked map[string]string `yaml:"merge_asked,omitempty"`
 	// StoppedFrom records the status the project was in the moment `:stop` set
 	// Status to StatusStopped, so `:start` knows what to restore it to — the
 	// stop overwrites Status itself, so without this the prior state (working
@@ -536,6 +550,13 @@ func (p *Project) WatchingPR() bool {
 		return false
 	}
 	return p.Review || hasOpenPR(p.PullRequests)
+}
+
+// MergeUpstreamEnabled reports whether the daemon checks this project for an
+// upstream base branch that moved ahead of it: true unless `merge_upstream` is
+// explicitly false.
+func (p *Project) MergeUpstreamEnabled() bool {
+	return p.MergeUpstream == nil || *p.MergeUpstream
 }
 
 // AllBranchesMerged reports whether the project has reached the `merged`

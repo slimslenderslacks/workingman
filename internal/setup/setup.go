@@ -83,6 +83,9 @@ type Context struct {
 	// StepUpDir is the Step-Up agent's request directory. See
 	// prompts.Data.StepUpDir.
 	StepUpDir string `yaml:"step_up_dir,omitempty"`
+	// IssueRepos are the repositories the GitHub-issue agent watches. See
+	// prompts.Data.IssueRepos.
+	IssueRepos []string `yaml:"issue_repos,omitempty"`
 
 	// ConciergeDir and ConciergeRoots are the concierge agent's request
 	// directory and candidate roots. See prompts.Data.ConciergeDir.

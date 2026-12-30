@@ -150,11 +150,12 @@ type sessionPromptState struct {
 // persistentPromptKinds are the kinds whose sessions may be prompted without
 // the daemon tracking them: long-lived agents a human or the wolf talks to.
 var persistentPromptKinds = map[string]bool{
-	agent.WolfAgent.String():       true,
-	agent.WorkingmanAgent.String(): true,
-	agent.StepUpAgent.String():     true,
-	agent.SleepyHeadAgent.String(): true,
-	agent.ConciergeAgent.String():  true,
+	agent.WolfAgent.String():        true,
+	agent.WorkingmanAgent.String():  true,
+	agent.StepUpAgent.String():      true,
+	agent.SleepyHeadAgent.String():  true,
+	agent.ConciergeAgent.String():   true,
+	agent.GithubIssueAgent.String(): true,
 }
 
 // sessionPrompter delivers session prompts; see the comment at the top of
