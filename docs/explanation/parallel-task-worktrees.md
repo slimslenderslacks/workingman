@@ -1607,6 +1607,7 @@ rewriting the task file therefore cannot clobber them for long.
 | `succeeded_at` | `*time.Time` | daemon | First time `afterTaskSession` observed `success`. Orders the commit queue. Cleared when the task goes back to `ready`. | S5 |
 | `integration` | `*Integration` | commit agent (`result`, `repo`, `files`, `onto`, `published`), daemon (`attempts`, `landed`) | Outcome of the latest integration attempt. Cleared on `committed`. | I4, I5 |
 | `touches_actual` | `[]string` | daemon | Changed paths outside the declared hints, recorded after a successful integration. Informational only. | H3 |
+| `fetch_base` | `bool` | planner, wolf | When true, the daemon fetches `origin/<base>` on the host, with its own git credentials, into every repo of the shared workspace (which the task worktree shares) once per task launch (retries and resumes included), after the worktree is ready and immediately before the task agent starts, never inside the sandbox. `<base>` is the repo's `base_branch` from project.yaml, else origin's default branch (`origin/HEAD`), else `main`. Only `refs/remotes/origin/<base>` moves. A failed fetch refuses the launch (task back to `ready`, project blocks with the reason); audit events `base_fetched` and `base_fetch_failed`. Not applied to a legacy task that stays in the shared tree. | W4 |
 
 ```go
 // Integration is the commit agent's report of its latest attempt to land

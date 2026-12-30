@@ -30,11 +30,13 @@ any field; one the daemon does not fill for that kind is its zero value.
 | Field | Type | Read by | Description |
 |---|---|---|---|
 | `.Kind` | `agent.Kind` | — | — |
-| `.Workspace` | `string` | `project`, `planning`, `task`, `wolf`, `commit`, `archive`, `review`, `workingman`, `sleepy-head`, `step-up`, `concierge` | absolute path to the workspace root |
-| `.ProjectPath` | `string` | `project`, `planning`, `task`, `wolf`, `archive`, `review` | absolute path to project.yaml |
-| `.ProjectName` | `string` | `project`, `planning`, `review` | work-stream name: basename of the dir holding project.yaml |
-| `.TasksDir` | `string` | `planning`, `archive`, `review` | absolute path to the tasks/ directory |
-| `.Branch` | `string` | `task`, `wolf`, `commit`, `review` | target branch (also the workspace name) |
+| `.Workspace` | `string` | `project`, `planning`, `task`, `wolf`, `commit`, `archive`, `review`, `workingman`, `sleepy-head`, `step-up`, `concierge`, `github-issue`, `merge` | absolute path to the workspace root |
+| `.ProjectPath` | `string` | `project`, `planning`, `task`, `wolf`, `archive`, `review`, `merge` | absolute path to project.yaml |
+| `.ProjectName` | `string` | `project`, `planning`, `review`, `merge` | work-stream name: basename of the dir holding project.yaml |
+| `.TasksDir` | `string` | `planning`, `archive`, `review`, `merge` | absolute path to the tasks/ directory |
+| `.BaseBranch` | `string` | `merge` | for MergeAgent: the base branch whose origin/&lt;BaseBranch&gt; the project branch merges from |
+| `.Branch` | `string` | `task`, `wolf`, `commit`, `review`, `merge` | target branch (also the workspace name) |
+| `.UpstreamMoves` | `[]string` | `merge` | for MergeAgent: one line per repo whose origin/&lt;BaseBranch&gt; moved past the project branch, naming the repo and the new origin commit |
 | `.TaskPath` | `string` | `task`, `commit` | for TaskAgent: path to this task's yaml |
 | `.TaskName` | `string` | `task` | for TaskAgent: name field of the task |
 | `.FailedTasks` | `[]string` | `wolf` | for WolfAgent: paths to failed/blocked task yamls |
@@ -63,6 +65,7 @@ any field; one the daemon does not fill for that kind is its zero value.
 | `.TaskBase` | `[]RepoCommit` | `task`, `commit` | TaskBase is the per-repo commit TaskBranch started from (the task file's base:), which the task agent diffs against to see what earlier attempts left and the commit agent compares with to find repos with work. |
 | `.Attempt` | `int` | `task` | Attempt, for the TaskAgent, is the task's attempts count: 0 on the first run, n on the nth automatic retry. A retry with a TaskWorktree runs in the worktree the previous attempt left, so the prompt says so. |
 | `.Resumed` | `bool` | `task` | Resumed, for the TaskAgent, is true when the daemon reused an existing worktree for this run (a stop/start, a restart, a wolf reset), so it may hold an earlier run's changes even when Attempt is 0. |
+| `.FetchBase` | `bool` | `task` | FetchBase, for the TaskAgent, is true when the daemon has just fetched origin's base branch into the task's repos on the host (the task's fetch_base marker), so origin/&lt;base&gt; is current and the agent must not fetch (it has no network access to do so). |
 | `.Integration` | `*IntegrationReport` | `task` | Integration, for the TaskAgent, is set when this run is a re-run after the commit agent could not integrate the task's branch: a rebase conflict or a failed build check (docs/explanation/parallel-task-worktrees.md I4). The prompt tells the agent to rebase onto Branch and resolve it. |
 | `.GateFindings` | `[]GateReport` | `task` | GateFindings, for the TaskAgent, are the task gates that failed (or blocked) its last attempt, in run order, set when this run is the retry they caused (docs/proposals/agent-extensibility.md M.3): the task file's `gates:` entries at fail or block, with their summary and findings. The prompt tells the agent to address them and report success again. |
 | `.GateResultPath` | `string` | — | GateResultPath, for a task gate (a declared kind of shape task-gate), is the file under the orch dir the gate writes its result to: pass, fail or block, with a summary and findings. The daemon reads it when the gate's session ends (docs/proposals/agent-extensibility.md M.3). A gate's template must reference it. |
@@ -73,11 +76,12 @@ any field; one the daemon does not fill for that kind is its zero value.
 | `.Verify` | `string` | `commit` | Verify, for the CommitAgent, is the project's pre-integration build check command (R1); empty means none. DocsOnly is the daemon's verdict that the task changed documentation only, which skips the check. |
 | `.DocsOnly` | `bool` | `commit` | See `.Verify`. |
 | `.Sandboxed` | `bool` | `wolf`, `sleepy-head` | Sandboxed, for the WolfAgent, is true when the wolf runs inside an sbx sandbox (the ACP path) rather than directly on the host (a host terminal tab: the --wolf-host escape hatch). A sandboxed wolf can only see the control dir (and the project's wsp worktree, if any) and cannot reach host tooling — sbx, the other agents' sandboxes, osascript — so its template drops the host-only advice and tells it so. For the SleepyHeadAgent it means the same (an ACP sandbox rather than a host terminal tab): the conversation may reach it from a messaging channel as well as the TUI. The ConciergeAgent is always sandboxed. |
-| `.Roots` | `[]string` | `workingman` | The fields below are for the WorkingmanAgent: the orch state it observes. All of these are mounted into its sandbox at these same absolute paths: Roots read-write (it edits project/task files and creates project.md and intake files there, on the human's request), the rest read-only — the directories of SnapshotFile and AuditLog, so their sibling files (the daemon, acp-wrapper and channel logs) are visible too. Workspace is its writable scratch directory. The WolfAgent gets SnapshotFile too, with its directory mounted read-only, for the live integration state it checks before committing on the shared branch.<br><br>orch roots (--root) |
+| `.Roots` | `[]string` | `workingman`, `github-issue` | The fields below are for the WorkingmanAgent: the orch state it observes. All of these are mounted into its sandbox at these same absolute paths: Roots read-write (it edits project/task files and creates project.md and intake files there, on the human's request), the rest read-only — the directories of SnapshotFile and AuditLog, so their sibling files (the daemon, acp-wrapper and channel logs) are visible too. Workspace is its writable scratch directory. The WolfAgent gets SnapshotFile too, with its directory mounted read-only, for the live integration state it checks before committing on the shared branch.<br><br>orch roots (--root) |
 | `.SnapshotFile` | `string` | `wolf`, `workingman`, `step-up` | the daemon's state snapshot (JSON); empty when publishing is off |
 | `.AuditLog` | `string` | `workingman` | the audit log file; empty when unknown |
 | `.SessionsRoot` | `string` | `workingman`, `step-up` | ACP sessions root (&lt;id&gt;/session.json, &lt;id&gt;/stream.log) |
 | `.StepUpDir` | `string` | `step-up` | StepUpDir is for the StepUpAgent: its request directory (~/.workingman/step-up), whose requests/ it may write and results/ it may read. It also reads SnapshotFile, AuditLog and SessionsRoot, like the workingman agent, but has no Roots. |
+| `.IssueRepos` | `[]string` | `github-issue` | IssueRepos is for the GithubIssueAgent: the tracked repositories (owner/name) whose new issues it turns into projects. It also gets Roots (the orch roots, read-write: it creates each project's directory and project.md in the first one) and Workspace (its scratch dir, which holds its seen-issues state file). |
 | `.ConciergeDir` | `string` | `concierge` | The fields below are for the ConciergeAgent. ConciergeDir is the daemon's concierge directory (docs/research/concierge.md §4.3): requests/ is mounted read-write, results/ and info/ (choices.json) read-only. ConciergeRoots are the host directories mounted read-only so it can look at candidate repos; the daemon only accepts workspaces under them. |
 | `.ConciergeRoots` | `[]string` | `concierge` | See `.ConciergeDir`. |
 | `.BehindProjects` | `[]BehindProject` | `sleepy-head` | The fields below are for the SleepyHeadAgent.<br><br>cron projects that missed ticks, in the order to report them |
@@ -228,6 +232,8 @@ BehindProject is one cron project the SleepyHeadAgent must report on.
 | `sleepy-head` | `sleepy-head-extra` | `prompts/sleepy-head.tmpl` |
 | `step-up` | `step-up-extra` | `prompts/step-up.tmpl` |
 | `concierge` | `concierge-extra` | `prompts/concierge.tmpl` |
+| `github-issue` | `github-issue-extra` | `prompts/github-issue.tmpl` |
+| `merge` | `merge-extra` | `prompts/merge.tmpl` |
 
 ## Required fields
 
@@ -241,6 +247,8 @@ an error or silence it.
 | `task` | `.TaskPath` |
 | `wolf` | `.BlockedSessionPath` |
 | `commit` | `.TaskPath`, `.TaskBranch` |
+| `github-issue` | `.Roots`, `.IssueRepos` |
+| `merge` | `.ProjectPath`, `.TasksDir`, `.Branch`, `.BaseBranch` |
 
 ## Schedulable prompt data
 

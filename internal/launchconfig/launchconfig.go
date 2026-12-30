@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -20,6 +21,8 @@ const (
 	EnvSSHKeyRef     = "ORCH_SSH_KEY_REF"
 	EnvSSHAtkoKeyRef = "ORCH_SSH_ATKO_KEY_REF"
 	EnvExtraCACerts  = "WORKINGMAN_EXTRA_CA_CERTS"
+	// EnvGitHubRepos is the tracked repositories, comma-separated.
+	EnvGitHubRepos = "WORKINGMAN_GITHUB_REPOS"
 )
 
 // None is the ssh_atko_key_ref value that skips the atko key.
@@ -33,6 +36,16 @@ type Config struct {
 	SSHAtkoKeyRef string `yaml:"ssh_atko_key_ref,omitempty"`
 	// ExtraCACerts is the absolute path of the extra CA bundle.
 	ExtraCACerts string `yaml:"extra_ca_certs,omitempty"`
+	// GitHubRepos are the repositories (owner/name) workingman tracks: the
+	// GitHub-issue agent turns each new issue in them into a project. Without
+	// any, the agent is not started by default.
+	GitHubRepos []string `yaml:"github_repos,omitempty"`
+}
+
+// Equal reports whether c and o hold the same settings.
+func (c Config) Equal(o Config) bool {
+	return c.SSHKeyRef == o.SSHKeyRef && c.SSHAtkoKeyRef == o.SSHAtkoKeyRef &&
+		c.ExtraCACerts == o.ExtraCACerts && slices.Equal(c.GitHubRepos, o.GitHubRepos)
 }
 
 // Path is daemon.yaml in the ~/.workingman directory dir.
@@ -68,7 +81,7 @@ func Save(path string, c Config) error {
 	if err != nil {
 		return err
 	}
-	if c == (Config{}) {
+	if c.Equal(Config{}) {
 		data = nil // not "{}"
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
@@ -111,7 +124,61 @@ func (c Config) Validate() error {
 			return fmt.Errorf("extra_ca_certs: %q is not an absolute path", p)
 		}
 	}
+	if err := ValidateRepos(c.GitHubRepos); err != nil {
+		return fmt.Errorf("github_repos: %w", err)
+	}
 	return nil
+}
+
+// ValidateRepos checks that every entry is a GitHub owner/name and that none
+// repeats (case-insensitively, as GitHub names are).
+func ValidateRepos(repos []string) error {
+	seen := map[string]bool{}
+	for _, r := range repos {
+		if err := ValidateRepo(r); err != nil {
+			return err
+		}
+		k := strings.ToLower(r)
+		if seen[k] {
+			return fmt.Errorf("%q is listed twice", r)
+		}
+		seen[k] = true
+	}
+	return nil
+}
+
+// ValidateRepo checks that repo is owner/name with only the characters GitHub
+// allows (letters, digits, '-', '_', '.'), so it is safe in a prompt, a path
+// and a shell word.
+func ValidateRepo(repo string) error {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return fmt.Errorf("%q is not owner/name", repo)
+	}
+	for _, part := range []string{owner, name} {
+		if part == "." || part == ".." {
+			return fmt.Errorf("%q is not owner/name", repo)
+		}
+		for _, r := range part {
+			ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.'
+			if !ok {
+				return fmt.Errorf("%q is not owner/name: unexpected %q", repo, r)
+			}
+		}
+	}
+	return nil
+}
+
+// SplitRepos parses a comma-separated repository list (the [EnvGitHubRepos]
+// form), dropping blanks. It does not validate.
+func SplitRepos(s string) []string {
+	var out []string
+	for _, f := range strings.Split(s, ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // ValidateRef checks that ref has the shape of a 1Password secret reference,
@@ -162,6 +229,7 @@ func (c Config) WriteEnv(w io.Writer) error {
 		{EnvSSHKeyRef, c.SSHKeyRef},
 		{EnvSSHAtkoKeyRef, c.SSHAtkoKeyRef},
 		{EnvExtraCACerts, c.ExtraCACerts},
+		{EnvGitHubRepos, strings.Join(c.GitHubRepos, ",")},
 	} {
 		if kv[1] == "" {
 			continue

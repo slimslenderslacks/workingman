@@ -62,6 +62,25 @@ func TestRenderTaskWorktreeResumedBlock(t *testing.T) {
 	}
 }
 
+func TestRenderTaskFetchBaseNote(t *testing.T) {
+	d := WorktreeData()
+	out, err := Render(agent.TaskAgent, d)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if strings.Contains(out, "You do NOT need") {
+		t.Errorf("prompt without fetch_base mentions fetching:\n%s", out)
+	}
+	d.FetchBase = true
+	out, err = Render(agent.TaskAgent, d)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if !strings.Contains(out, "already fetched") || !strings.Contains(out, "do NOT need") && !strings.Contains(out, "You do NOT need") {
+		t.Errorf("fetch_base prompt missing the note:\n%s", out)
+	}
+}
+
 // The legacy task (no worktree) keeps today's wording, retry or not.
 func TestRenderTaskLegacyUnchanged(t *testing.T) {
 	out, err := Render(agent.TaskAgent, Data{Workspace: "/ws", Branch: "feat/x", TaskPath: "/t.yaml", TaskName: "t", Attempt: 2})

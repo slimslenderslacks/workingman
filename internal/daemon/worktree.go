@@ -142,6 +142,12 @@ func (d *Daemon) prepareTaskWorktree(projectPath string, p *project.Project, t *
 			"worktree", res.Root, "attempt", strconv.Itoa(t.Attempts), "dirty", strconv.FormatBool(res.Dirty()))
 	}
 
+	if t.FetchBase {
+		if err := d.fetchTaskBase(projectPath, p, t, shared); err != nil {
+			return err
+		}
+	}
+
 	mounts, err := d.worktreeMounts(shared, spec.Repos)
 	if err != nil {
 		return &worktreeCreateError{err: err}
@@ -151,8 +157,43 @@ func (d *Daemon) prepareTaskWorktree(projectPath string, p *project.Project, t *
 	plan.TaskBase = base
 	plan.Attempt = t.Attempts
 	plan.Resumed = !res.Fresh()
+	plan.FetchBase = t.FetchBase
 	plan.Integration = t.Integration
 	plan.WorktreeMounts = mounts
+	return nil
+}
+
+// fetchTaskBase honours a task's fetch_base marker: for every repo of the
+// project it fetches origin's base branch into refs/remotes/origin/<base> of
+// the shared repo, which the task worktree shares. It runs on the host, with
+// the daemon's git credentials, from prepareTaskWorktree, so once per task
+// launch (every retry and resume included), after the worktree is ready and
+// immediately before the task agent starts; never inside the sandbox.
+//
+// The base branch of a repo is its project `base_branch` when set, else
+// origin's default branch (origin/HEAD), else "main". Only that one
+// remote-tracking ref moves: no local branch, worktree or the shared tree
+// changes. A failure is returned as a worktreeCreateError, so the launch is
+// refused and the project blocks with the reason instead of starting an agent
+// that cannot fetch for itself.
+func (d *Daemon) fetchTaskBase(projectPath string, p *project.Project, t *task.Task, shared string) error {
+	for _, r := range workspaceReposFor(p) {
+		repo := r.DirName()
+		dir := filepath.Join(shared, repo)
+		base := r.BaseBranch
+		if base == "" {
+			base = d.worktrees.DefaultBranch(d.ctx, dir)
+		}
+		tip, err := d.worktrees.FetchBase(d.ctx, dir, base)
+		if err != nil {
+			d.audit.Log("base_fetch_failed", "path", projectPath, "task", t.Name, "repo", repo,
+				"ref", "origin/"+base, "err", err.Error())
+			return &worktreeCreateError{repo: repo,
+				err: fmt.Errorf("fetch_base: fetching origin/%s in %s: %w", base, repo, err)}
+		}
+		d.audit.Log("base_fetched", "path", projectPath, "task", t.Name, "repo", repo,
+			"ref", "origin/"+base, "commit", tip, "attempt", strconv.Itoa(t.Attempts))
+	}
 	return nil
 }
 

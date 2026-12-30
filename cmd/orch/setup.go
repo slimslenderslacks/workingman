@@ -39,6 +39,7 @@ const defaultCAName = "Okta Inc Decryption Root CA"
 const setupUsage = `usage: orch setup [--ca-name name | --ca-file path | --no-ca] [--force] [--sessions-root dir]
                   [--vault name | --no-vault]
                   [--ssh-key-ref op://...] [--ssh-atko-key-ref op://...|none]
+                  [--github-repos owner/name,owner/name]
        orch setup --print-env [--sessions-root dir]
 
 Prepares ~/.workingman on this laptop. Every step is idempotent: what already
@@ -59,11 +60,14 @@ exists is kept and reported. The steps:
                     (--ssh-key-ref, --ssh-atko-key-ref; kept when the flags
                     are not given) and the extra-ca.pem path (recorded when
                     that step left a usable bundle, cleared by --no-ca or
-                    when there is none)
+                    when there is none) and the GitHub repositories to track
+                    (--github-repos replaces the list; kept when the flag is
+                    not given): with any, the daemon runs the GitHub-issue
+                    agent, which turns each new issue into a project
 
 --print-env prints daemon.yaml as shell export lines, for
 eval "$(orch setup --print-env)", and does nothing else: %s,
-%s and %s, single-quoted; unset fields are omitted.
+%s, %s and %s, single-quoted; unset fields are omitted.
 
 To replace a token, use "orch api token --rotate" or "post-office setup --rotate"
 (which also updates the vault and restarts post-office).
@@ -120,7 +124,7 @@ func setupMain(args []string, stdout, stderr io.Writer, deps setupDeps, now time
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, setupUsage, defaultCAName, onepassword.DefaultVault, tokensync.Key,
-			launchconfig.EnvSSHKeyRef, launchconfig.EnvSSHAtkoKeyRef, launchconfig.EnvExtraCACerts)
+			launchconfig.EnvSSHKeyRef, launchconfig.EnvSSHAtkoKeyRef, launchconfig.EnvExtraCACerts, launchconfig.EnvGitHubRepos)
 		fs.PrintDefaults()
 	}
 	caName := fs.String("ca-name", "", "keychain certificate (exact subject CN) to export as extra-ca.pem (default "+fmt.Sprintf("%q", defaultCAName)+")")
@@ -132,6 +136,7 @@ func setupMain(args []string, stdout, stderr io.Writer, deps setupDeps, now time
 	noVault := fs.Bool("no-vault", false, "skip copying the post-office token into the vault")
 	sshKeyRef := fs.String("ssh-key-ref", "", "1Password reference (op://vault/item/field) of the default signing key, recorded in daemon.yaml")
 	sshAtkoKeyRef := fs.String("ssh-atko-key-ref", "", "1Password reference of the atko* orgs' signing key, or \"none\" to skip it, recorded in daemon.yaml")
+	githubRepos := fs.String("github-repos", "", "comma-separated GitHub repositories (owner/name) workingman tracks, recorded in daemon.yaml: the GitHub-issue agent turns each new issue in them into a project. Replaces the recorded list; give \"\" to clear it")
 	printEnv := fs.Bool("print-env", false, "print daemon.yaml as shell export lines and exit")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -170,6 +175,13 @@ func setupMain(args []string, stdout, stderr io.Writer, deps setupDeps, now time
 	if given["ssh-atko-key-ref"] {
 		if err := launchconfig.ValidateRef(*sshAtkoKeyRef, true); err != nil {
 			fmt.Fprintf(stderr, "orch setup: --ssh-atko-key-ref: %v\n", err)
+			return 2
+		}
+	}
+	repos := launchconfig.SplitRepos(*githubRepos)
+	if given["github-repos"] {
+		if err := launchconfig.ValidateRepos(repos); err != nil {
+			fmt.Fprintf(stderr, "orch setup: --github-repos: %v\n", err)
 			return 2
 		}
 	}
@@ -263,6 +275,9 @@ func setupMain(args []string, stdout, stderr io.Writer, deps setupDeps, now time
 		if given["ssh-atko-key-ref"] {
 			upd.sshAtkoKeyRef = sshAtkoKeyRef
 		}
+		if given["github-repos"] {
+			upd.githubRepos = &repos
+		}
 		switch {
 		case caReady:
 			upd.extraCA = &caPath
@@ -293,6 +308,9 @@ Check it from a throwaway sandbox with: workingman-check-ca %s
 // launchUpdate is what setup changes in daemon.yaml; nil fields are kept.
 type launchUpdate struct {
 	sshKeyRef, sshAtkoKeyRef, extraCA *string
+	// githubRepos replaces the tracked repositories when non-nil (an empty,
+	// non-nil slice clears them).
+	githubRepos *[]string
 }
 
 // setupLaunchConfig applies upd to the daemon.yaml at path and prints the
@@ -312,14 +330,17 @@ func setupLaunchConfig(w io.Writer, path string, upd launchUpdate) error {
 			*u.dst = *u.v
 		}
 	}
+	if upd.githubRepos != nil {
+		next.GitHubRepos = *upd.githubRepos
+	}
 	what := "exists "
 	switch {
 	case !exists:
 		what = "created"
-	case next != cur:
+	case !next.Equal(cur):
 		what = "updated"
 	}
-	if !exists || next != cur {
+	if !exists || !next.Equal(cur) {
 		if err := launchconfig.Save(path, next); err != nil {
 			return err
 		}
@@ -335,6 +356,7 @@ func setupLaunchConfig(w io.Writer, path string, upd launchUpdate) error {
 	show("ssh_key_ref", next.SSHKeyRef, "(unset; give --ssh-key-ref)")
 	show("ssh_atko_key_ref", next.SSHAtkoKeyRef, "(unset; give --ssh-atko-key-ref, or none)")
 	show("extra_ca_certs", next.ExtraCACerts, "(none)")
+	show("github_repos", strings.Join(next.GitHubRepos, ", "), "(none; give --github-repos to enable the GitHub-issue agent)")
 	return nil
 }
 

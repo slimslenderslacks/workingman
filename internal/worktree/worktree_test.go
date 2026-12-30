@@ -595,3 +595,44 @@ func TestRemoveProjectDeletesWorktreesAndRefs(t *testing.T) {
 		t.Errorf("shared HEAD = %q", got)
 	}
 }
+
+func TestFetchBaseAndDefaultBranch(t *testing.T) {
+	var calls [][]string
+	m := Manager{Run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		calls = append(calls, args)
+		switch args[0] {
+		case "symbolic-ref":
+			return []byte("origin/develop\n"), nil
+		case "rev-parse":
+			return []byte("abc123\n"), nil
+		}
+		return nil, nil
+	}}
+	if got := m.DefaultBranch(context.Background(), "d"); got != "develop" {
+		t.Errorf("DefaultBranch = %q, want develop", got)
+	}
+	tip, err := m.FetchBase(context.Background(), "d", "develop")
+	if err != nil || tip != "abc123" {
+		t.Fatalf("FetchBase = %q, %v", tip, err)
+	}
+	want := "fetch --no-tags origin +refs/heads/develop:refs/remotes/origin/develop"
+	found := false
+	for _, c := range calls {
+		if strings.Join(c, " ") == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no call %q in %v", want, calls)
+	}
+
+	failing := Manager{Run: func(context.Context, string, ...string) ([]byte, error) {
+		return nil, errors.New("boom")
+	}}
+	if got := failing.DefaultBranch(context.Background(), "d"); got != FallbackBaseBranch {
+		t.Errorf("DefaultBranch without origin/HEAD = %q", got)
+	}
+	if _, err := failing.FetchBase(context.Background(), "d", "main"); err == nil {
+		t.Error("FetchBase succeeded despite a failing fetch")
+	}
+}

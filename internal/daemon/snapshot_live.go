@@ -410,7 +410,7 @@ func (d *Daemon) liveSessionSnapshots() []SessionSnapshot {
 	for key, entry := range d.sessions {
 		projectPath, _ := splitSessionKey(key)
 		workStream := filepath.Base(filepath.Dir(projectPath))
-		if entry.kind == agent.WorkingmanAgent || entry.kind == agent.SleepyHeadAgent || entry.kind == agent.StepUpAgent {
+		if entry.kind == agent.WorkingmanAgent || entry.kind == agent.SleepyHeadAgent || entry.kind == agent.StepUpAgent || entry.kind == agent.GithubIssueAgent {
 			// Daemon-owned, not part of any project: no work stream, no project path.
 			projectPath, workStream = "", ""
 		}
@@ -511,6 +511,8 @@ func (d *Daemon) projectLive(projectPath string, sessions []SessionSnapshot) *Pr
 			live.WolfInFlight = true
 		case agent.ReviewAgent.String():
 			live.ReviewAgentInFlight = true
+		case agent.MergeAgent.String():
+			live.MergeAgentInFlight = true
 		case agent.TaskAgent.String():
 			if s.Task != "" {
 				live.RunningTasks = append(live.RunningTasks, s.Task)

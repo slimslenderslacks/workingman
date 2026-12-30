@@ -169,6 +169,17 @@ this definition, used none of its runs.
 
 See [state-machine.md § the cleanup / archive side-flow](../explanation/state-machine.md#3-the-cleanup--archive-side-flow-orthogonal-to-status).
 
+## Upstream merge fields
+
+The daemon watches each repo's origin base branch while a project is `working`
+and, when the project branch no longer contains it, launches the merge agent
+([agents.md § 13](agents.md#13-merge-agent), [how-to](../how-to/merge-upstream.md)).
+
+| Field | Meaning | Written by |
+|---|---|---|
+| `merge_upstream:` | `false` turns the check off for a project that must stay on the base it started from. Absent means enabled. | you |
+| `merge_asked:` | Map of repo (workspace dir name) to the origin base commit the merge agent was last launched for, so the operator is asked once per upstream move, also across daemon restarts. Don't edit it. | the daemon |
+
 ## `updated_by`
 
 Writes the daemon makes itself carry `updated_by: daemon` in `project.yaml`,
@@ -179,6 +190,7 @@ commands write `updated_by: agent`, so the daemon acts on them.
 
 | Field | Meaning |
 |---|---|
+| `fetch_base:` | `true` makes the daemon fetch `origin/<base>` of every repo into the task's worktree on the host, once per launch of the task (retries and resumes included), just before its task agent starts. `<base>` is the repo's `base_branch`, else origin's default branch, else `main`. The task agent must not fetch (it has no network access) and only merges, resolves conflicts and runs tests; pushes stay with the daemon after the commit agent. A failed fetch blocks the launch. Written by the merge agent, a planner or a wolf; see [merge-upstream](../how-to/merge-upstream.md). |
 | `depends_on_reasons:` | Optional map from each `depends_on` name to a few-word reason for the edge (`add-healthz-handler: wires the new handler`), written by the planning agent. The TUI's Tasks pane tree shows it on the edge. Informational only: scheduling reads `depends_on`, which stays a plain list of names. |
 | `model:` | Requested model: `default` (claude picks), an alias like `opus`, or a full id. |
 | `resolved_model:` | The concrete model the session reported, recorded by acp-wrapper, e.g. `claude-opus-5-5`. |

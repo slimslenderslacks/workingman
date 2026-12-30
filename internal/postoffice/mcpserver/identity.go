@@ -39,12 +39,13 @@ var (
 
 // singletons maps the fixed sandbox names of the project-independent agents
 // to their agent.Kind strings (runner.WorkingmanAgentSandbox,
-// runner.SleepyHeadSandbox, and the Step-Up agent's sandbox). They are
+// runner.SleepyHeadSandbox, and the Step-Up and GitHub-issue agents' sandboxes). They are
 // identified by name alone; a session, when one is live, only adds its id.
 var singletons = map[string]string{
 	"workingman-agent": "workingman",
 	"sleepy-head":      "sleepy-head",
 	"step-up":          "step-up",
+	"github-issue":     "github-issue",
 }
 
 // Caller is a resolved post-office caller.

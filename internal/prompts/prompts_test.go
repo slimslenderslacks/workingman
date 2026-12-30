@@ -521,6 +521,8 @@ func TestRenderAllKinds(t *testing.T) {
 		agent.SleepyHeadAgent,
 		agent.StepUpAgent,
 		agent.ConciergeAgent,
+		agent.GithubIssueAgent,
+		agent.MergeAgent,
 	} {
 		if _, err := Render(k, Data{Workspace: "/ws"}); err != nil {
 			t.Errorf("Render(%s): %v", k, err)
@@ -1047,5 +1049,62 @@ func TestRenderWorkingmanResumeGuidance(t *testing.T) {
 	}
 	if !strings.Contains(bare, "`prompt_session`") {
 		t.Error("the resume instructions do not depend on the snapshot")
+	}
+}
+
+// TestRenderGithubIssue: the GitHub-issue agent's instructions name the tracked
+// repos, the orch root and state file, and tell the planner to ask the
+// operator rather than guess.
+func TestRenderGithubIssue(t *testing.T) {
+	d, _ := FixtureData(agent.GithubIssueAgent, "default")
+	out, err := Render(agent.GithubIssueAgent, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"acme/widgets", "acme/gadgets",
+		"  - /orch\n", "  - /orch2\n",
+		"/home/.workingman/github-issue-agent/seen-issues.json",
+		"project.md",
+		"Issue: <issue URL>",
+		"## Issue body",
+		"send_request",
+		"rather than guessing",
+		"`workingman:ready`", "`workingman:working`",
+		"CLAIM", "add_issue_comment", "issue_write",
+		"claim token", "NOT create the project", "OLDEST comment",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("github-issue prompt missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+// TestRenderMerge: the merge agent's prompt names the project paths and base
+// branch, asks the operator before anything is merged, creates the merge task
+// with the fetch_base marker, and says what to do on denial.
+func TestRenderMerge(t *testing.T) {
+	d, _ := FixtureData(agent.MergeAgent, "default")
+	out, err := Render(agent.MergeAgent, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"/orch/myproj/project.yaml", "/orch/myproj/tasks", "feat/x",
+		"origin/main",
+		"send_request",
+		"approval",
+		"status: ready", "attempts: 0", "model: default",
+		"fetch_base: true",
+		"resolve any conflicts",
+		"run the project's build and tests",
+		"**Denied** — do nothing",
+		"do not ask again",
+		"send_notification",
+		"inconsistent",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("merge prompt missing %q in:\n%s", want, out)
+		}
 	}
 }

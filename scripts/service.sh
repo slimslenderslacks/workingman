@@ -312,7 +312,7 @@ check_post_office() {
 [ "$CHECK_AGENT" = 1 ] || start_post_office
 
 # The launch config. Values already in the environment win over the file.
-saved_key="${ORCH_SSH_KEY_REF:-}" saved_atko="${ORCH_SSH_ATKO_KEY_REF:-}" saved_ca="${WORKINGMAN_EXTRA_CA_CERTS:-}"
+saved_key="${ORCH_SSH_KEY_REF:-}" saved_atko="${ORCH_SSH_ATKO_KEY_REF:-}" saved_ca="${WORKINGMAN_EXTRA_CA_CERTS:-}" saved_repos="${WORKINGMAN_GITHUB_REPOS:-}"
 if ! launch_env="$("$ORCH_BIN" setup --print-env)"; then
   err "could not read the launch config (orch setup --print-env failed; see above). Fix or remove ~/.workingman/daemon.yaml and re-run orch setup."
   exit 1
@@ -321,6 +321,7 @@ eval "$launch_env"
 [ -z "$saved_key" ] || ORCH_SSH_KEY_REF="$saved_key"
 [ -z "$saved_atko" ] || ORCH_SSH_ATKO_KEY_REF="$saved_atko"
 [ -z "$saved_ca" ] || WORKINGMAN_EXTRA_CA_CERTS="$saved_ca"
+[ -z "$saved_repos" ] || WORKINGMAN_GITHUB_REPOS="$saved_repos"
 if [ -z "${ORCH_SSH_KEY_REF:-}" ]; then
   err "no signing key reference: daemon.yaml has no ssh_key_ref. Run \`orch setup --ssh-key-ref 'op://<vault>/SSH github/private key?ssh-format=openssh' --ssh-atko-key-ref 'op://<vault>/SSH github okta/private key?ssh-format=openssh'\` (or --ssh-atko-key-ref none), then restart."
   exit 1
@@ -329,6 +330,7 @@ export ORCH_SSH_KEY_REF
 # Unset means no atko identity (ssh-agent-helper.sh says so at startup).
 export ORCH_SSH_ATKO_KEY_REF="${ORCH_SSH_ATKO_KEY_REF:-none}"
 if [ -n "${WORKINGMAN_EXTRA_CA_CERTS:-}" ]; then export WORKINGMAN_EXTRA_CA_CERTS; fi
+if [ -n "${WORKINGMAN_GITHUB_REPOS:-}" ]; then export WORKINGMAN_GITHUB_REPOS; fi
 log "ssh_key_ref=$ORCH_SSH_KEY_REF ssh_atko_key_ref=$ORCH_SSH_ATKO_KEY_REF extra_ca_certs=${WORKINGMAN_EXTRA_CA_CERTS:-<none>}"
 
 # The private ssh-agent, holding the keys; cleanup() kills it on any exit.

@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -408,7 +409,7 @@ func TestSetupRecordsKeyRefs(t *testing.T) {
 		!strings.Contains(out, "(unset; give --ssh-key-ref)") {
 		t.Fatalf("first run %d:\n%s", code, out)
 	}
-	if c := e.launchConfig(); c != (launchconfig.Config{}) {
+	if c := e.launchConfig(); !c.Equal(launchconfig.Config{}) {
 		t.Errorf("no flags recorded %+v", c)
 	}
 	if fi, err := os.Stat(launchconfig.Path(e.dir)); err != nil || fi.Mode().Perm() != 0o600 {
@@ -536,4 +537,32 @@ func writeTestCA(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return src
+}
+
+func TestSetupRecordsGitHubRepos(t *testing.T) {
+	e := newSetupEnv(t)
+	if code, out := e.run("--no-ca", "--no-vault", "--github-repos", "acme/widgets, acme/gadgets"); code != 0 || !strings.Contains(out, "acme/widgets, acme/gadgets") {
+		t.Fatalf("with repos %d:\n%s", code, out)
+	}
+	if c := e.launchConfig(); !slices.Equal(c.GitHubRepos, []string{"acme/widgets", "acme/gadgets"}) {
+		t.Errorf("recorded %+v", c)
+	}
+	// Re-running without the flag keeps them; an empty value clears them.
+	if code, out := e.run("--no-ca", "--no-vault"); code != 0 {
+		t.Fatalf("re-run %d:\n%s", code, out)
+	}
+	if c := e.launchConfig(); len(c.GitHubRepos) != 2 {
+		t.Errorf("re-run lost the repos: %+v", c)
+	}
+	if code, out := e.run("--no-ca", "--no-vault", "--github-repos", ""); code != 0 {
+		t.Fatalf("clear %d:\n%s", code, out)
+	}
+	if c := e.launchConfig(); len(c.GitHubRepos) != 0 {
+		t.Errorf("not cleared: %+v", c)
+	}
+	for _, bad := range []string{"widgets", "acme/widgets,acme/widgets", "acme/w;x"} {
+		if code, out := e.run("--no-ca", "--no-vault", "--github-repos", bad); code != 2 || !strings.Contains(out, "--github-repos") {
+			t.Errorf("%q: %d\n%s", bad, code, out)
+		}
+	}
 }

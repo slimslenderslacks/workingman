@@ -21,6 +21,7 @@ var allKinds = []agent.Kind{
 	agent.ArchiveAgent,
 	agent.ReviewAgent,
 	agent.WorkingmanAgent,
+	agent.MergeAgent,
 }
 
 // TestSandboxNameNeverExceedsSbxLimit is the regression test for the failure
@@ -121,6 +122,7 @@ func TestSandboxNameUnchangedWhenItFits(t *testing.T) {
 		{agent.ProjectAgent, "", "myproj-project"},
 		{agent.ArchiveAgent, "", "myproj-archive"},
 		{agent.ReviewAgent, "", "myproj-review"},
+		{agent.MergeAgent, "", "myproj-merge"},
 	}
 	for _, c := range cases {
 		if got := SandboxNameFor(c.kind, "/orch/myproj/project.yaml", c.taskName); got != c.want {

@@ -133,6 +133,7 @@ func TaskLaunchData(kind agent.Kind, taskPath, workspace string) (prompts.Data, 
 			plan.TaskWorktree, plan.TaskBranch, plan.TaskBase = root, branch, t.Base
 			plan.Attempt = t.Attempts
 			plan.Resumed = t.Worktree != ""
+			plan.FetchBase = t.FetchBase
 			plan.Integration = t.Integration
 		}
 		plan.GateFindings = failedGates(t)

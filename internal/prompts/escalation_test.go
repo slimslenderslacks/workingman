@@ -17,6 +17,7 @@ var ephemeralKinds = []agent.Kind{
 	agent.TaskAgent,
 	agent.CommitAgent,
 	agent.WolfAgent,
+	agent.MergeAgent,
 }
 
 // interactiveKinds are helper agents a human talks to; they get no snippet.
@@ -25,6 +26,7 @@ var interactiveKinds = []agent.Kind{
 	agent.SleepyHeadAgent,
 	agent.StepUpAgent,
 	agent.ConciergeAgent,
+	agent.GithubIssueAgent,
 }
 
 func escalationText(t *testing.T) string {

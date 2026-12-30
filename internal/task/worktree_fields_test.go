@@ -184,3 +184,46 @@ func TestOlderTaskFileUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// TestFetchBaseRoundTrips: fetch_base parses, survives a Save, and stays out
+// of the file when unset.
+func TestFetchBaseRoundTrips(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.yaml")
+	if err := writeRaw(path, "name: a\nstatus: ready\nfetch_base: true\n"); err != nil {
+		t.Fatal(err)
+	}
+	tk, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tk.FetchBase {
+		t.Fatal("FetchBase = false, want true")
+	}
+	if err := Save(path, tk); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "fetch_base: true") {
+		t.Errorf("saved yaml lost fetch_base:\n%s", data)
+	}
+
+	plain := filepath.Join(dir, "b.yaml")
+	if err := writeRaw(plain, "name: b\nstatus: ready\n"); err != nil {
+		t.Fatal(err)
+	}
+	tk, err = Load(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tk.FetchBase {
+		t.Error("FetchBase set on a task without the key")
+	}
+	if err := Save(plain, tk); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(plain)
+	if strings.Contains(string(data), "fetch_base") {
+		t.Errorf("unset fetch_base was written:\n%s", data)
+	}
+}

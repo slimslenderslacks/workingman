@@ -426,6 +426,22 @@ func serveDaemon(o *daemonFlags) {
 		}
 		a.Log("step_up_agent_flag", "enabled", "false", "why", why)
 	}
+	issueRepos, err := githubIssueRepos(o.githubRepos)
+	if err != nil {
+		log.Fatalf("orch: %v", err)
+	}
+	if on, why := githubIssueAgentEnabled(o.githubIssueMode, acp, issueRepos, strings.TrimSpace(o.mcpGatewayURL) != ""); on {
+		dopts = append(dopts, daemon.WithGithubIssueAgent(daemon.GithubIssueAgentConfig{
+			Repos:    issueRepos,
+			AuditLog: absPath(o.auditPath),
+		}))
+		a.Log("github_issue_agent_flag", "enabled", "true", "why", why, "repos", strings.Join(issueRepos, ","))
+	} else {
+		if o.githubIssueMode == workingmanOn {
+			log.Fatalf("%s", why)
+		}
+		a.Log("github_issue_agent_flag", "enabled", "false", "why", why)
+	}
 	if on, why := conciergeEnabled(o.conciergeMode, acp); on {
 		dopts = append(dopts, daemon.WithConcierge(daemon.ConciergeConfig{
 			Dir:        absPathIfSet(o.conciergeDir),

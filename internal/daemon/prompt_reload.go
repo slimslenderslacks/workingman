@@ -82,7 +82,7 @@ func reloadPolicy(cfg prompts.Config, kind agent.Kind) prompts.ReloadPolicy {
 // reloadNeedsTurn reports whether a notify reload of kind queues the reload
 // turn: not for the kinds whose daemon-given turns carry the version.
 func reloadNeedsTurn(kind agent.Kind) bool {
-	return kind != agent.StepUpAgent && kind != agent.WorkingmanAgent
+	return kind != agent.StepUpAgent && kind != agent.WorkingmanAgent && kind != agent.GithubIssueAgent
 }
 
 // promptVersionLine is the versioned pointer the daemon's turns into Step-Up

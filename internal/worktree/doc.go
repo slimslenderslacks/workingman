@@ -29,6 +29,10 @@
 // task worktree and the project's refs/heads/wm/<pb>/* and refs/wm/<pb>/*
 // (X6).
 //
+// [Manager.FetchBase] (with [Manager.DefaultBranch]) refreshes a repo's
+// refs/remotes/origin/<base> on the host, for tasks that ask for it
+// (task.fetch_base).
+//
 // Every git invocation goes through [Manager.Run] ([RunFunc]), so tests can
 // substitute a fake; the zero Manager runs the real `git` binary.
 //
