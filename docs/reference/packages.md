@@ -141,7 +141,7 @@ The same edges as text:
 
 ## Core daemon
 
-The transitive closure of `internal/daemon` (30 packages), the core daemon as
+The transitive closure of `internal/daemon` (31 packages), the core daemon as
 [internal-package-deps.md](../research/internal-package-deps.md#the-core-daemon-closure) defines it.
 Core daemon packages are drawn one by one. Every other group, the shared
 foundation included, is one collapsed boundary node: it lists its packages that
