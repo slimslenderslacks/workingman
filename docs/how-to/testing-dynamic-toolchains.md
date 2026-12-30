@@ -55,6 +55,7 @@ problems first. Ordered steps:
 # 1. podman (macOS/Windows need the VM; Linux skips it)
 nix shell nixpkgs#podman nixpkgs#gnumake      # or: brew install podman
 podman machine init && podman machine start   # once, macOS only
+export CONTAINER=podman                        # see the note below the steps
 
 # 2. registry login, as the same user that runs the daemon
 podman login docker.io                         # slimslenderslacks (or an account with push rights)
@@ -71,10 +72,25 @@ make nix-image-verify CONTAINER=podman NIX_HARNESS=claude \
 #    docker.io/slimslenderslacks/claude-code-acp-nix:0.1.0: smoke test passed (harness=claude, version=0.1.0)
 ```
 
-`make nix-image-push` (= build + verify + `push $(NIX_TAG)`) pushes to
-`docker.io/slimslenderslacks/claude-code-acp-nix:<IMAGE_VERSION>`. **The daemon
-never uses that repo**; it is a manual artifact only (useful to confirm the push
-and public-visibility path works, see step 6). The refs the daemon uses are
+> **Container CLI.** acp-kit's `make nix-image-*` targets (and `nix/build-image`,
+> `nix/smoke-test`) pick the CLI from `CONTAINER`: docker if it is on PATH, else
+> podman, else an error. A fix for older checkouts, whose default was always
+> `docker` (`nix/build-image: line 53: docker: command not found` on a podman-only
+> host): `export CONTAINER=podman` (done in step 1) or pass `CONTAINER=podman` to
+> every `make nix-image-*` command, as shown here. An explicit value always wins.
+
+`make nix-image-push` (= build + verify + `push $(NIX_TAG)`) is **optional**. It
+needs `podman login docker.io` first (step 2) and pushes to
+`docker.io/slimslenderslacks/claude-code-acp-nix:<IMAGE_VERSION>`:
+
+```sh
+make nix-image-push CONTAINER=podman NIX_HARNESS=claude \
+     NIX_PACKAGES="jq ripgrep" NIX_BINS="jq rg"
+```
+
+**The daemon never uses that repo** (it builds and pushes its own `toolchain-*`
+images); it is a manual artifact only (useful to confirm the push and
+public-visibility path works, see step 6). The refs the daemon uses are
 produced in step 5 below. Repeat step 4 with `NIX_HARNESS=codex` if you will test codex.
 
 ```sh
@@ -236,7 +252,7 @@ tags are served from `images.json` and would hide the failure), confirm, then un
 - **`orch` inside the sandbox.** The prompt says to run `orch toolchain add` "if `orch` is on your PATH"; it probably is not in the image, so the agent will usually edit the YAML by hand. Both are supported; verify the file is sorted/valid (`orch toolchain show` on the host rejects a bad one).
 - **The file must be committed on the task branch** to influence the next launch (it is read from the task worktree). If the agent forgets to commit, the next tag does not change; check task 1's diff.
 - **Installs are per sandbox.** If the agent installs but does not record, the package is gone next launch; the loop depends on the agent following the prompt.
-- **Unused Make target.** `make nix-image-push` pushes `…/claude-code-acp-nix:<IMAGE_VERSION>`, which the daemon never reads. It is not a prerequisite.
+- **Unused Make target.** `make nix-image-push CONTAINER=podman` (needs `podman login docker.io`) pushes `…/claude-code-acp-nix:<IMAGE_VERSION>`, which the daemon never reads. It is not a prerequisite.
 - **Doc inconsistency (acp-kit):** the header of `nix/build-image` lists `[--print-only]` but the script has no such option (`unknown argument`). The `--help` output prints the same header.
 - **Doc inconsistency (workingman):** `orch toolchain` takes `--acp-kit`, the daemon takes `--toolchain-kit-dir`; the daemon's own `--acp-kit` is the unrelated sbx kit. `$WORKINGMAN_ACP_KIT` is the default of both of the toolchain ones and is easy to confuse with the sbx kit.
 - **`brew services` cannot pass flags or env**; use `scripts/service.sh <flags>` for testing (§2). No persisted setting for the gate exists in `daemon.yaml`.
@@ -249,6 +265,7 @@ tags are served from `images.json` and would hide the failure), confirm, then un
 |---|---|
 | Task used the static image | `grep 'runner: toolchain' ~/orch/daemon.log` for the reason; gate really on? (`ps aux | grep 'orch daemon'`) |
 | `required` at daemon start | pass `--toolchain-kit-dir` or `$WORKINGMAN_ACP_KIT` |
+| `nix/build-image: line N: docker: command not found` (or `make: docker: No such file`) | only podman is installed and the acp-kit checkout defaults to `docker`: `export CONTAINER=podman`, or `make nix-image-… CONTAINER=podman`. Current acp-kit auto-detects docker, then podman |
 | `podman not found` under launchd | pass `--toolchain-podman <abs path>` |
 | Build fails | `~/.workingman/toolchain/logs/<repo>-<tag>.log` (each step `build`/`push` with output); rerun by hand: `orch toolchain build -h`, or `bash $ACP_KIT/nix/build-image --harness claude --tag x --container podman --packages "…"` |
 | Wrong/unchanged tag | `orch toolchain show <worktree>/<repo>`; merged spec and ref printed; recall tag also depends on `nix/IMAGE_VERSION` |
