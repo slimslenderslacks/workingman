@@ -153,6 +153,10 @@ func TestTabLauncherPassesPlacement(t *testing.T) {
 	if _, err := l.Open(context.Background(), spec); err != nil {
 		t.Fatal(err)
 	}
+	// Let both wrappers finish recording their pids; killing one mid-write
+	// leaves an orphaned mv that can race the TempDir cleanup.
+	waitForPid(t, l.StateDir, sleepSpec.Name)
+	waitForPid(t, l.StateDir, "other")
 	if got := term.opened[1].Placement; got != PlacementDefault {
 		t.Errorf("Open placement = %q, want the default", got)
 	}
