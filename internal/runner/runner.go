@@ -1025,7 +1025,7 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		if err := r.Sandbox(ctx, SandboxSpec{
 			Name:         sandboxName,
 			Workspaces:   workspaces,
-			Policies:     p.Policies,
+			Policies:     r.planPolicies(p),
 			MCPGateway:   gw,
 			ExtraCACerts: r.ExtraCACerts,
 		}); err != nil {
@@ -1053,7 +1053,7 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 				"workspaces", strings.Join(workspaces, ","),
 				"kind", p.Kind.String(),
 				"mcp_servers", strings.Join(gw.Servers, ","),
-				"policies", strconv.Itoa(len(p.Policies)),
+				"policies", strconv.Itoa(len(r.planPolicies(p))),
 			)
 		}
 		// -w pins claude's working directory to the project workspace. The
@@ -1635,7 +1635,7 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 	}
 
 	mcpServers, mcpDynamic := r.MCPServersFor(p), r.MCPGatewayDynamic(p.Kind)
-	command := r.acpWrapperCommand(h, sessionID, sandboxName, sessionsRoot, p.ProjectPath, p.Kind.String(), workspaces, mcpServers, mcpDynamic, p.Policies, p.TaskPath, p.Model, p.SaveSandbox, p.Persistent)
+	command := r.acpWrapperCommand(h, sessionID, sandboxName, sessionsRoot, p.ProjectPath, p.Kind.String(), workspaces, mcpServers, mcpDynamic, r.planPolicies(p), p.TaskPath, p.Model, p.SaveSandbox, p.Persistent)
 	command = append(command, r.signingArgs(signingRepos(p, workingDir, planningWorktree))...)
 	command = append(command, r.lifecycleArgs(tr)...)
 	spec := agent.Spec{

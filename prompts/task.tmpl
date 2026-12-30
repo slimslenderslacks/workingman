@@ -112,6 +112,14 @@ file (create it if missing):
 
 Commit that file with the rest of your work. Record only packages the work
 needs, not one-off tools.
+
+The sandbox can reach `cache.nixos.org`, `channels.nixos.org`, `github.com`
+and `releases.nixos.org`, which is what an install needs. If an install or
+build still fails because a host is blocked (a 403 or connection error naming
+it), ask the Step-Up agent for that route: `send_request` with
+`recipient: "step-up"`, naming the exact host and why, then
+`wait_for_response`. The operator approves each one. Retry once it says the
+route is granted.
 {{end}}{{block "task-extra" .}}{{end -}}
 When done, edit the task file to set `status: success` (or `status: failed`
 with a `failure_reason` if you cannot complete it). The daemon will trigger

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/slimslenderslacks/work/internal/agent"
+	"github.com/slimslenderslacks/work/internal/policy"
 	"github.com/slimslenderslacks/work/internal/task"
 	"github.com/slimslenderslacks/work/internal/toolchain"
 )
@@ -105,6 +106,30 @@ func (r *Runner) dynamicToolchain(p Plan) bool {
 	}
 	_, ok := toolchainHarness(h)
 	return ok
+}
+
+// toolchainHosts are the hosts `nix profile install` reaches from inside a
+// toolchain sandbox: the binary cache, the channel and flake registry, the
+// nixpkgs sources and the nix release tarballs.
+var toolchainHosts = []string{
+	"cache.nixos.org",
+	"channels.nixos.org",
+	"github.com",
+	"releases.nixos.org",
+}
+
+// planPolicies are the sbx policy rules p's sandbox gets: the task's own, then,
+// for a toolchain sandbox, an allow for each of toolchainHosts so the agent can
+// install packages. Any other host an install needs, the agent asks Step-Up for.
+func (r *Runner) planPolicies(p Plan) []policy.Rule {
+	if !r.dynamicToolchain(p) {
+		return p.Policies
+	}
+	rules := append([]policy.Rule(nil), p.Policies...)
+	for _, h := range toolchainHosts {
+		rules = append(rules, policy.Rule{Action: policy.ActionAllow, Kind: policy.KindNetwork, Resource: h})
+	}
+	return rules
 }
 
 // planRepoDirs are the directories of the plan's repos in the tree the agent

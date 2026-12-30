@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/slimslenderslacks/work/internal/agent"
+	"github.com/slimslenderslacks/work/internal/policy"
 	"github.com/slimslenderslacks/work/internal/task"
 	"github.com/slimslenderslacks/work/internal/toolchain"
 	"github.com/slimslenderslacks/work/internal/workspace"
@@ -214,5 +215,33 @@ func TestDynamicToolchainStaticTask(t *testing.T) {
 	p.Toolchain = task.ToolchainDynamic
 	if !r.dynamicToolchain(p) {
 		t.Fatal("a dynamic task is a toolchain sandbox")
+	}
+}
+
+func TestPlanPoliciesAllowsNixHosts(t *testing.T) {
+	own := policy.Rule{Action: policy.ActionAllow, Kind: policy.KindNetwork, Resource: "proxy.golang.org"}
+	p := Plan{Kind: agent.TaskAgent, Policies: []policy.Rule{own}}
+
+	if got := tcRunner(&fakeToolchainBuilder{}, false).planPolicies(p); !reflect.DeepEqual(got, p.Policies) {
+		t.Errorf("feature off: got %v, want the task's own rules", got)
+	}
+	static := p
+	static.Toolchain = task.ToolchainStatic
+	if got := tcRunner(&fakeToolchainBuilder{}, true).planPolicies(static); !reflect.DeepEqual(got, p.Policies) {
+		t.Errorf("static task: got %v, want the task's own rules", got)
+	}
+
+	got := tcRunner(&fakeToolchainBuilder{}, true).planPolicies(p)
+	if len(got) != 1+len(toolchainHosts) || got[0] != own {
+		t.Fatalf("got %v, want own rule then one allow per host", got)
+	}
+	for i, h := range toolchainHosts {
+		want := policy.Rule{Action: policy.ActionAllow, Kind: policy.KindNetwork, Resource: h}
+		if got[1+i] != want {
+			t.Errorf("rule %d = %v, want %v", 1+i, got[1+i], want)
+		}
+	}
+	if len(p.Policies) != 1 {
+		t.Error("planPolicies modified the plan's policies")
 	}
 }

@@ -56,6 +56,20 @@ the repo's `.workingman-toolchain.yaml`, with `orch toolchain add --repo <dir>
 that repo sees a different digest, resolves a new image that already has the
 package, and so the repo gradually records its own requirements.
 
+## Network routes
+
+`nix profile install` needs egress the sandbox does not have by default. For
+a dynamic task the daemon adds `sbx policy allow network` rules for
+`cache.nixos.org`, `channels.nixos.org`, `github.com` and `releases.nixos.org`
+after the task's own `policies:` (`planPolicies`,
+`internal/runner/toolchain_launch.go`), both when it creates the sandbox and
+when it reuses one. They are not written to the task file. A `toolchain: static`
+task gets none of them. A launch that fell back to the static image still gets them, as the
+prompt's install advice still applies.
+If an install still fails on a blocked host, the prompt tells the agent to ask
+the Step-Up agent for that host (`send_request` to `step-up`); the operator
+approves each route, as in [messaging](../how-to/messaging.md#step-up).
+
 ## Flags
 
 All are `orch daemon` flags and only matter in ACP mode.
