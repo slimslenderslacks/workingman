@@ -470,6 +470,18 @@ with no `before_idle` list completes exactly as described above.
 
 See [how to write a project hook](../how-to/project-hooks.md).
 
+#### The upstream-merge poll (while `working`)
+
+A `working` project that has not set `merge_upstream: false` (and runs with
+worktrees enabled) also has a merge poll, `@every 15m`: the daemon fetches each
+repo's origin base branch and, when the project branch lacks its tip, launches
+the merge agent, which asks the operator before writing a `merge-upstream-*`
+task. The poll is dropped when the project leaves `working`. It changes no
+status itself. `:merge` (the `merge_now` flag) runs the check immediately; it
+is accepted in any status but follows the same guards, so on a non-`working` or
+opted-out project it only records a skip reason (`merge_poll` in the snapshot).
+See [agents.md § 13](../reference/agents.md#13-merge-agent).
+
 ### idle-and-watching → working / blocked / idle (the PR-resolution loop)
 
 `transitionProjectIdleWatching` (`internal/daemon/review.go`) writes

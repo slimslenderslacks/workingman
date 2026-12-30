@@ -300,6 +300,13 @@ of them for the human:
 - review: only on an `idle` project. If it is already watching a PR (`review:
   true`, or an open PR in `pull_requests`), set `review_now: true` for an
   immediate poll; otherwise set `review: true` to start watching.
+- merge (check now whether the project's upstream base branch moved, instead of
+  waiting for the periodic 15-minute poll): `merge_now: true`. Any status is
+  accepted, but the check only runs for a `working` project that has not set
+  `merge_upstream: false`; otherwise the daemon clears the flag and records why
+  it was skipped (`merge_poll` in the snapshot, `merge_now_skipped` in the
+  audit log). If origin moved, the merge agent asks the operator before
+  anything is merged. Do not set it if it is already `true`.
 - cleanup (commit + push everything; on success the daemon archives the
   project automatically): `cleanup: true`;
   refuse if `archive: true` is already set (it was already cleaned up).

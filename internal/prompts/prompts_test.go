@@ -636,6 +636,8 @@ func TestRenderWorkingman(t *testing.T) {
 		"never set a task to `success` or `committed` yourself",
 		"stopped_from",
 		"review_now: true",
+		"merge_now: true",
+		"merge_upstream: false",
 		"cleanup: true",
 		"archive is NOT something you can do",
 		"attempts: 0",
