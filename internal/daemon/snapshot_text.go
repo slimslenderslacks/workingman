@@ -120,7 +120,7 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 		for _, f := range []struct {
 			on   bool
 			name string
-		}{{pr.Review, "review"}, {pr.ReviewNow, "review_now"}, {pr.Cleanup, "cleanup"}, {pr.Archive, "archive"}, {pr.Replan, "replan"}, {pr.Hidden, "hidden"}, {pr.WatchingPR, "watching_pr"}, {pr.CronActive, "cron:" + pr.Cron}} {
+		}{{pr.Review, "review"}, {pr.ReviewNow, "review_now"}, {pr.MergeNow, "merge_now"}, {pr.Cleanup, "cleanup"}, {pr.Archive, "archive"}, {pr.Replan, "replan"}, {pr.Hidden, "hidden"}, {pr.WatchingPR, "watching_pr"}, {pr.CronActive, "cron:" + pr.Cron}} {
 			if f.on {
 				flags = append(flags, f.name)
 			}
@@ -224,6 +224,18 @@ func (s *Snapshot) WriteText(w io.Writer) error {
 				for _, pub := range rp.LastPublish {
 					parts = append(parts, fmt.Sprintf("published=%s@%s(%s %s)", pub.Repo, shortSHA(pub.SHA), pub.State, pub.At.Format(time.RFC3339)))
 				}
+			}
+			if mp := l.MergePoll; mp != nil {
+				s := "merge-poll="
+				if mp.LastRun != nil {
+					s += fmt.Sprintf("%s(%s %s)", mp.Result, mp.Trigger, mp.LastRun.Format(time.RFC3339))
+				} else {
+					s += "never-run"
+				}
+				if mp.NextRun != nil {
+					s += " next=" + mp.NextRun.Format(time.RFC3339)
+				}
+				parts = append(parts, s)
 			}
 			if len(parts) > 0 {
 				p("    live: %s\n", strings.Join(parts, " "))

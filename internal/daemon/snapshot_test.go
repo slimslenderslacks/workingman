@@ -227,6 +227,7 @@ func TestLiveSnapshotCarriesInMemoryState(t *testing.T) {
 	d.reviewFixCycles[alpha] = 4
 	d.reviewErrors[alpha] = 1
 	d.reviewBackoff[alpha] = 2
+	d.recordMergePoll(alpha, mergeTriggerManual, mergeResultUpToDate)
 	d.reviewFinger[alpha] = reviewBaseline{fp: "fp", source: reviewFingerAgent}
 	d.reviewMu.Unlock()
 	if err := sched.Register(reviewPollKey(alpha), "@every 8m", func() {}); err != nil {
@@ -275,7 +276,10 @@ func TestLiveSnapshotCarriesInMemoryState(t *testing.T) {
 	if rp := live.ReviewPoll; rp == nil || rp.Schedule != "@every 8m" || rp.BackoffIndex != 2 || !rp.HasBaseline || rp.BaselineSource != "agent" {
 		t.Errorf("review poll = %+v", rp)
 	}
-	if bl := findProject(t, s, "bravo").Live; bl == nil || bl.WolfInFlight || len(bl.Sessions) != 0 || bl.ReviewPoll != nil {
+	if mp := live.MergePoll; mp == nil || mp.LastRun == nil || mp.Trigger != mergeTriggerManual || mp.Result != mergeResultUpToDate {
+		t.Errorf("merge poll = %+v", mp)
+	}
+	if bl := findProject(t, s, "bravo").Live; bl == nil || bl.WolfInFlight || len(bl.Sessions) != 0 || bl.ReviewPoll != nil || bl.MergePoll != nil {
 		t.Errorf("bravo live = %+v", bl)
 	}
 
