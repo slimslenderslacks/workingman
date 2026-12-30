@@ -78,6 +78,7 @@ func TestEmptyPathIsRefused(t *testing.T) {
 		"Cleanup":    func(p string) (string, error) { return Cleanup(p) },
 		"Hide":       func(p string) (string, error) { return Hide(p) },
 		"Show":       func(p string) (string, error) { return Show(p) },
+		"Merge":      func(p string) (string, error) { return Merge(p) },
 		"Review": func(p string) (string, error) {
 			n, _, err := Review(p)
 			return n, err
@@ -579,5 +580,38 @@ func TestDispatchBackupLeftovers(t *testing.T) {
 	}
 	if !HasArchive(root, "foo-bar") || HasArchive(root, "foo") || HasArchive(root, "live") {
 		t.Errorf("HasArchive matched the wrong names")
+	}
+}
+
+func TestMergeSetsFlagAndWritesAsAgent(t *testing.T) {
+	path := writeYAML(t, t.TempDir(), "widget", "description: d\nstatus: working\nupdated_by: daemon\n")
+	name, err := Merge(path)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if name != "widget" {
+		t.Errorf("name = %q, want widget", name)
+	}
+	p := load(t, path)
+	if !p.MergeNow {
+		t.Error("merge_now = false, want true")
+	}
+	if p.Status != project.StatusWorking {
+		t.Errorf("status = %q, want working untouched", p.Status)
+	}
+	if p.UpdatedBy != project.WriterAgent {
+		t.Errorf("updated_by = %q, want agent", p.UpdatedBy)
+	}
+}
+
+func TestMergeReportNoopLeavesPendingRequest(t *testing.T) {
+	path := writeYAML(t, t.TempDir(), "widget", "description: d\nstatus: working\nmerge_now: true\nupdated_by: daemon\n")
+	before := readFile(t, path)
+	var noop bool
+	if _, err := Merge(path, ReportNoop(&noop)); err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if got := readFile(t, path); got != before {
+		t.Errorf("pending request rewrote the file:\nbefore:\n%s\nafter:\n%s", before, got)
 	}
 }
