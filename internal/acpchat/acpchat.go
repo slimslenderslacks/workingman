@@ -145,8 +145,13 @@ type Conversation struct {
 	// starts once the foreign one has ended. Reset on disconnect, since a missed
 	// response would otherwise leave it stuck.
 	foreignActive bool
-	gone          error // set once, terminal
-	created       bool  // this conversation ran session/new itself (CreateIfMissing)
+	// log follows stream.log for prompts still pending; sent is true while our
+	// own Ask's prompt is on the wire. Together they tell whose turn a first
+	// chunk belongs to (see foreignPending).
+	log     *TurnLog
+	sent    bool
+	gone    error // set once, terminal
+	created bool  // this conversation ran session/new itself (CreateIfMissing)
 
 	events eventQueue
 }
@@ -262,6 +267,7 @@ func (c *Conversation) Ask(ctx context.Context, text string, options ...AskOptio
 		c.mu.Lock()
 		if c.turn == t {
 			c.turn = nil
+			c.sent = false
 		}
 		c.mu.Unlock()
 	}()
@@ -271,6 +277,9 @@ func (c *Conversation) Ask(ctx context.Context, text string, options ...AskOptio
 		return "", err
 	}
 
+	c.mu.Lock()
+	c.sent = true
+	c.mu.Unlock()
 	stop, err := client.PromptMeta(ctx, text, cfg.meta)
 	if err != nil {
 		switch {
@@ -499,6 +508,9 @@ func (c *Conversation) handle(client *acpclient.Client, ev acpclient.Event) {
 	if t != nil && c.foreignActive {
 		t = nil // the tail of a turn another client started before our Ask
 	}
+	if t != nil && t.empty() && c.foreignPending() {
+		t = nil // our turn has said nothing yet, and another client's prompt is open
+	}
 	if t == nil {
 		c.foreign.add(ev.Text)
 		c.foreignActive = true
@@ -514,6 +526,26 @@ func (c *Conversation) handle(client *acpclient.Client, ev acpclient.Event) {
 		return
 	}
 	c.events.push(Event{Kind: EventText, Text: ev.Text})
+}
+
+// foreignPending reports whether stream.log holds an unanswered prompt that is
+// not our Ask's: more are open than the one we have sent. The agent runs one
+// turn at a time, so text arriving before our turn has produced any, while
+// another client's prompt is open, is that client's turn — even when it
+// streamed nothing before our prompt went out. A log that cannot be read says
+// no. Caller holds c.mu.
+func (c *Conversation) foreignPending() bool {
+	if c.log == nil {
+		c.log = NewTurnLog(c.logPath(c.rec))
+	}
+	if c.log.Update() != nil {
+		return false
+	}
+	own := 0
+	if c.sent {
+		own = 1
+	}
+	return c.log.Open() > own
 }
 
 // handleForeignResponse reacts to another client's answer, fanned out to us: a
