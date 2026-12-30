@@ -49,13 +49,18 @@ func runToolchain(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	fs := flag.NewFlagSet("orch toolchain "+sub, flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs.SetOutput(io.Discard)
 	harness := fs.String("harness", "claude-code", "harness: claude-code or codex")
 	kit := fs.String("acp-kit", os.Getenv("WORKINGMAN_ACP_KIT"), "acp-kit checkout")
 	podman := fs.String("podman", os.Getenv("WORKINGMAN_PODMAN"), "podman binary")
 	storeDir := fs.String("store", "", "image store directory")
 	timeout := fs.Duration("timeout", toolchain.DefaultBuildTimeout, "build timeout")
 	if err := fs.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(stdout, toolchainUsage)
+			return 0
+		}
+		fmt.Fprint(stderr, flagErrorMessage(fs, args[1:], err))
 		return 2
 	}
 	repos := fs.Args()
@@ -137,6 +142,77 @@ func runToolchain(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	return 0
+}
+
+const undefinedFlagPrefix = "flag provided but not defined: -"
+
+// flagErrorMessage renders a flag parse error for stderr: the flag as the user
+// typed it, a "did you mean" suggestion when an undefined flag is close to a
+// defined one, and the toolchain usage in place of Go's default flag dump.
+func flagErrorMessage(fs *flag.FlagSet, args []string, err error) string {
+	msg := err.Error()
+	name, ok := strings.CutPrefix(msg, undefinedFlagPrefix)
+	if !ok {
+		return fmt.Sprintf("orch toolchain: %s\n\n%s", msg, toolchainUsage)
+	}
+	typed := "--" + name
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		if n, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "="); strings.HasPrefix(a, "-") && n == name {
+			typed, _, _ = strings.Cut(a, "=")
+			break
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "orch toolchain: unknown flag %s", typed)
+	if best := closestFlag(fs, name); best != "" {
+		fmt.Fprintf(&b, " (did you mean --%s?)", best)
+	}
+	fmt.Fprintf(&b, "\n\n%s", toolchainUsage)
+	return b.String()
+}
+
+// closestFlag returns the defined flag nearest to name by edit distance, or ""
+// when none is near enough to be a plausible typo.
+func closestFlag(fs *flag.FlagSet, name string) string {
+	best, bestDist := "", 0
+	fs.VisitAll(func(f *flag.Flag) {
+		d := editDistance(name, f.Name)
+		if best == "" || d < bestDist {
+			best, bestDist = f.Name, d
+		}
+	})
+	limit := (len(name) + 2) / 3 // allow ~1 edit per 3 chars, at least 1
+	if limit < 1 {
+		limit = 1
+	}
+	if bestDist > limit {
+		return ""
+	}
+	return best
+}
+
+// editDistance is the Levenshtein distance between a and b.
+func editDistance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
 }
 
 func orNone(s string) string {

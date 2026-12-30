@@ -38,3 +38,68 @@ func TestToolchainUsageErrors(t *testing.T) {
 		t.Error("bad harness should exit 1")
 	}
 }
+
+func TestToolchainFlagErrors(t *testing.T) {
+	repo, kit := toolchainFixture(t)
+	tests := []struct {
+		name    string
+		args    []string
+		code    int
+		wantErr []string
+		noErr   []string
+		wantOut string
+	}{
+		{
+			name:    "typo suggests closest flag",
+			args:    []string{"key", "--acp-key", kit, repo},
+			code:    2,
+			wantErr: []string{"unknown flag --acp-key", "did you mean --acp-kit?", "usage: orch toolchain key"},
+			noErr:   []string{"flag provided but not defined", "Usage of orch toolchain"},
+		},
+		{
+			name:    "typo with value and single dash keeps spelling",
+			args:    []string{"show", "-acp-key=" + kit},
+			code:    2,
+			wantErr: []string{"unknown flag -acp-key", "did you mean --acp-kit?"},
+		},
+		{
+			name:    "unrelated flag has no suggestion",
+			args:    []string{"key", "--frobnicate-everything", repo},
+			code:    2,
+			wantErr: []string{"unknown flag --frobnicate-everything", "usage: orch toolchain key"},
+			noErr:   []string{"did you mean"},
+		},
+		{
+			name: "trailing slash on acp-kit path is accepted",
+			args: []string{"key", "--acp-kit", kit + "/", "--store", t.TempDir(), repo},
+			code: 0,
+		},
+		{
+			name:    "help prints usage to stdout",
+			args:    []string{"key", "-h"},
+			code:    0,
+			wantOut: "usage: orch toolchain key",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, errb bytes.Buffer
+			if code := runToolchain(tc.args, &out, &errb); code != tc.code {
+				t.Fatalf("code %d, want %d; out %q err %q", code, tc.code, out.String(), errb.String())
+			}
+			for _, w := range tc.wantErr {
+				if !strings.Contains(errb.String(), w) {
+					t.Errorf("stderr missing %q: %q", w, errb.String())
+				}
+			}
+			for _, w := range tc.noErr {
+				if strings.Contains(errb.String(), w) {
+					t.Errorf("stderr should not contain %q: %q", w, errb.String())
+				}
+			}
+			if !strings.Contains(out.String(), tc.wantOut) {
+				t.Errorf("stdout missing %q: %q", tc.wantOut, out.String())
+			}
+		})
+	}
+}
