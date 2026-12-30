@@ -123,7 +123,7 @@ Optional fields are omitted when empty.
 | `blocked_reason` | why a blocked project is blocked |
 | `branch`, `description` | description truncated to 400 chars |
 | `load_error` | set when `project.yaml` can't be parsed; most other fields are then empty |
-| `review`, `review_now`, `cleanup`, `archive`, `replan` | the project-file flags |
+| `review`, `review_now`, `merge_now`, `cleanup`, `archive`, `replan` | the project-file flags |
 | `hidden` | `hide: true` — filtered out of the TUI gallery; display only, dispatch is unaffected |
 | `watching_pr` | idle **and** still watched for PR review |
 | `cron`, `cron_active` | schedule and whether its stop condition hasn't tripped |
@@ -172,6 +172,7 @@ Optional fields are omitted when empty.
 | `planning_failures`, `project_failures` | consecutive cycles that didn't advance the project (circuit breakers at 3) |
 | `review_fix_cycles`, `review_errors` | consecutive review fix cycles (cap 10) / review-agent crashes (cap 5) |
 | `review_poll` | `{schedule, backoff_index, has_baseline, baseline_source}` when a PR poll is armed. `backoff_index` is the rung on the 2m→4m→8m→16m→32m→1h ladder (0 = fastest): it steps up on every tick that shows no change — quiet ticks, and "unverified" ticks where the MCP fingerprint was unavailable (those still run the review agent) — and resets to 0 on a detected change or a `:review` kick. `has_baseline` is true once a fingerprint baseline exists (recorded after a clean reconcile, or seeded from the agent-recorded fingerprint in `project.yaml` after a restart); `baseline_source` is `mcp` (daemon GitHub MCP probe) or `agent` (agent-recorded fallback), omitted without a baseline |
+| `merge_poll` | `{last_run, trigger, result, next_run}` once the upstream-merge poll has run or is armed. `trigger` is `scheduled` or `manual` (a `merge_now` request); `result` is `launched`, `up-to-date`, `skipped:<reason>` or `error:<message>`; `last_run` is absent before the first run since the daemon started (the state is in memory only), `next_run` when the poll is not armed |
 | `cron_schedule` | cron spec registered with the scheduler |
 | `deferred` | `{overlap, overlap_detail, cap, power}`: why ready tasks were not started on the project's last scheduling pass. `overlap` names ready tasks held back because their hints overlap a task in flight (or one admitted or deferred ahead of them in the same pass), sorted. `overlap_detail` says what each is held back behind: `[{task, behind, reason}]`, one entry per deferred task and blocking task, grouped by task in `overlap`'s order, blocking tasks in flight first, then admitted ahead, then deferred ahead. `reason` is what the two share (`taskgraph.OverlapReason`): a `touches` glob, `"<glob> & <glob>"` when two different globs could match a common path, `"area:<tag>"`, or `"exclusive"` when either task declares no hints. For example `{"task": "b", "behind": "a", "reason": "wm/internal/tui/**"}`. `overlap` and `overlap_detail` are omitted when nothing is overlap-deferred. `cap` is true while the project waits for a global task token (`--max-parallel-tasks`), `power` while it waits for AC power. Absent when nothing is held back |
 
@@ -392,7 +393,7 @@ The full contract, including events of later phases, is D3 in
   "projects": [{
     "work_stream": "my-feature", "path": "/Users/me/orch/my-feature/project.yaml",
     "status": "working", "branch": "my-feature",
-    "review": false, "review_now": false, "cleanup": false, "archive": false,
+    "review": false, "review_now": false, "merge_now": false, "cleanup": false, "archive": false,
     "replan": false, "hidden": false, "watching_pr": false, "cron_active": false,
     "pull_requests": [],
     "max_parallel_tasks": 5,

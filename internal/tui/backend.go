@@ -71,7 +71,7 @@ type Feeds struct {
 }
 
 // ProjectActions are the work-stream writes behind :stop, :start, :wolf,
-// :review, :cleanup, :hide and :show. Each takes the project.yaml path the
+// :review, :merge, :cleanup, :hide and :show. Each takes the project.yaml path the
 // TUI keys work streams by and returns the display name to report on success
 // ([projectDisplayName] for the file backend).
 type ProjectActions interface {
@@ -81,6 +81,8 @@ type ProjectActions interface {
 	// Review reports kicked when the project was already reviewing and the
 	// request only kicked an immediate reconcile.
 	Review(projectPath string) (name string, kicked bool, err error)
+	// Merge requests an immediate upstream-merge check.
+	Merge(projectPath string) (string, error)
 	Cleanup(projectPath string) (string, error)
 	Hide(projectPath string) (string, error)
 	Show(projectPath string) (string, error)

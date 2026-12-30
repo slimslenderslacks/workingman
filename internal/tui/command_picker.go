@@ -31,6 +31,7 @@ var projectCommands = []projectCommand{
 	{"orch", "orch", "open a terminal in this work stream's orch directory"},
 	{"workspace", "workspace", "open a terminal at this work stream's wsp workspace root (from Tasks: the task's worktree)"},
 	{"review", "review", "watch this work stream's PR (or poll it now)"},
+	{"merge", "merge", "merge upstream changes into this work stream now"},
 	{"cleanup", "cleanup", "prepare this work stream for archiving"},
 	{"stop", "stop", "pause this work stream and kill its agents"},
 	{"start", "start", "resume a stopped work stream"},
@@ -146,6 +147,20 @@ func (m model) dispatchProjectCommand(cmd string) (tea.Model, tea.Cmd) {
 		} else {
 			m.statusMsg = "watching the PR for " + name
 		}
+	case "merge":
+		// `merge` asks the daemon to run the upstream-merge check now instead of
+		// waiting for the periodic poll. Immediate — no modal; if the daemon's
+		// guards turn the request away it records why on the project.
+		if m.projSel == "" {
+			m.statusMsg = "no work stream selected"
+			return m, nil
+		}
+		name, err := m.projectActions().Merge(m.projSel)
+		if err != nil {
+			m.statusMsg = "merge: " + err.Error()
+			return m, nil
+		}
+		m.statusMsg = "checking upstream for " + name
 	case "stop":
 		// `stop` pauses the selected work stream: the daemon kills every agent
 		// session running for it and unregisters its cron/#review schedules.

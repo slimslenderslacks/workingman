@@ -255,6 +255,22 @@ type Project struct {
 	// simply falls back to the normal cadence. `omitempty` keeps the key out of
 	// files that never used it.
 	ReviewNow bool `yaml:"review_now,omitempty"`
+	// MergeNow is the one-shot *request* flag behind `:merge`: "run the
+	// upstream-merge check now" instead of waiting for the next tick of the
+	// periodic merge poll (every 15m, and only for `working` projects that have
+	// not opted out with merge_upstream: false). The check fetches each repo's
+	// origin base branch and launches the merge agent when the project branch
+	// lacks its tip.
+	//
+	// It follows the request-flag contract of ReviewNow: the TUI sets it and
+	// writes as WriterAgent so the daemon sees the write; the daemon clears it
+	// (as the daemon, so the clear can't retrigger dispatch) before running the
+	// check, and runs it under the same guards as the periodic poll. A request
+	// the guards turn away (planning in flight, a merge agent or merge task
+	// already in hand, project not working, opted out) is not dropped silently:
+	// the reason is recorded as the project's last merge-poll result and
+	// audited. `omitempty` keeps the key out of files that never used it.
+	MergeNow bool `yaml:"merge_now,omitempty"`
 	// PullRequests are the pull requests the review agent is watching for this
 	// project — one per repo that has an open PR on the project's branch, so a
 	// project spanning several repos can review a PR in each at once. The review

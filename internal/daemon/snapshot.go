@@ -185,6 +185,7 @@ type ProjectSnapshot struct {
 
 	Review     bool `json:"review"`
 	ReviewNow  bool `json:"review_now"`
+	MergeNow   bool `json:"merge_now"`
 	Cleanup    bool `json:"cleanup"`
 	Archive    bool `json:"archive"`
 	Replan     bool `json:"replan"`
@@ -382,11 +383,30 @@ type ProjectLive struct {
 	ReviewErrors     int `json:"review_errors"`
 	// ReviewPoll is the PR poll state; nil when no poll is armed.
 	ReviewPoll *ReviewPollInfo `json:"review_poll,omitempty"`
+	// MergePoll is the upstream-merge poll state; nil when the poll has
+	// never run and is not armed.
+	MergePoll *MergePollInfo `json:"merge_poll,omitempty"`
 	// CronSchedule is the cron spec registered with the scheduler, if any.
 	CronSchedule string `json:"cron_schedule,omitempty"`
 	// Deferred says why ready tasks were not started on the project's last
 	// scheduling pass; absent when nothing was held back.
 	Deferred *DeferredInfo `json:"deferred,omitempty"`
+}
+
+// MergePollInfo is the state of a project's merge poll (the upstream-merge
+// check; see mergePollState).
+type MergePollInfo struct {
+	// LastRun is when the poll last ran; absent before its first run (since
+	// the daemon started).
+	LastRun *time.Time `json:"last_run,omitempty"`
+	// Trigger is why it last ran: "scheduled" or "manual" (a `merge_now`
+	// request).
+	Trigger string `json:"trigger,omitempty"`
+	// Result is its outcome: "launched", "up-to-date", "skipped:<reason>" or
+	// "error:<message>".
+	Result string `json:"result,omitempty"`
+	// NextRun is the next scheduled run; absent when the poll is not armed.
+	NextRun *time.Time `json:"next_run,omitempty"`
 }
 
 // ReviewPollInfo is the state of a project's #review poll.
@@ -640,6 +660,7 @@ func loadProjectSnapshot(path, tasksDir string) ProjectSnapshot {
 	snap.Description = truncate(strings.TrimSpace(p.Description), maxDescriptionLen)
 	snap.Review = p.Review
 	snap.ReviewNow = p.ReviewNow
+	snap.MergeNow = p.MergeNow
 	snap.Cleanup = p.Cleanup
 	snap.Archive = p.Archive
 	snap.Replan = p.Replan
