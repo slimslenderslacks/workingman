@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/project"
@@ -96,6 +97,9 @@ func (d *Daemon) onMergePoll(projectPath string) {
 	if d.scheduler == nil || d.runner == nil {
 		return
 	}
+	mu, _ := d.mergePollLocks.LoadOrStore(projectPath, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
 	p, err := project.Load(projectPath)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {

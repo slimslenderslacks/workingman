@@ -274,6 +274,7 @@ func TestMergePollArming(t *testing.T) {
 	armed := func() bool { return e.sched.Spec(mergePollKey(e.projPath)) != "" }
 
 	e.d.syncMergePoll(e.projPath, e.loadProject())
+	e.d.handlers.Wait() // the arming poll: finished before the test moves upstream
 	if got := e.sched.Spec(mergePollKey(e.projPath)); got != mergePollSpec {
 		t.Fatalf("working project's merge poll = %q, want %q", got, mergePollSpec)
 	}
@@ -285,6 +286,7 @@ func TestMergePollArming(t *testing.T) {
 		{"blocked", func(p *project.Project) { p.Status = project.StatusBlocked }},
 	} {
 		e.d.syncMergePoll(e.projPath, e.loadProject())
+		e.d.handlers.Wait()
 		p := e.loadProject()
 		tc.edit(p)
 		e.d.syncMergePoll(e.projPath, p)
@@ -314,6 +316,7 @@ func TestMergePollArming(t *testing.T) {
 func TestMergePollTickFollowsStatus(t *testing.T) {
 	e := newMergeEnv(t)
 	e.d.syncMergePoll(e.projPath, e.loadProject())
+	e.d.handlers.Wait() // the arming poll: finished before the test moves upstream
 	e.advance()
 	e.saveProject(func(p *project.Project) { p.Status = project.StatusIdle })
 	e.d.onMergePoll(e.projPath)
@@ -331,6 +334,7 @@ func TestMergeAgentSnapshotAndStop(t *testing.T) {
 	e := newMergeEnv(t)
 	e.advance()
 	e.d.syncMergePoll(e.projPath, e.loadProject())
+	e.d.handlers.Wait() // the arming poll: finished before the test moves upstream
 	e.d.onMergePoll(e.projPath)
 	if n := e.lch.countKind(agent.MergeAgent); n != 1 {
 		t.Fatalf("launches = %d, want 1", n)

@@ -52,6 +52,12 @@ type Daemon struct {
 	scheduler   *scheduler.Scheduler
 	ctx         context.Context // assigned at Run() entry; used by session goroutines
 
+	// mergePollLocks holds one *sync.Mutex per project path, serializing its
+	// merge polls: the immediate check on arming and a scheduler tick must not
+	// fetch the same repo's base ref concurrently (git rejects the second ref
+	// update, and the poll would skip its launch).
+	mergePollLocks sync.Map
+
 	sessionsMu sync.Mutex
 	// sessions is keyed by the project file path for the project and review
 	// agents, and by that path plus a marker for the rest: #task:<name> for
