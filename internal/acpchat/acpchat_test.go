@@ -3,6 +3,7 @@ package acpchat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -188,6 +189,84 @@ func TestForeignTurnTailDoesNotLeakIntoReply(t *testing.T) {
 	if end.Own || end.Text != "tui part 1;tui part 2" {
 		t.Errorf("foreign turn end = %+v", end)
 	}
+}
+
+// logPrompt records a prompt in stream.log the way the bridge does, as soon as
+// the agent has it.
+func logPrompt(a *fakeAgent, id int) {
+	line := fmt.Sprintf(`{"jsonrpc":"2.0","method":%q,"params":{"request":{"id":%d,"method":"session/prompt"}}}`+"\n", acpclient.PromptRecordMethod, id)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, _ = a.log.WriteString(line)
+}
+
+// The TUI user's turn is open (its prompt is in stream.log) but has streamed
+// nothing when our Ask goes out; its first chunk arrives while our turn is
+// still empty. That text is the TUI's turn, not our reply, and its end is
+// relayed as another client's.
+func TestProbeForeignTurnBeforeFirstChunk(t *testing.T) {
+	a := newFakeAgent(t)
+	tui := tuiClient(t, a)
+	var turnMu sync.Mutex // one turn at a time per session, like a real agent
+	start, release := make(chan struct{}), make(chan struct{})
+	a.onPrompt = func(a *fakeAgent, id int, sid, text string) {
+		logPrompt(a, id)
+		turnMu.Lock()
+		defer turnMu.Unlock()
+		if text == "from tui" {
+			<-start // no chunk until our Ask is out
+			a.chunk(sid, "tui part 1;")
+			<-release
+			a.chunk(sid, "tui part 2")
+		} else {
+			a.chunk(sid, "echo: "+text)
+		}
+		a.result(id, map[string]any{"stopReason": "end_turn"})
+	}
+	conv := attach(t, a)
+	evs := conv.Events()
+
+	tuiDone := make(chan error, 1)
+	go func() { _, err := tui.Prompt(testCtx(t), "from tui"); tuiDone <- err }()
+	waitFor(t, "the tui prompt to reach the agent", func() bool { return len(a.requests()) > 0 && promptCount(a) == 1 })
+
+	type res struct {
+		reply string
+		err   error
+	}
+	asked := make(chan res, 1)
+	go func() {
+		r, err := conv.Ask(testCtx(t), "from channel")
+		asked <- res{r, err}
+	}()
+	waitFor(t, "our prompt to reach the agent", func() bool { return promptCount(a) == 2 })
+	close(start)
+	if ev := nextEvent(t, evs, EventText); ev.Own || ev.Text != "tui part 1;" {
+		t.Fatalf("first event = %+v", ev)
+	}
+	close(release)
+
+	r := <-asked
+	if r.err != nil || r.reply != "echo: from channel" {
+		t.Errorf("Ask = %q, %v; want only our own turn's text", r.reply, r.err)
+	}
+	if err := <-tuiDone; err != nil {
+		t.Errorf("tui prompt: %v", err)
+	}
+	end := nextEvent(t, evs, EventTurnEnd)
+	if end.Own || end.Text != "tui part 1;tui part 2" {
+		t.Errorf("foreign turn end = %+v", end)
+	}
+}
+
+func promptCount(a *fakeAgent) int {
+	n := 0
+	for _, r := range a.requests() {
+		if r.Method == "session/prompt" {
+			n++
+		}
+	}
+	return n
 }
 
 func TestAskReturnsErrBusyWhileTurnInFlight(t *testing.T) {

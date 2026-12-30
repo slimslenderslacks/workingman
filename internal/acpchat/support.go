@@ -69,6 +69,13 @@ func (t *turn) add(s string) (reply string) {
 	return t.text.join(false)
 }
 
+// empty reports whether the turn has received no text yet.
+func (t *turn) empty() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.text.segs) == 0
+}
+
 func (t *turn) toolBoundary() {
 	t.mu.Lock()
 	t.text.toolBoundary()

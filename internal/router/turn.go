@@ -177,6 +177,13 @@ func (r *Router) turn(c *chat, tgt target, text string) {
 
 	tctx, cancel := context.WithTimeout(r.ctx, r.cfg.TurnTimeout)
 	defer cancel()
+	if tgt.wolf && !r.awaitIdle(tctx, c, tgt) {
+		stop()
+		if r.ctx.Err() == nil {
+			r.notify(c, fmt.Sprintf("%s is still busy with another turn, so I did not send yours. Try again in a moment.", capitalize(tgt.name())))
+		}
+		return
+	}
 	started := time.Now()
 	reply, err := cv.agent.Ask(tctx, text, acpchat.FinalSegmentOnly())
 	stop()
@@ -192,6 +199,29 @@ func (r *Router) turn(c *chat, tgt target, text string) {
 		reply = "(the agent finished without a text reply)"
 	}
 	r.reply(c, tgt, reply)
+}
+
+// awaitIdle holds a message for a wolf session that is busy with another
+// client's turn: it tells the chat once that the message is queued, then polls
+// until the session is idle. It reports false if ctx ended first.
+func (r *Router) awaitIdle(ctx context.Context, c *chat, tgt target) bool {
+	if !r.cfg.SessionBusy(tgt.Session) {
+		return true
+	}
+	r.log("turn_queued", c, "kind", kindOf(tgt))
+	r.notify(c, fmt.Sprintf("%s is busy with another turn; yours is queued.", capitalize(tgt.name())))
+	tick := time.NewTicker(r.cfg.BusyPoll)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
+			if !r.cfg.SessionBusy(tgt.Session) {
+				return true
+			}
+		}
+	}
 }
 
 // turnFailed turns an Ask/attach error into a friendly message for the chat.
