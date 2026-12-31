@@ -24,6 +24,10 @@ type InteractiveLauncher interface {
 	// workspace). Neither provisions anything: a missing directory is an error.
 	OpenOrchDir(ctx context.Context, projectPath string) (string, error)
 	OpenWorkspaceDir(ctx context.Context, projectPath string) (string, error)
+	// OpenIntake backs `:intake`: neovim on a new intake md file in the work
+	// stream's intake/ directory, in a terminal pane to the right of the
+	// current session (a tab where the terminal has no panes).
+	OpenIntake(ctx context.Context, projectPath string) (string, error)
 	// OpenTaskWorktreeDir backs `:workspace` from the Tasks pane when the
 	// selected task has its own worktree: a shell in that worktree instead.
 	OpenTaskWorktreeDir(ctx context.Context, projectPath, taskPath string) (string, error)
@@ -36,13 +40,13 @@ type InteractiveLauncher interface {
 // interactiveLaunchedMsg carries the result of an InteractiveLauncher call back
 // into Update so the model can report the new tab or surface an error.
 type interactiveLaunchedMsg struct {
-	kind   string // "session", "task session", "orch", "workspace" or "worktree" — for the status message
+	kind   string // "session", "task session", "orch", "intake", "workspace" or "worktree" — for the status message
 	target string
 	err    error
 }
 
 // openInteractive kicks off a `:session` (kind "session"), `:orch` (kind
-// "orch") or `:workspace` (kind "workspace") launch. It validates the
+// "orch"), `:intake` (kind "intake") or `:workspace` (kind "workspace") launch. It validates the
 // preconditions on the UI goroutine and returns a tea.Cmd that performs the actual launch — which may block on
 // workspace provisioning and sandbox creation — off the UI goroutine, reporting
 // the outcome via interactiveLaunchedMsg.
@@ -83,6 +87,8 @@ func (m model) openInteractive(kind string) (tea.Model, tea.Cmd) {
 			target, err = launcher.OpenSession(ctx, projectPath)
 		case "orch":
 			target, err = launcher.OpenOrchDir(ctx, projectPath)
+		case "intake":
+			target, err = launcher.OpenIntake(ctx, projectPath)
 		case "workspace":
 			target, err = launcher.OpenWorkspaceDir(ctx, projectPath)
 		case "worktree":
@@ -112,6 +118,8 @@ func (m model) handleInteractiveLaunched(msg interactiveLaunchedMsg) (tea.Model,
 		}
 	case msg.err != nil:
 		m.statusMsg = "open " + msg.kind + ": " + msg.err.Error()
+	case msg.kind == "intake":
+		m.statusMsg = "opened intake editor in a new panel → " + msg.target
 	default:
 		m.statusMsg = "opened " + msg.kind + " in a new tab → " + msg.target
 	}
