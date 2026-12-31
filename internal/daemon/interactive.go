@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/gitsign"
 	"github.com/slimslenderslacks/work/internal/hostgit"
 	"github.com/slimslenderslacks/work/internal/lifecycle"
@@ -657,4 +659,59 @@ func (d *Daemon) newLifecycleTrace(kind, sandbox string, now func() time.Time) *
 		now = d.clock
 	}
 	return lifecycle.New(lifecycle.Options{Kind: kind, Sandbox: sandbox, Now: now, Logf: d.lifecycleLogf})
+}
+
+// OpenIntakeEditor opens nvim on a new intake file for the work stream, in a
+// terminal panel to the right of orch's pane (a tab where the terminal can't
+// split). It returns the path nvim was given. The file is not created: the
+// daemon ignores a blank intake file, and an unsaved buffer then leaves
+// nothing behind. Like control.QueueIntake it refuses (control.ErrState) a
+// stopped or unpopulated project, and it fails without opening anything when
+// nvim is not on PATH. An already-open editor tab is focused and reported with
+// a *terminal.AlreadyOpenError.
+func (d *Daemon) OpenIntakeEditor(ctx context.Context, projectPath string) (string, error) {
+	if d.runner == nil {
+		return "", fmt.Errorf("terminal tabs need a runner (none configured)")
+	}
+	p, err := project.Load(projectPath)
+	if err != nil {
+		return "", fmt.Errorf("load project: %w", err)
+	}
+	name := control.DisplayName(projectPath)
+	switch {
+	case p.Status == project.StatusStopped:
+		return "", fmt.Errorf("%w: %s is stopped, and an intake request would flip it to ready; :start it first", control.ErrState, name)
+	case p.Unpopulated():
+		return "", fmt.Errorf("%w: %s has no status yet: the project agent has not filled it in", control.ErrState, name)
+	}
+	_, err = exec.LookPath("nvim")
+	if err != nil {
+		return "", fmt.Errorf("nvim is not on PATH: install neovim to write intake requests")
+	}
+	intakeName := control.DefaultIntakeName("tui", time.Now())
+	if err := control.ValidIntakeName(intakeName); err != nil {
+		return "", err
+	}
+	path, _, _ := control.IntakePaths(projectPath, intakeName)
+	dir := control.IntakeDir(projectPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("create intake dir: %w", err)
+	}
+	workStream := filepath.Base(filepath.Dir(projectPath))
+	target, err := d.runner.LaunchInteractive(ctx, runner.InteractiveSpec{
+		Cwd:       dir,
+		Inner:     []string{"nvim", path},
+		Name:      "intake-" + workStream,
+		Title:     workStream + "-intake",
+		Placement: terminal.PlacementPanel,
+	})
+	var already *terminal.AlreadyOpenError
+	if errors.As(err, &already) {
+		return target, err
+	}
+	if err != nil {
+		return "", err
+	}
+	d.audit.Log("interactive_open", "work_stream", workStream, "kind", "intake", "target", target)
+	return path, nil
 }

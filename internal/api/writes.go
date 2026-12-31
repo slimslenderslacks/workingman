@@ -140,10 +140,12 @@ const (
 var ProjectActions = []string{ActionStop, ActionStart, ActionWolf, ActionReview, ActionCleanup, ActionHide, ActionShow, ActionCatchup, ActionOpenSession, ActionOpenShell}
 
 // Shells a project's open-shell opens (§A.4.6): a host shell in its orch
-// directory (`:orch`) or at the root of its workspace (`:workspace`).
+// directory (`:orch`) or at the root of its workspace (`:workspace`), or, for
+// [ShellIntake], nvim on a new intake file in a panel beside orch's pane.
 const (
 	ShellOrch      = "orch"
 	ShellWorkspace = "workspace"
+	ShellIntake    = "intake"
 )
 
 // Task actions (§A.4.4, §A.4.6): POST /projects/{id}/tasks/{name}/actions/{action}.
@@ -809,8 +811,8 @@ func (s *Server) handleProjectAction(r *http.Request, w WriteRequest, action str
 		return WriteResult{}, fmt.Errorf("%w: only wolf takes a reason", ErrInvalid)
 	case req.Where != "" && action != ActionOpenShell:
 		return WriteResult{}, fmt.Errorf("%w: only open-shell takes where", ErrInvalid)
-	case action == ActionOpenShell && req.Where != ShellOrch && req.Where != ShellWorkspace:
-		return WriteResult{}, fmt.Errorf("%w: open-shell needs where: %q or %q", ErrInvalid, ShellOrch, ShellWorkspace)
+	case action == ActionOpenShell && req.Where != ShellOrch && req.Where != ShellWorkspace && req.Where != ShellIntake:
+		return WriteResult{}, fmt.Errorf("%w: open-shell needs where: %q, %q or %q", ErrInvalid, ShellOrch, ShellWorkspace, ShellIntake)
 	case len(req.Reason) > MaxWolfReason:
 		return WriteResult{}, fmt.Errorf("%w: the reason is longer than %d bytes", ErrInvalid, MaxWolfReason)
 	case IfMatchRequired(action) && strings.TrimSpace(w.IfMatch) == "":

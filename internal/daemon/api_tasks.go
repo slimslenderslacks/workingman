@@ -223,6 +223,9 @@ func (s apiSource) projectTab(ctx context.Context, path, action, where string) (
 	case where == api.ShellOrch:
 		target, err := s.d.OpenOrchDirTab(ctx, path)
 		return tabResult("orch", target, err)
+	case where == api.ShellIntake:
+		target, err := s.d.OpenIntakeEditor(ctx, path)
+		return tabResult("intake", target, err)
 	default:
 		target, err := s.d.OpenWorkspaceDirTab(ctx, path)
 		return tabResult("workspace", target, err)
