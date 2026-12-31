@@ -216,6 +216,18 @@ project whose default image is Go), choosing from these harnesses:
 
 Any other name blocks the project before the task launches.
 
+`toolchain:` is optional and is `static` or `dynamic`; anything else is
+rejected when the task loads. It only takes effect when the daemon runs with
+`--dynamic-toolchains`; without that flag every task uses the static image
+whatever this says. With the flag on, `dynamic` resolves the sandbox image
+from the repos' `.workingman-toolchain.yaml` files (else the nix base image)
+and `static` uses the harness's pre-built image. Leave it out, which is the
+right choice almost always, to take the daemon default. Set it only when the
+work needs the choice: `dynamic` for a task whose tools are missing from the
+static image, `static` for one that must stay on the stock image. Mixing the
+two in one plan is fine, and lets both be compared side by side. Do not
+change `toolchain:` on a task that is already `running` or `committed`.
+
 Do not write `resolved_model:` or `resolved_harness:` either: the daemon
 records those once a task runs.
 

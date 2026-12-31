@@ -96,7 +96,44 @@ cannot change {{if $.TaskWorktree}}your branch{{else}}the workspace{{end}}, so a
 formatter's diff) is yours to make. Once you report success, every gate runs
 again, from the first, on the updated work.
 {{end}}
-{{block "task-extra" .}}{{end -}}
+{{if .DynamicToolchain}}
+This sandbox runs on a nix base image with a per-repo toolchain, so you can
+install what you need: `nix profile install nixpkgs#<attr>` (for example
+`nix profile install nixpkgs#ripgrep`; `nix search nixpkgs <name>` finds the
+attribute). An install lasts only for this sandbox. For every package your
+work relies on, also record its attribute in `.workingman-toolchain.yaml` at
+the root of the repo it concerns, so the next sandbox for this repo already
+has it: run `orch toolchain add --repo <repo-dir> <attr>...` if `orch` is on
+your PATH, or add the attribute by hand to the sorted `packages:` list of that
+file (create it if missing):
+
+  packages:
+    - ripgrep
+
+Recording is mandatory, not optional: every package you installed and relied on
+must be in that file. It is not a "source change", so it is exempt from any
+instruction in the task that restricts what you may change ("make no other
+source changes", "do not touch other files", and the like), and a task saying
+a package "is already in the file" does not excuse you from checking. Read the
+existing file first and add only what is missing; keep `packages:` sorted.
+
+Before you set `status: success`, check once more: list what you installed
+(`nix profile list`) and confirm that every package the work used is in the
+`.workingman-toolchain.yaml` of the repo it concerns, adding the missing ones
+with `orch toolchain add`. Record only packages the work needs, not one-off
+tools. Commit that file with the rest of your work, or leave it in the
+worktree for the commit agent. A task whose only change is the toolchain file
+must still leave that change in the worktree: a clean worktree means the
+packages are lost.
+
+The sandbox can reach `cache.nixos.org`, `channels.nixos.org`, `github.com`
+and `releases.nixos.org`, which is what an install needs. If an install or
+build still fails because a host is blocked (a 403 or connection error naming
+it), ask the Step-Up agent for that route: `send_request` with
+`recipient: "step-up"`, naming the exact host and why, then
+`wait_for_response`. The operator approves each one. Retry once it says the
+route is granted.
+{{end}}{{block "task-extra" .}}{{end -}}
 When done, edit the task file to set `status: success` (or `status: failed`
 with a `failure_reason` if you cannot complete it). The daemon will trigger
 the commit agent on success and will restart the task on failure (up to a

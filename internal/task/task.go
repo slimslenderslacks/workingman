@@ -171,6 +171,46 @@ func (s *Status) UnmarshalYAML(unmarshal func(any) error) error {
 	return nil
 }
 
+// ToolchainMode is a task's `toolchain:` value.
+type ToolchainMode string
+
+const (
+	// ToolchainDefault is the daemon default (an absent field).
+	ToolchainDefault ToolchainMode = ""
+	// ToolchainStatic skips dynamic-toolchain resolution.
+	ToolchainStatic ToolchainMode = "static"
+	// ToolchainDynamic requests dynamic-toolchain resolution.
+	ToolchainDynamic ToolchainMode = "dynamic"
+)
+
+// Valid reports whether m is empty, static or dynamic.
+func (m ToolchainMode) Valid() bool {
+	return m == ToolchainDefault || m == ToolchainStatic || m == ToolchainDynamic
+}
+
+// ParseToolchainMode trims s and checks it is a defined mode.
+func ParseToolchainMode(s string) (ToolchainMode, error) {
+	m := ToolchainMode(strings.TrimSpace(s))
+	if !m.Valid() {
+		return "", fmt.Errorf("invalid task toolchain %q (want %q or %q)", s, ToolchainStatic, ToolchainDynamic)
+	}
+	return m, nil
+}
+
+// UnmarshalYAML rejects any value that is not a defined ToolchainMode.
+func (m *ToolchainMode) UnmarshalYAML(unmarshal func(any) error) error {
+	var raw string
+	if err := unmarshal(&raw); err != nil {
+		return err
+	}
+	v, err := ParseToolchainMode(raw)
+	if err != nil {
+		return err
+	}
+	*m = v
+	return nil
+}
+
 // Task is the parsed contents of one tasks/*.yaml file: the unit of work the
 // planning agent creates, a task agent carries out and the commit agent
 // lands. A blank Name with a description is a pending seed waiting for the
@@ -274,6 +314,15 @@ type Task struct {
 	// EffectiveHarness. An unknown name is caught before launch: the
 	// daemon's taskgraph load reports it and blocks the project.
 	Harness string `yaml:"harness,omitempty"`
+
+	// Toolchain optionally chooses how the task's sandbox image is picked:
+	// ToolchainStatic uses the harness's pre-resolved static image,
+	// ToolchainDynamic asks for dynamic-toolchain resolution (the repos'
+	// toolchain files, else the nix base image). Empty means the daemon
+	// default: dynamic when --dynamic-toolchains is on, static when off.
+	// With the flag off every task is static whatever this says. Any other
+	// value is rejected on load.
+	Toolchain ToolchainMode `yaml:"toolchain,omitempty"`
 
 	// ResolvedHarness records the sbx template the task's sandbox was
 	// actually created from (the `sbx create -t` image, or "claude" for the

@@ -124,6 +124,9 @@ type Plan struct {
 	// task prompt and its .orch/context.yaml read them.
 	Touches *[]string
 	Areas   []string
+	// Toolchain is the task's `toolchain:` mode (static, dynamic or empty
+	// for the daemon default); see Runner.useToolchain.
+	Toolchain task.ToolchainMode
 	// MaxParallelTasks is the project's effective task concurrency limit.
 	// Only the planning prompt reads it: above 1 it asks for the hints (H4).
 	MaxParallelTasks int
@@ -690,6 +693,22 @@ type Runner struct {
 	// means none, and the Registry is the two built-ins alone.
 	HarnessFile *HarnessFile
 
+	// DynamicToolchains turns on per-launch toolchain images for the built-in
+	// harnesses (orch daemon --dynamic-toolchains): before creating a sandbox
+	// the toolchain files of the task's repos are merged and resolved to an
+	// image by Toolchains, which replaces the harness's Image (the value `sbx
+	// create -t` gets). Off by default; any failure falls back to the static
+	// image. Needs Toolchains.
+	DynamicToolchains bool
+	// Toolchains builds or finds the toolchain image. Nil disables the feature.
+	Toolchains ToolchainBuilder
+	// ProfileLister lists a sandbox's nix profile for the capture of what a
+	// successful task installed (CaptureToolchain). Nil: `sbx exec`.
+	ProfileLister ProfileLister
+	// ToolchainTimeout bounds one launch-time resolution. Zero means
+	// toolchain.DefaultBuildTimeout.
+	ToolchainTimeout time.Duration
+
 	// ExtraCACerts, when set, is the absolute path of a PEM bundle of extra
 	// CAs (a TLS-inspecting VPN's root) that every sandbox must trust — see
 	// docs/explanation/sandbox-custom-ca.md. orch validates it at startup (sbx.LoadExtraCA).
@@ -1009,7 +1028,7 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 		if err := r.Sandbox(ctx, SandboxSpec{
 			Name:         sandboxName,
 			Workspaces:   workspaces,
-			Policies:     p.Policies,
+			Policies:     r.planPolicies(p),
 			MCPGateway:   gw,
 			ExtraCACerts: r.ExtraCACerts,
 		}); err != nil {
@@ -1037,7 +1056,7 @@ func (r *Runner) startConfigured(ctx context.Context, p Plan) (agent.Session, Se
 				"workspaces", strings.Join(workspaces, ","),
 				"kind", p.Kind.String(),
 				"mcp_servers", strings.Join(gw.Servers, ","),
-				"policies", strconv.Itoa(len(p.Policies)),
+				"policies", strconv.Itoa(len(r.planPolicies(p))),
 			)
 		}
 		// -w pins claude's working directory to the project workspace. The
@@ -1110,6 +1129,7 @@ func (r *Runner) PromptData(p Plan, workingDir, worktree string) prompts.Data {
 		HasTouches:              p.Touches != nil,
 		Touches:                 derefTouches(p.Touches),
 		Areas:                   p.Areas,
+		DynamicToolchain:        r.dynamicToolchain(p) || r.commitToolchain(p),
 		TaskWorktree:            p.TaskWorktree,
 		TaskBranch:              p.TaskBranch,
 		TaskBase:                promptCommits(p.TaskBase),
@@ -1572,6 +1592,7 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 	if err != nil {
 		return nil, SessionConfig{}, err
 	}
+	h = r.withToolchain(ctx, h, p.Toolchain, planRepoDirs(p, workingDir, planningWorktree))
 
 	sessionsRoot, err := r.sessionsRoot()
 	if err != nil {
@@ -1617,7 +1638,7 @@ func (r *Runner) startACP(ctx context.Context, p Plan, workingDir, planningWorkt
 	}
 
 	mcpServers, mcpDynamic := r.MCPServersFor(p), r.MCPGatewayDynamic(p.Kind)
-	command := r.acpWrapperCommand(h, sessionID, sandboxName, sessionsRoot, p.ProjectPath, p.Kind.String(), workspaces, mcpServers, mcpDynamic, p.Policies, p.TaskPath, p.Model, p.SaveSandbox, p.Persistent)
+	command := r.acpWrapperCommand(h, sessionID, sandboxName, sessionsRoot, p.ProjectPath, p.Kind.String(), workspaces, mcpServers, mcpDynamic, r.planPolicies(p), p.TaskPath, p.Model, p.SaveSandbox, p.Persistent)
 	command = append(command, r.signingArgs(signingRepos(p, workingDir, planningWorktree))...)
 	command = append(command, r.lifecycleArgs(tr)...)
 	spec := agent.Spec{

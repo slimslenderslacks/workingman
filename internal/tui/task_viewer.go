@@ -301,6 +301,9 @@ func taskViewFormatted(t TaskView, tasks []TaskView, width int, now time.Time) [
 	field("attempts", fmt.Sprintf("%d/%d", t.Attempts, task.MaxAttempts))
 	field("model", requestedResolved(t.RequestedModel, task.ModelDefault, t.ResolvedModel))
 	field("harness", requestedResolved(t.RequestedHarness, task.HarnessDefault, t.ResolvedHarness))
+	if t.RequestedToolchain != "" {
+		field("toolchain", t.RequestedToolchain)
+	}
 	field("depends on", taskViewDeps(t, tasks))
 	field("worktree", t.Worktree)
 	field("task branch", t.TaskBranch)

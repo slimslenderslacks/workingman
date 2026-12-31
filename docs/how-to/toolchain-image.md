@@ -5,7 +5,10 @@ JDK and Maven, Node and pnpm, a Python with uv). Registered as a harness, it
 lets a project or a task run its agents in a sandbox that can build and test
 the code it is working on.
 
-**workingman does not build, publish or own these images.** They are
+**workingman does not build, publish or own these hand-maintained images.**
+(The separate [dynamic toolchains](../explanation/dynamic-toolchains.md)
+feature, off by default, does build and push per-workspace nix images for the
+built-in harnesses; it does not apply to harnesses registered here.) They are
 maintained outside workingman: in acp-kit, which owns the base image and its
 `IMAGE_VERSION`, or in another repo's CI. workingman consumes them the way it
 consumes `--acp-image`. It provides the contract below, the registry entry
@@ -257,3 +260,56 @@ in `choices.json`, and can open an interactive sandbox from any of them.
 
 `resolved_harness:` in the task file records the image the task's sandbox was
 actually created from.
+
+## Let agents record the packages they need
+
+This only happens with `--dynamic-toolchains`. Without it agents get no
+toolchain instructions and the daemon reads no toolchain file: the static image
+(or the image you registered above) is used as is.
+
+With `--dynamic-toolchains`, a task agent's prompt tells it that the sandbox
+runs on the nix base image: it may `nix profile install nixpkgs#<attr>` what
+it needs, and must record each such package in `.workingman-toolchain.yaml`
+at the root of the repo the package concerns, committed with the task's work.
+`orch toolchain add [--repo dir] attr...` does that edit through
+`toolchain.AppendPackages`, so the file stays validated, sorted and
+deduplicated; the agent may also edit the file by hand.
+
+This is the intended loop: the task's commit changes the file, its digest
+changes, and the next launch for that repo resolves a new image that already
+has the packages. Repos accumulate their own requirements and nobody installs
+the same tool twice.
+
+## A changed toolchain file means a new image tag
+
+The image tag is a digest of the merged package set (and nixpkgs pin), the
+harness, the acp-kit version and the builder schema version. Change
+`.workingman-toolchain.yaml` in any repo of the project and the next launch
+resolves a different tag
+(`docker.io/slimslenderslacks/toolchain-claude-code:<tag>`); an unchanged file
+gives the same tag, and package order or duplicates across repos do not matter.
+
+The daemon reads each repo's file from the directory the agent runs in: the
+task's own worktree (`<shared>/.worktrees/<task>/<repo>`). A worktree is cut
+from the shared branch when the task first starts, so a task sees a toolchain
+commit only if it was integrated before the task started. A task already
+running, or a retry that reuses its worktree, keeps the file it was cut with.
+
+### Where to look in the daemon log
+
+Every launch logs lines prefixed `runner: toolchain:`:
+
+- `on for harness …` or, when the feature is not in effect, why not
+  (`WARN … dynamic toolchains are off`, `toolchain: static`, a harnesses-file
+  entry that takes its own image);
+- one line per repo directory: `<dir>: found .workingman-toolchain.yaml:
+  nixpkgs=… packages=[…]` or `no .workingman-toolchain.yaml`; a repo whose
+  directory is missing is a `WARN`;
+- `merged: … packages=[…] digest=…`, the union the image is built from;
+- `key <tag> (found in the registry | built and pushed) …; image "<ref>"
+  replaces "<static image>"`.
+
+Any fallback to the static image is logged at `WARN` with its reason. The image
+the sandbox was created from is the task's `resolved_harness:`; if that is
+still the static image although the file changed, search the log for
+`runner: toolchain: WARN`.

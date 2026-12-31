@@ -94,6 +94,15 @@ type Data struct {
 	Touches    []string
 	Areas      []string
 
+	// DynamicToolchain, for the TaskAgent, is true when the sandbox runs a
+	// toolchain image (orch daemon --dynamic-toolchains, a built-in harness):
+	// the agent may install what it needs with nix and records each package in
+	// the toolchain file of the repo it concerns, so the next launch's image
+	// has it. For the CommitAgent it is true when the daemon runs with
+	// --dynamic-toolchains: the commit prompt then tells it to commit the
+	// toolchain file; off, the prompt says nothing about it.
+	DynamicToolchain bool
+
 	// TaskWorktree, for the TaskAgent and CommitAgent, is the task's own
 	// worktree root (<shared>/.worktrees/<task>, docs/explanation/parallel-task-worktrees.md
 	// W2), holding one git worktree per repo on TaskBranch. Empty selects the

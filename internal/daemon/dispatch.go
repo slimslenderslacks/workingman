@@ -1405,9 +1405,15 @@ func (d *Daemon) launchTaskAgent(projectPath string, p *project.Project, t *task
 		Harness:     taskHarness(p, t),
 		Touches:     t.Touches,
 		Areas:       t.Areas,
+		Toolchain:   t.Toolchain,
 		// A retry a task gate sent back is told the gate's findings
 		// (docs/proposals/agent-extensibility.md M.3).
 		GateFindings: failedGates(t),
+	}
+	// A toolchain sandbox outlives its agent until afterTaskSession has
+	// captured its nix profile (captureToolchain removes it then).
+	if d.runner != nil && d.runner.CapturesToolchain(plan) {
+		plan.SaveSandbox = true
 	}
 	key := taskSessionKey(projectPath, t.Name)
 	tr := d.newLifecycleTrace(agent.TaskAgent.String(), "", nil)

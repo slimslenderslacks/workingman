@@ -20,7 +20,7 @@ var Groups = []Group{
 	{Name: "core daemon", ID: "g_core", Packages: []string{
 		"internal/daemon", "internal/runner", "internal/scheduler", "internal/control",
 		"internal/taskgraph", "internal/prompts", "internal/workspace", "internal/worktree",
-		"internal/power", "internal/setup", "internal/agent", "internal/terminal",
+		"internal/power", "internal/setup", "internal/agent", "internal/terminal", "internal/toolchain",
 	}},
 	{Name: "channels", ID: "g_channels", Packages: []string{"internal/channels", "internal/router"}},
 	{Name: "post-office", ID: "g_postoffice", Packages: []string{"internal/postoffice"}},
