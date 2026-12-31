@@ -276,7 +276,8 @@ nothing else. Finishes by setting `status: working` with `updated_by: agent`.
    An optional per-task `toolchain:` (`static` | `dynamic`) picks the sandbox
    image's resolution; the prompt tells the planner to leave it out unless a
    task needs the choice and that it only has an effect when the daemon runs
-   with `--dynamic-toolchains` ([dynamic-toolchains.md](../explanation/dynamic-toolchains.md#per-task-choice-toolchain)).
+   with `--dynamic-toolchains` (without the flag the field is ignored and the
+   task and commit prompts mention no toolchains) ([dynamic-toolchains.md](../explanation/dynamic-toolchains.md#per-task-choice-toolchain)).
 
 **Completion signal / lifecycle.** `afterPlanningSession` releases the planning
 slot, then mirrors the project

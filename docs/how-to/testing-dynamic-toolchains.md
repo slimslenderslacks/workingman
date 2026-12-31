@@ -7,6 +7,13 @@ Everything below was checked against `workingman` (`cmd/orch/toolchain.go`,
 `cmd/orch/daemon_flags.go`, `internal/toolchain`, `internal/runner/toolchain_launch.go`)
 and `acp-kit` (`nix/build-image`, `nix/Dockerfile`, `nix/smoke-test`, `Makefile`).
 
+Everything here is behind `--dynamic-toolchains`. A daemon started without it
+is unchanged by this feature (static images, no toolchain files read, no
+builds, no toolchain text in agent prompts; see
+[explanation](../explanation/dynamic-toolchains.md#with-the-flag-off-nothing-changes)),
+so trying the feature out does not affect anyone who has not enabled it. To
+compare, run one daemon with the flag and one without.
+
 Shell variables used throughout (adjust the paths):
 
 ```sh

@@ -73,8 +73,11 @@ func Fixtures(kind agent.Kind) []Fixture {
 		check.Verify = "go build ./..."
 		docs := check
 		docs.DocsOnly = true
+		tc := wt
+		tc.DynamicToolchain = true
 		return []Fixture{
 			{"worktree", wt},
+			{"dynamic-toolchain", tc},
 			{"build-check", check},
 			{"docs-only", docs},
 			{"legacy", Data{Workspace: "/ws", Branch: "feat/x", TaskPath: "/t.yaml"}},

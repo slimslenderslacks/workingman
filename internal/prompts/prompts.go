@@ -98,7 +98,9 @@ type Data struct {
 	// toolchain image (orch daemon --dynamic-toolchains, a built-in harness):
 	// the agent may install what it needs with nix and records each package in
 	// the toolchain file of the repo it concerns, so the next launch's image
-	// has it.
+	// has it. For the CommitAgent it is true when the daemon runs with
+	// --dynamic-toolchains: the commit prompt then tells it to commit the
+	// toolchain file; off, the prompt says nothing about it.
 	DynamicToolchain bool
 
 	// TaskWorktree, for the TaskAgent and CommitAgent, is the task's own

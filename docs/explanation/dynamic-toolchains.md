@@ -10,6 +10,29 @@ The feature is **off by default** and applies to the built-in harnesses
 `harnesses.yaml` keeps its own image (see
 [toolchain-image.md](../how-to/toolchain-image.md)).
 
+## With the flag off nothing changes
+
+Without `--dynamic-toolchains` (and without `WORKINGMAN_DYNAMIC_TOOLCHAINS=1`)
+the daemon behaves as it did before this feature existed:
+
+- every task and every other agent uses the static harness image
+  (`--acp-image`, `--codex-image`, or the `harnesses.yaml` image);
+- no `.workingman-toolchain.yaml` is read, merged or written by the daemon;
+- no image is built or pushed, and podman, nix, acp-kit's `nix/build-image` and
+  the registry are never touched (the builder is not even constructed, so
+  `--toolchain-kit-dir` is not needed);
+- no agent prompt mentions toolchains except the planning agent's description
+  of the `toolchain:` field, which says it has no effect without the flag; the
+  task and commit prompts are the ones from before the feature, and the sandbox
+  gets no extra network routes;
+- a task's `toolchain:` value is ignored (it still has to be `static` or
+  `dynamic`, see below).
+
+The only trace is one log line per launch of a task that asks for `toolchain:
+dynamic`, saying the static image is used. The flags `--toolchain-*` are
+ignored when the feature is off. `orch toolchain ...` is a separate command
+that never talks to a daemon.
+
 ## The lifecycle
 
 1. **Repo toolchain file.** Each repo may hold `.workingman-toolchain.yaml` at
@@ -76,7 +99,7 @@ All are `orch daemon` flags and only matter in ACP mode.
 
 | Flag | Meaning |
 |---|---|
-| `--dynamic-toolchains` | Turn the feature on (default `$WORKINGMAN_DYNAMIC_TOOLCHAINS=1`). |
+| `--dynamic-toolchains` | Turn the feature on (default `$WORKINGMAN_DYNAMIC_TOOLCHAINS=1`, else off). Off is exactly the behavior from before the feature ([above](#with-the-flag-off-nothing-changes)). |
 | `--toolchain-kit-dir` | An acp-kit checkout holding `nix/build-image` (default `$WORKINGMAN_ACP_KIT`). Required with `--dynamic-toolchains`; the daemon exits at startup without it. |
 | `--toolchain-podman` | The podman binary (default `$WORKINGMAN_PODMAN`, else `podman` on `PATH`). |
 | `--toolchain-store` | Store and build logs (default `~/.workingman/toolchain`). |
@@ -101,7 +124,7 @@ A task file may carry an optional `toolchain:` field, `static` or `dynamic`
 | `static` | static: the harness's pre-built image, no resolution | static |
 
 The field never turns the feature on: without the daemon flag every task is
-static whatever it says. With the flag on, `static` opts one task out, which
+static whatever it says, and no toolchain file is read for it. With the flag on, `static` opts one task out, which
 makes it possible to run tasks on both kinds of image in one plan and compare
 them side by side. The planning agent's prompt describes the field, tells it
 to leave it out unless a task needs the choice, and notes that it only takes

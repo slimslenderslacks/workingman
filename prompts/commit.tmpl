@@ -31,10 +31,10 @@ already past it. Run the steps in order, for every repo:
    message describing the change. Use the task description as the basis for
    the commit subject; keep it under 72 characters. The task agent may
    already have committed some or all of its work; leave its commits as they
-   are. Always include `.workingman-toolchain.yaml` (at a repo's root) when it
+   are.{{if .DynamicToolchain}} Always include `.workingman-toolchain.yaml` (at a repo's root) when it
    is modified or untracked: it records the packages the task installed, so
    the next sandbox for the repo has them, and it is never a scratch file or a
-   `created_files` entry. Then skip, for the remaining steps, every repo whose `{{.TaskBranch}}`
+   `created_files` entry.{{end}} Then skip, for the remaining steps, every repo whose `{{.TaskBranch}}`
    still equals its base above (`git -C {{.Workspace}}/<repo> rev-parse
    {{.TaskBranch}}`): it has no work. The rule is "equals the base", not
    "nothing new compared with `{{.Branch}}`", so that a repo an interrupted
@@ -146,10 +146,10 @@ branch. Do not invent values like `done` or `merged`.
 working tree of each repo in this workspace. For every repo that has
 modifications:
 
-1. Stage the changes. Always include `.workingman-toolchain.yaml` (at a
+1. Stage the changes.{{if .DynamicToolchain}} Always include `.workingman-toolchain.yaml` (at a
    repo's root) when it is modified or untracked: it records the packages the
    task installed, so the next sandbox for the repo has them, and it is never
-   a scratch file or a `created_files` entry.
+   a scratch file or a `created_files` entry.{{end}}
 2. Create one commit with a succinct message describing the change. Use the
    task description as the basis for the commit subject; keep it under 72
    characters.

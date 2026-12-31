@@ -108,6 +108,13 @@ func (r *Runner) dynamicToolchain(p Plan) bool {
 	return ok
 }
 
+// commitToolchain reports whether p is a commit agent of a daemon with dynamic
+// toolchains on: only then is it told to commit .workingman-toolchain.yaml.
+// With the flag off the commit prompt is the one from before the feature.
+func (r *Runner) commitToolchain(p Plan) bool {
+	return p.Kind == agent.CommitAgent && r.DynamicToolchains && r.Toolchains != nil
+}
+
 // toolchainHosts are the hosts `nix profile install` reaches from inside a
 // toolchain sandbox: the binary cache, the channel and flake registry, the
 // nixpkgs sources and the nix release tarballs.

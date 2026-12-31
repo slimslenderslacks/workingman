@@ -245,3 +245,21 @@ func TestPlanPoliciesAllowsNixHosts(t *testing.T) {
 		t.Error("planPolicies modified the plan's policies")
 	}
 }
+
+// Flag off, no agent kind is told about toolchains; the commit agent is only
+// when the flag is on.
+func TestPromptDataToolchainFlag(t *testing.T) {
+	for _, kind := range []agent.Kind{agent.TaskAgent, agent.CommitAgent} {
+		off := tcRunner(&fakeToolchainBuilder{}, false).PromptData(Plan{Kind: kind}, t.TempDir(), "")
+		if off.DynamicToolchain {
+			t.Errorf("%v: flag off: DynamicToolchain set", kind)
+		}
+		on := tcRunner(&fakeToolchainBuilder{}, true).PromptData(Plan{Kind: kind}, t.TempDir(), "")
+		if !on.DynamicToolchain {
+			t.Errorf("%v: flag on: DynamicToolchain not set", kind)
+		}
+	}
+	if tcRunner(&fakeToolchainBuilder{}, true).PromptData(Plan{Kind: agent.PlanningAgent}, t.TempDir(), "").DynamicToolchain {
+		t.Error("planning agent must not be told")
+	}
+}

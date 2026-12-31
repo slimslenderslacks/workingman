@@ -263,6 +263,10 @@ actually created from.
 
 ## Let agents record the packages they need
 
+This only happens with `--dynamic-toolchains`. Without it agents get no
+toolchain instructions and the daemon reads no toolchain file: the static image
+(or the image you registered above) is used as is.
+
 With `--dynamic-toolchains`, a task agent's prompt tells it that the sandbox
 runs on the nix base image: it may `nix profile install nixpkgs#<attr>` what
 it needs, and must record each such package in `.workingman-toolchain.yaml`

@@ -80,7 +80,7 @@ links to the tutorials, how-tos and explanations for each.
 | [agent-to-agent.md](explanation/agent-to-agent.md) | The agent-to-agent interactions that exist today (Step-Up, concierge ↔ `ix-` sandboxes, the workingman agent, session prompts): who talks to whom, over which tool, and why; how they would map to A2A. |
 | [mcp-gateway.md](explanation/mcp-gateway.md) | How orch mints each sandbox's sub-gateway of codemode, the sandbox image, and the daemon's own gateway. |
 | [schedulable-sandboxes.md](explanation/schedulable-sandboxes.md) | Design (not implemented yet) of schedulable `ix-` sandboxes that propose a cron project to the concierge over post-office. |
-| [dynamic-toolchains.md](explanation/dynamic-toolchains.md) | Dynamic toolchain images: repo toolchain files merged into an image key, the cache and registry check, podman build and push, the fallback to the static images, the record-as-you-go loop, flags and prerequisites. |
+| [dynamic-toolchains.md](explanation/dynamic-toolchains.md) | Dynamic toolchain images: repo toolchain files merged into an image key, the cache and registry check, podman build and push, the fallback to the static images, the record-as-you-go loop, flags and prerequisites; flag off is unchanged. |
 | [sandbox-lifecycle-log.md](explanation/sandbox-lifecycle-log.md) | The `sandbox lifecycle:` daemon.log lines that time each sandbox creation, and how to tabulate them. |
 | [terminal-control.md](explanation/terminal-control.md) | How orch controls the host terminal: why and how sessions that need a TTY open in a new tab or panel (Ghostty, Rex). |
 | [sandbox-custom-ca.md](explanation/sandbox-custom-ca.md) | Design and measurements behind the optional per-laptop custom CA. |

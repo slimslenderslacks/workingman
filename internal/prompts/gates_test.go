@@ -198,3 +198,24 @@ func TestRenderTaskDynamicToolchain(t *testing.T) {
 		t.Errorf("toolchain guidance without DynamicToolchain:\n%s", off)
 	}
 }
+
+// The commit agent is told about the toolchain file only when dynamic
+// toolchains are on; off, its prompt is the one from before the feature.
+func TestRenderCommitDynamicToolchain(t *testing.T) {
+	on, err := Render(agent.CommitAgent, fixture(t, agent.CommitAgent, "dynamic-toolchain"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(on, "workingman-toolchain.yaml") {
+		t.Errorf("missing toolchain file guidance in:\n%s", on)
+	}
+	for _, name := range []string{"worktree", "legacy"} {
+		off, err := Render(agent.CommitAgent, fixture(t, agent.CommitAgent, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(off, "toolchain") {
+			t.Errorf("%s: toolchain guidance without DynamicToolchain:\n%s", name, off)
+		}
+	}
+}
