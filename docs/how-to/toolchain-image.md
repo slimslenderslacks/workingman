@@ -279,3 +279,37 @@ This is the intended loop: the task's commit changes the file, its digest
 changes, and the next launch for that repo resolves a new image that already
 has the packages. Repos accumulate their own requirements and nobody installs
 the same tool twice.
+
+## A changed toolchain file means a new image tag
+
+The image tag is a digest of the merged package set (and nixpkgs pin), the
+harness, the acp-kit version and the builder schema version. Change
+`.workingman-toolchain.yaml` in any repo of the project and the next launch
+resolves a different tag
+(`docker.io/slimslenderslacks/toolchain-claude-code:<tag>`); an unchanged file
+gives the same tag, and package order or duplicates across repos do not matter.
+
+The daemon reads each repo's file from the directory the agent runs in: the
+task's own worktree (`<shared>/.worktrees/<task>/<repo>`). A worktree is cut
+from the shared branch when the task first starts, so a task sees a toolchain
+commit only if it was integrated before the task started. A task already
+running, or a retry that reuses its worktree, keeps the file it was cut with.
+
+### Where to look in the daemon log
+
+Every launch logs lines prefixed `runner: toolchain:`:
+
+- `on for harness …` or, when the feature is not in effect, why not
+  (`WARN … dynamic toolchains are off`, `toolchain: static`, a harnesses-file
+  entry that takes its own image);
+- one line per repo directory: `<dir>: found .workingman-toolchain.yaml:
+  nixpkgs=… packages=[…]` or `no .workingman-toolchain.yaml`; a repo whose
+  directory is missing is a `WARN`;
+- `merged: … packages=[…] digest=…`, the union the image is built from;
+- `key <tag> (found in the registry | built and pushed) …; image "<ref>"
+  replaces "<static image>"`.
+
+Any fallback to the static image is logged at `WARN` with its reason. The image
+the sandbox was created from is the task's `resolved_harness:`; if that is
+still the static image although the file changed, search the log for
+`runner: toolchain: WARN`.

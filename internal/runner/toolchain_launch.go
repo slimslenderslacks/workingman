@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/policy"
@@ -37,38 +38,70 @@ func toolchainHarness(h Harness) (string, bool) {
 // is static (and one asking for dynamic is warned about); on, only an
 // explicit static skips resolution.
 func (r *Runner) useToolchain(m task.ToolchainMode) bool {
-	if !r.DynamicToolchains || r.Toolchains == nil {
+	switch {
+	case !r.DynamicToolchains:
 		if m == task.ToolchainDynamic {
-			log.Printf("runner: toolchain: task asks for toolchain: dynamic but dynamic toolchains are off; using the static image")
+			log.Printf("runner: toolchain: WARN task asks for toolchain: dynamic but dynamic toolchains are off (daemon started without --dynamic-toolchains); using the static image")
 		}
 		return false
+	case r.Toolchains == nil:
+		log.Printf("runner: toolchain: WARN dynamic toolchains are on but no toolchain builder is configured; using the static image")
+		return false
+	case m == task.ToolchainStatic:
+		log.Printf("runner: toolchain: off for this task (toolchain: static); using the static image")
+		return false
 	}
-	return m != task.ToolchainStatic
+	return true
+}
+
+// imageTag is the tag of an image reference, for log lines.
+func imageTag(ref string) string {
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		return ref[i+1:]
+	}
+	return ""
 }
 
 // withToolchain returns h with Image replaced by the toolchain image of the
 // repos in repoDirs: their toolchain files merged and built (or found in the
 // registry) by Toolchains, or the nix base image when no repo has a file. The
 // feature is off unless DynamicToolchains and Toolchains are set. Any failure
-// (bad file, pin conflict, build, push, timeout) is logged and h returned
-// unchanged, so a launch never does worse than the static image.
+// (bad file, pin conflict, build, push, timeout) is logged at warn level and h
+// returned unchanged, so a launch never does worse than the static image.
+//
+// Every step is logged with the "runner: toolchain:" prefix: whether dynamic
+// toolchains apply, each repo dir read and what it held, the merged package
+// list, the digest and key, whether the image was found or built, and the
+// image the launch uses.
 func (r *Runner) withToolchain(ctx context.Context, h Harness, mode task.ToolchainMode, repoDirs []string) Harness {
 	if !r.useToolchain(mode) {
 		return h
 	}
 	name, ok := toolchainHarness(h)
 	if !ok {
+		log.Printf("runner: toolchain: harness %q takes its own image; using %q", h.Name, h.Image)
 		return h
 	}
+	log.Printf("runner: toolchain: on for harness %s (builder harness %s, mode %q), %d repo dir(s)", h.Name, name, mode, len(repoDirs))
 	warn := func(err error) Harness {
-		log.Printf("runner: toolchain: harness %s: %v; falling back to image %q", h.Name, err, h.Image)
+		log.Printf("runner: toolchain: WARN harness %s: %v; falling back to image %q", h.Name, err, h.Image)
 		return h
+	}
+	if len(repoDirs) == 0 {
+		log.Printf("runner: toolchain: WARN no repo directory to read %s from; the image will be the nix base image", toolchain.FileName)
 	}
 	var specs []toolchain.Spec
 	for _, dir := range repoDirs {
+		file := filepath.Join(dir, toolchain.FileName)
+		_, statErr := os.Stat(file)
 		s, err := toolchain.Load(dir)
 		if err != nil {
 			return warn(err)
+		}
+		if statErr != nil {
+			log.Printf("runner: toolchain: %s: no %s", dir, toolchain.FileName)
+		} else {
+			log.Printf("runner: toolchain: %s: found %s: nixpkgs=%q packages=%v", dir, toolchain.FileName, s.Nixpkgs, s.Packages)
 		}
 		specs = append(specs, s)
 	}
@@ -76,19 +109,27 @@ func (r *Runner) withToolchain(ctx context.Context, h Harness, mode task.Toolcha
 	if err != nil {
 		return warn(err)
 	}
+	log.Printf("runner: toolchain: merged: nixpkgs=%q packages=%v digest=%s", merged.Nixpkgs, merged.Packages, merged.Digest()[:12])
 	timeout := r.ToolchainTimeout
 	if timeout <= 0 {
 		timeout = toolchain.DefaultBuildTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	start := time.Now()
 	res, err := r.Toolchains.Ensure(ctx, name, merged)
 	if err != nil {
 		return warn(err)
 	}
 	if strings.TrimSpace(res.Ref) == "" {
+		log.Printf("runner: toolchain: WARN builder returned no image for harness %s; keeping %q", h.Name, h.Image)
 		return h
 	}
+	source := "found in the registry"
+	if res.Built {
+		source = "built and pushed"
+	}
+	log.Printf("runner: toolchain: key %s (%s) in %s; image %q replaces %q", imageTag(res.Ref), source, time.Since(start).Round(time.Millisecond), res.Ref, h.Image)
 	h.Image = res.Ref
 	return h
 }
@@ -141,23 +182,28 @@ func (r *Runner) planPolicies(p Plan) []policy.Rule {
 
 // planRepoDirs are the directories of the plan's repos in the tree the agent
 // works in: the task worktree when there is one, else the planning worktree,
-// else the working directory. Only directories that exist are returned.
+// else the working directory. The directory of a repo is its workspace
+// DirName: plan repos built from a project carry only an Identity, no
+// Shortname. A directory that does not exist is logged and left out.
 func planRepoDirs(p Plan, workingDir, planningWorktree string) []string {
-	root := p.TaskWorktree
+	root, from := p.TaskWorktree, "task worktree"
 	if root == "" {
-		root = planningWorktree
+		root, from = planningWorktree, "planning worktree"
 	}
 	if root == "" {
-		root = workingDir
+		root, from = workingDir, "working dir"
 	}
 	var out []string
 	for _, repo := range p.Repos {
-		if repo.Shortname == "" {
+		name := repo.DirName()
+		if name == "" || name == "." || name == "/" {
 			continue
 		}
-		dir := filepath.Join(root, repo.Shortname)
+		dir := filepath.Join(root, name)
 		if st, err := os.Stat(dir); err == nil && st.IsDir() {
 			out = append(out, dir)
+		} else {
+			log.Printf("runner: toolchain: WARN repo %s: no directory %s in the %s; its %s is not read", repo.Ref(), dir, from, toolchain.FileName)
 		}
 	}
 	return out
