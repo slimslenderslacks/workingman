@@ -110,8 +110,21 @@ file (create it if missing):
   packages:
     - ripgrep
 
-Commit that file with the rest of your work. Record only packages the work
-needs, not one-off tools.
+Recording is mandatory, not optional: every package you installed and relied on
+must be in that file. It is not a "source change", so it is exempt from any
+instruction in the task that restricts what you may change ("make no other
+source changes", "do not touch other files", and the like), and a task saying
+a package "is already in the file" does not excuse you from checking. Read the
+existing file first and add only what is missing; keep `packages:` sorted.
+
+Before you set `status: success`, check once more: list what you installed
+(`nix profile list`) and confirm that every package the work used is in the
+`.workingman-toolchain.yaml` of the repo it concerns, adding the missing ones
+with `orch toolchain add`. Record only packages the work needs, not one-off
+tools. Commit that file with the rest of your work, or leave it in the
+worktree for the commit agent. A task whose only change is the toolchain file
+must still leave that change in the worktree: a clean worktree means the
+packages are lost.
 
 The sandbox can reach `cache.nixos.org`, `channels.nixos.org`, `github.com`
 and `releases.nixos.org`, which is what an install needs. If an install or

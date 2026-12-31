@@ -34,7 +34,10 @@ already past it. Run the steps in order, for every repo:
    are.{{if .DynamicToolchain}} Always include `.workingman-toolchain.yaml` (at a repo's root) when it
    is modified or untracked: it records the packages the task installed, so
    the next sandbox for the repo has them, and it is never a scratch file or a
-   `created_files` entry.{{end}} Then skip, for the remaining steps, every repo whose `{{.TaskBranch}}`
+   `created_files` entry. Commit it even when the task made no other change in
+   that repo (a toolchain-only commit is a real change, so the repo has work),
+   and check before committing that it is valid YAML with a sorted `packages:`
+   list, fixing the order if not.{{end}} Then skip, for the remaining steps, every repo whose `{{.TaskBranch}}`
    still equals its base above (`git -C {{.Workspace}}/<repo> rev-parse
    {{.TaskBranch}}`): it has no work. The rule is "equals the base", not
    "nothing new compared with `{{.Branch}}`", so that a repo an interrupted
@@ -149,7 +152,9 @@ modifications:
 1. Stage the changes.{{if .DynamicToolchain}} Always include `.workingman-toolchain.yaml` (at a
    repo's root) when it is modified or untracked: it records the packages the
    task installed, so the next sandbox for the repo has them, and it is never
-   a scratch file or a `created_files` entry.{{end}}
+   a scratch file or a `created_files` entry. Commit it even when the task made no
+   other change in that repo, and check before committing that it is valid YAML
+   with a sorted `packages:` list, fixing the order if not.{{end}}
 2. Create one commit with a succinct message describing the change. Use the
    task description as the basis for the commit subject; keep it under 72
    characters.

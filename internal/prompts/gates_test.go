@@ -185,6 +185,9 @@ func TestRenderTaskDynamicToolchain(t *testing.T) {
 		"`.workingman-toolchain.yaml` at\nthe root of the repo it concerns",
 		"orch toolchain add --repo <repo-dir> <attr>...",
 		"Commit that file",
+		"exempt from any\ninstruction in the task that restricts what you may change",
+		"nix profile list",
+		"must still leave that change in the worktree",
 	} {
 		if !strings.Contains(on, want) {
 			t.Errorf("missing %q in:\n%s", want, on)
@@ -206,8 +209,14 @@ func TestRenderCommitDynamicToolchain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(on, "workingman-toolchain.yaml") {
-		t.Errorf("missing toolchain file guidance in:\n%s", on)
+	for _, want := range []string{
+		"workingman-toolchain.yaml",
+		"even when the task made no",
+		"sorted `packages:`",
+	} {
+		if !strings.Contains(on, want) {
+			t.Errorf("missing %q in:\n%s", want, on)
+		}
 	}
 	for _, name := range []string{"worktree", "legacy"} {
 		off, err := Render(agent.CommitAgent, fixture(t, agent.CommitAgent, name))
