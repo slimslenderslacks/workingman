@@ -29,6 +29,7 @@ var projectCommands = []projectCommand{
 	{"session", "session", "open/resume an interactive claude session"},
 	{"wolf", "wolf", "summon the wolf to investigate"},
 	{"orch", "orch", "open a terminal in this work stream's orch directory"},
+	{"intake", "intake", "open neovim in a panel to the right, on a new intake file for this work stream"},
 	{"workspace", "workspace", "open a terminal at this work stream's wsp workspace root (from Tasks: the task's worktree)"},
 	{"review", "review", "watch this work stream's PR (or poll it now)"},
 	{"merge", "merge", "merge upstream changes into this work stream now"},
@@ -93,9 +94,10 @@ func (m model) handleCommandPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // launch an interactive window off the UI goroutine. Commands that operate on
 // a specific work stream require one to be selected. A new work stream is
 // created by dropping a project.md file under the orch root — see the
-// daemon's handleProjectSeed — and new tasks are queued by dropping a
-// markdown file into the work stream's intake/ dir — see the daemon's
-// handleIntakeFile — neither goes through a TUI command.
+// daemon's handleProjectSeed — which does not go through a TUI command. New
+// tasks are queued by dropping a markdown file into the work stream's intake/
+// dir (the daemon's handleIntakeFile); `:intake` opens an editor on a fresh
+// intake file there.
 func (m model) dispatchProjectCommand(cmd string) (tea.Model, tea.Cmd) {
 	m.mode = modeNormal
 	switch cmd {
@@ -225,6 +227,8 @@ func (m model) dispatchProjectCommand(cmd string) (tea.Model, tea.Cmd) {
 		return m.openInteractive("session")
 	case "orch":
 		return m.openInteractive("orch")
+	case "intake":
+		return m.openInteractive("intake")
 	case "workspace":
 		return m.openInteractive("workspace")
 	default:

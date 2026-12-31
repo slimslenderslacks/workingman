@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,9 +12,11 @@ import (
 
 	"github.com/slimslenderslacks/work/internal/agent"
 	"github.com/slimslenderslacks/work/internal/audit"
+	"github.com/slimslenderslacks/work/internal/control"
 	"github.com/slimslenderslacks/work/internal/project"
 	"github.com/slimslenderslacks/work/internal/runner"
 	"github.com/slimslenderslacks/work/internal/task"
+	"github.com/slimslenderslacks/work/internal/terminal"
 	"github.com/slimslenderslacks/work/internal/workspace"
 	"github.com/slimslenderslacks/work/internal/worktree"
 )
@@ -304,4 +307,73 @@ func tabCommand(spec agent.Spec) string {
 		cmd += " " + attach
 	}
 	return cmd
+}
+
+// fakeNvim puts an executable nvim on PATH.
+func fakeNvim(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "nvim"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+}
+
+func TestOpenIntakeEditor(t *testing.T) {
+	fakeNvim(t)
+	d, launcher, projectPath := newDirTabDaemon(t, t.TempDir())
+	placed := &placedLauncher{dirTabLauncher: *launcher}
+	d.runner.Launcher = placed
+	path, err := d.OpenIntakeEditor(context.Background(), projectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intakeDir := control.IntakeDir(projectPath)
+	if filepath.Dir(path) != intakeDir || !strings.HasPrefix(filepath.Base(path), "tui-") || filepath.Ext(path) != ".md" {
+		t.Errorf("path = %q, want tui-*.md in %s", path, intakeDir)
+	}
+	if err := control.ValidIntakeName(strings.TrimSuffix(filepath.Base(path), ".md")); err != nil {
+		t.Errorf("invalid intake name: %v", err)
+	}
+	if len(placed.specs) != 1 {
+		t.Fatalf("specs = %v", placed.specs)
+	}
+	spec := placed.specs[0]
+	if want := []string{"nvim", path}; strings.Join(spec.Command, " ") != strings.Join(want, " ") {
+		t.Errorf("argv = %v, want %v", spec.Command, want)
+	}
+	if spec.Workspace != intakeDir || spec.Title != "widget-intake" {
+		t.Errorf("cwd = %q, title = %q", spec.Workspace, spec.Title)
+	}
+	if len(placed.placements) != 1 || placed.placements[0] != terminal.PlacementPanel {
+		t.Errorf("placements = %v, want panel", placed.placements)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("intake file must not be pre-created; stat err = %v", err)
+	}
+}
+
+func TestOpenIntakeEditorStopped(t *testing.T) {
+	fakeNvim(t)
+	d, launcher, projectPath := newDirTabDaemon(t, t.TempDir())
+	if err := os.WriteFile(projectPath, []byte("description: x\nbranch: widget-branch\nstatus: stopped\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.OpenIntakeEditor(context.Background(), projectPath); !errors.Is(err, control.ErrState) {
+		t.Errorf("err = %v, want control.ErrState", err)
+	}
+	if len(launcher.specs) != 0 {
+		t.Errorf("no tab should open; got %v", launcher.specs)
+	}
+}
+
+func TestOpenIntakeEditorMissingNvim(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	d, launcher, projectPath := newDirTabDaemon(t, t.TempDir())
+	if _, err := d.OpenIntakeEditor(context.Background(), projectPath); err == nil || !strings.Contains(err.Error(), "nvim is not on PATH") {
+		t.Errorf("err = %v, want an nvim-not-on-PATH error", err)
+	}
+	if len(launcher.specs) != 0 {
+		t.Errorf("no tab should open; got %v", launcher.specs)
+	}
 }

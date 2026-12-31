@@ -16,6 +16,7 @@ import (
 type fakeInteractive struct {
 	sessionCalls []string
 	orchCalls    []string
+	intakeCalls  []string
 	wsCalls      []string
 	wtCalls      []string
 	tsCalls      []string
@@ -30,6 +31,11 @@ func (f *fakeInteractive) OpenSession(_ context.Context, projectPath string) (st
 
 func (f *fakeInteractive) OpenOrchDir(_ context.Context, projectPath string) (string, error) {
 	f.orchCalls = append(f.orchCalls, projectPath)
+	return f.target, f.err
+}
+
+func (f *fakeInteractive) OpenIntake(_ context.Context, projectPath string) (string, error) {
+	f.intakeCalls = append(f.intakeCalls, projectPath)
 	return f.target, f.err
 }
 
@@ -51,7 +57,7 @@ func (f *fakeInteractive) OpenTaskWorktreeDir(_ context.Context, projectPath, ta
 // dirCommandCase drives `:orch` / `:workspace`, which differ only in the
 // launcher method they reach.
 func dirCommandCases(f *fakeInteractive) map[string]*[]string {
-	return map[string]*[]string{"orch": &f.orchCalls, "workspace": &f.wsCalls}
+	return map[string]*[]string{"orch": &f.orchCalls, "workspace": &f.wsCalls, "intake": &f.intakeCalls}
 }
 
 // runDirCommand picks :orch / :workspace from the `:` menu by highlight + enter.
@@ -401,5 +407,55 @@ func TestConciergeSummonErrorReported(t *testing.T) {
 	m = next.(model)
 	if !strings.Contains(m.statusMsg, "concierge: boom") || m.showACP {
 		t.Errorf("status = %q showACP = %v", m.statusMsg, m.showACP)
+	}
+}
+
+func TestIntakeCommandListedInMenu(t *testing.T) {
+	found := false
+	for _, c := range projectCommands {
+		if c.key == "intake" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("intake must be listed in the command picker")
+	}
+}
+
+func TestIntakeCommandRequiresLauncher(t *testing.T) {
+	m, _ := selectProject(t, t.TempDir(), "widget")
+	m.interactive = nil
+	m, cmd := runProjectCommand(t, m, "intake")
+	if cmd != nil || !strings.Contains(m.statusMsg, "not available") {
+		t.Errorf("cmd nil = %v, statusMsg = %q", cmd == nil, m.statusMsg)
+	}
+}
+
+func TestIntakeCommandNoSelectionAndDispatch(t *testing.T) {
+	fake := &fakeInteractive{target: "intake-widget"}
+	m := newModel(nil, make(<-chan []SessionView), &fakeAttacher{})
+	m.interactive = fake
+	m = focusProjectsPane(t, m)
+	m, cmd := runProjectCommand(t, m, "intake")
+	if cmd != nil || !strings.Contains(m.statusMsg, "no work stream") || len(fake.intakeCalls) != 0 {
+		t.Errorf("cmd nil = %v, statusMsg = %q, calls = %v", cmd == nil, m.statusMsg, fake.intakeCalls)
+	}
+
+	m, projPath := selectProject(t, t.TempDir(), "widget")
+	m.interactive = fake
+	m, cmd = runProjectCommand(t, m, "intake")
+	if cmd == nil {
+		t.Fatal("expected launch command")
+	}
+	launched := cmd().(interactiveLaunchedMsg)
+	if launched.kind != "intake" || launched.target != "intake-widget" {
+		t.Fatalf("launched = %+v", launched)
+	}
+	if len(fake.intakeCalls) != 1 || fake.intakeCalls[0] != projPath {
+		t.Errorf("calls = %v, want [%q]", fake.intakeCalls, projPath)
+	}
+	next, _ := m.handleInteractiveLaunched(launched)
+	if got := next.(model).statusMsg; strings.Contains(got, "tab") || !strings.Contains(got, "panel") {
+		t.Errorf("statusMsg = %q", got)
 	}
 }

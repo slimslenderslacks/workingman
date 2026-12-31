@@ -459,6 +459,11 @@ func (l apiLauncher) OpenOrchDir(_ context.Context, path string) (string, error)
 	return l.projectTab(path, api.ActionOpenShell, api.ShellOrch)
 }
 
+// OpenIntake is the project's open-shell action with the intake editor.
+func (l apiLauncher) OpenIntake(_ context.Context, path string) (string, error) {
+	return l.projectTab(path, api.ActionOpenShell, api.ShellIntake)
+}
+
 // OpenWorkspaceDir is the project's open-shell action in its workspace.
 func (l apiLauncher) OpenWorkspaceDir(_ context.Context, path string) (string, error) {
 	return l.projectTab(path, api.ActionOpenShell, api.ShellWorkspace)

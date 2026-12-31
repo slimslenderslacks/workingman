@@ -8,7 +8,7 @@ watch those in the TUI's `a` tab view and never need a terminal of their own.
 The sessions that do need a human at a real TTY each open in a **new tab (in Rex, a panel; see
 [Tab or panel](#tab-or-panel)) of the terminal your `orch tui` runs in** (or, with no TUI attached, the
 terminal the daemon (`orch daemon`) was started from; see
-[Which terminal](#which-terminal)). The daemon always opens them: `:session`, `:orch` and `:workspace` in an attached `orch tui` are
+[Which terminal](#which-terminal)). The daemon always opens them: `:session`, `:orch`, `:intake` and `:workspace` in an attached `orch tui` are
 API calls that ask the daemon to open the tab:
 
 | session | opened by | session name | tab title |
@@ -16,6 +16,7 @@ API calls that ask the daemon to open the tab:
 | host wolf (`--wolf-host`) | the daemon, when the project blocks | `wolf-<branch>` | project name |
 | `:session` claude (in the `session-<work-stream>` sandbox) | the daemon, on the TUI command | `session-<work-stream>` | project name |
 | `:orch` shell (bash in the work stream's orch directory) | the daemon, on the TUI command | `orch-<work-stream>` | project name |
+| `:intake` editor (neovim on a new intake file in the work stream's `intake/` directory) | the daemon, on the TUI command, in a panel to the right of the current session | `intake-<work-stream>` | `<work-stream>-intake` |
 | `:workspace` shell (bash at the root of the wsp workspace) | the daemon, on the TUI command | `workspace-<work-stream>` | project name |
 | any agent, when orch runs **without** `--acp-image` (or `--acp-kit`) | the daemon | `<kind>-<task-or-branch>` | project name |
 
