@@ -702,6 +702,9 @@ type Runner struct {
 	DynamicToolchains bool
 	// Toolchains builds or finds the toolchain image. Nil disables the feature.
 	Toolchains ToolchainBuilder
+	// ProfileLister lists a sandbox's nix profile for the capture of what a
+	// successful task installed (CaptureToolchain). Nil: `sbx exec`.
+	ProfileLister ProfileLister
 	// ToolchainTimeout bounds one launch-time resolution. Zero means
 	// toolchain.DefaultBuildTimeout.
 	ToolchainTimeout time.Duration

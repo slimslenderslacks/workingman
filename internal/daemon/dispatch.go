@@ -1410,6 +1410,11 @@ func (d *Daemon) launchTaskAgent(projectPath string, p *project.Project, t *task
 		// (docs/proposals/agent-extensibility.md M.3).
 		GateFindings: failedGates(t),
 	}
+	// A toolchain sandbox outlives its agent until afterTaskSession has
+	// captured its nix profile (captureToolchain removes it then).
+	if d.runner != nil && d.runner.CapturesToolchain(plan) {
+		plan.SaveSandbox = true
+	}
 	key := taskSessionKey(projectPath, t.Name)
 	tr := d.newLifecycleTrace(agent.TaskAgent.String(), "", nil)
 	release := func(why string) {

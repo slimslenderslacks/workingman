@@ -94,6 +94,7 @@ func (d *Daemon) afterTaskSession(projectPath, taskPath string, p *project.Proje
 	switch t.Status {
 	case task.StatusSuccess:
 		d.restampBase(p, t)
+		d.captureToolchain(projectPath, p, t)
 		d.stampSucceeded(t)
 		if len(gates) > 0 {
 			handedOver = true // the gate runs own the token now

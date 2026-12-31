@@ -79,6 +79,22 @@ the repo's `.workingman-toolchain.yaml`, with `orch toolchain add --repo <dir>
 that repo sees a different digest, resolves a new image that already has the
 package, and so the repo gradually records its own requirements.
 
+The daemon does not rely on the agent alone. When a task agent on a toolchain
+sandbox ends at `status: success`, before its gates or the commit agent, the
+daemon runs `sbx exec <sandbox> nix profile list --json`, maps the entries to
+nixpkgs attribute names, and drops those already in the repos' toolchain files
+(which hold everything the image was built with, and whatever the agent
+recorded itself) and anything not from nixpkgs (the nix and CA bundle the
+image's installer put in the profile). Packages left over are appended with
+`toolchain.AppendPackages` to `.workingman-toolchain.yaml` in the repo the task
+changed (uncommitted changes, or a HEAD past the task's base; else the first
+repo), keeping the file sorted. The file is left uncommitted in the task
+worktree for the commit agent to land. For this the sandbox is kept past the
+agent's exit and removed once the capture has run (unless the task has
+`save_sandbox`). A failure (sandbox gone, `nix` missing, bad JSON) is logged
+(`runner: toolchain: capture:`) and never fails the task. With the flag off,
+or for a `toolchain: static` task, nothing is captured.
+
 ## Network routes
 
 `nix profile install` needs egress the sandbox does not have by default. For
